@@ -1,0 +1,35 @@
+name: paybirr
+description: "A new Flutter project."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  intl: ^0.19.0   
+  cupertino_icons: ^1.0.8
+  http: ^1.2.0
+  firebase_core: ^4.11.0
+  firebase_auth: ^6.5.4
+  image_picker: ^1.1.2
+  url_launcher: ^6.3.2
+  pinput: ^4.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.13.1
+
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/logo.png"
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png

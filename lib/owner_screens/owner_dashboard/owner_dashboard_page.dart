@@ -1,0 +1,236 @@
+import 'package:flutter/material.dart';
+
+import '../owner_main_screen.dart';
+import 'owner_dashboard_texts.dart';
+import 'widgets/add_employee_button.dart';
+import 'widgets/business_name_card.dart';
+import 'widgets/continue_button.dart';
+import 'widgets/employee_section.dart';
+import 'widgets/exit_confirm_dialog.dart';
+import 'widgets/header_bar.dart';
+import 'widgets/premium_dialog.dart';
+import 'widgets/skip_warning_dialog.dart';
+
+class OwnerDashboardPage extends StatefulWidget {
+  final String language;
+  final String businessName;
+  final String ownerName;
+
+  const OwnerDashboardPage({
+    super.key,
+    required this.language,
+    required this.ownerName,
+    this.businessName = '',
+  });
+
+  @override
+  State<OwnerDashboardPage> createState() => _OwnerDashboardPageState();
+}
+
+class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
+  late final TextEditingController _businessNameController;
+  final List<Map<String, dynamic>> _employees = [];
+
+  String _t(String key) => OwnerDashboardTexts.get(widget.language, key);
+
+  @override
+  void initState() {
+    super.initState();
+    _businessNameController = TextEditingController(text: widget.businessName);
+    _employees.add({'controller': TextEditingController(), 'status': 'input'});
+  }
+
+  @override
+  void dispose() {
+    _businessNameController.dispose();
+    for (var emp in _employees) {
+      (emp['controller'] as TextEditingController).dispose();
+    }
+    super.dispose();
+  }
+
+  void _showSnack(String message, {Color color = Colors.redAccent}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: const TextStyle(color: Colors.white)),
+        backgroundColor: color,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
+  // ============================================================
+  // ሎጂክ / STATE (Firebase Firestore ስናገናኝ የሚነካካው ሁሉ እዚህ ብቻ ነው)
+  // ============================================================
+
+  void _sendRequest(int index) {
+    TextEditingController controller = _employees[index]['controller'];
+    String phone = controller.text.trim();
+    if (phone.startsWith('0')) phone = phone.substring(1);
+
+    if (phone.length != 9) {
+      _showSnack(_t('error_phone'));
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _employees[index]['status'] = 'pending';
+    });
+
+    // TODO: ወደፊት Firebase Firestore ላይ pairing request document ይፈጠራል
+  }
+
+  void _cancelRequest(int index) {
+    setState(() {
+      _employees[index]['status'] = 'input';
+    });
+    // TODO: ወደፊት Firestore ላይ ያለውን pairing request ይሰርዛል
+  }
+
+  void _markConnectedForTesting(int index) {
+    // ***** ለሙከራ ብቻ (TEMPORARY): Firebase ስናገናኝ ይህ በራሱ በ Firestore listener ይተካል *****
+    setState(() {
+      _employees[index]['status'] = 'connected';
+    });
+  }
+
+  void _addEmployeeSlot() {
+    if (_employees.length < 2) {
+      setState(() {
+        _employees.add({'controller': TextEditingController(), 'status': 'input'});
+      });
+    } else {
+      showPremiumDialog(
+        context: context,
+        title: _t('premium_title'),
+        message: _t('premium_message'),
+        laterLabel: _t('later'),
+        subscribeLabel: _t('premium_subscribe'),
+        onSubscribe: () {
+          // TODO: ወደፊት ወደ Payment & Premium ገፅ ይወስዳል
+        },
+      );
+    }
+  }
+
+  void _onSkipPressed() {
+    if (_businessNameController.text.trim().isEmpty) {
+      _showSnack(_t('error_business_name'));
+      return;
+    }
+    showSkipWarningDialog(
+      context: context,
+      title: _t('skip_title'),
+      message: _t('skip_message'),
+      backLabel: _t('skip_back'),
+      continueLabel: _t('skip_continue'),
+      onContinue: _goToMainScreen,
+    );
+  }
+
+  void _onContinuePressed() {
+    if (_businessNameController.text.trim().isEmpty) {
+      _showSnack(_t('error_business_name'));
+      return;
+    }
+
+    bool hasEmployee = _employees.any(
+      (e) => e['status'] == 'pending' || e['status'] == 'connected',
+    );
+    if (!hasEmployee) {
+      _showSnack(_t('need_employee'), color: Colors.black87);
+      return;
+    }
+
+    _goToMainScreen();
+  }
+
+  void _goToMainScreen() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OwnerMainScreen(
+          language: widget.language,
+          businessName: _businessNameController.text.trim(),
+          ownerName: widget.ownerName,
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _onWillPop() {
+    return showExitConfirmDialog(
+      context: context,
+      title: _t('exit_title'),
+      yesLabel: _t('yes'),
+      noLabel: _t('no'),
+    );
+  }
+
+  // ============================================================
+  // UI
+  // ============================================================
+
+  @override
+  Widget build(BuildContext context) {
+    return WillPopScope(
+      onWillPop: _onWillPop,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Column(
+            children: [
+              OwnerDashboardHeaderBar(
+                onBack: () async {
+                  if (await _onWillPop()) {
+                    if (context.mounted) Navigator.pop(context);
+                  }
+                },
+                onSkip: _onSkipPressed,
+                skipLabel: _t('skip'),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: Column(
+                    children: [
+                      BusinessNameCard(
+                        controller: _businessNameController,
+                        title: _t('business_name_title'),
+                        hint: _t('business_name_hint'),
+                      ),
+                      const SizedBox(height: 18),
+                      EmployeeSection(
+                        employees: _employees,
+                        t: _t,
+                        onSendRequest: _sendRequest,
+                        onCancelRequest: _cancelRequest,
+                        onMarkConnectedForTesting: _markConnectedForTesting,
+                      ),
+                      const SizedBox(height: 14),
+                      AddEmployeeButton(
+                        label: _t('add_employee'),
+                        onPressed: _addEmployeeSlot,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // ***** ከታች ቋሚ የሆነው "እሺ ቀጥል" ቁልፍ *****
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: ContinueButton(
+                  label: _t('ok_continue'),
+                  onPressed: _onContinuePressed,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,12 @@
+# አላስፈላጊ የ Flutter/Dart ፎልደሮች
+.dart_tool/
+.idea/
+build/
+android/
+ios/
+web/
+
+# አላስፈላጊ የ ፋይል አይነቶች
+*.png
+*.jpg
+*.g.dart

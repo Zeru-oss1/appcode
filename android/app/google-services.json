@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "36191899527",
+    "project_id": "paybirr-e2f5b",
+    "storage_bucket": "paybirr-e2f5b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:36191899527:android:9647774816d32aa0538d22",
+        "android_client_info": {
+          "package_name": "com.example.paybirr"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAvso7uSSQnuObWnrtXLN1x9QXT7IOHxY8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

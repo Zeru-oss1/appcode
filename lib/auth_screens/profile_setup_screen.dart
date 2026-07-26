@@ -1,0 +1,366 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../core/core/app_colors.dart';
+import 'pin_login_screen.dart';
+import 'forgot_pin_screen.dart';
+
+class ProfileSetupScreen extends StatefulWidget {
+  final String language;
+  final String phoneNumber;
+
+  const ProfileSetupScreen({
+    super.key,
+    required this.language,
+    required this.phoneNumber,
+  });
+
+  @override
+  State<ProfileSetupScreen> createState() => _ProfileSetupScreenState();
+}
+
+class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
+  final TextEditingController _fullNameController = TextEditingController();
+  final TextEditingController _phoneController = TextEditingController();
+  final TextEditingController _pinController = TextEditingController();
+  final TextEditingController _confirmPinController = TextEditingController();
+
+  bool _isPinVisible = false;
+  bool _isConfirmPinVisible = false;
+  bool _hasProfilePicture = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneController.text = widget.phoneNumber;
+  }
+
+  @override
+  void dispose() {
+    _fullNameController.dispose();
+    _phoneController.dispose();
+    _pinController.dispose();
+    _confirmPinController.dispose();
+    super.dispose();
+  }
+
+  void _pickImage() {
+    setState(() {
+      _hasProfilePicture = true;
+    });
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: const TextStyle(color: AppColors.white)),
+        backgroundColor: AppColors.error,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _onContinuePressed() {
+    bool isAmharic = widget.language == 'አማርኛ';
+
+    if (_fullNameController.text.trim().isEmpty) {
+      _showError(
+        isAmharic ? 'እባክዎ ሙሉ ስምዎን ያስገቡ!' : 'Please enter your full name!',
+      );
+      return;
+    }
+
+    if (_pinController.text.trim().length != 4) {
+      _showError(
+        isAmharic
+            ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
+            : 'PIN must be exactly 4 digits!',
+      );
+      return;
+    }
+
+    if (_pinController.text.trim() != _confirmPinController.text.trim()) {
+      _showError(
+        isAmharic ? 'ያስገቡት ሚስጥር ቁጥር አይመሳሰልም!' : 'The PINs do not match!',
+      );
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PinLoginScreen(
+          language: widget.language,
+          onForgotPin: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ForgotPinScreen(
+                  language: widget.language,
+                  onBackToPin: () => Navigator.pop(context),
+                  onSendCode: (phone) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('$phone ላይ ኮድ ተልኳል (ለሙከራ)')),
+                    );
+                  },
+                ),
+              ),
+            );
+          },
+          onSuccess: () {
+            Navigator.pushReplacement(
+              context,
+              MaterialPageRoute(
+                builder: (context) =>
+                    PinLoginScreen(language: widget.language, onSuccess: () {}),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPinField({
+    required TextEditingController controller,
+    required String hint,
+    required bool isVisible,
+    required VoidCallback onToggle,
+  }) {
+    return TextField(
+      controller: controller,
+      obscureText: !isVisible,
+      keyboardType: TextInputType.number,
+      maxLength: 4,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      style: const TextStyle(
+        fontWeight: FontWeight.bold,
+        fontSize: 18,
+        letterSpacing: 4,
+        color: AppColors.blue,
+      ),
+      decoration: InputDecoration(
+        counterText: '',
+        hintText: hint,
+        hintStyle: const TextStyle(color: AppColors.greyMedium),
+        prefixIcon: const Icon(Icons.lock_outline, color: AppColors.blue),
+        suffixIcon: IconButton(
+          icon: Icon(
+            isVisible ? Icons.visibility : Icons.visibility_off,
+            color: AppColors.blue,
+          ),
+          onPressed: onToggle,
+        ),
+        filled: true,
+        fillColor: AppColors.white,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.greyLight, width: 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.blue, width: 2),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    bool isAmharic = widget.language == 'አማርኛ';
+
+    return Scaffold(
+      backgroundColor: AppColors.white,
+      appBar: AppBar(
+        backgroundColor: AppColors.white,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: AppColors.black),
+        centerTitle: true,
+        title: Text(
+          isAmharic ? 'የግል መረጃዎን ያስገቡ' : 'Setup Profile',
+          style: const TextStyle(
+            color: AppColors.black,
+            fontWeight: FontWeight.bold,
+            fontSize: 20,
+          ),
+        ),
+      ),
+      body: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.all(25.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Stack(
+                  children: [
+                    Container(
+                      width: 120,
+                      height: 120,
+                      decoration: BoxDecoration(
+                        color: AppColors.greyBackground,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.blue,
+                          width: 2,
+                        ),
+                      ),
+                      child: Icon(
+                        _hasProfilePicture
+                            ? Icons.person
+                            : Icons.person_outline,
+                        size: 80,
+                        color: AppColors.blue,
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: GestureDetector(
+                        onTap: _pickImage,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: const BoxDecoration(
+                            color: AppColors.blue,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.camera_alt,
+                            color: AppColors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 35),
+              Text(
+                isAmharic ? 'ሙሉ ስም' : 'Full Name',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _fullNameController,
+                style: const TextStyle(color: AppColors.black),
+                decoration: InputDecoration(
+                  hintText: isAmharic ? 'ሙሉ ስምዎን ያስገቡ' : 'Enter your full name',
+                  hintStyle: const TextStyle(color: AppColors.greyMedium),
+                  prefixIcon: const Icon(Icons.person, color: AppColors.blue),
+                  filled: true,
+                  fillColor: AppColors.greyBackground,
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: AppColors.greyLight),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: AppColors.blue, width: 2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phoneController,
+                readOnly: true,
+                style: const TextStyle(color: AppColors.greyDark),
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(
+                    Icons.phone_locked,
+                    color: AppColors.blue,
+                  ),
+                  filled: true,
+                  fillColor: AppColors.greyLight.withValues(alpha: 0.5),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                isAmharic ? '4 አሃዝ ሚስጥር ቁጥር ያስገቡ' : 'Enter 4-digit PIN',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildPinField(
+                controller: _pinController,
+                hint: '****',
+                isVisible: _isPinVisible,
+                onToggle: () => setState(() => _isPinVisible = !_isPinVisible),
+              ),
+              const SizedBox(height: 20),
+              Text(
+                isAmharic ? 'ሚስጥር ቁጥር ያረጋግጡ' : 'Confirm PIN',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildPinField(
+                controller: _confirmPinController,
+                hint: '****',
+                isVisible: _isConfirmPinVisible,
+                onToggle: () => setState(
+                  () => _isConfirmPinVisible = !_isConfirmPinVisible,
+                ),
+              ),
+              const SizedBox(height: 40),
+              Container(
+                width: double.infinity,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: AppColors.blue,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.blue.withValues(alpha: 0.25),
+                      blurRadius: 16,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _onContinuePressed,
+                    child: Center(
+                      child: Text(
+                        isAmharic ? 'ቀጥል' : 'Continue',
+                        style: const TextStyle(
+                          color: AppColors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import '../../core/core/app_colors.dart';
+import 'transaction_model.dart';
+
+class TransactionDetailSheet extends StatelessWidget {
+  final TransactionModel transaction;
+  final bool isAmharic;
+  const TransactionDetailSheet({
+    super.key,
+    required this.transaction,
+    required this.isAmharic,
+  });
+
+  static void show(
+    BuildContext context,
+    TransactionModel transaction,
+    bool isAmharic,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => TransactionDetailSheet(
+        transaction: transaction,
+        isAmharic: isAmharic,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isSuccess = transaction.status == TransactionStatus.success;
+    return Container(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.greyLight,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: (isSuccess ? AppColors.blue : transaction.status.color)
+                      .withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  isSuccess
+                      ? Icons.check_circle
+                      : (transaction.status == TransactionStatus.failed
+                            ? Icons.cancel
+                            : Icons.access_time_filled),
+                  color: isSuccess ? AppColors.blue : transaction.status.color,
+                  size: 34,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '${transaction.amount.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.black,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                transaction.status.label(isAmharic),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: transaction.status.color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Divider(color: AppColors.greyLight),
+              _DetailRow(
+                label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
+                value: transaction.senderName,
+              ),
+              _DetailRow(
+                label: isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
+                value: transaction.senderPhone,
+              ),
+              _DetailRow(
+                label: isAmharic ? 'ባንክ / ዘዴ' : 'Bank / Method',
+                value: transaction.bank.label,
+              ),
+              _DetailRow(
+                label: isAmharic ? 'ቀን' : 'Date',
+                value: DateFormat('MMM dd, yyyy').format(transaction.dateTime),
+              ),
+              _DetailRow(
+                label: isAmharic ? 'ሰዓት' : 'Time',
+                value: DateFormat('hh:mm a').format(transaction.dateTime),
+              ),
+              _DetailRow(
+                label: 'Reference Number',
+                value: transaction.refNumber,
+                trailing: IconButton(
+                  icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: transaction.refNumber),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
+                        duration: const Duration(seconds: 1),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              _DetailRow(
+                label: isAmharic ? 'የተቀበለው ሰራተኛ' : 'Received By',
+                value: transaction.cashierName,
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    side: const BorderSide(color: AppColors.greyLight),
+                  ),
+                  child: Text(
+                    isAmharic ? '✖ ዝጋ' : '✖ Close',
+                    style: const TextStyle(
+                      color: AppColors.black,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Widget? trailing;
+  const _DetailRow({required this.label, required this.value, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, color: AppColors.greyMedium),
+            ),
+          ),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AppColors.black,
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}

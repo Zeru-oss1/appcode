@@ -1,0 +1,301 @@
+import 'package:flutter/material.dart';
+import '../core/core/app_colors.dart';
+import '../owner_screens/owner_dashboard_page.dart';
+import '../employee_screens/employee_connection_page.dart';
+
+class RoleSelectionPage extends StatefulWidget {
+  final String language;
+  final String fullName;
+  final String phoneNumber;
+
+  const RoleSelectionPage({
+    super.key,
+    required this.language,
+    required this.fullName,
+    required this.phoneNumber,
+  });
+
+  @override
+  State<RoleSelectionPage> createState() => _RoleSelectionPageState();
+}
+
+class _RoleSelectionPageState extends State<RoleSelectionPage> {
+  String? selectedRole;
+
+  final Map<String, Map<String, String>> pageTexts = {
+    'አማርኛ': {
+      'title': 'ሚናዎን ይምረጡ',
+      'owner': 'የቢዝነስ ባለቤት ነኝ',
+      'owner_desc': 'ንግድዎን ይመዝግቡ፣ ቢዝነስዎን እና ሰራተኞችን ያስተዳድሩ',
+      'employee': 'ሰራተኛ ነኝ',
+      'employee_desc': 'ወደ ባለቤቱ ተመዘገበው ቢዝነስ ይቀላቀሉ እና የክፍያ ማረጋገጫ ስራዎችን ይስሩ',
+      'continue_btn': 'ቀጥሉ',
+      'error': 'እባክዎ ከመቀጠልዎ በፊት ሚናዎን ይምረጡ!',
+    },
+    'English': {
+      'title': 'Choose Your Role',
+      'owner': 'I am a Business Owner',
+      'owner_desc':
+          'Register your business, and manage your operations and employees',
+      'employee': 'I am an Employee',
+      'employee_desc':
+          "Join your employer's registered business and verify payments",
+      'continue_btn': 'Continue',
+      'error': 'Please select a role before continuing!',
+    },
+  };
+
+  void _onContinuePressed() {
+    if (selectedRole == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(pageTexts[widget.language]!['error']!),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    } else if (selectedRole == 'owner') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => OwnerDashboardPage(
+            language: widget.language,
+            ownerName: widget.fullName,
+          ),
+        ),
+      );
+    } else if (selectedRole == 'employee') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => EmployeeConnectionPage(
+            language: widget.language,
+            employeeName: widget.fullName,
+            employeePhone: widget.phoneNumber,
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildRoleCard({
+    required String title,
+    required String description,
+    required IconData icon,
+    required String roleValue,
+  }) {
+    bool isSelected = selectedRole == roleValue;
+
+    return GestureDetector(
+      onTap: () => setState(() => selectedRole = roleValue),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.blue.withValues(alpha: 0.05) : AppColors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppColors.blue : AppColors.greyLight,
+            width: isSelected ? 2 : 1.2,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isSelected
+                  ? AppColors.blue.withValues(alpha: 0.15)
+                  : AppColors.black.withValues(alpha: 0.04),
+              blurRadius: isSelected ? 20 : 10,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? AppColors.blue
+                    : AppColors.blue.withValues(alpha: 0.08),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                icon,
+                size: 26,
+                color: isSelected ? AppColors.white : AppColors.blue,
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: isSelected ? AppColors.blue : AppColors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    description,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.greyDark,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              isSelected ? Icons.check_circle : Icons.circle_outlined,
+              color: isSelected ? AppColors.blue : AppColors.greyMedium,
+              size: 24,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    var texts = pageTexts[widget.language]!;
+
+    return Scaffold(
+      backgroundColor: AppColors.white,
+      body: Stack(
+        children: [
+          Positioned(
+            top: -120,
+            left: -60,
+            right: -60,
+            child: Container(
+              height: 320,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  colors: [
+                    AppColors.blue.withValues(alpha: 0.14),
+                    AppColors.white.withValues(alpha: 0),
+                  ],
+                  radius: 0.85,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 25.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Image.asset(
+                        'assets/logo.png',
+                        width: 42,
+                        height: 42,
+                        fit: BoxFit.contain,
+                      ),
+                      const SizedBox(width: 10),
+                      RichText(
+                        text: const TextSpan(
+                          children: [
+                            TextSpan(
+                              text: 'Pay',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.blue,
+                              ),
+                            ),
+                            TextSpan(
+                              text: 'Birr',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF4CAF50),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 28),
+                  Center(
+                    child: Text(
+                      texts['title']!,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.blue,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          _buildRoleCard(
+                            title: texts['owner']!,
+                            description: texts['owner_desc']!,
+                            icon: Icons.storefront,
+                            roleValue: 'owner',
+                          ),
+                          const SizedBox(height: 18),
+                          _buildRoleCard(
+                            title: texts['employee']!,
+                            description: texts['employee_desc']!,
+                            icon: Icons.badge_outlined,
+                            roleValue: 'employee',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: double.infinity,
+                    height: 55,
+                    margin: const EdgeInsets.only(bottom: 20, top: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.blue,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.blue.withValues(alpha: 0.25),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: _onContinuePressed,
+                        child: Center(
+                          child: Text(
+                            texts['continue_btn']!,
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
