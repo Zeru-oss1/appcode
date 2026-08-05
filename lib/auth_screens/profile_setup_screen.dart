@@ -69,6 +69,15 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       return;
     }
 
+    if (_fullNameController.text.trim().length < 2) {
+      _showError(
+        isAmharic
+            ? 'ስም ቢያንስ 2 ፊደል ያስገቡ!'
+            : 'Name must be at least 2 characters!',
+      );
+      return;
+    }
+
     if (_pinController.text.trim().length != 4) {
       _showError(
         isAmharic
@@ -90,6 +99,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       MaterialPageRoute(
         builder: (context) => PinLoginScreen(
           language: widget.language,
+          fullName: _fullNameController.text.trim(),
+          phoneNumber: widget.phoneNumber,
           onForgotPin: () {
             Navigator.push(
               context,
@@ -110,8 +121,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             Navigator.pushReplacement(
               context,
               MaterialPageRoute(
-                builder: (context) =>
-                    PinLoginScreen(language: widget.language, onSuccess: () {}),
+                builder: (context) => PinLoginScreen(
+                  language: widget.language,
+                  fullName: _fullNameController.text.trim(),
+                  phoneNumber: widget.phoneNumber,
+                  onSuccess: () {},
+                ),
               ),
             );
           },
@@ -199,10 +214,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.greyBackground,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.blue,
-                          width: 2,
-                        ),
+                        border: Border.all(color: AppColors.blue, width: 2),
                       ),
                       child: Icon(
                         _hasProfilePicture
@@ -259,7 +271,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   ),
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(10),
-                    borderSide: const BorderSide(color: AppColors.blue, width: 2),
+                    borderSide: const BorderSide(
+                      color: AppColors.blue,
+                      width: 2,
+                    ),
                   ),
                 ),
               ),

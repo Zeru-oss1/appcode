@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../shared/more/help/shared_help_support_card.dart';
+import '../../shared/more/about/shared_about_legal_card.dart';
+import '../../shared/more/security/shared_security_settings_card.dart';
+import '../../shared/more/sound/shared_sound_settings_card.dart';
+import '../../shared/more/language/shared_language_card.dart';
 import 'employee_more_profile_card.dart';
 import 'employee_more_section.dart';
 import 'employee_more_tile.dart';
-import 'employee_more_sheets.dart';
 import 'employee_more_dialogs.dart';
+import 'employee_more_sheets.dart';
 
 class EmployeeMorePage extends StatefulWidget {
   // ከላይኛው ኮድ የመጡት የቋንቋ መቀበያዎች
@@ -24,55 +29,11 @@ class EmployeeMorePage extends StatefulWidget {
 }
 
 class _EmployeeMorePageState extends State<EmployeeMorePage> {
-  bool _fingerprintEnabled = false;
-  bool _autoLockEnabled = true;
-  bool _soundEnabled = true;
-  bool _vibrationEnabled = true;
-
   final String _fullName = 'አበበ ተስፋዬ';
   final String _phoneNumber = '+251 91 234 5678';
   final String _shopName = 'አቢሲኒያ ንግድ';
   final bool _isOnline = true;
   final String _lastSyncLabel = 'ከ30 ሰከንድ በፊት';
-
-  // ከላይኛው ኮድ የመጣው የቋንቋ መምረጫ Dialog
-  void _showLanguageDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-        title: Text(
-          widget.isAmharic ? 'ቋንቋ ይምረጡ' : 'Choose Language',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: const Text('አማርኛ'),
-              trailing: widget.currentLanguage == 'አማርኛ'
-                  ? const Icon(Icons.check, color: Color(0xFF0052CC))
-                  : null,
-              onTap: () {
-                widget.onLanguageChanged('አማርኛ');
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              title: const Text('English'),
-              trailing: widget.currentLanguage == 'English'
-                  ? const Icon(Icons.check, color: Color(0xFF0052CC))
-                  : null,
-              onTap: () {
-                widget.onLanguageChanged('English');
-                Navigator.pop(context);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -101,42 +62,18 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
             phoneNumber: _phoneNumber,
             isOnline: _isOnline,
             lastSyncLabel: _lastSyncLabel,
+            isAmharic: widget.isAmharic,
           ),
           const SizedBox(height: 20),
-          // የቋንቋ ክፍል
-          EmployeeMoreSection(
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.language,
-                title: widget.isAmharic ? 'ቋንቋ' : 'Language',
-                subtitle: widget.currentLanguage,
-                onTap: () => _showLanguageDialog(context),
-              ),
-            ],
+          // የቋንቋ ክፍል — shared with Owner
+          SharedLanguageCard(
+            isAmharic: widget.isAmharic,
+            currentLanguage: widget.currentLanguage,
+            onLanguageChanged: widget.onLanguageChanged,
           ),
           const SizedBox(height: 20),
-          // ደህንነት
-          EmployeeMoreSection(
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.lock_outline,
-                title: widget.isAmharic ? 'ደህንነት' : 'Security',
-                subtitle: widget.isAmharic
-                    ? 'የደህንነት አማራጮችን እዚህ ይክፈቱ'
-                    : 'Manage security options',
-                onTap: () => showSecurityOptionsSheet(
-                  context,
-                  isAmharic: widget.isAmharic,
-                  fingerprintEnabled: _fingerprintEnabled,
-                  onFingerprintChanged: (val) =>
-                      setState(() => _fingerprintEnabled = val),
-                  autoLockEnabled: _autoLockEnabled,
-                  onAutoLockChanged: (val) =>
-                      setState(() => _autoLockEnabled = val),
-                ),
-              ),
-            ],
-          ),
+          // ደህንነት — shared with Owner
+          SharedSecuritySettingsCard(isAmharic: widget.isAmharic),
           // ገጽታ
           EmployeeMoreSection(
             tiles: [
@@ -148,89 +85,70 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
               ),
             ],
           ),
-          // ማሳወቂያ
-          EmployeeMoreSection(
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.volume_up_outlined,
-                title: widget.isAmharic ? 'ድምፅ' : 'Sound',
-                subtitle: widget.isAmharic ? 'የድምፅ እና ቫይብሬሽን ማስተካከያ' : 'Manage sound & vibration',
-                onTap: () => showSoundOptionsSheet(
-                  context,
-                  isAmharic: widget.isAmharic,
-                  soundEnabled: _soundEnabled,
-                  onSoundChanged: (val) => setState(() => _soundEnabled = val),
-                  vibrationEnabled: _vibrationEnabled,
-                  onVibrationChanged: (val) => setState(() => _vibrationEnabled = val),
-                ),
+          // ድምፅ — shared with Owner
+          SharedSoundSettingsCard(isAmharic: widget.isAmharic),
+          // እገዛ እና ድጋፍ — shared with Owner
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10, left: 4),
+            child: Text(
+              widget.isAmharic ? 'እገዛ እና ድጋፍ' : 'Help & Support',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.bold,
+                color: AppColors.greyDark,
               ),
-            ],
+            ),
           ),
-          // እገዛ
-          EmployeeMoreSection(
-            label: widget.isAmharic ? 'እገዛ' : 'Help',
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.menu_book_outlined,
-                title: widget.isAmharic ? 'አጠቃቀም መመሪያ' : 'User Guide',
-                onTap: () {},
-              ),
-              EmployeeMoreTile(
-                icon: Icons.support_agent_outlined,
-                title: 'Contact Support',
-                onTap: () => showContactSupportSheet(context),
-              ),
-              EmployeeMoreTile(
-                icon: Icons.feedback_outlined,
-                title: widget.isAmharic ? 'አስተያየት ይስጡን' : 'Give Feedback',
-                subtitle: widget.isAmharic
-                    ? 'ያጋጠመዎትን ችግር ያሳውቁን'
-                    : 'Let us know if you faced any issues',
-                onTap: () => showFeedbackSheet(
-                  context,
-                  employeeId: 'TODO_employeeId',
-                  employeeName: _fullName,
-                  shopId: 'TODO_shopId',
-                  shopName: _shopName,
-                  phoneNumber: _phoneNumber,
+          SharedHelpSupportCard(
+            isAmharic: widget.isAmharic,
+            onComingSoon: (amh, eng) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(widget.isAmharic ? amh : eng),
+                  behavior: SnackBarBehavior.floating,
                 ),
-              ),
-              EmployeeMoreTile(
-                icon: Icons.help_outline,
-                title: 'FAQ',
-                subtitle: widget.isAmharic
-                    ? 'በብዛት የሚጠየቁ ጥያቄዎች'
-                    : 'Frequently Asked Questions',
-                onTap: () {},
-              ),
-            ],
+              );
+            },
           ),
-          // ስለ አፑ
-          EmployeeMoreSection(
-            label: widget.isAmharic ? 'ስለ' : 'About',
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.info_outline,
-                title: 'PayBirr',
-                trailingType: EmployeeMoreTileTrailing.text,
-                trailingText: 'v1.0.0',
-                onTap: () {},
+          const SizedBox(height: 24),
+          // ስለ እና ህጋዊ መረጃ — shared with Owner
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10, left: 4),
+            child: Text(
+              widget.isAmharic ? 'ስለ እና ህጋዊ መረጃ' : 'About & Legal',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.bold,
+                color: AppColors.greyDark,
               ),
-              EmployeeMoreTile(
-                icon: Icons.privacy_tip_outlined,
-                title: 'Privacy Policy',
-                onTap: () {},
-              ),
-            ],
+            ),
+          ),
+          SharedAboutLegalCard(
+            isAmharic: widget.isAmharic,
+            onComingSoon: (amh, eng) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(widget.isAmharic ? amh : eng),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
           ),
           // የአካውንት አስተዳደር
           EmployeeMoreSection(
             tiles: [
               EmployeeMoreTile(
                 icon: Icons.person_outline,
-                title: widget.isAmharic ? 'የአካውንት አስተዳደር' : 'Account Management',
-                subtitle: widget.isAmharic ? 'ስልክ ቁጥር መቀየር እና አካውንት ማጥፋት' : 'Manage your account',
-                onTap: () => showAccountManagementSheet(context, isAmharic: widget.isAmharic),
+                title: widget.isAmharic
+                    ? 'የአካውንት አስተዳደር'
+                    : 'Account Management',
+                subtitle: widget.isAmharic
+                    ? 'ስልክ ቁጥር መቀየር እና አካውንት ማጥፋት'
+                    : 'Manage your account',
+                onTap: () => showAccountManagementSheet(
+                  context,
+                  isAmharic: widget.isAmharic,
+                ),
               ),
             ],
           ),
@@ -239,7 +157,7 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
             tiles: [
               EmployeeMoreTile(
                 icon: Icons.logout,
-                title: 'Logout',
+                title: widget.isAmharic ? 'ውጣ' : 'Logout',
                 isDanger: true,
                 trailingType: EmployeeMoreTileTrailing.none,
                 onTap: () =>

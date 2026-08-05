@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../utils/app_colors.dart';
+import '../../../../core/core/app_colors.dart';
 
 /// ከ2 በላይ ሰራተኛ ሲጨመር የሚታየው Premium dialog።
 Future<void> showPremiumDialog({
@@ -35,7 +35,10 @@ Future<void> showPremiumDialog({
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(laterLabel, style: TextStyle(color: Colors.grey.shade600)),
+          child: Text(
+            laterLabel,
+            style: const TextStyle(color: AppColors.greyDark),
+          ),
         ),
         ElevatedButton(
           onPressed: () {
@@ -43,12 +46,17 @@ Future<void> showPremiumDialog({
             onSubscribe();
           },
           style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.primary,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            backgroundColor: AppColors.blue,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
           child: Text(
             subscribeLabel,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            style: const TextStyle(
+              color: AppColors.white,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
       ],

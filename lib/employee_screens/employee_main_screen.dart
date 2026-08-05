@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../core/core/app_colors.dart';
 import 'drawer/employee_drawer.dart';
-import 'widgets/employee_home_tab.dart';
-import 'employee_history_page.dart';
+import 'employee_main_screen/employee_home_tab.dart';
+import 'history/employee_history_page.dart';
 import 'more/employee_more_page.dart';
+import '../shared/more/help/shared_report_problem_sheet.dart';
 
 class EmployeeMainScreen extends StatefulWidget {
   final String language;
@@ -72,6 +74,10 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
         false;
   }
 
+  void _showReportSheet(bool isAmharic) {
+    showReportProblemSheet(context, isAmharic: isAmharic);
+  }
+
   /// Online/Connecting pill - ሰማያዊው AppBar right corner ላይ
   Widget _buildOnlinePill(bool isAmharic) {
     return Padding(
@@ -94,7 +100,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
             const SizedBox(width: 5),
             Text(
               _isOnline
-                  ? 'Online'
+                  ? (isAmharic ? 'መስመር ላይ' : 'Online')
                   : (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...'),
               style: const TextStyle(
                 color: Colors.white,
@@ -117,6 +123,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
         employeeName: widget.employeeName,
         employeePhone: widget.employeePhone,
         isAmharic: isAmharic,
+        onNavigateToHistory: () => setState(() => _selectedIndex = 1),
       ),
       EmployeeHistoryScreen(isAmharic: isAmharic),
       EmployeeMorePage(
@@ -136,10 +143,34 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: AppColors.white,
+        floatingActionButton: _selectedIndex == 0
+            ? FloatingActionButton.extended(
+                onPressed: () => _showReportSheet(isAmharic),
+                backgroundColor: AppColors.white,
+                elevation: 3,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(30),
+                  side: BorderSide(color: AppColors.greyLight, width: 1.5),
+                ),
+                icon: const Icon(
+                  Icons.flag_outlined,
+                  color: AppColors.greyDark,
+                  size: 18,
+                ),
+                label: Text(
+                  isAmharic ? 'ችግር ሪፖርት ያድርጉ' : 'Report a Problem',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.greyDark,
+                  ),
+                ),
+              )
+            : null,
         appBar: _selectedIndex == 0
             ? AppBar(
-                backgroundColor: const Color(0xFF0052CC),
+                backgroundColor: AppColors.blue,
                 elevation: 0,
                 leading: Builder(
                   builder: (context) => Padding(
@@ -150,7 +181,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
                         backgroundColor: Colors.white,
                         child: Icon(
                           Icons.badge,
-                          color: Color(0xFF0052CC),
+                          color: AppColors.blue,
                           size: 20,
                         ),
                       ),
@@ -170,27 +201,32 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
                   preferredSize: const Size.fromHeight(30),
                   child: Container(
                     width: double.infinity,
-                    color: _isOnline
-                        ? Colors.green.shade50
-                        : Colors.grey.shade200,
+                    color: AppColors.white,
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     alignment: Alignment.center,
-                    child: Text(
-                      _isOnline
-                          ? (isAmharic
-                                ? '🟢 ከ${widget.businessName} ጋር ተገናኝቷል'
-                                : '🟢 Connected with ${widget.businessName}')
-                          : (isAmharic
-                                ? '🔄 በመገናኘት ላይ...'
-                                : '🔄 Connecting...'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: _isOnline
-                            ? Colors.green.shade800
-                            : Colors.grey.shade700,
-                      ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _isOnline ? Icons.check_circle : Icons.refresh,
+                          color: AppColors.blue,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _isOnline
+                              ? (isAmharic
+                                    ? 'ከ${widget.businessName} ጋር ተገናኝቷል'
+                                    : 'Connected with ${widget.businessName}')
+                              : (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.blue,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -201,7 +237,8 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
           phoneNumber: widget.employeePhone,
           shopName: widget.businessName,
           ownerName: 'አለሙ ተስፋዬ', // TODO(Firebase): ከ Firestore ባለቤት ስም ጎትት
-          ownerPhone: '+251 91 123 4567', // TODO(Firebase): ከ Firestore ባለቤት ስልክ ጎትት
+          ownerPhone:
+              '+251 91 123 4567', // TODO(Firebase): ከ Firestore ባለቤት ስልክ ጎትት
           onNavigateToMore: () => setState(() => _selectedIndex = 2),
           onResync: () {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -220,8 +257,8 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
           onTap: (i) => setState(() => _selectedIndex = i),
           type: BottomNavigationBarType.fixed,
           backgroundColor: Colors.white,
-          selectedItemColor: const Color(0xFF0052CC),
-          unselectedItemColor: Colors.grey.shade400,
+          selectedItemColor: AppColors.blue,
+          unselectedItemColor: AppColors.greyMedium,
           selectedLabelStyle: const TextStyle(
             fontWeight: FontWeight.bold,
             fontSize: 12,

@@ -1,10 +1,13 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import 'transaction_model.dart';
 
-class HistorySearchBar extends StatelessWidget {
+// ─── Search Bar ───────────────────────────────────────────────────────────────
+
+class HistorySearchBar extends StatefulWidget {
   final bool isAmharic;
   final ValueChanged<String> onChanged;
+
   const HistorySearchBar({
     super.key,
     required this.isAmharic,
@@ -12,36 +15,103 @@ class HistorySearchBar extends StatelessWidget {
   });
 
   @override
+  State<HistorySearchBar> createState() => _HistorySearchBarState();
+}
+
+class _HistorySearchBarState extends State<HistorySearchBar> {
+  final _controller = TextEditingController();
+  bool _hasText = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      height: 48,
       decoration: BoxDecoration(
         color: AppColors.white,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.greyLight),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: TextField(
-        onChanged: onChanged,
-        style: const TextStyle(fontSize: 14, color: AppColors.black),
-        decoration: InputDecoration(
-          icon: const Padding(
-            padding: EdgeInsets.only(left: 14),
-            child: Icon(Icons.search, color: AppColors.greyMedium, size: 20),
+      child: Row(
+        children: [
+          const SizedBox(width: 14),
+          const Icon(
+            Icons.search_rounded,
+            color: AppColors.greyMedium,
+            size: 20,
           ),
-          hintText: isAmharic
-              ? 'በስም፣ በስልክ፣ በገንዘብ መጠን ወይም Ref ቁጥር ይፈልጉ...'
-              : 'Search by name, phone, amount or Ref number...',
-          hintStyle: const TextStyle(fontSize: 13, color: AppColors.greyMedium),
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(
-            vertical: 14,
-            horizontal: 8,
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextField(
+              controller: _controller,
+              onChanged: (v) {
+                setState(() => _hasText = v.isNotEmpty);
+                widget.onChanged(v);
+              },
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.black,
+                fontWeight: FontWeight.w500,
+              ),
+              decoration: InputDecoration(
+                hintText: widget.isAmharic
+                    ? 'በስም፣ በመጠን ወይም በስልክ ይፈልጉ'
+                    : 'Search by name, amount or phone',
+                hintStyle: const TextStyle(
+                  fontSize: 12.5,
+                  color: AppColors.greyMedium,
+                  fontWeight: FontWeight.w400,
+                ),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
           ),
-        ),
+          if (_hasText)
+            GestureDetector(
+              onTap: () {
+                _controller.clear();
+                setState(() => _hasText = false);
+                widget.onChanged('');
+              },
+              child: Container(
+                margin: const EdgeInsets.all(10),
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: AppColors.greyLight,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.close_rounded,
+                  size: 12,
+                  color: AppColors.greyDark,
+                ),
+              ),
+            )
+          else
+            const SizedBox(width: 14),
+        ],
       ),
     );
   }
 }
+
+// ─── Filter Chips (single merged row) ────────────────────────────────────────
 
 class HistoryFilterChips extends StatelessWidget {
   final bool isAmharic;
@@ -61,156 +131,133 @@ class HistoryFilterChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Status options
+    final statusOptions = <_ChipData>[
+      _ChipData(
+        label: isAmharic ? 'ሁሉም' : 'All',
+        color: AppColors.blue,
+        isSelected: selectedStatus == null,
+        onTap: () => onStatusChanged(null),
+      ),
+      _ChipData(
+        label: isAmharic ? 'ተሳክቷል' : 'Success',
+        color: AppColors.success,
+        isSelected: selectedStatus == TransactionStatus.success,
+        onTap: () => onStatusChanged(
+          selectedStatus == TransactionStatus.success
+              ? null
+              : TransactionStatus.success,
+        ),
+      ),
+      _ChipData(
+        label: isAmharic ? 'በመጠባበቅ' : 'Pending',
+        color: AppColors.pending,
+        isSelected: selectedStatus == TransactionStatus.expired,
+        onTap: () => onStatusChanged(
+          selectedStatus == TransactionStatus.expired
+              ? null
+              : TransactionStatus.expired,
+        ),
+      ),
+      _ChipData(
+        label: isAmharic ? 'ጊዜ ያለፈ' : 'Expired',
+        color: AppColors.error,
+        isSelected: selectedStatus == TransactionStatus.failed,
+        onTap: () => onStatusChanged(
+          selectedStatus == TransactionStatus.failed
+              ? null
+              : TransactionStatus.failed,
+        ),
+      ),
+      _ChipData(
+        label: 'Telebirr',
+        color: Bank.telebirr.color,
+        isSelected: selectedBank == Bank.telebirr,
+        onTap: () =>
+            onBankChanged(selectedBank == Bank.telebirr ? null : Bank.telebirr),
+      ),
+      _ChipData(
+        label: isAmharic ? 'ንግድ ባንክ' : 'CBE',
+        color: Bank.cbe.color,
+        isSelected: selectedBank == Bank.cbe,
+        onTap: () => onBankChanged(selectedBank == Bank.cbe ? null : Bank.cbe),
+      ),
+    ];
+
     return Container(
       color: AppColors.greyBackground,
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _BankChipRow(
-            isAmharic: isAmharic,
-            selected: selectedBank,
-            onSelected: onBankChanged,
-          ),
-          const SizedBox(height: 6),
-          _StatusChipRow(
-            isAmharic: isAmharic,
-            selected: selectedStatus,
-            onSelected: onStatusChanged,
-          ),
-        ],
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 10),
+      child: SizedBox(
+        height: 34,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: statusOptions.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (_, i) {
+            final chip = statusOptions[i];
+            return _FilterChip(data: chip);
+          },
+        ),
       ),
     );
   }
 }
 
-class _BankChipRow extends StatelessWidget {
-  final bool isAmharic;
-  final Bank? selected;
-  final ValueChanged<Bank?> onSelected;
-  const _BankChipRow({
-    required this.isAmharic,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final options = <Bank?>[null, ...Bank.values];
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: options.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final bank = options[index];
-          final label = bank == null ? (isAmharic ? 'ሁሉም' : 'All') : bank.label;
-          return _Chip(
-            label: label,
-            isSelected: bank == selected,
-            onTap: () => onSelected(bank),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _StatusChipRow extends StatelessWidget {
-  final bool isAmharic;
-  final TransactionStatus? selected;
-  final ValueChanged<TransactionStatus?> onSelected;
-  const _StatusChipRow({
-    required this.isAmharic,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final options = <TransactionStatus?>[null, ...TransactionStatus.values];
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: options.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final status = options[index];
-          final label = status == null
-              ? (isAmharic ? 'ሁሉም' : 'All')
-              : '${status.emoji} ${status.label(isAmharic)}';
-          return _Chip(
-            label: label,
-            isSelected: status == selected,
-            onTap: () => onSelected(status),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _Chip extends StatelessWidget {
+class _ChipData {
   final String label;
+  final Color color;
   final bool isSelected;
   final VoidCallback onTap;
-  const _Chip({
+
+  const _ChipData({
     required this.label,
+    required this.color,
     required this.isSelected,
     required this.onTap,
   });
+}
+
+class _FilterChip extends StatelessWidget {
+  final _ChipData data;
+
+  const _FilterChip({required this.data});
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: data.onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.blue : AppColors.white,
+          color: data.isSelected ? data.color : AppColors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: isSelected ? AppColors.blue : AppColors.greyLight,
+            color: data.isSelected ? data.color : AppColors.greyLight,
+            width: 1.2,
           ),
+          boxShadow: data.isSelected
+              ? [
+                  BoxShadow(
+                    color: data.color.withValues(alpha: 0.22),
+                    blurRadius: 8,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
         ),
         child: Text(
-          label,
+          data.label,
           style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: isSelected ? AppColors.white : AppColors.greyDark,
+            fontSize: 11.5,
+            fontWeight: data.isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: data.isSelected ? AppColors.white : AppColors.greyDark,
           ),
         ),
       ),
     );
   }
-}
-
-class HistoryFilterHeaderDelegate extends SliverPersistentHeaderDelegate {
-  final Widget child;
-  final double height;
-  HistoryFilterHeaderDelegate({required this.child, this.height = 82});
-
-  @override
-  double get minExtent => height;
-  @override
-  double get maxExtent => height;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    return Material(color: AppColors.greyBackground, child: child);
-  }
-
-  @override
-  bool shouldRebuild(covariant HistoryFilterHeaderDelegate oldDelegate) => true;
 }

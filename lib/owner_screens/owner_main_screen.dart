@@ -7,6 +7,7 @@ import 'notifications_log_page.dart';
 import 'owner_more_page.dart';
 import 'widgets/owner_drawer.dart';
 import 'widgets/premium/upgrade_bottom_sheet.dart';
+import '../shared/more/help/shared_report_problem_sheet.dart';
 
 class OwnerMainScreen extends StatefulWidget {
   final String language;
@@ -28,11 +29,42 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
   int _selectedIndex = 0;
   late String _currentLanguage;
 
-  static const Color primaryColor = AppColors.blue;
-  static const Color secondaryColor = AppColors.blue;
+  static const Color primaryColor = Color(0xFF1565C0);
   static const Color pageBgColor = AppColors.greyBackground;
 
   final int _announcementCount = 2;
+
+  // ── Shared employees list — both TodayPaymentsPage and ManageEmployeesPage use this ──
+  final List<Map<String, dynamic>> _employees = [
+    {
+      'id': '1',
+      'name': 'ሙሉጌታ አለሙ',
+      'phone': '911223344',
+      'role': 'ካሽዬር',
+      'isPending': false,
+      'isOnline': true,
+      'isPaused': false,
+      'permissionType': 'all',
+      'allowedBanks': ['ቴሌብር', 'CBE'],
+      'workStartHour': 8,
+      'workStartMinute': 0,
+      'workEndHour': 17,
+      'workEndMinute': 0,
+      'todayMessageCount': 5,
+    },
+    {
+      'id': '2',
+      'name': 'ሰለሞን',
+      'phone': '922334455',
+      'role': null,
+      'isPending': true,
+      'isOnline': false,
+      'isPaused': false,
+      'permissionType': 'manual',
+      'allowedBanks': ['CBE'],
+      'todayMessageCount': 0,
+    },
+  ];
 
   @override
   void initState() {
@@ -112,6 +144,153 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
         false;
   }
 
+  void _showReportSheet(bool isAmharic) {
+    showReportProblemSheet(context, isAmharic: isAmharic);
+  }
+
+  PreferredSizeWidget _buildHomeAppBar(BuildContext context, bool isAmharic) {
+    final initials = widget.ownerName.isNotEmpty
+        ? widget.ownerName[0].toUpperCase()
+        : '?';
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(72),
+      child: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.white,
+          border: Border(
+            bottom: BorderSide(color: AppColors.greyDark, width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
+            child: Row(
+              children: [
+                // Avatar
+                Builder(
+                  builder: (ctx) => GestureDetector(
+                    onTap: () => Scaffold.of(ctx).openDrawer(),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.blue.withValues(alpha: 0.10),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        initials,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // Shop name
+                Expanded(
+                  child: Text(
+                    widget.businessName,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.black,
+                      fontSize: 17,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                // Notification bell
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppColors.greyBackground,
+                      ),
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        onPressed: () => _showAppAnnouncements(context),
+                        icon: const Icon(
+                          Icons.notifications_none_rounded,
+                          color: AppColors.black,
+                          size: 22,
+                        ),
+                      ),
+                    ),
+                    if (_announcementCount > 0)
+                      Positioned(
+                        top: 0,
+                        right: 0,
+                        child: Container(
+                          width: 17,
+                          height: 17,
+                          decoration: const BoxDecoration(
+                            color: AppColors.error,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$_announcementCount',
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(width: 8),
+                // Premium badge
+                GestureDetector(
+                  onTap: () => _showUpgradeTeaser(context),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.blue.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppColors.blue, width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.workspace_premium_rounded,
+                          color: AppColors.blue,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isAmharic ? 'ያሳድጉ' : 'Premium',
+                          style: const TextStyle(
+                            color: AppColors.blue,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _navIcon(IconData icon, int index) {
     bool isSelected = _selectedIndex == index;
     return AnimatedContainer(
@@ -130,53 +309,11 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
 
   void _showAppAnnouncements(BuildContext context) {
     bool isAmharic = _currentLanguage == 'አማርኛ';
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.greyLight,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              isAmharic ? 'የአፑ ማሳወቂያዎች' : 'App Announcements',
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 17,
-                color: AppColors.black,
-              ),
-            ),
-            const SizedBox(height: 14),
-            _announcementTile(
-              icon: Icons.rocket_launch_outlined,
-              title: isAmharic ? 'PayBirr ተሻሽሏል!' : 'PayBirr has been updated!',
-              subtitle: isAmharic
-                  ? 'አዲስ ገፅታዎችን ይመልከቱ'
-                  : 'Check out the new features',
-            ),
-            _announcementTile(
-              icon: Icons.campaign_outlined,
-              title: isAmharic ? 'እንኳን ደህና መጡ' : 'Welcome to PayBirr',
-              subtitle: isAmharic
-                  ? 'የክፍያ ማሳወቂያዎን ማስተዳደር ጀምረዋል'
-                  : "You've started managing your payment notifications",
-            ),
-          ],
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _AnnouncementsPage(
+          isAmharic: isAmharic,
+          announcementTileBuilder: _announcementTile,
         ),
       ),
     );
@@ -187,6 +324,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
     required String title,
     required String subtitle,
   }) {
+    // used both inline and by _AnnouncementsPage
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -240,6 +378,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
     final List<Widget> pages = [
       TodayPaymentsPage(
         isAmharic: isAmharic,
+        employees: _employees,
         onGoToEmployees: () => _onItemTapped(1),
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
@@ -247,6 +386,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
       ManageEmployeesPage(
         isAmharic: isAmharic,
         businessName: widget.businessName,
+        employees: _employees,
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
       ),
@@ -266,27 +406,40 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
       onWillPop: _onWillPop,
       child: Scaffold(
         backgroundColor: pageBgColor,
-        appBar: AppBar(
-          backgroundColor: _selectedIndex == 0
-              ? Colors.transparent
-              : AppColors.white,
-          elevation: _selectedIndex == 0 ? 0 : 2,
-          shadowColor: AppColors.black.withValues(alpha: 0.1),
-          centerTitle: _selectedIndex != 0,
-          flexibleSpace: _selectedIndex == 0
-              ? Container(decoration: const BoxDecoration(color: primaryColor))
-              : null,
-          title: _selectedIndex == 0
-              ? Text(
-                  widget.businessName,
+        floatingActionButton: _selectedIndex == 0
+            ? FloatingActionButton.extended(
+                onPressed: () => _showReportSheet(isAmharic),
+                backgroundColor: AppColors.white,
+                elevation: 3,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(30),
+                  side: BorderSide(color: AppColors.greyLight, width: 1.5),
+                ),
+                icon: const Icon(
+                  Icons.flag_outlined,
+                  color: AppColors.greyDark,
+                  size: 18,
+                ),
+                label: Text(
+                  isAmharic ? 'ችግር ሪፖርት ያድርጉ' : 'Report a Problem',
                   style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.white,
-                    fontSize: 20,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.greyDark,
                   ),
-                  overflow: TextOverflow.ellipsis,
-                )
-              : Text(
+                ),
+              )
+            : null,
+        appBar: _selectedIndex == 0
+            ? _buildHomeAppBar(context, isAmharic)
+            : AppBar(
+                backgroundColor: AppColors.white,
+                elevation: 1,
+                shadowColor: AppColors.black.withValues(alpha: 0.08),
+                centerTitle: true,
+                automaticallyImplyLeading: false,
+                iconTheme: const IconThemeData(color: primaryColor),
+                title: Text(
                   _selectedIndex == 1
                       ? (isAmharic ? 'ሰራተኞች ማስተዳደሪያ' : 'Manage Employees')
                       : (_selectedIndex == 2
@@ -298,125 +451,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                     fontSize: 19,
                   ),
                 ),
-          iconTheme: IconThemeData(
-            color: _selectedIndex == 0 ? AppColors.white : primaryColor,
-          ),
-          leading: _selectedIndex == 0
-              ? Builder(
-                  builder: (context) {
-                    return Padding(
-                      padding: const EdgeInsets.all(10.0),
-                      child: GestureDetector(
-                        onTap: () => Scaffold.of(context).openDrawer(),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: AppColors.white.withValues(alpha: 0.22),
-                            border: Border.all(
-                              color: AppColors.white.withValues(alpha: 0.5),
-                              width: 1.2,
-                            ),
-                          ),
-                          padding: const EdgeInsets.all(6),
-                          child: const Icon(
-                            Icons.person,
-                            color: AppColors.white,
-                            size: 22,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                )
-              : Builder(
-                  builder: (context) {
-                    return IconButton(
-                      icon: const Icon(Icons.menu),
-                      onPressed: () => Scaffold.of(context).openDrawer(),
-                    );
-                  },
-                ),
-          actions: [
-            if (_selectedIndex == 0) ...[
-              IconButton(
-                onPressed: () => _showAppAnnouncements(context),
-                icon: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Icon(
-                      Icons.notifications_none_rounded,
-                      color: AppColors.white,
-                      size: 25,
-                    ),
-                    if (_announcementCount > 0)
-                      Positioned(
-                        top: -3,
-                        right: -3,
-                        child: Container(
-                          padding: const EdgeInsets.all(3),
-                          constraints: const BoxConstraints(
-                            minWidth: 16,
-                            minHeight: 16,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.pending,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: primaryColor, width: 1.5),
-                          ),
-                          child: Text(
-                            '$_announcementCount',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: AppColors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 8.0,
-                  horizontal: 4.0,
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppColors.white.withValues(alpha: 0.4),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: TextButton.icon(
-                    onPressed: () => _showUpgradeTeaser(context),
-                    icon: const Icon(
-                      Icons.workspace_premium_rounded,
-                      color: Colors.amber,
-                      size: 18,
-                    ),
-                    label: Text(
-                      isAmharic ? 'ያሳድጉ' : 'Premium',
-                      style: const TextStyle(
-                        color: AppColors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 14,
-                      ),
-                    ),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
 
         drawer: buildOwnerDrawer(
           context: context,
@@ -476,6 +511,75 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Announcements full page
+// ─────────────────────────────────────────────────────────────────────────────
+class _AnnouncementsPage extends StatelessWidget {
+  final bool isAmharic;
+  final Widget Function({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  })
+  announcementTileBuilder;
+
+  const _AnnouncementsPage({
+    required this.isAmharic,
+    required this.announcementTileBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.greyBackground,
+      appBar: AppBar(
+        backgroundColor: AppColors.white,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: AppColors.black,
+            size: 20,
+          ),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        title: Text(
+          isAmharic ? 'የአፑ ማሳወቂያዎች' : 'App Announcements',
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 17,
+            color: AppColors.black,
+          ),
+        ),
+        centerTitle: true,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: AppColors.greyLight),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          announcementTileBuilder(
+            icon: Icons.rocket_launch_outlined,
+            title: isAmharic ? 'PayBirr ተሻሽሏል!' : 'PayBirr has been updated!',
+            subtitle: isAmharic
+                ? 'አዲስ ገፅታዎችን ይመልከቱ'
+                : 'Check out the new features',
+          ),
+          announcementTileBuilder(
+            icon: Icons.campaign_outlined,
+            title: isAmharic ? 'እንኳን ደህና መጡ' : 'Welcome to PayBirr',
+            subtitle: isAmharic
+                ? 'የክፍያ ማሳወቂያዎን ማስተዳደር ጀምረዋል'
+                : "You've started managing your payment notifications",
+          ),
+        ],
       ),
     );
   }

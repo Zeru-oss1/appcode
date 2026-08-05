@@ -65,10 +65,8 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
 
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (context) => PinLoginScreen(
-          language: widget.language,
-          onSuccess: () {},
-        ),
+        builder: (context) =>
+            PinLoginScreen(language: widget.language, onSuccess: () {}),
       ),
       (route) => false,
     );
@@ -134,7 +132,10 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: AppColors.greyLight, width: 1.5),
+                borderSide: const BorderSide(
+                  color: AppColors.greyLight,
+                  width: 1.5,
+                ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
@@ -160,9 +161,7 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.start,
             children: [
-              SizedBox(
-                height: MediaQuery.of(context).size.height * 0.08,
-              ),
+              SizedBox(height: MediaQuery.of(context).size.height * 0.08),
               Image.asset(
                 'assets/logo.png',
                 width: 90,
@@ -171,7 +170,7 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
               ),
               const SizedBox(height: 20),
               Text(
-                isAmharic ? 'አዲስ ሚስጥር ኮድ ያስገቡ' : 'Enter New PIN',
+                isAmharic ? 'አዲስ ሚስጥር ቁጥር ያስገቡ' : 'Enter New PIN',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 18,
@@ -223,9 +222,11 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
                     onTap: isLoading ? null : _onSavePressed,
                     child: Center(
                       child: isLoading
-                          ? const CircularProgressIndicator(color: AppColors.white)
+                          ? const CircularProgressIndicator(
+                              color: AppColors.white,
+                            )
                           : Text(
-                              isAmharic ? 'ሚስጥር ኮድ አስቀምጥ' : 'Save PIN',
+                              isAmharic ? 'ሚስጥር ቁጥር አስቀምጥ' : 'Save PIN',
                               style: const TextStyle(
                                 color: AppColors.white,
                                 fontSize: 16,

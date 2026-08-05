@@ -7,28 +7,8 @@ class AppColors {
   // BRAND COLORS
   // ============================================================
 
-  /// Primary brand color.
-  /// Use for:
-  /// - Primary buttons
-  /// - Selected icons
-  /// - Selected BottomNavigation items
-  /// - Active tabs
-  /// - Focused text fields
-  /// - Links
-  /// - Switches and checkboxes when selected
-  /// - Progress indicators
-  /// all Icons (phone, person, lock, etc.) must always use AppColors.blue.
-  ///  Promotional banners
-  ///   - Special AppBars
-  ///    premium
-  /// When a TextField is focused:
-  /// - Cursor color = AppColors.blue
-  /// - Keyboard accent/selection color = AppColors.blue
-  /// - Text selection handles = AppColors.blue
-  /// - Focused border = AppColors.blue
-  ///
-  /// Do not use any other color for these UI elements.
-  /// Do NOT replace this color or create another primary blue.
+  /// Primary brand color — use for buttons, icons, borders, progress indicators.
+  /// Do NOT replace or create another primary blue.
   static const Color blue = Color(0xFF1565C0);
 
   /// Main background/card color.
@@ -50,7 +30,7 @@ class AppColors {
   /// Secondary text, hints and disabled icons.
   static const Color greyMedium = Color(0xFF9CA3AF);
 
-  /// Phone numbers, timestamps and less important text some one add(write)
+  /// Timestamps and less important text.
   static const Color greyDark = Color(0xFF6B7280);
 
   // ============================================================
@@ -58,8 +38,8 @@ class AppColors {
   // ============================================================
 
   /// Success messages and completed status.
-  static const Color success = Color(0xFF16A34A);
-
+  static const Color success = blue;
+  // ባክግራውንድ ሰማያዊ ሆኖ በነጭ ቲክ
   /// Error messages and destructive actions.
   static const Color error = Color(0xFFDC2626);
 

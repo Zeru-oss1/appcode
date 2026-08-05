@@ -7,6 +7,7 @@ class EmployeeMoreProfileCard extends StatelessWidget {
   final bool isOnline;
   final String lastSyncLabel;
   final String? avatarUrl;
+  final bool isAmharic;
 
   const EmployeeMoreProfileCard({
     super.key,
@@ -15,6 +16,7 @@ class EmployeeMoreProfileCard extends StatelessWidget {
     required this.isOnline,
     required this.lastSyncLabel,
     this.avatarUrl,
+    this.isAmharic = false,
   });
 
   @override
@@ -103,7 +105,9 @@ class EmployeeMoreProfileCard extends StatelessWidget {
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      isOnline ? 'Online' : 'Offline',
+                      isOnline
+                          ? (isAmharic ? 'መስመር ላይ' : 'Online')
+                          : (isAmharic ? 'ከመስመር ውጪ' : 'Offline'),
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,

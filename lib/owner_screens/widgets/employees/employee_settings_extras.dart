@@ -64,7 +64,7 @@ class EmployeeActivityCard extends StatelessWidget {
             onPressed: onViewDetails,
             child: Text(
               isAmharic ? 'ዝርዝር ይመልከቱ' : 'View details',
-              style: const TextStyle(fontSize: 12.5),
+              style: TextStyle(fontSize: 12.5, color: Colors.blue.shade600),
             ),
           ),
         ],

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
@@ -103,7 +103,7 @@ class TransactionDetailSheet extends StatelessWidget {
                 value: transaction.senderPhone,
               ),
               _DetailRow(
-                label: isAmharic ? 'ባንክ / ዘዴ' : 'Bank / Method',
+                label: isAmharic ? 'ባንክ' : 'Bank',
                 value: transaction.bank.label,
               ),
               _DetailRow(
@@ -133,7 +133,7 @@ class TransactionDetailSheet extends StatelessWidget {
                 ),
               ),
               _DetailRow(
-                label: isAmharic ? 'የተቀበለው ሰራተኛ' : 'Received By',
+                label: isAmharic ? 'ገንዘቡን የተቀበለው' : 'Received By',
                 value: transaction.cashierName,
               ),
               const SizedBox(height: 20),
@@ -149,7 +149,7 @@ class TransactionDetailSheet extends StatelessWidget {
                     side: const BorderSide(color: AppColors.greyLight),
                   ),
                   child: Text(
-                    isAmharic ? '✖ ዝጋ' : '✖ Close',
+                    isAmharic ? 'ዝጋ' : 'Close',
                     style: const TextStyle(
                       color: AppColors.black,
                       fontWeight: FontWeight.w600,
@@ -191,7 +191,7 @@ class _DetailRow extends StatelessWidget {
               color: AppColors.black,
             ),
           ),
-          ?trailing,
+          if (trailing != null) trailing!,
         ],
       ),
     );

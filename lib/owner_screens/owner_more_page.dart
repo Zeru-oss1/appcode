@@ -1,20 +1,18 @@
 import 'package:flutter/material.dart';
+import '../core/core/app_colors.dart';
+import '../shared/more/help/shared_help_support_card.dart';
+import '../shared/more/about/shared_about_legal_card.dart';
+import '../shared/more/security/shared_security_settings_card.dart';
+import '../shared/more/sound/shared_sound_settings_card.dart';
+import '../shared/more/language/shared_language_card.dart';
+import 'more/widgets/settings_tile.dart';
+import 'more/widgets/profile_section.dart';
+import 'more/widgets/premium_status_card.dart';
+import 'more/widgets/payment_sources_card.dart';
+import 'more/widgets/account_settings_card.dart';
+import 'more/widgets/donation_card.dart';
+import 'more/widgets/logout_section.dart';
 
-import 'about_app_page.dart';
-import '../more_page/more_theme.dart';
-import '../more_page/widgets/settings_tile.dart';
-import '../more_page/widgets/profile_section.dart';
-import '../more_page/widgets/premium_status_card.dart';
-import '../more_page/widgets/payment_sources_card.dart';
-import '../more_page/widgets/security_settings_card.dart';
-import '../more_page/widgets/notification_settings_card.dart';
-import '../more_page/widgets/help_support_card.dart';
-import '../more_page/widgets/about_legal_card.dart';
-import '../more_page/widgets/account_settings_card.dart';
-import '../more_page/widgets/donation_card.dart';
-import '../more_page/widgets/logout_section.dart';
-
-// ***** "ተጨማሪ" ገፅ - የአፑ Control Center *****
 class OwnerMorePage extends StatefulWidget {
   final bool isAmharic;
   final String businessName;
@@ -40,7 +38,6 @@ class OwnerMorePage extends StatefulWidget {
 }
 
 class _OwnerMorePageState extends State<OwnerMorePage> {
-  // TODO: Firebase ሲገናኝ የሚከተሉት ከ Firestore/Auth ይምጡ - ለሙከራ mock data ብቻ
   final bool _isPremiumUser = false;
   final int _premiumDaysLeft = 45;
   String _phoneNumber = '+251 91 234 5678';
@@ -63,82 +60,18 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
     );
   }
 
-  void _showLanguageDialog() {
-    final isAmharic = widget.isAmharic;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-        title: Text(
-          isAmharic ? 'ቋንቋ ይምረጡ' : 'Choose Language',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: const Text('አማርኛ'),
-              trailing: widget.currentLanguage == 'አማርኛ'
-                  ? const Icon(Icons.check, color: MoreTheme.primary)
-                  : null,
-              onTap: () {
-                widget.onLanguageChanged('አማርኛ');
-                Navigator.pop(context);
-              },
-            ),
-            ListTile(
-              title: const Text('English'),
-              trailing: widget.currentLanguage == 'English'
-                  ? const Icon(Icons.check, color: MoreTheme.primary)
-                  : null,
-              onTap: () {
-                widget.onLanguageChanged('English');
-                Navigator.pop(context);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _openAboutPage() {
-    final isAmharic = widget.isAmharic;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.white,
-          appBar: AppBar(
-            backgroundColor: MoreTheme.primary,
-            iconTheme: const IconThemeData(color: Colors.white),
-            title: Text(
-              isAmharic ? 'ስለ አፑ' : 'About App',
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-          body: AboutAppPage(isAmharic: isAmharic),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final isAmharic = widget.isAmharic;
 
     return Scaffold(
-      backgroundColor: MoreTheme.pageBg,
+      backgroundColor: AppColors.greyBackground,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Profile
               ProfileSection(
                 ownerName: _ownerNameLocal,
                 businessName: _businessNameLocal,
@@ -149,29 +82,19 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
                   _businessNameLocal = data['business'] ?? _businessNameLocal;
                 }),
               ),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 2. Premium
+              const SizedBox(height: 24),
               PremiumStatusCard(
                 isAmharic: isAmharic,
                 isPremium: _isPremiumUser,
                 daysLeft: _premiumDaysLeft,
                 onTap: widget.onGoToPremium,
               ),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 3. Main Settings
+              const SizedBox(height: 24),
               MoreSectionTitle(isAmharic ? 'ማስተካከያ' : 'Settings'),
-              MoreSectionCard(
-                children: [
-                  SettingsTile(
-                    icon: Icons.language_rounded,
-                    title: isAmharic ? 'ቋንቋ' : 'Language',
-                    subtitle: widget.currentLanguage,
-                    showDivider: false,
-                    onTap: _showLanguageDialog,
-                  ),
-                ],
+              SharedLanguageCard(
+                isAmharic: isAmharic,
+                currentLanguage: widget.currentLanguage,
+                onLanguageChanged: widget.onLanguageChanged,
               ),
               const SizedBox(height: 12),
               PaymentSourcesCard(
@@ -180,29 +103,22 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
                 onGoToPremium: widget.onGoToPremium,
               ),
               const SizedBox(height: 12),
-              SecuritySettingsCard(isAmharic: isAmharic),
+              SharedSecuritySettingsCard(isAmharic: isAmharic),
               const SizedBox(height: 12),
-              NotificationSettingsCard(isAmharic: isAmharic),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 4. Help & Support
+              SharedSoundSettingsCard(isAmharic: isAmharic),
+              const SizedBox(height: 24),
               MoreSectionTitle(isAmharic ? 'እገዛ እና ድጋፍ' : 'Help & Support'),
-              HelpSupportCard(
+              SharedHelpSupportCard(
                 isAmharic: isAmharic,
                 onComingSoon: _showComingSoon,
               ),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 5. About & Legal
+              const SizedBox(height: 24),
               MoreSectionTitle(isAmharic ? 'ስለ እና ህጋዊ መረጃ' : 'About & Legal'),
-              AboutLegalCard(
+              SharedAboutLegalCard(
                 isAmharic: isAmharic,
-                onAboutTap: _openAboutPage,
                 onComingSoon: _showComingSoon,
               ),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 6. Account
+              const SizedBox(height: 24),
               MoreSectionTitle(isAmharic ? 'አካውንት' : 'Account'),
               AccountSettingsCard(
                 isAmharic: isAmharic,
@@ -210,19 +126,13 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
                 onPhoneUpdated: (newPhone) =>
                     setState(() => _phoneNumber = newPhone),
               ),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 7. Buy me a coffee
+              const SizedBox(height: 24),
               DonationCard(isAmharic: isAmharic),
-              const SizedBox(height: MoreTheme.sectionSpacing),
-
-              // 8. Logout
+              const SizedBox(height: 24),
               LogoutSection(
                 isAmharic: isAmharic,
-                onLoggedOut: () {
-                  // TODO: ወደፊት Firebase signOut() እዚህ ይገባል
-                  _showComingSoon('ወጥተዋል (Demo)', 'Logged out (Demo)');
-                },
+                onLoggedOut: () =>
+                    _showComingSoon('ወጥተዋል (Demo)', 'Logged out (Demo)'),
               ),
             ],
           ),

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../utils/app_colors.dart';
+import '../../../../core/core/app_colors.dart';
 import 'section_card.dart';
 
 /// የንግድ ስም ማስገቢያ ካርድ።
@@ -26,37 +26,41 @@ class BusinessNameCard extends StatelessWidget {
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: Colors.black87,
+              color: AppColors.black,
             ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: controller,
             style: const TextStyle(
+              color: AppColors.greyDark,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.5,
               fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: AppColors.primary,
             ),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: TextStyle(
-                color: Colors.grey.shade400,
+              hintStyle: const TextStyle(
+                color: AppColors.greyMedium,
                 fontWeight: FontWeight.w400,
                 fontSize: 14,
               ),
               filled: true,
-              fillColor: Colors.grey.shade50,
+              fillColor: AppColors.greyBackground,
               contentPadding: const EdgeInsets.symmetric(
                 vertical: 14,
                 horizontal: 14,
               ),
-              border: OutlineInputBorder(
+              enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: Colors.grey.shade300, width: 1.3),
+                borderSide: const BorderSide(
+                  color: AppColors.greyLight,
+                  width: 1.3,
+                ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: AppColors.primary, width: 2),
+                borderSide: const BorderSide(color: AppColors.blue, width: 2),
               ),
             ),
           ),

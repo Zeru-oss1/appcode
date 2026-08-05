@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../owner_main_screen.dart';
 import 'owner_dashboard_texts.dart';
-import 'widgets/add_employee_button.dart';
+import 'owner_employee/add_employee_button.dart';
+import 'owner_employee/employee_section.dart';
 import 'widgets/business_name_card.dart';
 import 'widgets/continue_button.dart';
-import 'widgets/employee_section.dart';
 import 'widgets/exit_confirm_dialog.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/premium_dialog.dart';
@@ -100,7 +100,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   void _addEmployeeSlot() {
     if (_employees.length < 2) {
       setState(() {
-        _employees.add({'controller': TextEditingController(), 'status': 'input'});
+        _employees.add({
+          'controller': TextEditingController(),
+          'status': 'input',
+        });
       });
     } else {
       showPremiumDialog(
@@ -121,6 +124,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       _showSnack(_t('error_business_name'));
       return;
     }
+    if (_businessNameController.text.trim().length < 3) {
+      _showSnack(_t('error_business_name_short'));
+      return;
+    }
     showSkipWarningDialog(
       context: context,
       title: _t('skip_title'),
@@ -134,6 +141,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   void _onContinuePressed() {
     if (_businessNameController.text.trim().isEmpty) {
       _showSnack(_t('error_business_name'));
+      return;
+    }
+    if (_businessNameController.text.trim().length < 3) {
+      _showSnack(_t('error_business_name_short'));
       return;
     }
 

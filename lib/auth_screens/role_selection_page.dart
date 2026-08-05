@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
-import '../owner_screens/owner_dashboard_page.dart';
-import '../employee_screens/employee_connection_page.dart';
+import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
+import '../employee_screens/employee_connection/employee_connection_page.dart';
 
 class RoleSelectionPage extends StatefulWidget {
   final String language;
@@ -28,7 +28,8 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       'owner': 'የቢዝነስ ባለቤት ነኝ',
       'owner_desc': 'ንግድዎን ይመዝግቡ፣ ቢዝነስዎን እና ሰራተኞችን ያስተዳድሩ',
       'employee': 'ሰራተኛ ነኝ',
-      'employee_desc': 'ወደ ባለቤቱ ተመዘገበው ቢዝነስ ይቀላቀሉ እና የክፍያ ማረጋገጫ ስራዎችን ይስሩ',
+      'employee_desc':
+          'በንግድ ባለቤቱ ተመዘገበው። ሂሳብዎን ያስተዳድሩ እና  የክፍያ ማረጋገጫ ስራዎችን ይስሩ',
       'continue_btn': 'ቀጥሉ',
       'error': 'እባክዎ ከመቀጠልዎ በፊት ሚናዎን ይምረጡ!',
     },
@@ -39,7 +40,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
           'Register your business, and manage your operations and employees',
       'employee': 'I am an Employee',
       'employee_desc':
-          "Join your employer's registered business and verify payments",
+          "Registered by the business owner. Manage your account and perform payment verification tasks.",
       'continue_btn': 'Continue',
       'error': 'Please select a role before continuing!',
     },
@@ -91,7 +92,9 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.blue.withValues(alpha: 0.05) : AppColors.white,
+          color: isSelected
+              ? AppColors.blue.withValues(alpha: 0.05)
+              : AppColors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isSelected ? AppColors.blue : AppColors.greyLight,

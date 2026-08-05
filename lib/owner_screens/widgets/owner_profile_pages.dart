@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:paybirr/core/core/app_colors.dart';
-import 'package:paybirr/more_page/widgets/profile_section.dart';
 
 // View Mode - shows full profile photo only
 class ProfileViewPage extends StatelessWidget {

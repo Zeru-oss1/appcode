@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/core/app_colors.dart';
 
 class MessagesSearchFilterSection extends StatelessWidget {
   final bool isAmharic;
@@ -27,16 +28,17 @@ class MessagesSearchFilterSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // ***** Search Bar *****
+        // ── Search bar ──────────────────────────────────────────────────────
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
           child: Container(
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
+              color: AppColors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.greyLight),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
+                  color: AppColors.black.withValues(alpha: 0.04),
                   blurRadius: 10,
                   offset: const Offset(0, 2),
                 ),
@@ -45,15 +47,27 @@ class MessagesSearchFilterSection extends StatelessWidget {
             child: TextField(
               controller: searchController,
               onChanged: onSearchChanged,
+              style: const TextStyle(fontSize: 14, color: AppColors.black),
               decoration: InputDecoration(
                 hintText: isAmharic
-                    ? 'ስም፣ የገንዘብ መጠን፣ ወይም ሰራተኛ ፈልግ...'
-                    : 'Search name, amount, or employee...',
-                hintStyle: TextStyle(color: Colors.grey.shade400, fontSize: 14),
-                prefixIcon: const Icon(Icons.search, color: Color(0xFF9CA3AF)),
+                    ? 'በስም፣ በመጠን ወይም በሰራተኛ ይፈልጉ'
+                    : 'Search by name, amount or employee',
+                hintStyle: const TextStyle(
+                  color: AppColors.greyMedium,
+                  fontSize: 13.5,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: AppColors.blue,
+                  size: 20,
+                ),
                 suffixIcon: searchController.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.close, color: Color(0xFF9CA3AF)),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: AppColors.greyMedium,
+                          size: 18,
+                        ),
                         onPressed: () {
                           searchController.clear();
                           onSearchChanged('');
@@ -62,7 +76,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
                     : null,
                 border: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(
-                  vertical: 14,
+                  vertical: 13,
                   horizontal: 4,
                 ),
               ),
@@ -70,33 +84,27 @@ class MessagesSearchFilterSection extends StatelessWidget {
           ),
         ),
 
-        // ***** Quick Filter Chips *****
+        // ── Filter chips ────────────────────────────────────────────────────
         SizedBox(
-          height: 38,
+          height: 36,
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
               _chip(label: isAmharic ? 'ሁሉም' : 'All', value: 'all'),
-              const SizedBox(width: 8),
               _chip(
-                label: isAmharic ? '🟠 ፈቃድ የሚጠብቁ' : '🟠 Pending',
+                label: isAmharic ? 'የተላለፉ' : 'Forwarded',
+                value: 'forwarded',
+              ),
+              _chip(
+                label: isAmharic ? 'ያልተላለፉ' : 'Pending',
                 value: 'pending',
                 badgeCount: pendingCount,
               ),
-              const SizedBox(width: 8),
-              _chip(
-                label: isAmharic ? '🟢 የተላለፉ' : '🟢 Forwarded',
-                value: 'forwarded',
-              ),
-              const SizedBox(width: 8),
               ...bankFilters.map((bank) {
                 final name = bank['name'] as String;
                 final isFree = bank['isFree'] as bool;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _bankChip(name: name, isFree: isFree),
-                );
+                return _bankChip(name: name, isFree: isFree);
               }),
             ],
           ),
@@ -114,11 +122,16 @@ class MessagesSearchFilterSection extends StatelessWidget {
     return GestureDetector(
       onTap: () => onFilterSelected(value),
       child: Container(
+        margin: const EdgeInsets.only(right: 8),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF1565C0) : const Color(0xFFF3F4F6),
+          color: isSelected ? AppColors.blue : AppColors.greyBackground,
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppColors.blue : AppColors.greyLight,
+            width: 1,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -126,24 +139,24 @@ class MessagesSearchFilterSection extends StatelessWidget {
             Text(
               label,
               style: TextStyle(
-                color: isSelected ? Colors.white : const Color(0xFF1F2937),
+                color: isSelected ? AppColors.white : AppColors.greyDark,
                 fontWeight: FontWeight.w600,
-                fontSize: 13,
+                fontSize: 12.5,
               ),
             ),
             if (badgeCount > 0) ...[
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  color: isSelected ? Colors.white : const Color(0xFFDC2626),
+                  color: isSelected ? AppColors.white : AppColors.error,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   '$badgeCount',
                   style: TextStyle(
-                    color: isSelected ? const Color(0xFF1565C0) : Colors.white,
-                    fontSize: 11,
+                    color: isSelected ? AppColors.blue : AppColors.white,
+                    fontSize: 10.5,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -160,20 +173,25 @@ class MessagesSearchFilterSection extends StatelessWidget {
     return GestureDetector(
       onTap: () => onBankFilterTap(name, isFree),
       child: Container(
+        margin: const EdgeInsets.only(right: 8),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF1565C0) : const Color(0xFFF3F4F6),
+          color: isSelected ? AppColors.blue : AppColors.greyBackground,
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppColors.blue : AppColors.greyLight,
+            width: 1,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (!isFree) ...[
               Icon(
-                Icons.lock,
-                size: 12,
-                color: isSelected ? Colors.white : const Color(0xFF9CA3AF),
+                Icons.lock_rounded,
+                size: 11,
+                color: isSelected ? AppColors.white : AppColors.blue,
               ),
               const SizedBox(width: 4),
             ],
@@ -181,12 +199,10 @@ class MessagesSearchFilterSection extends StatelessWidget {
               name,
               style: TextStyle(
                 color: isSelected
-                    ? Colors.white
-                    : (isFree
-                          ? const Color(0xFF1F2937)
-                          : const Color(0xFF9CA3AF)),
+                    ? AppColors.white
+                    : (isFree ? AppColors.greyDark : AppColors.blue),
                 fontWeight: FontWeight.w600,
-                fontSize: 13,
+                fontSize: 12.5,
               ),
             ),
           ],

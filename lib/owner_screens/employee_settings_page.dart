@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'widgets/employees/permission_option_card.dart';
+import 'package:flutter/services.dart';
 import 'widgets/employees/employee_settings_extras.dart';
 
 class EmployeeSettingsPage extends StatefulWidget {
@@ -31,20 +31,34 @@ class EmployeeSettingsPage extends StatefulWidget {
 class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   static const Color primaryColor = Color(0xFF0052CC);
   static const Color successColor = Color(0xFF16A34A);
-  static const Color goldColor = Color(0xFFCA8A04);
 
-  // TODO: ወደፊት ይህ ከ Home ገፅ (_banks) ተመሳሳይ Firebase ምንጭ ይመጣል
-  static const List<String> _lockedBankNames = [
-    'ዳሸን (Dashen)',
-    'አዋሽ (Awash)',
-    'አቢሲንያ (BOA)',
-    'ኦሮሚያ ህብረት ስራ (Coop)',
-  ];
+  // locked banks: key=English name (stored), amharic display name
+  static const Map<String, String> _lockedBanksAmharic = {
+    'Dashen Bank': 'ዳሽን ባንክ',
+    'Awash Bank': 'አዋሽ ባንክ',
+    'Abyssinia Bank': 'አቢሲኒያ ባንክ',
+  };
 
+  // (role suggestions kept as reference for future use)
+
+  // Form controllers
+  late TextEditingController _nameController;
+  late TextEditingController _phoneController;
+  late TextEditingController _roleController;
+
+  // Focus nodes
+  final FocusNode _roleFocus = FocusNode();
+
+  // UI state
+  bool _phoneError = false;
+  bool _nameError = false;
+
+  // Work hours
+  TimeOfDay? _startTime;
+  TimeOfDay? _endTime;
+
+  // Bank state
   late Set<String> _allowedBanks;
-  late String _permissionType;
-  double? _threshold;
-  final TextEditingController _customAmountController = TextEditingController();
 
   bool get isAmharic => widget.isAmharic;
 
@@ -52,16 +66,115 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   void initState() {
     super.initState();
     _allowedBanks = Set<String>.from(widget.employee['allowedBanks'] ?? []);
-    _permissionType = widget.employee['permissionType'];
-    _threshold = widget.employee['threshold'];
+
+    _nameController = TextEditingController(
+      text: widget.employee['name'] ?? '',
+    );
+
+    // Pre-fill phone: stored 9-digit → display as 09xxxxxxxx
+    final rawPhone = widget.employee['phone']?.toString() ?? '';
+    _phoneController = TextEditingController(
+      text: rawPhone.length == 9 ? '0$rawPhone' : rawPhone,
+    );
+
+    _roleController = TextEditingController(
+      text: widget.employee['role'] ?? '',
+    );
+
+    // Pre-fill work hours
+    final startH = widget.employee['workStartHour'];
+    final startM = widget.employee['workStartMinute'];
+    final endH = widget.employee['workEndHour'];
+    final endM = widget.employee['workEndMinute'];
+    if (startH != null && startM != null) {
+      _startTime = TimeOfDay(hour: startH, minute: startM);
+    }
+    if (endH != null && endM != null) {
+      _endTime = TimeOfDay(hour: endH, minute: endM);
+    }
+
+    // no listener needed — unfocus handled by GestureDetector
   }
 
   @override
   void dispose() {
-    _customAmountController.dispose();
+    _nameController.dispose();
+    _phoneController.dispose();
+    _roleController.dispose();
+    _roleFocus.dispose();
     super.dispose();
   }
 
+  // ─── Phone Validation ─────────────────────────────────────────────────────────
+  (bool, String?) _validatePhone(String input) {
+    final digits = input.trim();
+    if (digits.isEmpty) return (true, null);
+    if (digits.startsWith('09') || digits.startsWith('07')) {
+      if (digits.length == 10) return (true, digits.substring(1));
+      return (false, null);
+    } else if (digits.startsWith('9') || digits.startsWith('7')) {
+      if (digits.length == 9) return (true, digits);
+      return (false, null);
+    }
+    return (false, null);
+  }
+
+  // ─── Save ─────────────────────────────────────────────────────────────────────
+  void _onSave() {
+    bool hasError = false;
+
+    if (_nameController.text.trim().isEmpty) {
+      setState(() => _nameError = true);
+      hasError = true;
+    } else {
+      setState(() => _nameError = false);
+    }
+
+    final (phoneValid, storedPhone) = _validatePhone(_phoneController.text);
+    if (!phoneValid) {
+      setState(() => _phoneError = true);
+      hasError = true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic
+                ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ'
+                : 'Please enter a valid phone number',
+          ),
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      );
+    } else {
+      setState(() => _phoneError = false);
+    }
+
+    if (hasError) return;
+
+    widget.employee['name'] = _nameController.text.trim();
+    widget.employee['phone'] = storedPhone;
+    widget.employee['role'] = _roleController.text.trim().isEmpty
+        ? null
+        : _roleController.text.trim();
+    widget.employee['allowedBanks'] = _allowedBanks.toList();
+    if (_startTime != null) {
+      widget.employee['workStartHour'] = _startTime!.hour;
+      widget.employee['workStartMinute'] = _startTime!.minute;
+    }
+    if (_endTime != null) {
+      widget.employee['workEndHour'] = _endTime!.hour;
+      widget.employee['workEndMinute'] = _endTime!.minute;
+    }
+
+    widget.onUpdated();
+    Navigator.pop(context);
+  }
+
+  // ─── Bank helpers ─────────────────────────────────────────────────────────────
   void _toggleBank(String bank, bool value) {
     setState(() {
       if (value) {
@@ -70,7 +183,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         _allowedBanks.remove(bank);
       }
     });
-    _persist();
   }
 
   void _showLockedBankInfo() {
@@ -78,86 +190,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
       SnackBar(
         content: Text(isAmharic ? 'Premium ላይ ይገኛል' : 'Available on Premium'),
         behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  void _persist() {
-    widget.employee['allowedBanks'] = _allowedBanks.toList();
-    widget.employee['permissionType'] = _permissionType;
-    widget.employee['threshold'] = _permissionType == 'threshold'
-        ? _threshold
-        : null;
-    widget.onUpdated();
-  }
-
-  void _onSelectPermission(String value) {
-    if (value == 'all') {
-      final others = widget.allEmployees
-          .where(
-            (e) =>
-                e['id'] != widget.employee['id'] &&
-                e['permissionType'] == 'all',
-          )
-          .toList();
-      if (others.isNotEmpty) {
-        _confirmDuplicateAllForward(others.first, value);
-        return;
-      }
-    }
-    setState(() => _permissionType = value);
-    _persist();
-  }
-
-  void _confirmDuplicateAllForward(
-    Map<String, dynamic> otherEmployee,
-    String newPermission,
-  ) {
-    String otherName =
-        otherEmployee['name'] ?? (isAmharic ? 'ሌላ ሰራተኛ' : 'another employee');
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(
-          isAmharic ? 'ማሳወቂያ' : 'Heads up',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: Text(
-          isAmharic
-              ? '"$otherName" ቀድሞውኑ ሁሉንም መልዕክት እየተቀበሉ ነው። ሁለቱም ተቀብለው ይቀጥሉ ወይስ ይህ ሰራተኛ ብቻ ይቀበል?'
-              : '"$otherName" is already receiving everything. Should both receive everything, or should only this employee?',
-          style: const TextStyle(fontSize: 13.5, height: 1.5),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() => _permissionType = newPermission);
-              _persist();
-            },
-            child: Text(isAmharic ? 'ሁለቱም ይቀበሉ' : 'Both receive'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: primaryColor,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () {
-              Navigator.pop(context);
-              otherEmployee['permissionType'] = 'manual';
-              setState(() => _permissionType = newPermission);
-              _persist();
-              widget.onUpdated();
-            },
-            child: Text(
-              isAmharic ? 'ይህ ብቻ' : 'Only this one',
-              style: const TextStyle(color: Colors.white),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -206,20 +238,79 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     );
   }
 
-  Widget _sectionTitle(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 10, top: 6),
-    child: Text(
-      text,
-      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+  // ─── UI Helpers ───────────────────────────────────────────────────────────────
+
+  InputDecoration _fieldDecoration({
+    required String label,
+    Widget? suffixIcon,
+    bool hasError = false,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: TextStyle(
+        fontSize: 12.5,
+        color: hasError ? const Color(0xFFDC2626) : Colors.grey.shade600,
+      ),
+      filled: true,
+      fillColor: Colors.white,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      suffixIcon: suffixIcon,
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: hasError ? const Color(0xFFDC2626) : const Color(0xFFE5E7EB),
+          width: 1.2,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide(
+          color: hasError ? const Color(0xFFDC2626) : primaryColor,
+          width: 1.8,
+        ),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.8),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.8),
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text, {IconData? icon}) => Padding(
+    padding: const EdgeInsets.only(bottom: 8, top: 4),
+    child: Row(
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 16, color: primaryColor),
+          const SizedBox(width: 6),
+        ],
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF111827),
+          ),
+        ),
+      ],
     ),
   );
 
-  Widget _bankCheckboxRow(String bank, bool checked, {bool locked = false}) {
+  Widget _bankCheckboxRow(String bankKey, bool checked, {bool locked = false}) {
+    // Display name: if amharic and locked, show amharic name; else use key as-is
+    final displayName = (isAmharic && locked)
+        ? (_lockedBanksAmharic[bankKey] ?? bankKey)
+        : bankKey;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
-        color: locked ? Colors.grey.shade50 : Colors.white,
+        color: locked ? const Color(0xFFF9FAFB) : Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFE5E7EB)),
       ),
@@ -227,11 +318,11 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         children: [
           Expanded(
             child: Text(
-              bank,
+              displayName,
               style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: locked ? Colors.grey.shade500 : Colors.black87,
+                color: locked ? Colors.grey.shade400 : Colors.black87,
               ),
             ),
           ),
@@ -241,13 +332,13 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.lock, size: 14, color: goldColor),
+                  const Icon(Icons.lock, size: 14, color: primaryColor),
                   const SizedBox(width: 4),
                   Text(
                     isAmharic ? 'ፕሪሚየም' : 'Premium',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 11,
-                      color: goldColor,
+                      color: primaryColor,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -258,25 +349,249 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
             Checkbox(
               value: checked,
               activeColor: primaryColor,
-              onChanged: (v) => _toggleBank(bank, v ?? false),
+              onChanged: (v) => _toggleBank(bankKey, v ?? false),
             ),
         ],
       ),
     );
   }
 
+  // ─── Time Picker ─────────────────────────────────────────────────────────────
+  Future<void> _pickTime(bool isStart) async {
+    final initial = isStart
+        ? (_startTime ?? const TimeOfDay(hour: 8, minute: 0))
+        : (_endTime ?? const TimeOfDay(hour: 17, minute: 0));
+
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: primaryColor,
+            onPrimary: Colors.white,
+            surface: Colors.white,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+
+    if (picked != null) {
+      setState(() {
+        if (isStart) {
+          _startTime = picked;
+        } else {
+          _endTime = picked;
+        }
+      });
+    }
+  }
+
+  String _formatTime(TimeOfDay? t) {
+    if (t == null) return '--:--';
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+
+  Widget _timePickerButton({required bool isStart, required String label}) {
+    final t = isStart ? _startTime : _endTime;
+    final hasValue = t != null;
+
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => _pickTime(isStart),
+        child: Container(
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE5E7EB), width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.access_time_rounded,
+                size: 18,
+                color: hasValue ? primaryColor : Colors.grey.shade400,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Colors.grey.shade500,
+                        height: 1.2,
+                      ),
+                    ),
+                    Text(
+                      _formatTime(t),
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: hasValue
+                            ? const Color(0xFF111827)
+                            : Colors.grey.shade400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Role TextField (free text only) ────────────────────────────────────────
+  Widget _buildRoleField() {
+    return TextField(
+      controller: _roleController,
+      focusNode: _roleFocus,
+      textCapitalization: TextCapitalization.sentences,
+      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      decoration: _fieldDecoration(
+        label: isAmharic ? 'የስራ ድርሻ (አማራጭ)' : 'Role (optional)',
+      ),
+    );
+  }
+
+  // ─── Registration Form ────────────────────────────────────────────────────────
+  Widget _buildRegistrationForm() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Row 1 — Full Name
+          TextField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.words,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            onChanged: (_) {
+              if (_nameError) setState(() => _nameError = false);
+            },
+            decoration: _fieldDecoration(
+              label: isAmharic ? 'የሰራተኛው ሙሉ ስም' : 'Full Name',
+              hasError: _nameError,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Row 2 — Role (left) + Phone (right)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _buildRoleField()),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  onChanged: (_) {
+                    if (_phoneError) setState(() => _phoneError = false);
+                  },
+                  decoration: _fieldDecoration(
+                    label: isAmharic ? 'ስልክ ቁጥር' : 'Phone',
+                    hasError: _phoneError,
+                    suffixIcon: _phoneError
+                        ? const Icon(
+                            Icons.error_outline,
+                            color: Color(0xFFDC2626),
+                            size: 18,
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // Row 3 — Work hours
+          Text(
+            isAmharic ? 'የስራ ሰዓት' : 'Work Hours',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _timePickerButton(
+                isStart: true,
+                label: isAmharic ? 'የመግቢያ ሰዓት' : 'Start',
+              ),
+              const SizedBox(width: 10),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 16,
+                color: Colors.grey.shade400,
+              ),
+              const SizedBox(width: 10),
+              _timePickerButton(
+                isStart: false,
+                label: isAmharic ? 'የመውጫ ሰዓት' : 'End',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Build ────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    bool isOnline = widget.employee['isOnline'] == true;
-    String name =
+    final bool isOnline = widget.employee['isOnline'] == true;
+    final String name =
         widget.employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
-    int todayCount = widget.employee['todayMessageCount'] ?? 0;
+    final int todayCount = widget.employee['todayMessageCount'] ?? 0;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FC),
       appBar: AppBar(
         backgroundColor: primaryColor,
+        elevation: 0,
         iconTheme: const IconThemeData(color: Colors.white),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -309,133 +624,69 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
             ),
           ],
         ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _sectionTitle(
-              isAmharic
-                  ? '🏦 የክፍያው መልዕክት የሚተላለፍባቸው ባንኮች'
-                  : '🏦 Payment Message Sources',
-            ),
-            ...widget.ownerEnabledBanks.map(
-              (bank) => _bankCheckboxRow(bank, _allowedBanks.contains(bank)),
-            ),
-            ..._lockedBankNames.map(
-              (bank) => _bankCheckboxRow(bank, false, locked: true),
-            ),
-            const SizedBox(height: 10),
-            _sectionTitle(
-              isAmharic ? '⚙️ የማስተላለፊያ ፍቃድ' : '⚙️ Forwarding Permission',
-            ),
-            PermissionOptionCard(
-              title: isAmharic ? 'ራስ-ሰር ማስተላለፍ' : 'Automatic Forward',
-              description: isAmharic
-                  ? 'ሁሉንም የክፍያ መልዕክት በራሱ ላክ'
-                  : 'Automatically forward all payment messages',
-              tooltipText: isAmharic
-                  ? 'ማንኛውም ገንዘብ ወደ እርስዎ ቢላክ (የግልም ቢሆን) ወደዚህ ሰራተኛ ይተላለፋል።'
-                  : 'Any money sent to you (even personal) will also be forwarded to this employee.',
-              selected: _permissionType == 'all',
-              onTap: () => _onSelectPermission('all'),
-            ),
-            PermissionOptionCard(
-              title: isAmharic ? 'በእጅ ማጽደቅ' : 'Manual Approval',
-              description: isAmharic
-                  ? 'እኔ ከፈቀድኩ ብቻ መልዕክቱ ይላክ'
-                  : 'Only forward once I approve each one',
-              tooltipText: isAmharic
-                  ? 'እያንዳንዱ የክፍያ መልዕክት ከመላኩ በፊት የእርስዎን ፍቃድ ይጠይቃል።'
-                  : 'Each payment message will ask for your approval before being sent.',
-              selected: _permissionType == 'manual',
-              onTap: () => _onSelectPermission('manual'),
-            ),
-            PermissionOptionCard(
-              title: isAmharic ? 'የመጠን ገደብ' : 'Amount Limit',
-              description: isAmharic
-                  ? 'ከተወሰነ መጠን በታች ብቻ'
-                  : 'Only forward messages below a set amount',
-              tooltipText: isAmharic
-                  ? 'ከዚህ በላይ ያለ ማንኛውም ክፍያ ለእርስዎ ብቻ ይቀራል፣ አይተላለፍም።'
-                  : 'Any payment above this amount stays with you and is not forwarded.',
-              selected: _permissionType == 'threshold',
-              onTap: () => _onSelectPermission('threshold'),
-            ),
-            if (_permissionType == 'threshold') ...[
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [500, 1000, 10000].map((amount) {
-                  bool selected = _threshold == amount.toDouble();
-                  return ChoiceChip(
-                    label: Text('$amount ${isAmharic ? 'ብር' : 'ETB'}'),
-                    selected: selected,
-                    selectedColor: primaryColor,
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.white : Colors.black87,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onSelected: (_) {
-                      setState(() {
-                        _threshold = amount.toDouble();
-                        _customAmountController.clear();
-                      });
-                      _persist();
-                    },
-                  );
-                }).toList(),
+        actions: [
+          TextButton(
+            onPressed: _onSave,
+            child: Text(
+              isAmharic ? 'አስቀምጥ' : 'Save',
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _customAmountController,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  hintText: isAmharic
-                      ? 'ወይም የራስዎን መጠን ይጻፉ'
-                      : 'Or enter a custom amount',
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
-                  ),
-                ),
-                onChanged: (value) {
-                  double? parsed = double.tryParse(value);
-                  if (parsed != null) {
-                    setState(() => _threshold = parsed);
-                    _persist();
-                  }
+            ),
+          ),
+        ],
+      ),
+      body: GestureDetector(
+        onTap: () => _roleFocus.unfocus(),
+        behavior: HitTestBehavior.translucent,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildRegistrationForm(),
+              const SizedBox(height: 18),
+
+              _sectionLabel(
+                isAmharic
+                    ? 'የክፍያው መልዕክት የሚተላለፍባቸው ባንኮች'
+                    : 'Payment Message Sources',
+                icon: Icons.account_balance_rounded,
+              ),
+              ...widget.ownerEnabledBanks.map(
+                (bank) => _bankCheckboxRow(bank, _allowedBanks.contains(bank)),
+              ),
+              ..._lockedBanksAmharic.keys.map(
+                (bankKey) => _bankCheckboxRow(bankKey, false, locked: true),
+              ),
+              const SizedBox(height: 18),
+
+              _sectionLabel(
+                isAmharic ? 'የሰራተኛው እንቅስቃሴ' : 'Employee Activity',
+                icon: Icons.bar_chart_rounded,
+              ),
+              EmployeeActivityCard(
+                isAmharic: isAmharic,
+                todayCount: todayCount,
+                onViewDetails: () {
+                  Navigator.pop(context);
+                  widget.onGoToMessages?.call();
                 },
               ),
+              const SizedBox(height: 18),
+
+              PauseEmployeeSwitch(
+                isAmharic: isAmharic,
+                isPaused: widget.employee['isPaused'] == true,
+                onChanged: _onTogglePause,
+              ),
+              const SizedBox(height: 18),
+
+              DangerZoneCard(isAmharic: isAmharic, onRemove: _onRemovePressed),
             ],
-            const SizedBox(height: 18),
-            _sectionTitle(
-              isAmharic ? '📊 የሰራተኛ እንቅስቃሴ' : '📊 Employee Activity',
-            ),
-            EmployeeActivityCard(
-              isAmharic: isAmharic,
-              todayCount: todayCount,
-              onViewDetails: () {
-                Navigator.pop(context);
-                widget.onGoToMessages?.call();
-              },
-            ),
-            const SizedBox(height: 18),
-            PauseEmployeeSwitch(
-              isAmharic: isAmharic,
-              isPaused: widget.employee['isPaused'] == true,
-              onChanged: _onTogglePause,
-            ),
-            const SizedBox(height: 18),
-            DangerZoneCard(isAmharic: isAmharic, onRemove: _onRemovePressed),
-          ],
+          ),
         ),
       ),
     );

@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import '../utils/app_colors.dart';
+import '../../../../core/core/app_colors.dart';
 
-/// የገፁ ራስጌ (header)፡ ተመለስ አዝራር + ሎጎ + "PayBirr" + "ለጊዜው ዝለል" አዝራር
-/// ("ለጊዜው ዝለል" አዝራሩ አሁን በቀኝ ጥግ ላይ፣ ደመቅ ያለ ሰማያዊ አዝራር ሆኖ ይታያል)።
+/// የገፁ ራስጌ፡ ተመለስ አዝራር + ሎጎ + "PayBirr" + "ለጊዜው ዝለል" አዝራር
 class OwnerDashboardHeaderBar extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onSkip;
@@ -22,7 +21,7 @@ class OwnerDashboardHeaderBar extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
-            icon: const Icon(Icons.arrow_back, color: AppColors.primary),
+            icon: const Icon(Icons.arrow_back, color: AppColors.blue),
             onPressed: onBack,
           ),
           const SizedBox(width: 4),
@@ -33,26 +32,12 @@ class OwnerDashboardHeaderBar extends StatelessWidget {
             fit: BoxFit.contain,
           ),
           const SizedBox(width: 8),
-          RichText(
-            text: const TextSpan(
-              children: [
-                TextSpan(
-                  text: 'Pay',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
-                  ),
-                ),
-                TextSpan(
-                  text: 'Birr',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.secondary,
-                  ),
-                ),
-              ],
+          const Text(
+            'PayBirr',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: AppColors.blue,
             ),
           ),
           const Spacer(),
@@ -72,7 +57,7 @@ class _SkipButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.primary,
+      color: AppColors.blue,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -82,7 +67,7 @@ class _SkipButton extends StatelessWidget {
           child: Text(
             label,
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.white,
               fontWeight: FontWeight.bold,
               fontSize: 12.5,
             ),

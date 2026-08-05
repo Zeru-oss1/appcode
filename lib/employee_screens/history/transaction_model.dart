@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 enum Bank { telebirr, cbe, awash, abyssinia, boa, dashen }
 
@@ -58,26 +58,14 @@ extension BankInfo on Bank {
 enum TransactionStatus { success, failed, expired }
 
 extension StatusInfo on TransactionStatus {
-  // ⚠️ ከዚህ በፊት `label` ቋሚ getter ነበር። አሁን isAmharic ይቀበላል
   String label(bool isAmharic) {
     switch (this) {
       case TransactionStatus.success:
-        return isAmharic ? 'የተሳካ' : 'Success';
+        return isAmharic ? 'ተሳክቷል' : 'Success';
       case TransactionStatus.failed:
-        return isAmharic ? 'ያልተሳካ' : 'Failed';
+        return isAmharic ? 'አልተሳካም' : 'Failed';
       case TransactionStatus.expired:
-        return isAmharic ? 'ጊዜው ያለፈበት' : 'Expired';
-    }
-  }
-
-  String get emoji {
-    switch (this) {
-      case TransactionStatus.success:
-        return '✅';
-      case TransactionStatus.failed:
-        return '❌';
-      case TransactionStatus.expired:
-        return '⌛';
+        return isAmharic ? 'ጊዜ ያለፈ' : 'Expired';
     }
   }
 
@@ -118,44 +106,95 @@ class TransactionModel {
 }
 
 List<TransactionModel> generateMockTransactions() {
-  final names = [
-    'አበበ ከበደ',
-    'ሰላም ተስፋዬ',
-    'ሙሉጌታ ግርማ',
-    'ብርቱካን ደምሴ',
-    'ዮሃንስ ተክሌ',
-    'ፍቅርተ ወልደ',
-  ];
-  final banks = Bank.values;
-  final statuses = [
-    TransactionStatus.success,
-    TransactionStatus.success,
-    TransactionStatus.success,
-    TransactionStatus.failed,
-    TransactionStatus.expired,
-  ];
-
   final now = DateTime.now();
-  final List<TransactionModel> list = [];
-
-  for (int i = 0; i < 45; i++) {
-    final daysAgo = i % 10 == 0 ? 8 : (i % 5 == 0 ? 1 : 0);
-    list.add(
-      TransactionModel(
-        id: 'txn_$i',
-        senderName: names[i % names.length],
-        senderPhone: '09${(10000000 + i * 137).toString().substring(0, 8)}',
-        amount: (50 + (i * 37) % 950).toDouble(),
-        bank: banks[i % banks.length],
-        refNumber: 'REF${100000 + i * 91}',
-        status: statuses[i % statuses.length],
-        dateTime: now.subtract(
-          Duration(days: daysAgo, hours: i % 12, minutes: i % 60),
-        ),
-        cashierName: 'እኔ',
-      ),
-    );
-  }
-  list.sort((a, b) => b.dateTime.compareTo(a.dateTime));
-  return list;
+  return [
+    TransactionModel(
+      id: 'txn_1',
+      senderName: 'አበበ ከበደ',
+      senderPhone: '0911234567',
+      amount: 450,
+      bank: Bank.cbe,
+      refNumber: 'REF100091',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(hours: 1)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_2',
+      senderName: 'ሰላም ተስፋ',
+      senderPhone: '0922345678',
+      amount: 1200,
+      bank: Bank.telebirr,
+      refNumber: 'REF100182',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(hours: 3)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_3',
+      senderName: 'ዮሐንስ ብርሃን',
+      senderPhone: '0933456789',
+      amount: 750,
+      bank: Bank.awash,
+      refNumber: 'REF100273',
+      status: TransactionStatus.expired,
+      dateTime: now.subtract(const Duration(days: 1, hours: 2)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_4',
+      senderName: 'ሄለን ምትኩ',
+      senderPhone: '0944567890',
+      amount: 320,
+      bank: Bank.dashen,
+      refNumber: 'REF100364',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(days: 1, hours: 5)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_5',
+      senderName: 'ዳዊት አሰፋ',
+      senderPhone: '0955678901',
+      amount: 980,
+      bank: Bank.cbe,
+      refNumber: 'REF100455',
+      status: TransactionStatus.failed,
+      dateTime: now.subtract(const Duration(days: 3, hours: 1)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_6',
+      senderName: 'ሊያ ሀይሌ',
+      senderPhone: '0966789012',
+      amount: 600,
+      bank: Bank.telebirr,
+      refNumber: 'REF100546',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(days: 3, hours: 4)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_7',
+      senderName: 'ብርሃኑ መኮንን',
+      senderPhone: '0977890123',
+      amount: 2500,
+      bank: Bank.abyssinia,
+      refNumber: 'REF100637',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(hours: 5)),
+      cashierName: 'ካሽር',
+    ),
+    TransactionModel(
+      id: 'txn_8',
+      senderName: 'ፀሐይ ግርማ',
+      senderPhone: '0988901234',
+      amount: 875,
+      bank: Bank.boa,
+      refNumber: 'REF100728',
+      status: TransactionStatus.success,
+      dateTime: now.subtract(const Duration(days: 2, hours: 3)),
+      cashierName: 'ካሽር',
+    ),
+  ];
 }

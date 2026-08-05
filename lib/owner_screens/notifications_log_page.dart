@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/core/app_colors.dart';
 import 'widgets/messages/messages_search_filter_section.dart';
 import 'widgets/messages/messages_stats_strip.dart';
 import 'widgets/messages/message_card.dart';
@@ -16,9 +17,6 @@ class NotificationsLogPage extends StatefulWidget {
 }
 
 class _NotificationsLogPageState extends State<NotificationsLogPage> {
-  // ***** Design tokens (ይህ ገፅ-ብቻ የሆነ Primary ቀለም - #1565C0) *****
-  static const Color primaryColor = Color(0xFF1565C0);
-
   bool _isLoading = true;
   bool _isAmountHidden = false;
   String _searchQuery = '';
@@ -27,23 +25,20 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
 
   final TextEditingController _searchController = TextEditingController();
 
-  // TODO: ወደፊት ይህ ዝርዝር ከ Firebase Firestore stream ይመጣል (ለጊዜው dummy data ብቻ ነው)
   late List<Map<String, dynamic>> _messages;
 
   final List<Map<String, dynamic>> _bankFilters = [
     {'name': 'ቴሌብር', 'isFree': true},
     {'name': 'CBE', 'isFree': true},
-    {'name': 'ዳሸን (Dashen)', 'isFree': false},
-    {'name': 'አዋሽ (Awash)', 'isFree': false},
-    {'name': 'አቢሲንያ (BOA)', 'isFree': false},
-    {'name': 'ኦሮሚያ ህብረት ስራ (Coop)', 'isFree': false},
+    {'name': 'Dashen Bank', 'isFree': false},
+    {'name': 'Awash Bank', 'isFree': false},
+    {'name': 'Abyssinia Bank', 'isFree': false},
   ];
 
   @override
   void initState() {
     super.initState();
     _messages = _buildDummyMessages();
-    // Skeleton loading simulation - ኔትዎርክ/Firebase ግንኙነትን ያስመስላል
     Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted) setState(() => _isLoading = false);
     });
@@ -194,7 +189,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(primary: primaryColor),
+            colorScheme: const ColorScheme.light(primary: AppColors.blue),
           ),
           child: child!,
         );
@@ -202,7 +197,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     );
     if (picked != null) {
       setState(() => _selectedDate = picked);
-      // TODO: ወደፊት ይህ የተመረጠውን ቀን ከ Firebase query ጋር ያገናኙት
     }
   }
 
@@ -216,10 +210,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                 : 'To filter by $bankName, please upgrade to Premium!',
             style: const TextStyle(
               fontWeight: FontWeight.bold,
-              color: Colors.white,
+              color: AppColors.white,
             ),
           ),
-          backgroundColor: const Color(0xFFDC2626),
+          backgroundColor: AppColors.error,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
@@ -237,7 +231,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
       final index = _messages.indexWhere((m) => m['id'] == id);
       if (index != -1) _messages[index]['status'] = newStatus;
     });
-
     final isAmharic = widget.isAmharic;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -255,7 +248,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      backgroundColor: AppColors.white,
       builder: (context) =>
           MessageDetailSheet(message: message, isAmharic: widget.isAmharic),
     );
@@ -266,53 +259,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     setState(() {});
   }
 
-  Widget _buildHeader(bool isAmharic) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isAmharic ? 'የክፍያ መልዕክቶች' : 'Payment Messages',
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1F2937),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isAmharic
-                        ? 'የደረሱ የክፍያ መልዕክቶችን ይከታተሉ'
-                        : 'Track your received payment messages',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              onPressed: _pickDate,
-              icon: const Icon(
-                Icons.calendar_today_outlined,
-                color: primaryColor,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Container(height: 1, color: const Color(0xFFECEFF1)),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final isAmharic = widget.isAmharic;
@@ -321,8 +267,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     if (_isLoading) return const MessagesSkeletonLoading();
 
     return RefreshIndicator(
-      color: primaryColor,
-      backgroundColor: Colors.white,
+      color: AppColors.blue,
+      backgroundColor: AppColors.white,
       onRefresh: _onRefresh,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
@@ -330,10 +276,72 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // ── Compact header ──────────────────────────────────────────────
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: _buildHeader(isAmharic),
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isAmharic
+                          ? 'የደረሱ የክፍያ መልዕክቶችን ይከታተሉ'
+                          : 'Track your received payment messages',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.greyDark,
+                      ),
+                    ),
+                  ),
+                  // Date chip (if selected)
+                  if (_selectedDate != null)
+                    GestureDetector(
+                      onTap: () => setState(() => _selectedDate = null),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.blue.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}',
+                              style: const TextStyle(
+                                color: AppColors.blue,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            const Icon(
+                              Icons.close_rounded,
+                              size: 13,
+                              color: AppColors.blue,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  // Calendar icon button
+                  IconButton(
+                    onPressed: _pickDate,
+                    icon: const Icon(
+                      Icons.calendar_month_rounded,
+                      color: AppColors.blue,
+                      size: 22,
+                    ),
+                    tooltip: isAmharic ? 'ቀን ምረጥ' : 'Pick date',
+                  ),
+                ],
+              ),
             ),
+
+            // ── Search + Filter chips ───────────────────────────────────────
             MessagesSearchFilterSection(
               isAmharic: isAmharic,
               searchController: _searchController,
@@ -344,41 +352,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
               onFilterSelected: (f) => setState(() => _selectedFilter = f),
               onBankFilterTap: _onBankFilterTap,
             ),
-            if (_selectedDate != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: GestureDetector(
-                  onTap: () => setState(() => _selectedDate = null),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F0FE),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}',
-                          style: const TextStyle(
-                            color: primaryColor,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.close, size: 14, color: primaryColor),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 16),
+
+            // ── Summary card ────────────────────────────────────────────────
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               child: MessagesStatsStrip(
                 isAmharic: isAmharic,
                 totalIncome: _totalIncome,
@@ -389,7 +366,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                     setState(() => _isAmountHidden = !_isAmountHidden),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
+
+            // ── Payment list ────────────────────────────────────────────────
             if (grouped.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 60),
@@ -409,7 +388,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                       const SizedBox(height: 10),
                       ...entry.value.map(
                         (m) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.only(bottom: 10),
                           child: MessageCard(
                             message: m,
                             isAmharic: isAmharic,
@@ -421,7 +400,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                     ],
                   ),
                 );
@@ -441,19 +420,23 @@ class _DateDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        const Expanded(child: Divider(color: Color(0xFFE5E7EB), thickness: 1)),
+        const Expanded(
+          child: Divider(color: AppColors.greyLight, thickness: 1),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Text(
             label,
             style: const TextStyle(
-              color: Color(0xFF6B7280),
+              color: AppColors.greyDark,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
           ),
         ),
-        const Expanded(child: Divider(color: Color(0xFFE5E7EB), thickness: 1)),
+        const Expanded(
+          child: Divider(color: AppColors.greyLight, thickness: 1),
+        ),
       ],
     );
   }

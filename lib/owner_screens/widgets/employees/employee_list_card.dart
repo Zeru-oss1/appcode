@@ -1,264 +1,363 @@
 import 'package:flutter/material.dart';
+import '../../../core/core/app_colors.dart';
 
 class EmployeeListCard extends StatelessWidget {
   final bool isAmharic;
   final Map<String, dynamic> employee;
+  final int index;
   final VoidCallback onManage;
   final VoidCallback onCancelOrRemove;
+
+  /// false ሲሆን "አስተካክል" / "ሰርዝ" buttons አይታዩም (home page ላይ ይጠቀም)
+  final bool showActions;
 
   const EmployeeListCard({
     super.key,
     required this.isAmharic,
     required this.employee,
+    required this.index,
     required this.onManage,
     required this.onCancelOrRemove,
+    this.showActions = true,
   });
-
-  static const Color primaryColor = Color(0xFF0052CC);
-  static const Color successColor = Color(0xFF16A34A);
-  static const Color warningColor = Color(0xFFF59E0B);
 
   @override
   Widget build(BuildContext context) {
-    bool isPending = employee['isPending'] == true;
-    bool isOnline = employee['isOnline'] == true;
-    bool isPaused = employee['isPaused'] == true;
-    String name =
-        employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
-    String permissionType = employee['permissionType'];
+    final bool isPending = employee['isPending'] == true;
+    final bool isOnline = employee['isOnline'] == true;
+    final bool isPaused = employee['isPaused'] == true;
 
-    String permissionLabel;
-    if (permissionType == 'all') {
-      permissionLabel = isAmharic
-          ? 'ሁሉንም የክፍያ መልዕክቶች ይቀበላል'
-          : 'Receives all payment messages';
-    } else if (permissionType == 'threshold') {
-      permissionLabel = isAmharic
-          ? 'ከተወሰነ መጠን በታች ብቻ'
-          : 'Only below a set amount';
+    final String name =
+        employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
+    final String? role = employee['role'] as String?;
+    final String roleLabel = (role != null && role.trim().isNotEmpty)
+        ? role.trim()
+        : (isAmharic ? 'ድርሻ አልተመዘገበም' : 'No role assigned');
+
+    // status chip values
+    final Color statusColor;
+    final String statusLabel;
+    if (isPending) {
+      statusColor = AppColors.pending;
+      statusLabel = isAmharic ? 'ግንኙነት በመጠባበቅ ላይ' : 'Pending';
+    } else if (isPaused) {
+      statusColor = AppColors.greyMedium;
+      statusLabel = isAmharic ? 'ለጊዜው ቆሟል' : 'Paused';
+    } else if (isOnline) {
+      statusColor = AppColors.success;
+      statusLabel = isAmharic ? 'በስራ ላይ' : 'Active';
     } else {
-      permissionLabel = isAmharic
-          ? 'በእጅ ማጽደቅ ያስፈልጋል'
-          : 'Manual approval required';
+      statusColor = AppColors.greyMedium;
+      statusLabel = isAmharic ? 'ኦፍላይን' : 'Offline';
     }
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.greyLight),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Stack(
-                children: [
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundColor: primaryColor.withValues(alpha: 0.1),
-                    child: Text(
-                      employee['name'] != null ? name[0].toUpperCase() : '👤',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: primaryColor,
-                        fontSize: 17,
-                      ),
-                    ),
-                  ),
-                  if (!isPending)
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: isOnline ? successColor : Colors.grey.shade400,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: isPending ? null : onManage,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 13, 14, 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // ── Avatar + online dot + index number ───────────────────
+                Stack(
+                  clipBehavior: Clip.none,
                   children: [
-                    Text(
-                      name,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
+                    CircleAvatar(
+                      radius: 22,
+                      backgroundColor: AppColors.blue.withValues(alpha: 0.1),
+                      child: Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.blue,
+                          fontSize: 16,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
+                    if (!isPending)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: Container(
+                          width: 11,
+                          height: 11,
                           decoration: BoxDecoration(
-                            color:
-                                (isPending
-                                        ? warningColor
-                                        : (isOnline
-                                              ? successColor
-                                              : Colors.grey))
-                                    .withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            isPending
-                                ? (isAmharic
-                                      ? 'ግንኙነት በመጠበቅ ላይ'
-                                      : 'Waiting Approval')
-                                : (isOnline
-                                      ? (isAmharic ? 'ንቁ' : 'Online')
-                                      : (isAmharic ? 'ኦፍላይን' : 'Offline')),
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.bold,
-                              color: isPending
-                                  ? warningColor
-                                  : (isOnline
-                                        ? successColor
-                                        : Colors.grey.shade600),
+                            color: isOnline
+                                ? AppColors.success
+                                : AppColors.greyMedium,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.white,
+                              width: 2,
                             ),
                           ),
                         ),
-                        if (isPaused) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade200,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              isAmharic ? 'ለጊዜው ቆሟል' : 'Paused',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey.shade700,
-                              ),
+                      ),
+                    // ── ተራ ቁጥር — avatar ታች-ግራ ───────────────────────────
+                    Positioned(
+                      left: 0,
+                      bottom: -6,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: AppColors.blue,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.white,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$index',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.white,
+                              height: 1,
                             ),
                           ),
-                        ],
-                      ],
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (!isPending) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF7F9FC),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.shield_outlined,
-                    size: 14,
-                    color: primaryColor,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      permissionLabel,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Colors.grey.shade700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-          ] else ...[
-            Text(
-              isAmharic
-                  ? 'ሰራተኛው PayBirr ከፍቶ ጥያቄውን እስኪቀበል ይጠብቁ'
-                  : 'Waiting for the employee to accept via PayBirr',
-              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
-            ),
-            const SizedBox(height: 10),
-          ],
-          Row(
-            children: [
-              if (isPending)
+                const SizedBox(width: 12),
+
+                // ── Name / Role / Status ──────────────────────────────────
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: onCancelOrRemove,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.red,
-                      side: const BorderSide(color: Colors.red),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: Text(
-                      isAmharic ? 'ጥያቄ ሰርዝ' : 'Cancel Request',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                )
-              else
-                Expanded(
-                  child: Container(
-                    height: 40,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                      gradient: const LinearGradient(
-                        colors: [primaryColor, Color(0xFF009B8C)],
-                      ),
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: onManage,
-                        child: Center(
-                          child: Text(
-                            isAmharic ? 'ያስተዳድሩ' : 'Manage',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14.5,
+                                color: AppColors.black,
+                              ),
+                              overflow: TextOverflow.ellipsis,
                             ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        roleLabel,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.greyDark,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+
+                      // ── Work hours (ካለ ብቻ) ──────────────────────────────
+                      Builder(
+                        builder: (_) {
+                          final startH = employee['workStartHour'];
+                          final startM = employee['workStartMinute'];
+                          final endH = employee['workEndHour'];
+                          final endM = employee['workEndMinute'];
+                          if (startH == null ||
+                              startM == null ||
+                              endH == null ||
+                              endM == null) {
+                            return const SizedBox.shrink();
+                          }
+                          final String start =
+                              '${startH.toString().padLeft(2, '0')}:${startM.toString().padLeft(2, '0')}';
+                          final String end =
+                              '${endH.toString().padLeft(2, '0')}:${endM.toString().padLeft(2, '0')}';
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.access_time_rounded,
+                                  size: 11,
+                                  color: AppColors.blue,
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  '$start – $end',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.greyDark,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+
+                      // ── Allowed banks (ካለ ብቻ) ───────────────────────────
+                      Builder(
+                        builder: (_) {
+                          final List<dynamic> banks =
+                              (employee['allowedBanks'] as List?)
+                                  ?.whereType<String>()
+                                  .toList() ??
+                              [];
+                          if (banks.isEmpty) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.account_balance_rounded,
+                                  size: 11,
+                                  color: AppColors.blue,
+                                ),
+                                const SizedBox(width: 3),
+                                Expanded(
+                                  child: Text(
+                                    banks.join(' · '),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.greyDark,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+
+                      const SizedBox(height: 6),
+                      // Status chip
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: statusColor,
                           ),
                         ),
                       ),
-                    ),
+                      if (isPending) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          isAmharic
+                              ? 'ሰራተኛው PayBirr ከፍቶ ጥያቄውን እስኪቀበል ይጠብቁ'
+                              : 'Waiting for the employee to accept via PayBirr',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.greyDark,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-            ],
+                const SizedBox(width: 10),
+
+                // ── Action button ─────────────────────────────────────────
+                if (showActions)
+                  if (isPending)
+                    _outlineBtn(
+                      label: isAmharic ? 'ሰርዝ' : 'Cancel',
+                      color: AppColors.error,
+                      onTap: onCancelOrRemove,
+                    )
+                  else
+                    _filledBtn(
+                      label: isAmharic ? 'አስተካክል' : 'Edit',
+                      onTap: onManage,
+                    ),
+              ],
+            ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filledBtn({required String label, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: AppColors.blue,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.blue.withValues(alpha: 0.25),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.bold,
+            color: AppColors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _outlineBtn({
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: color,
+          ),
+        ),
       ),
     );
   }

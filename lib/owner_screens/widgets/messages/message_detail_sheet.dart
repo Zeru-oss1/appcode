@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../core/core/app_colors.dart';
 
 class MessageDetailSheet extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -21,29 +22,36 @@ class MessageDetailSheet extends StatelessWidget {
         bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
       decoration: const BoxDecoration(
-        color: Colors.white,
+        color: AppColors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Drag handle
           Center(
             child: Container(
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey.shade300,
+                color: AppColors.greyLight,
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
           ),
           const SizedBox(height: 18),
+
           Text(
             isAmharic ? 'የክፍያ መልዕክት ዝርዝር' : 'Payment Message Detail',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 17,
+              color: AppColors.black,
+            ),
           ),
           const SizedBox(height: 16),
+
           _row(isAmharic ? 'ባንክ' : 'Bank', message['bank']),
           _row(
             isAmharic ? 'የገንዘብ መጠን' : 'Amount',
@@ -61,19 +69,24 @@ class MessageDetailSheet extends StatelessWidget {
           ),
           _row('Reference', message['referenceNumber']),
           const SizedBox(height: 10),
+
+          // Raw SMS
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF7F9FC),
-              borderRadius: BorderRadius.circular(10),
+              color: AppColors.greyBackground,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.greyLight),
             ),
             child: Text(
               message['rawSms'],
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFF4B5563)),
+              style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
             ),
           ),
           const SizedBox(height: 18),
+
+          // Action buttons
           Row(
             children: [
               Expanded(
@@ -87,11 +100,11 @@ class MessageDetailSheet extends StatelessWidget {
                       ),
                     );
                   },
-                  icon: const Icon(Icons.copy, size: 16),
+                  icon: const Icon(Icons.copy_rounded, size: 16),
                   label: Text(isAmharic ? 'ገልብጥ' : 'Copy'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF1565C0),
-                    side: const BorderSide(color: Color(0xFF1565C0)),
+                    foregroundColor: AppColors.blue,
+                    side: const BorderSide(color: AppColors.blue),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -115,11 +128,11 @@ class MessageDetailSheet extends StatelessWidget {
                       ),
                     );
                   },
-                  icon: const Icon(Icons.share, size: 16),
+                  icon: const Icon(Icons.share_rounded, size: 16),
                   label: Text(isAmharic ? 'አጋራ' : 'Share'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0052CC),
-                    foregroundColor: Colors.white,
+                    backgroundColor: AppColors.blue,
+                    foregroundColor: AppColors.white,
                     elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
@@ -145,7 +158,7 @@ class MessageDetailSheet extends StatelessWidget {
             width: 110,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
+              style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
             ),
           ),
           Expanded(
@@ -154,7 +167,7 @@ class MessageDetailSheet extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF1F2937),
+                color: AppColors.black,
               ),
             ),
           ),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../shared/more/security/change_pin_page.dart';
 import 'employee_more_dialogs.dart';
 
 void showLanguageSheet(
@@ -59,100 +60,235 @@ void showSecurityOptionsSheet(
   required bool autoLockEnabled,
   required ValueChanged<bool> onAutoLockChanged,
 }) {
-  var currentFingerprintEnabled = fingerprintEnabled;
-  var currentAutoLockEnabled = autoLockEnabled;
+  var fingerprint = fingerprintEnabled;
+  var autoLockTimeout = _AutoLockTimeout.fiveMinutes;
 
   showModalBottomSheet(
     context: context,
-    backgroundColor: Colors.white,
+    isScrollControlled: true,
+    backgroundColor: AppColors.white,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
     builder: (context) {
       return StatefulBuilder(
         builder: (context, setModalState) {
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 8,
-                    ),
-                    child: Text(
-                      isAmharic ? 'ደህንነት' : 'Security',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.black,
-                      ),
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Drag handle
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.greyLight,
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.lock_outline,
-                      color: AppColors.blue,
+                ),
+                const SizedBox(height: 18),
+
+                // Title
+                Text(
+                  isAmharic ? 'ደህንነት' : 'Security',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                    color: AppColors.black,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isAmharic
+                      ? 'አፑን ሳይጠቀሙ ሲቀሩ ራሱ ይቆልፋል'
+                      : 'App locks automatically when not in use',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.greyDark,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Change PIN tile
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.lock_outline,
+                    color: AppColors.blue,
+                  ),
+                  title: Text(
+                    isAmharic ? 'ሚስጥር ቁጥር መቀየሪያ' : 'Change PIN',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: AppColors.black,
                     ),
-                    title: Text(isAmharic ? 'PIN መቀየር' : 'Change PIN'),
-                    subtitle: Text(
-                      isAmharic
-                          ? 'የአፑን መክፈቻ PIN ይቀይሩ'
-                          : 'Change app opening PIN',
-                    ),
-                    trailing: const Icon(
-                      Icons.chevron_right,
+                  ),
+                  subtitle: Text(
+                    isAmharic
+                        ? 'የአፑን መክፈቻ ሚስጥር ቁጥር ይቀይሩ'
+                        : 'Change app opening PIN',
+                    style: const TextStyle(
+                      fontSize: 12,
                       color: AppColors.greyDark,
                     ),
-                    onTap: () {},
                   ),
-                  const Divider(height: 1, color: AppColors.greyLight),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.fingerprint,
-                      color: AppColors.blue,
-                    ),
-                    title: const Text('Fingerprint / Face ID'),
-                    trailing: Switch(
-                      value: currentFingerprintEnabled,
-                      activeThumbColor: AppColors.blue,
-                      onChanged: (value) {
-                        setModalState(() {
-                          currentFingerprintEnabled = value;
-                        });
-                        onFingerprintChanged(value);
-                      },
+                  trailing: const Icon(
+                    Icons.chevron_right,
+                    color: AppColors.greyDark,
+                  ),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChangePinPage(isAmharic: isAmharic),
+                      ),
+                    );
+                  },
+                ),
+
+                const Divider(height: 1, color: AppColors.greyLight),
+
+                // Fingerprint switch
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(
+                    Icons.fingerprint_rounded,
+                    color: AppColors.blue,
+                    size: 22,
+                  ),
+                  title: Text(
+                    isAmharic ? 'የጣት አሻራ' : 'Fingerprint',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: AppColors.black,
                     ),
                   ),
-                  const Divider(height: 1, color: AppColors.greyLight),
-                  ListTile(
-                    leading: const Icon(
+                  value: fingerprint,
+                  activeThumbColor: AppColors.blue,
+                  inactiveThumbColor: AppColors.greyMedium,
+                  inactiveTrackColor: AppColors.greyLight,
+                  onChanged: (v) {
+                    setModalState(() => fingerprint = v);
+                    onFingerprintChanged(v);
+                  },
+                ),
+
+                const Divider(height: 1, color: AppColors.greyLight),
+                const SizedBox(height: 16),
+
+                // Auto-Lock label
+                Row(
+                  children: [
+                    const Icon(
                       Icons.lock_clock_outlined,
-                      color: AppColors.blue,
+                      size: 16,
+                      color: AppColors.greyDark,
                     ),
-                    title: const Text('Auto Lock'),
-                    subtitle: const Text('Require PIN after closing'),
-                    trailing: Switch(
-                      value: currentAutoLockEnabled,
-                      activeThumbColor: AppColors.blue,
-                      onChanged: (value) {
-                        setModalState(() {
-                          currentAutoLockEnabled = value;
-                        });
-                        onAutoLockChanged(value);
-                      },
+                    const SizedBox(width: 6),
+                    Text(
+                      isAmharic ? 'ቆልፍ (ከስንት ደቂቃ በኋላ)' : 'Auto-Lock After',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.greyDark,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+
+                // Timeout selector - identical to owner
+                Row(
+                  children: _AutoLockTimeout.values.map((t) {
+                    final isSelected = t == autoLockTimeout;
+                    final isNever = t == _AutoLockTimeout.never;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: GestureDetector(
+                          onTap: () => setModalState(() => autoLockTimeout = t),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AppColors.blue
+                                  : AppColors.greyBackground,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isSelected
+                                    ? AppColors.blue
+                                    : AppColors.greyLight,
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  isNever
+                                      ? Icons.lock_open_outlined
+                                      : Icons.lock_outline_rounded,
+                                  size: 14,
+                                  color: isSelected
+                                      ? AppColors.white
+                                      : AppColors.greyDark,
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  t.label(isAmharic),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: isSelected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? AppColors.white
+                                        : AppColors.black,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
           );
         },
       );
     },
   );
+}
+
+// Auto-lock timeout options (same as owner)
+enum _AutoLockTimeout { fiveMinutes, tenMinutes, thirtyMinutes, never }
+
+extension _AutoLockTimeoutLabel on _AutoLockTimeout {
+  String label(bool isAmharic) {
+    switch (this) {
+      case _AutoLockTimeout.fiveMinutes:
+        return isAmharic ? '5 ደቂቃ' : '5 min';
+      case _AutoLockTimeout.tenMinutes:
+        return isAmharic ? '10 ደቂቃ' : '10 min';
+      case _AutoLockTimeout.thirtyMinutes:
+        return isAmharic ? '30 ደቂቃ' : '30 min';
+      case _AutoLockTimeout.never:
+        return isAmharic ? 'በጭራሽ' : 'Never';
+    }
+  }
 }
 
 void showThemeComingSoonSheet(BuildContext context) {

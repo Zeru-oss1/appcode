@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import '../../../core/core/app_colors.dart';
 
-// ***** ይህ Widget የአንድ ባንክ ስም + ፍቃድ መስጫ ማብሪያ/ማጥፊያ (Switch) ያሳያል *****
+/// Widget የአንድ ባንክ ስም + ፍቃድ መስጫ ማብሪያ/ማጥፊያ (Switch) ያሳያል
 class BankPermissionTile extends StatelessWidget {
   final String bankName;
   final bool isFree; // ነጻ ባንክ ከሆነ true (ቴሌብር/CBE)
@@ -23,9 +24,9 @@ class BankPermissionTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.white,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.grey.shade200),
+        border: Border.all(color: AppColors.greyLight),
       ),
       child: Row(
         children: [
@@ -38,6 +39,7 @@ class BankPermissionTile extends StatelessWidget {
                     style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
+                      color: AppColors.black,
                     ),
                   ),
                 ),
@@ -49,13 +51,13 @@ class BankPermissionTile extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFB75E).withValues(alpha: 0.2),
+                      color: AppColors.blue.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
                       isAmharic ? 'ፕሪሚየም' : 'Premium',
                       style: const TextStyle(
-                        color: Color(0xFFED8F03),
+                        color: AppColors.blue,
                         fontWeight: FontWeight.bold,
                         fontSize: 10,
                       ),
@@ -67,7 +69,7 @@ class BankPermissionTile extends StatelessWidget {
           ),
           Switch(
             value: isEnabled,
-            activeThumbColor: const Color(0xFF0052CC),
+            activeThumbColor: AppColors.blue,
             onChanged: onChanged,
           ),
         ],

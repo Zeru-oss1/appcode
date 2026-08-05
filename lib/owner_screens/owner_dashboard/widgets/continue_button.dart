@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import '../utils/app_colors.dart';
+import '../../../../core/core/app_colors.dart';
 
-/// ከታች ቋሚ የሆነው "እሺ ቀጥል" ቁልፍ - gradient ተነስቶ ጠንካራ ሰማያዊ ቀለም ብቻ ይጠቀማል።
+/// ከታች ቋሚ የሆነው "እሺ ቀጥል" ቁልፍ።
 class ContinueButton extends StatelessWidget {
   final String label;
   final VoidCallback onPressed;
@@ -18,11 +18,11 @@ class ContinueButton extends StatelessWidget {
       width: double.infinity,
       height: 55,
       decoration: BoxDecoration(
-        color: AppColors.primary,
+        color: AppColors.blue,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.35),
+            color: AppColors.blue.withValues(alpha: 0.35),
             blurRadius: 16,
             offset: const Offset(0, 8),
           ),
@@ -37,7 +37,7 @@ class ContinueButton extends StatelessWidget {
             child: Text(
               label,
               style: const TextStyle(
-                color: Colors.white,
+                color: AppColors.white,
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
               ),

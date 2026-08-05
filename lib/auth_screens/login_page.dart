@@ -503,7 +503,7 @@ class _LoginPageState extends State<LoginPage> {
                                                         const LinearGradient(
                                                           colors: [
                                                             AppColors.blue,
-                                                            AppColors.success,
+                                                            Color(0xFF1E88E5),
                                                           ],
                                                           begin: Alignment
                                                               .centerLeft,

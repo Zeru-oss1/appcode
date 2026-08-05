@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
-import 'widgets/employees/shop_plan_card.dart';
+import '../core/core/app_colors.dart';
 import 'widgets/employees/employee_list_card.dart';
-import 'widgets/employees/add_employee_sheet.dart';
-import 'widgets/employees/info_sheet.dart';
+import 'widgets/employees/add_employee_page.dart';
 import 'employee_settings_page.dart';
 
 class ManageEmployeesPage extends StatefulWidget {
   final bool isAmharic;
   final String businessName;
+  final List<Map<String, dynamic>> employees; // shared from owner_main_screen
   final VoidCallback? onGoToPremium;
   final VoidCallback? onGoToMessages;
 
@@ -15,6 +15,7 @@ class ManageEmployeesPage extends StatefulWidget {
     super.key,
     required this.isAmharic,
     required this.businessName,
+    required this.employees,
     this.onGoToPremium,
     this.onGoToMessages,
   });
@@ -24,50 +25,28 @@ class ManageEmployeesPage extends StatefulWidget {
 }
 
 class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
-  // Brand Colors
-  static const Color primaryColor = Color(0xFF0052CC);
-  static const Color greenGradientColor = Color(0xFF009B8C); // አዲሱ አረንጓዴ ከለር
-
   static const int _employeeLimit = 2;
 
   final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
   final bool _isPremiumUser = false;
 
-  final List<Map<String, dynamic>> _employees = [
-    {
-      'id': '1',
-      'name': 'ሙሉጌታ አለሙ',
-      'phone': '911223344',
-      'isPending': false,
-      'isOnline': true,
-      'isPaused': false,
-      'permissionType': 'all',
-      'threshold': null,
-      'allowedBanks': ['ቴሌብር', 'CBE'],
-      'todayMessageCount': 5,
-    },
-    {
-      'id': '2',
-      'name': 'ሰለሞን',
-      'phone': '922334455',
-      'isPending': true,
-      'isOnline': false,
-      'isPaused': false,
-      'permissionType': 'manual',
-      'threshold': null,
-      'allowedBanks': ['CBE'],
-      'todayMessageCount': 0,
-    },
-  ];
+  // local reference — mutations (add/remove) go through widget.employees
+  List<Map<String, dynamic>> get _employees => widget.employees;
+
+  bool get isAmharic => widget.isAmharic;
 
   Future<void> _onRefresh() async {
     await Future.delayed(const Duration(seconds: 1));
     setState(() {});
   }
 
+  // ── Add employee — opens full screen page ────────────────────────────────────
   void _onAddEmployeePressed() {
-    bool isAmharic = widget.isAmharic;
-    if (_employees.length >= _employeeLimit && !_isPremiumUser) {
+    final bool limitReached =
+        _employees.length >= _employeeLimit && !_isPremiumUser;
+
+    if (limitReached) {
+      // show upgrade bottom sheet (original logic)
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -75,82 +54,77 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 ? 'ከ$_employeeLimit ሰራተኞች በላይ ለማከል ፕሪሚየም ያስፈልጋል!'
                 : 'Premium required to add more than $_employeeLimit employees!',
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.white,
               fontWeight: FontWeight.bold,
             ),
           ),
-          backgroundColor: const Color(0xFFDC2626),
+          backgroundColor: AppColors.error,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
         ),
       );
+      widget.onGoToPremium?.call();
       return;
     }
 
-    // የተስተካከለው እና ፎርሙን የሚጠራው ኮድ
-    showAddEmployeeSheet(
-      context: context,
-      isAmharic: isAmharic,
-      onConnect: (phone, name) {
-        setState(() {
-          _employees.add({
-            'id': DateTime.now().millisecondsSinceEpoch.toString(),
-            'name': name,
-            'phone': phone,
-            'isPending': true,
-            'isOnline': false,
-            'isPaused': false,
-            'permissionType': 'manual',
-            'threshold': null,
-            'allowedBanks': ['CBE'],
-            'todayMessageCount': 0,
-          });
-        });
-      },
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddEmployeePage(
+          isAmharic: isAmharic,
+          ownerEnabledBanks: _ownerEnabledBanks,
+          onSave: (data) {
+            setState(() => _employees.add(data));
+          },
+        ),
+      ),
     );
   }
 
   void _cancelOrRemoveEmployee(Map<String, dynamic> employee) {
-    bool isAmharic = widget.isAmharic;
-    bool isPending = employee['isPending'] == true;
+    final bool isPending = employee['isPending'] == true;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        backgroundColor: AppColors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(
           isPending
               ? (isAmharic ? 'ጥያቄውን መሰረዝ ይፈልጋሉ?' : 'Cancel this request?')
               : (isAmharic ? 'ሰራተኛውን ማስወገድ ይፈልጋሉ?' : 'Remove this employee?'),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
         ),
         content: Text(
           isAmharic
               ? 'ይህ ግንኙነት ይቋረጣል፣ ወደፊት መልሰው ማገናኘት ይችላሉ።'
               : 'This connection will be removed. You can reconnect later.',
           style: TextStyle(
-            fontSize: 14,
+            fontSize: 13.5,
             height: 1.5,
-            color: Colors.grey.shade700,
+            color: AppColors.greyDark,
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            style: TextButton.styleFrom(foregroundColor: Colors.grey.shade600),
-            child: Text(isAmharic ? 'አይ' : 'Cancel'),
+            child: Text(
+              isAmharic ? 'አይ' : 'Cancel',
+              style: const TextStyle(color: AppColors.greyDark),
+            ),
           ),
           TextButton(
             onPressed: () {
               setState(() => _employees.remove(employee));
               Navigator.pop(context);
             },
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
             child: Text(
               isAmharic ? 'አስወግድ' : 'Remove',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+              style: const TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
         ],
@@ -162,151 +136,320 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => EmployeeSettingsPage(
-          isAmharic: widget.isAmharic,
+        builder: (_) => EmployeeSettingsPage(
+          isAmharic: isAmharic,
           employee: employee,
           allEmployees: _employees,
           ownerEnabledBanks: _ownerEnabledBanks,
           isPremiumUser: _isPremiumUser,
           onGoToMessages: widget.onGoToMessages,
           onUpdated: () => setState(() {}),
-          onRemoved: () {
-            setState(() => _employees.remove(employee));
-          },
+          onRemoved: () => setState(() => _employees.remove(employee)),
         ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    bool isAmharic = widget.isAmharic;
-    bool hasEmployees = _employees.isNotEmpty;
+  // ─── Business Summary Card ────────────────────────────────────────────────────
+  Widget _buildSummaryCard() {
+    final int count = _employees.length;
+    final double progress = count / _employeeLimit;
 
-    Widget addButton = Container(
-      width: double.infinity,
-      height: 50,
-      margin: const EdgeInsets.only(bottom: 16),
+    return Container(
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(25),
-        gradient: const LinearGradient(
-          colors: [primaryColor, greenGradientColor],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        ),
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.greyLight),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: _onAddEmployeePressed,
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Left: store icon + info ───────────────────────────────────────
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.blue.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.storefront_rounded,
+              color: AppColors.blue,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(
-                  Icons.add_circle_outline,
-                  color: Colors.white,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
                 Text(
-                  isAmharic ? 'አዲስ ሰራተኛ ጨምር' : 'Add New Employee',
+                  widget.businessName,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.black,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      '$count / $_employeeLimit',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.blue,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: LinearProgressIndicator(
+                          value: progress.clamp(0.0, 1.0),
+                          minHeight: 6,
+                          backgroundColor: AppColors.greyLight,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            progress >= 1.0 ? AppColors.error : AppColors.blue,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  isAmharic
+                      ? 'ነፃ ተጠቃሚ $_employeeLimit ሰራተኞች ብቻ ማስገባት ይችላል።'
+                      : 'Free plan allows up to $_employeeLimit employees.',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.greyDark,
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 12),
+
+          // ── Right: upgrade button ─────────────────────────────────────────
+          if (!_isPremiumUser)
+            GestureDetector(
+              onTap: () => widget.onGoToPremium?.call(),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.blue, width: 1.5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.diamond_outlined,
+                      color: AppColors.blue,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      isAmharic ? 'ያሳድጉ' : 'Upgrade',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.blue,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Section header ───────────────────────────────────────────────────────────
+  Widget _buildSectionHeader() {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            isAmharic ? 'የእኔ ሰራተኞች' : 'My Employees',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: AppColors.black,
+            ),
+          ),
+        ),
+        // total count badge only
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: AppColors.blue.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            '${_employees.length}',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: AppColors.blue,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ─── Add button ───────────────────────────────────────────────────────────────
+  Widget _buildAddButton() {
+    final bool limitReached =
+        _employees.length >= _employeeLimit && !_isPremiumUser;
+
+    return GestureDetector(
+      onTap: _onAddEmployeePressed,
+      child: Container(
+        width: double.infinity,
+        height: 48,
+        decoration: BoxDecoration(
+          color: limitReached ? AppColors.greyLight : AppColors.blue,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: limitReached
+              ? null
+              : [
+                  BoxShadow(
+                    color: AppColors.blue.withValues(alpha: 0.28),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              limitReached ? Icons.lock_outline_rounded : Icons.add_rounded,
+              color: limitReached ? AppColors.greyDark : AppColors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            Text(
+              isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.bold,
+                color: limitReached ? AppColors.greyDark : AppColors.white,
+              ),
+            ),
+          ],
         ),
       ),
     );
+  }
 
+  // ─── Empty state ──────────────────────────────────────────────────────────────
+  Widget _buildEmptyState() {
     return Container(
-      color: const Color(0xFFF8FAFC),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 36),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.greyLight),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: AppColors.blue.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.group_outlined,
+              color: AppColors.blue,
+              size: 28,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            isAmharic ? 'ገና ምንም ሰራተኛ አልተጨመረም' : 'No employees added yet',
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: AppColors.black,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isAmharic
+                ? 'ከታች ያለውን ቁልፍ ተጭነው ሰራተኛ ይጨምሩ'
+                : 'Tap the button below to add your first employee',
+            style: const TextStyle(fontSize: 12, color: AppColors.greyDark),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Build ────────────────────────────────────────────────────────────────────
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.greyBackground,
       child: RefreshIndicator(
-        color: primaryColor,
-        backgroundColor: Colors.white,
+        color: AppColors.blue,
+        backgroundColor: AppColors.white,
         onRefresh: _onRefresh,
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      isAmharic
-                          ? 'የክፍያ መልዕክት ፍቃድ እና ማጋራትን ያስተዳድሩ'
-                          : 'Manage payment message permissions and sharing',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.grey.shade600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.info_outline_rounded,
-                      color: primaryColor,
-                      size: 22,
-                    ),
-                    onPressed: () =>
-                        showEmployeePageInfoSheet(context, isAmharic),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              ShopPlanCard(
-                isAmharic: isAmharic,
-                businessName: widget.businessName,
-                employeeCount: _employees.length,
-                employeeLimit: _employeeLimit,
-                isPremiumUser: _isPremiumUser,
-                onUpgradeTap: () => widget.onGoToPremium?.call(),
-              ),
-              const SizedBox(height: 24),
-              if (!hasEmployees) addButton,
-              Text(
-                isAmharic ? 'የእኔ ሰራተኞች' : 'My Employees',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1E293B),
-                ),
-              ),
+              // ── 1. Business summary card ─────────────────────────────────
+              _buildSummaryCard(),
+              const SizedBox(height: 20),
+
+              // ── 2. Section header ────────────────────────────────────────
+              _buildSectionHeader(),
               const SizedBox(height: 12),
-              if (!hasEmployees)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 30),
-                  child: Center(
-                    child: Text(
-                      isAmharic
-                          ? 'ገና ምንም ሰራተኛ አልተጨመረም'
-                          : 'No employees added yet',
-                      style: TextStyle(
-                        color: Colors.grey.shade500,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                )
+
+              // ── 3. Employee cards or empty state ─────────────────────────
+              if (_employees.isEmpty)
+                _buildEmptyState()
               else
-                ..._employees.map(
-                  (emp) => EmployeeListCard(
+                ...List.generate(_employees.length, (i) {
+                  final emp = _employees[i];
+                  return EmployeeListCard(
                     isAmharic: isAmharic,
                     employee: emp,
+                    index: i + 1,
                     onManage: () => _openManagePage(emp),
                     onCancelOrRemove: () => _cancelOrRemoveEmployee(emp),
-                  ),
-                ),
-              if (hasEmployees) ...[const SizedBox(height: 16), addButton],
+                  );
+                }),
+
+              const SizedBox(height: 14),
+
+              // ── 4. Add employee button ───────────────────────────────────
+              _buildAddButton(),
             ],
           ),
         ),

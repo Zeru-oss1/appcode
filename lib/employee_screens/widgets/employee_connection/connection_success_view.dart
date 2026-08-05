@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:paybirr/core/core/app_colors.dart';
 
 // ***** State D: Success *****
 
@@ -37,7 +38,7 @@ class ConnectionSuccessView extends StatelessWidget {
                 width: 90,
                 height: 90,
                 decoration: const BoxDecoration(
-                  color: successColor,
+                  color: AppColors.blue,
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(

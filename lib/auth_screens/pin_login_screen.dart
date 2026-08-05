@@ -8,12 +8,16 @@ class PinLoginScreen extends StatefulWidget {
   final String language;
   final VoidCallback onSuccess;
   final VoidCallback? onForgotPin;
+  final String fullName;
+  final String phoneNumber;
 
   const PinLoginScreen({
     super.key,
     required this.language,
     required this.onSuccess,
     this.onForgotPin,
+    this.fullName = '',
+    this.phoneNumber = '',
   });
 
   @override
@@ -69,8 +73,8 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         MaterialPageRoute(
           builder: (context) => RoleSelectionPage(
             language: widget.language,
-            fullName: '',
-            phoneNumber: '',
+            fullName: widget.fullName,
+            phoneNumber: widget.phoneNumber,
           ),
         ),
       );

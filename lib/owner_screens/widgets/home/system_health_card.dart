@@ -1,388 +1,213 @@
 import 'package:flutter/material.dart';
+import '../../../core/core/app_colors.dart';
 
-class SystemHealthCard extends StatefulWidget {
+/// Mock state - Firebase/Background Service ከገቡ በኋላ እውነተኛ data ይተካዋል
+class SystemStatusBanner extends StatelessWidget {
+  final bool notificationEnabled;
+  final bool internetConnected;
+  final bool backgroundRunning;
   final bool isAmharic;
-  final bool isNotificationListenerActive;
-  final bool isInternetConnected;
-  final bool isBackgroundServiceActive;
-  final VoidCallback? onFixPressed;
+  final VoidCallback onFixPressed;
 
-  const SystemHealthCard({
+  const SystemStatusBanner({
     super.key,
+    required this.notificationEnabled,
+    required this.internetConnected,
+    required this.backgroundRunning,
     required this.isAmharic,
-    required this.isNotificationListenerActive,
-    required this.isInternetConnected,
-    required this.isBackgroundServiceActive,
-    this.onFixPressed,
+    required this.onFixPressed,
+  });
+
+  bool get _hasIssue =>
+      !notificationEnabled || !internetConnected || !backgroundRunning;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeInOut,
+      child: _hasIssue
+          ? _WarningCard(
+              notificationEnabled: notificationEnabled,
+              internetConnected: internetConnected,
+              backgroundRunning: backgroundRunning,
+              isAmharic: isAmharic,
+              onFixPressed: onFixPressed,
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+}
+
+class _WarningCard extends StatefulWidget {
+  final bool notificationEnabled;
+  final bool internetConnected;
+  final bool backgroundRunning;
+  final bool isAmharic;
+  final VoidCallback onFixPressed;
+
+  const _WarningCard({
+    required this.notificationEnabled,
+    required this.internetConnected,
+    required this.backgroundRunning,
+    required this.isAmharic,
+    required this.onFixPressed,
   });
 
   @override
-  State<SystemHealthCard> createState() => _SystemHealthCardState();
+  State<_WarningCard> createState() => _WarningCardState();
 }
 
-class _SystemHealthCardState extends State<SystemHealthCard>
+class _WarningCardState extends State<_WarningCard>
     with SingleTickerProviderStateMixin {
-  // --- Design Tokens ---
-  static const Color primaryBlue = Color(0xFF0052CC);
-  static const Color secondaryTeal = Color(0xFF009B8C);
-  static const Color activeGreen = Color(0xFF10B981);
-  static const Color errorRed = Color(0xFFDC2626);
-  static const Color warningOrange = Color(0xFFF59E0B);
-  static const Color backgroundGrey = Color(0xFFF3F4F6);
-
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
+  late AnimationController _ctrl;
+  late Animation<double> _fade;
+  late Animation<Offset> _slide;
 
   @override
   void initState() {
     super.initState();
-    // Subtle Pulse Animation for the Active Dot
-    _pulseController = AnimationController(
+    _ctrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 0.4, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
+      duration: const Duration(milliseconds: 250),
+    )..forward();
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeIn);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, -0.3),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOut));
   }
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
-  bool get _allHealthy =>
-      widget.isNotificationListenerActive &&
-      widget.isInternetConnected &&
-      widget.isBackgroundServiceActive;
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(
+        position: _slide,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.pending.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: AppColors.pending.withValues(alpha: 0.30),
+              width: 1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.black.withValues(alpha: 0.04),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(
+                    Icons.warning_amber_rounded,
+                    color: AppColors.pending,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    widget.isAmharic ? 'ትኩረት ያስፈልጋል' : 'Attention Required',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.black,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (!widget.notificationEnabled)
+                _IssueRow(
+                  label: widget.isAmharic
+                      ? 'Notification ጠፍቷል'
+                      : 'Notification disabled',
+                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  onTap: widget.onFixPressed,
+                ),
+              if (!widget.backgroundRunning)
+                _IssueRow(
+                  label: widget.isAmharic
+                      ? 'Background Service ቆሟል'
+                      : 'Background Service stopped',
+                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  onTap: widget.onFixPressed,
+                ),
+              if (!widget.internetConnected)
+                _IssueRow(
+                  label: widget.isAmharic ? 'Internet የለም' : 'No internet',
+                  buttonLabel: widget.isAmharic ? 'ደግመህ ሞክር' : 'Retry',
+                  onTap: widget.onFixPressed,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IssueRow extends StatelessWidget {
+  final String label;
+  final String buttonLabel;
+  final VoidCallback onTap;
+
+  const _IssueRow({
+    required this.label,
+    required this.buttonLabel,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _showDetailsBottomSheet(context),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        width: double.infinity,
-        // Height is implicitly compact when healthy, expands smoothly on error
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [
-            BoxShadow(
-              color: primaryBlue.withValues(alpha: 0.06), // Soft blue shadow
-              blurRadius: 15,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: _allHealthy ? _buildHealthyState() : _buildErrorState(),
-      ),
-    );
-  }
-
-  // ===========================================================================
-  // 1. HEALTHY STATE (COMPACT BANNER)
-  // ===========================================================================
-  Widget _buildHealthyState() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          children: [
-            // Pulsing Green Dot
-            AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (context, child) {
-                return Opacity(
-                  opacity: _pulseAnimation.value,
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: const BoxDecoration(
-                      color: activeGreen,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(width: 8),
-            Text(
-              widget.isAmharic ? 'PayBirr ንቁ ነው' : 'PayBirr Active',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF1F2937),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        // Compact Status Chips
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _buildSmallChip('🔔', widget.isAmharic ? 'ማሳወቂያ' : 'Notif'),
-            _buildSmallChip('🌐', widget.isAmharic ? 'ኢንተርኔት' : 'Net'),
-            _buildSmallChip('⚙️', widget.isAmharic ? 'አገልግሎት' : 'Service'),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSmallChip(String emoji, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: backgroundGrey,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(emoji, style: const TextStyle(fontSize: 12)),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF4B5563),
-            ),
-          ),
-          const SizedBox(width: 4),
-          const Icon(Icons.check, size: 12, color: activeGreen),
-        ],
-      ),
-    );
-  }
-
-  // ===========================================================================
-  // 2. ERROR STATE (ACTIONABLE)
-  // ===========================================================================
-  Widget _buildErrorState() {
-    final bool isNotifError = !widget.isNotificationListenerActive;
-
-    final String title = isNotifError
-        ? (widget.isAmharic
-              ? 'የማሳወቂያ ፈቃድ ያስፈልጋል'
-              : 'Notification Access Required')
-        : (widget.isAmharic
-              ? 'የኢንተርኔት ግንኙነት ተቋርጧል'
-              : 'Internet Connection Lost');
-
-    final String subtitle = isNotifError
-        ? (widget.isAmharic
-              ? 'የክፍያ መልዕክቶችን ማንበብ አልተቻለም።'
-              : 'Payment messages cannot be detected.')
-        : (widget.isAmharic
-              ? 'መልዕክቶችን ማስተላለፍ አልተቻለም።'
-              : 'Messages cannot be forwarded.');
-
-    final String btnText = isNotifError
-        ? (widget.isAmharic ? 'አሁን አስተካክል' : 'Fix Now')
-        : (widget.isAmharic ? 'አገናኝ' : 'Reconnect');
-
-    final Color errorThemeColor = isNotifError ? errorRed : warningOrange;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: errorThemeColor.withValues(alpha: 0.1),
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            isNotifError
-                ? Icons.notifications_off_rounded
-                : Icons.wifi_off_rounded,
-            color: errorThemeColor,
-            size: 20,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        // Action Button with Gradient
-        InkWell(
-          onTap: widget.onFixPressed,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [primaryBlue, secondaryTeal],
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              btnText,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ===========================================================================
-  // 3. BOTTOM SHEET (DETAILED STATUS)
-  // ===========================================================================
-  void _showDetailsBottomSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                widget.isAmharic ? 'የስርዓት ሁኔታ ዝርዝር' : 'System Status Details',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
-                ),
-              ),
-              const SizedBox(height: 20),
-              _buildBottomSheetRow(
-                icon: Icons.notifications_active_rounded,
-                title: widget.isAmharic
-                    ? 'የማሳወቂያ መስማት'
-                    : 'Notification Listener',
-                isActive: widget.isNotificationListenerActive,
-                activeText: widget.isAmharic ? 'ገባሪ' : 'Active',
-                inactiveText: widget.isAmharic ? 'ተቋርጧል' : 'Disabled',
-              ),
-              _buildBottomSheetRow(
-                icon: Icons.wifi_rounded,
-                title: widget.isAmharic
-                    ? 'የኢንተርኔት ግንኙነት'
-                    : 'Internet Connection',
-                isActive: widget.isInternetConnected,
-                activeText: widget.isAmharic ? 'ተገናኝቷል' : 'Connected',
-                inactiveText: widget.isAmharic ? 'ተቋርጧል' : 'Disconnected',
-              ),
-              _buildBottomSheetRow(
-                icon: Icons.settings_applications_rounded,
-                title: widget.isAmharic
-                    ? 'የበስተጀርባ አገልግሎት'
-                    : 'Background Service',
-                isActive: widget.isBackgroundServiceActive,
-                activeText: widget.isAmharic ? 'እየሰራ ነው' : 'Running',
-                inactiveText: widget.isAmharic ? 'ቆሟል' : 'Stopped',
-              ),
-              const SizedBox(height: 20),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildBottomSheetRow({
-    required IconData icon,
-    required String title,
-    required bool isActive,
-    required String activeText,
-    required String inactiveText,
-  }) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: isActive
-                  ? activeGreen.withValues(alpha: 0.1)
-                  : errorRed.withValues(alpha: 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              icon,
-              size: 20,
-              color: isActive ? activeGreen : errorRed,
-            ),
-          ),
-          const SizedBox(width: 16),
+          const Icon(Icons.cancel_outlined, size: 14, color: AppColors.error),
+          const SizedBox(width: 6),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF374151),
-                  ),
-                ),
-                Text(
-                  isActive ? activeText : inactiveText,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: isActive ? activeGreen : errorRed,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: AppColors.greyDark,
+              ),
             ),
           ),
-          if (isActive)
-            const Icon(Icons.check_circle_rounded, color: activeGreen, size: 20)
-          else
-            const Icon(Icons.error_rounded, color: errorRed, size: 20),
+          GestureDetector(
+            onTap: onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: AppColors.pending,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                buttonLabel,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.white,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

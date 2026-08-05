@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/core/app_colors.dart';
 
 class MessagesStatsStrip extends StatelessWidget {
   final bool isAmharic;
@@ -23,104 +24,159 @@ class MessagesStatsStrip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.greyLight),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: AppColors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
+          // ── Total income ──────────────────────────────────────────────────
           Expanded(
-            flex: 2,
+            flex: 5,
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isAmharic ? 'የዛሬ ጠቅላላ ገቢ' : "Today's Total",
+                        isAmharic ? 'የዛሬ ጠቅላላ ገቢ' : "Today's Total Income",
                         style: const TextStyle(
-                          fontSize: 11.5,
-                          color: Color(0xFF6B7280),
+                          fontSize: 11,
+                          color: AppColors.greyDark,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Text(
                         isAmountHidden
-                            ? '••••••'
+                            ? '•••••'
                             : '${totalIncome.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
                         style: const TextStyle(
-                          fontSize: 17,
+                          fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: Color(0xFF1F2937),
+                          color: AppColors.black,
                         ),
                       ),
                     ],
                   ),
                 ),
-                IconButton(
-                  onPressed: onToggleHidden,
-                  icon: Icon(
-                    isAmountHidden
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                    size: 18,
-                    color: const Color(0xFF9CA3AF),
+                GestureDetector(
+                  onTap: onToggleHidden,
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.greyBackground,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      isAmountHidden
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 17,
+                      color: AppColors.greyDark,
+                    ),
                   ),
-                  constraints: const BoxConstraints(),
-                  padding: EdgeInsets.zero,
                 ),
               ],
             ),
           ),
-          Container(width: 1, height: 32, color: const Color(0xFFE5E7EB)),
-          Expanded(
-            child: _statItem(
-              label: isAmharic ? 'የተላለፉ' : 'Forwarded',
-              value: '$forwardedCount',
-              color: const Color(0xFF2E7D32),
-            ),
-          ),
-          Container(width: 1, height: 32, color: const Color(0xFFE5E7EB)),
-          Expanded(
-            child: _statItem(
-              label: isAmharic ? 'በመጠባበቅ ላይ' : 'Pending',
-              value: '$pendingCount',
-              color: const Color(0xFFF9A825),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _statItem({
-    required String label,
-    required String value,
-    required Color color,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280)),
+          Container(
+            width: 1,
+            height: 36,
+            margin: const EdgeInsets.symmetric(horizontal: 14),
+            color: AppColors.greyLight,
           ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.bold,
-              color: color,
+
+          // ── Forwarded ─────────────────────────────────────────────────────
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isAmharic ? 'የተላለፉ' : 'Forwarded',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.greyDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.blue.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$forwardedCount',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(width: 10),
+
+          // ── Pending ───────────────────────────────────────────────────────
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isAmharic ? 'ያልተላለፉ' : 'Pending',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.greyDark,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.error.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$pendingCount',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.error,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ],

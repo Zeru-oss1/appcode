@@ -29,6 +29,7 @@ class OwnerDashboardTexts {
       'skip_back': 'ተመለስ',
       'ok_continue': 'እሺ ቀጥል',
       'error_business_name': 'እባክዎ የንግድዎን ስም ያስገቡ!',
+      'error_business_name_short': 'የንግድ ስም ቢያንስ 3 ፊደል መሆን አለበት!',
       'error_phone': 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!',
       'need_employee': 'እባክዎ ቢያንስ አንድ ሰራተኛ ያክሉ ወይም "ለጊዜው ዝለል" የሚለውን ይጫኑ።',
       'exit_title': 'መውጣት ይፈልጋሉ?',
@@ -64,6 +65,8 @@ class OwnerDashboardTexts {
       'skip_back': 'Go Back',
       'ok_continue': 'OK, Continue',
       'error_business_name': 'Please enter your business name!',
+      'error_business_name_short':
+          'Business name must be at least 3 characters!',
       'error_phone': 'Please enter a valid phone number!',
       'need_employee':
           'Please add at least one employee, or tap "Skip for now".',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/core/app_colors.dart';
 
 class HomeQuickActions extends StatelessWidget {
   final bool isAmharic;
@@ -16,15 +17,9 @@ class HomeQuickActions extends StatelessWidget {
     this.onGoToMessages,
   });
 
-  static const Color primaryColor = Color(0xFF0052CC);
-  static const Color secondaryColor = Color(0xFF009B8C);
-  static const Color goldColor = Color(0xFFCA8A04);
-  static const Color successColor = Color(0xFF16A34A);
-
   Widget _tile({
     required IconData icon,
     required String label,
-    required Color color,
     required VoidCallback? onTap,
   }) {
     return Expanded(
@@ -52,10 +47,10 @@ class HomeQuickActions extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
+                    color: AppColors.blue.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(icon, color: color, size: 20),
+                  child: Icon(icon, color: AppColors.blue, size: 20),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -81,28 +76,24 @@ class HomeQuickActions extends StatelessWidget {
         _tile(
           icon: Icons.person_add_alt_1_rounded,
           label: isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee',
-          color: secondaryColor,
           onTap: onGoToEmployees,
         ),
         const SizedBox(width: 10),
         _tile(
           icon: Icons.account_balance_rounded,
           label: isAmharic ? 'ባንኮች' : 'Banks',
-          color: primaryColor,
           onTap: onGoToBanks,
         ),
         const SizedBox(width: 10),
         _tile(
           icon: Icons.workspace_premium_rounded,
           label: isAmharic ? 'ፕሪሚየም' : 'Premium',
-          color: goldColor,
           onTap: onGoToPremium,
         ),
         const SizedBox(width: 10),
         _tile(
           icon: Icons.forum_rounded,
           label: isAmharic ? 'መልዕክቶች' : 'Messages',
-          color: successColor,
           onTap: onGoToMessages,
         ),
       ],

@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import 'transaction_model.dart';
 
-class HistorySummaryCard extends StatelessWidget {
+class HistorySummaryCard extends StatefulWidget {
   final bool isAmharic;
   final List<TransactionModel> transactions;
+
   const HistorySummaryCard({
     super.key,
     required this.isAmharic,
@@ -12,145 +13,168 @@ class HistorySummaryCard extends StatelessWidget {
   });
 
   @override
+  State<HistorySummaryCard> createState() => _HistorySummaryCardState();
+}
+
+class _HistorySummaryCardState extends State<HistorySummaryCard> {
+  bool _visible = true;
+
+  @override
   Widget build(BuildContext context) {
-    final successful = transactions
+    final successful = widget.transactions
         .where((t) => t.status == TransactionStatus.success)
         .toList();
-    final totalAmount = successful.fold<double>(0, (sum, t) => sum + t.amount);
-    final count = transactions.length;
-    final avg = successful.isEmpty ? 0 : totalAmount / successful.length;
-    final currency = isAmharic ? 'ብር' : 'ETB';
-
-    final Map<Bank, double> byBank = {};
-    for (final t in successful) {
-      byBank[t.bank] = (byBank[t.bank] ?? 0) + t.amount;
-    }
+    final total = successful.fold<double>(0, (s, t) => s + t.amount);
+    final count = widget.transactions.length;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(18),
+        gradient: LinearGradient(
+          colors: [AppColors.blue, AppColors.blue.withValues(alpha: 0.82)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: AppColors.black.withValues(alpha: 0.05),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            color: AppColors.blue.withValues(alpha: 0.30),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          Text(
-            isAmharic ? 'ጠቅላላ ገቢ' : 'Total Income',
-            style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${totalAmount.toStringAsFixed(0)} $currency',
-            style: const TextStyle(
-              fontSize: 26,
-              fontWeight: FontWeight.w700,
-              color: AppColors.blue,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _StatItem(
-                  label: isAmharic ? 'የክፍያ ብዛት' : 'Total Payments',
-                  value: '$count',
-                ),
-              ),
-              Container(width: 1, height: 32, color: AppColors.greyLight),
-              Expanded(
-                child: _StatItem(
-                  label: isAmharic ? 'አማካይ መጠን' : 'Average Amount',
-                  value: '${avg.toStringAsFixed(0)} $currency',
-                ),
-              ),
-            ],
-          ),
-          if (byBank.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const Divider(height: 1, color: AppColors.greyLight),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: byBank.entries
-                  .map(
-                    (e) => _BankChip(
-                      bank: e.key,
-                      amount: e.value,
-                      currency: currency,
+          // decorative circles
+          Positioned(top: -20, right: -20, child: _circle(80, 0.07)),
+          Positioned(bottom: -16, right: 50, child: _circle(52, 0.05)),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // label + eye
+                Row(
+                  children: [
+                    Text(
+                      widget.isAmharic ? 'ጠቅላላ ገቢ' : 'Total Income',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.white.withValues(alpha: 0.80),
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.3,
+                      ),
                     ),
-                  )
-                  .toList(),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () => setState(() => _visible = !_visible),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: AppColors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          _visible
+                              ? Icons.visibility_rounded
+                              : Icons.visibility_off_rounded,
+                          color: AppColors.white,
+                          size: 16,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                // amount
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: _visible
+                      ? Text(
+                          '${total.toStringAsFixed(0)} ${widget.isAmharic ? "ብር" : "ETB"}',
+                          key: const ValueKey('show'),
+                          style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.white,
+                            letterSpacing: -0.5,
+                          ),
+                        )
+                      : Text(
+                          '••••• ${widget.isAmharic ? "ብር" : "ETB"}',
+                          key: const ValueKey('hide'),
+                          style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.white,
+                            letterSpacing: 3,
+                          ),
+                        ),
+                ),
+                const SizedBox(height: 14),
+                // divider
+                Container(
+                  height: 1,
+                  color: AppColors.white.withValues(alpha: 0.18),
+                ),
+                const SizedBox(height: 12),
+                // count row
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.receipt_rounded,
+                      color: AppColors.white,
+                      size: 14,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      widget.isAmharic ? '$count ክፍያዎች' : '$count Payments',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppColors.white.withValues(alpha: 0.85),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        widget.isAmharic
+                            ? '${successful.length} ተሳክቷል'
+                            : '${successful.length} Success',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );
   }
-}
 
-class _StatItem extends StatelessWidget {
-  final String label;
-  final String value;
-  const _StatItem({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 11, color: AppColors.greyMedium),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            color: AppColors.black,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _BankChip extends StatelessWidget {
-  final Bank bank;
-  final double amount;
-  final String currency;
-  const _BankChip({
-    required this.bank,
-    required this.amount,
-    required this.currency,
-  });
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _circle(double size, double opacity) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      width: size,
+      height: size,
       decoration: BoxDecoration(
-        color: bank.color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        '${bank.label}: ${amount.toStringAsFixed(0)} $currency',
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: bank.color,
-        ),
+        shape: BoxShape.circle,
+        color: AppColors.white.withValues(alpha: opacity),
       ),
     );
   }
