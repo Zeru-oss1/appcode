@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/app_session.dart';
+import '../../../auth_screens/login/login_page.dart';
 import 'settings_tile.dart';
 import '../dialogs/pin_verify_dialog.dart';
 import '../dialogs/change_phone_sheet.dart';
@@ -31,20 +33,30 @@ class AccountSettingsCard extends StatelessWidget {
   Future<void> _handleDeleteAccount(BuildContext context) async {
     final verified = await showPinVerifyDialog(context, isAmharic: isAmharic);
     if (!verified || !context.mounted) return;
+
     showDeleteAccountDialog(
       context,
       isAmharic: isAmharic,
-      onConfirmed: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isAmharic
-                  ? 'የማጥፋት ጥያቄዎ ተቀብሏል (Demo)'
-                  : 'Deletion request received (Demo)',
-            ),
-            behavior: SnackBarBehavior.floating,
-          ),
+      onConfirmed: () async {
+        debugPrint('[DELETE ACCOUNT] Starting account deletion...');
+
+        // ── UI Only — Delete ALL local data (back to fresh install) ──
+        // TODO(Firebase): Also delete Firestore user document + sub-collections
+        await AppSession.deleteAccount();
+
+        debugPrint('[DELETE ACCOUNT] AppSession.deleteAccount() completed');
+
+        if (!context.mounted) return;
+
+        debugPrint('[DELETE ACCOUNT] Navigating to LoginPage...');
+
+        // Navigate to LoginPage (phone number entry) — FLOW A
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+          (route) => false,
         );
+
+        debugPrint('[DELETE ACCOUNT] Navigation completed');
       },
     );
   }

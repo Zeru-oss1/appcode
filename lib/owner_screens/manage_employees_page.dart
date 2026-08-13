@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
+import '../services/payment_limit_service.dart';
+import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
 import 'employee_settings_page.dart';
+import 'payment_premium_page.dart';
 
 class ManageEmployeesPage extends StatefulWidget {
   final bool isAmharic;
@@ -25,49 +30,59 @@ class ManageEmployeesPage extends StatefulWidget {
 }
 
 class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
-  static const int _employeeLimit = 2;
+  // ── Employee plan limits ───────────────────────────────────
+  static const int _freePlanLimit = 2;
+  static const int _premiumPlanLimit = 4;
+
+  // ── PaymentLimitService ────────────────────────────────────
+  final _limitService = PaymentLimitService();
+  StreamSubscription<bool>? _premiumSub;
+  bool _isPremiumUser = false;
 
   final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
-  final bool _isPremiumUser = false;
 
-  // local reference — mutations (add/remove) go through widget.employees
   List<Map<String, dynamic>> get _employees => widget.employees;
-
+  int get _employeeLimit => _isPremiumUser ? _premiumPlanLimit : _freePlanLimit;
   bool get isAmharic => widget.isAmharic;
+
+  @override
+  void initState() {
+    super.initState();
+    // Re-sync premium on every init. TODO: Remove when Firebase is connected.
+    PaymentLimitService().debugSetPremium(AppSession.isPremium);
+    _isPremiumUser = _limitService.isPremium;
+    _premiumSub = _limitService.isPremiumStream.listen((val) {
+      if (mounted) setState(() => _isPremiumUser = val);
+    });
+  }
+
+  @override
+  void dispose() {
+    _premiumSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> _onRefresh() async {
     await Future.delayed(const Duration(seconds: 1));
     setState(() {});
   }
 
-  // ── Add employee — opens full screen page ────────────────────────────────────
-  void _onAddEmployeePressed() {
-    final bool limitReached =
-        _employees.length >= _employeeLimit && !_isPremiumUser;
-
-    if (limitReached) {
-      // show upgrade bottom sheet (original logic)
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic
-                ? 'ከ$_employeeLimit ሰራተኞች በላይ ለማከል ፕሪሚየም ያስፈልጋል!'
-                : 'Premium required to add more than $_employeeLimit employees!',
-            style: const TextStyle(
-              color: AppColors.white,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+  // ── Premium flow ───────────────────────────────────────────
+  void _openPremiumFlow() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PaymentPremiumPage(
+          isAmharic: isAmharic,
+          onFinished: () => Navigator.of(context).pop(),
         ),
-      );
-      widget.onGoToPremium?.call();
-      return;
-    }
+      ),
+    );
+  }
+
+  // ── Add employee ─────────────────────────────────────────────────────────────
+  void _onAddEmployeePressed() {
+    // Hard block — limit ደርሶ ምንም አይሆንም
+    if (_employees.length >= _employeeLimit) return;
 
     Navigator.push(
       context,
@@ -153,7 +168,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   // ─── Business Summary Card ────────────────────────────────────────────────────
   Widget _buildSummaryCard() {
     final int count = _employees.length;
-    final double progress = count / _employeeLimit;
+    final double progress = (count / _employeeLimit).clamp(0.0, 1.0);
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -204,7 +219,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 Row(
                   children: [
                     Text(
-                      '$count / $_employeeLimit',
+                      _isPremiumUser
+                          ? '$count / $_premiumPlanLimit'
+                          : '$count / $_freePlanLimit',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -229,9 +246,13 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  isAmharic
-                      ? 'ነፃ ተጠቃሚ $_employeeLimit ሰራተኞች ብቻ ማስገባት ይችላል።'
-                      : 'Free plan allows up to $_employeeLimit employees.',
+                  _isPremiumUser
+                      ? (isAmharic
+                            ? 'ፕሪሚየም — እስከ አራት ሰራተኞች መጨመር ይችላሉ።'
+                            : 'Premium — you can add four employees.')
+                      : (isAmharic
+                            ? 'ነፃ ተጠቃሚ $_freePlanLimit ሰራተኞች ብቻ ማስገባት ይችላል።'
+                            : 'Free plan allows up to $_freePlanLimit employees.'),
                   style: const TextStyle(
                     fontSize: 11,
                     color: AppColors.greyDark,
@@ -318,8 +339,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   // ─── Add button ───────────────────────────────────────────────────────────────
   Widget _buildAddButton() {
-    final bool limitReached =
-        _employees.length >= _employeeLimit && !_isPremiumUser;
+    final bool limitReached = _employees.length >= _employeeLimit;
 
     return GestureDetector(
       onTap: _onAddEmployeePressed,

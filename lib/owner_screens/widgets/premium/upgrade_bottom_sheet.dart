@@ -59,7 +59,7 @@ Future<void> showUpgradeBottomSheet({
             ],
           ),
           const SizedBox(height: 16),
-          ..._bullet(isAmharic ? 'ያልተገደበ ሰራተኞች' : 'Unlimited Employees'),
+          ..._bullet(isAmharic ? 'እስከ 4 ሰራተኞች ጨምሩ' : 'Add up to 4 employees'),
           ..._bullet(isAmharic ? 'ሁሉንም ባንኮች ይጠቀሙ' : 'Use all supported banks'),
           ..._bullet(isAmharic ? 'ስማርት ሪፖርቶች' : 'Smart reports'),
           const SizedBox(height: 18),
@@ -75,11 +75,16 @@ Future<void> showUpgradeBottomSheet({
                 backgroundColor: PremiumColors.primary,
                 foregroundColor: Colors.white,
                 elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
               ),
               child: Text(
                 isAmharic ? 'ፕላኖችን ይመልከቱ' : 'See Plans',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
@@ -90,14 +95,24 @@ Future<void> showUpgradeBottomSheet({
 }
 
 List<Widget> _bullet(String text) => [
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded, size: 17, color: PremiumColors.success),
-            const SizedBox(width: 8),
-            Text(text, style: const TextStyle(fontSize: 13.5, color: PremiumColors.textPrimary)),
-          ],
+  Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      children: [
+        const Icon(
+          Icons.check_circle_rounded,
+          size: 17,
+          color: PremiumColors.success,
         ),
-      ),
-    ];
+        const SizedBox(width: 8),
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 13.5,
+            color: PremiumColors.textPrimary,
+          ),
+        ),
+      ],
+    ),
+  ),
+];

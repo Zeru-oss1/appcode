@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 
+/// RoleSelectionPage is only reached in FLOW A (new user, after ProfileSetupScreen).
+/// It saves the chosen role to AppSession then navigates:
+///   owner    → OwnerDashboardPage (registers business name)
+///   employee → EmployeeConnectionPage (MANDATORY — businessName is set here)
+///
+/// FLOW B (returning user) never reaches this page.
 class RoleSelectionPage extends StatefulWidget {
   final String language;
   final String fullName;
@@ -46,7 +53,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
     },
   };
 
-  void _onContinuePressed() {
+  Future<void> _onContinuePressed() async {
     if (selectedRole == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -54,21 +61,38 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
           backgroundColor: AppColors.error,
         ),
       );
-    } else if (selectedRole == 'owner') {
+      return;
+    }
+
+    // TODO: Replace with Firebase Auth / Firestore.
+    // Save role + identity fields to AppSession so FLOW B can skip this page.
+    AppSession.role = selectedRole!;
+    AppSession.fullName = widget.fullName;
+    AppSession.phoneNumber = widget.phoneNumber;
+    AppSession.language = widget.language;
+    await AppSession.save();
+
+    if (!mounted) return;
+
+    if (selectedRole == 'owner') {
+      // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => OwnerDashboardPage(
+          builder: (_) => OwnerDashboardPage(
             language: widget.language,
             ownerName: widget.fullName,
           ),
         ),
       );
     } else if (selectedRole == 'employee') {
+      // FLOW A employee: EmployeeConnectionPage is MANDATORY.
+      // It is the only place businessName is discovered (via mock/Firestore invitation).
+      // Never skip this page in FLOW A.
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => EmployeeConnectionPage(
+          builder: (_) => EmployeeConnectionPage(
             language: widget.language,
             employeeName: widget.fullName,
             employeePhone: widget.phoneNumber,
@@ -84,7 +108,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
     required IconData icon,
     required String roleValue,
   }) {
-    bool isSelected = selectedRole == roleValue;
+    final isSelected = selectedRole == roleValue;
 
     return GestureDetector(
       onTap: () => setState(() => selectedRole = roleValue),
@@ -164,7 +188,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    var texts = pageTexts[widget.language]!;
+    final texts = pageTexts[widget.language]!;
 
     return Scaffold(
       backgroundColor: AppColors.white,

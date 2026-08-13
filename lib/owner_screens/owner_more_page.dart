@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
+import '../services/payment_limit_service.dart';
 import '../shared/more/help/shared_help_support_card.dart';
 import '../shared/more/about/shared_about_legal_card.dart';
 import '../shared/more/security/shared_security_settings_card.dart';
@@ -38,17 +41,63 @@ class OwnerMorePage extends StatefulWidget {
 }
 
 class _OwnerMorePageState extends State<OwnerMorePage> {
-  final bool _isPremiumUser = false;
-  final int _premiumDaysLeft = 45;
-  String _phoneNumber = '+251 91 234 5678';
+  // ── PaymentLimitService ──────────────────────────────────────
+  final _limitService = PaymentLimitService();
+  StreamSubscription<bool>? _premiumSub;
+
+  bool _isPremiumUser = false;
+  int _premiumDaysLeft = 0;
+
+  // TODO: Replace with Firebase Auth / Firestore.
+  // Phone number sourced from AppSession.
+  late String _phoneNumber;
   late String _ownerNameLocal;
   late String _businessNameLocal;
 
   @override
   void initState() {
     super.initState();
-    _ownerNameLocal = widget.ownerName;
-    _businessNameLocal = widget.businessName;
+    // TODO: Replace with Firebase Auth / Firestore.
+    _ownerNameLocal = AppSession.fullName.isNotEmpty
+        ? AppSession.fullName
+        : widget.ownerName;
+    _businessNameLocal = AppSession.businessName.isNotEmpty
+        ? AppSession.businessName
+        : widget.businessName;
+    _phoneNumber = AppSession.phoneNumber.isNotEmpty
+        ? AppSession.phoneNumber
+        : '+251 91 234 5678';
+
+    // ── የፕሪሚየም ሁኔታ ከ PaymentLimitService ያንብብ ──────────────
+    // Re-sync on every init to handle logout/login within same session.
+    // TODO: Remove when Firebase is connected.
+    PaymentLimitService().debugSetPremium(AppSession.isPremium);
+    _isPremiumUser = _limitService.isPremium;
+    _premiumDaysLeft = _calcDaysLeft();
+
+    // Real-time stream — ፕሪሚየም ሲቀየር UI ወዲያውኑ ይዘምናል
+    _premiumSub = _limitService.isPremiumStream.listen((isPremium) {
+      if (mounted) {
+        setState(() {
+          _isPremiumUser = isPremium;
+          _premiumDaysLeft = _calcDaysLeft();
+        });
+      }
+    });
+  }
+
+  /// Firestore ላይ premiumExpiresAt ካለ ቀሪ ቀናት ያሰላል
+  int _calcDaysLeft() {
+    // TODO(Firebase): premiumExpiresAt ቀጥታ ከ Firestore doc ማንበብ ሲታከል
+    // ዋጋውን ከ PaymentLimitService expose አድርጎ ማምጣት ይቻላል።
+    // አሁን: isPremium = true ከሆነ 30 ቀን placeholder፣ false ከሆነ 0
+    return _limitService.isPremium ? 30 : 0;
+  }
+
+  @override
+  void dispose() {
+    _premiumSub?.cancel();
+    super.dispose();
   }
 
   void _showComingSoon(String amharicText, String englishText) {
@@ -77,10 +126,16 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
                 businessName: _businessNameLocal,
                 phoneNumber: _phoneNumber,
                 isAmharic: isAmharic,
-                onProfileUpdated: (data) => setState(() {
-                  _ownerNameLocal = data['name'] ?? _ownerNameLocal;
-                  _businessNameLocal = data['business'] ?? _businessNameLocal;
-                }),
+                onProfileUpdated: (data) async {
+                  setState(() {
+                    _ownerNameLocal = data['name'] ?? _ownerNameLocal;
+                    _businessNameLocal = data['business'] ?? _businessNameLocal;
+                  });
+                  // TODO: Replace with Firebase Auth / Firestore.
+                  AppSession.fullName = _ownerNameLocal;
+                  AppSession.businessName = _businessNameLocal;
+                  await AppSession.save();
+                },
               ),
               const SizedBox(height: 24),
               PremiumStatusCard(
@@ -123,17 +178,18 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
               AccountSettingsCard(
                 isAmharic: isAmharic,
                 phoneNumber: _phoneNumber,
-                onPhoneUpdated: (newPhone) =>
-                    setState(() => _phoneNumber = newPhone),
+                onPhoneUpdated: (newPhone) async {
+                  setState(() => _phoneNumber = newPhone);
+                  // TODO: Replace with Firebase Auth / Firestore.
+                  AppSession.phoneNumber = newPhone;
+                  await AppSession.save();
+                },
               ),
               const SizedBox(height: 24),
               DonationCard(isAmharic: isAmharic),
               const SizedBox(height: 24),
-              LogoutSection(
-                isAmharic: isAmharic,
-                onLoggedOut: () =>
-                    _showComingSoon('ወጥተዋል (Demo)', 'Logged out (Demo)'),
-              ),
+              // LogoutSection handles its own pushAndRemoveUntil internally.
+              LogoutSection(isAmharic: isAmharic, onLoggedOut: () {}),
             ],
           ),
         ),

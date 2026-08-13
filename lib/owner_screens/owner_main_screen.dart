@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
+import '../services/payment_limit_service.dart';
 import 'today_payments_page.dart';
 import 'manage_employees_page.dart';
 import 'payment_premium_page.dart';
@@ -34,7 +37,14 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
 
   final int _announcementCount = 2;
 
-  // ── Shared employees list — both TodayPaymentsPage and ManageEmployeesPage use this ──
+  // ── PaymentLimitService ─────────────────────────────────────
+  final _limitService = PaymentLimitService();
+  StreamSubscription<bool>? _premiumSub;
+  bool _isPremium = false;
+
+  // ── Shared employees list — single source of truth.
+  // Both TodayPaymentsPage and ManageEmployeesPage receive the exact same
+  // List instance. No List.from(), toList(), or copy is ever created.
   final List<Map<String, dynamic>> _employees = [
     {
       'id': '1',
@@ -69,7 +79,29 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
   @override
   void initState() {
     super.initState();
-    _currentLanguage = widget.language;
+    // TODO: Replace with Firebase Auth / Firestore.
+    _currentLanguage = AppSession.language.isNotEmpty
+        ? AppSession.language
+        : widget.language;
+
+    // ── PaymentLimitService ─────────────────────────────────────
+    // Re-sync premium state on every screen init — handles the case where
+    // the user logs out and back in within the same app session.
+    // TODO: Remove when Firebase is connected.
+    PaymentLimitService().debugSetPremium(AppSession.isPremium);
+    _isPremium = _limitService.isPremium;
+    _premiumSub = _limitService.isPremiumStream.listen((val) {
+      if (mounted) setState(() => _isPremium = val);
+    });
+
+    // TODO(Firebase): login ሲሆን ownerUid ን ስጥ
+    // _limitService.initialize(ownerUid: FirebaseAuth.instance.currentUser!.uid);
+  }
+
+  @override
+  void dispose() {
+    _premiumSub?.cancel();
+    super.dispose();
   }
 
   void _onItemTapped(int index) {
@@ -149,8 +181,12 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
   }
 
   PreferredSizeWidget _buildHomeAppBar(BuildContext context, bool isAmharic) {
-    final initials = widget.ownerName.isNotEmpty
-        ? widget.ownerName[0].toUpperCase()
+    // TODO: Replace with Firebase Auth / Firestore.
+    final displayName = AppSession.fullName.isNotEmpty
+        ? AppSession.fullName
+        : widget.ownerName;
+    final initials = displayName.isNotEmpty
+        ? displayName[0].toUpperCase()
         : '?';
     return PreferredSize(
       preferredSize: const Size.fromHeight(72),
@@ -194,7 +230,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                 // Shop name
                 Expanded(
                   child: Text(
-                    widget.businessName,
+                    // TODO: Replace with Firebase Auth / Firestore.
+                    AppSession.businessName.isNotEmpty
+                        ? AppSession.businessName
+                        : widget.businessName,
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       color: AppColors.black,
@@ -249,32 +288,48 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                   ],
                 ),
                 const SizedBox(width: 8),
-                // Premium badge
+                // Premium badge — ሁኔታ ላይ ተመስርቶ ይቀያየራል
                 GestureDetector(
                   onTap: () => _showUpgradeTeaser(context),
-                  child: Container(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.blue.withValues(alpha: 0.08),
+                      color: _isPremium
+                          ? const Color(0xFFFEF3C7)
+                          : AppColors.blue.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppColors.blue, width: 1),
+                      border: Border.all(
+                        color: _isPremium
+                            ? const Color(0xFFF59E0B)
+                            : AppColors.blue,
+                        width: 1,
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.workspace_premium_rounded,
-                          color: AppColors.blue,
+                        Icon(
+                          _isPremium
+                              ? Icons.star_rounded
+                              : Icons.workspace_premium_rounded,
+                          color: _isPremium
+                              ? const Color(0xFFD97706)
+                              : AppColors.blue,
                           size: 14,
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          isAmharic ? 'ያሳድጉ' : 'Premium',
-                          style: const TextStyle(
-                            color: AppColors.blue,
+                          _isPremium
+                              ? (isAmharic ? 'ፕሪሚየም' : 'Premium')
+                              : (isAmharic ? 'ያሳድጉ' : 'Upgrade'),
+                          style: TextStyle(
+                            color: _isPremium
+                                ? const Color(0xFFD97706)
+                                : AppColors.blue,
                             fontWeight: FontWeight.bold,
                             fontSize: 12,
                           ),
@@ -324,7 +379,6 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
     required String title,
     required String subtitle,
   }) {
-    // used both inline and by _AnnouncementsPage
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
@@ -375,6 +429,15 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
   Widget build(BuildContext context) {
     bool isAmharic = _currentLanguage == 'አማርኛ';
 
+    // TODO: Replace with Firebase Auth / Firestore.
+    final displayOwnerName = AppSession.fullName.isNotEmpty
+        ? AppSession.fullName
+        : widget.ownerName;
+    final displayBusinessName = AppSession.businessName.isNotEmpty
+        ? AppSession.businessName
+        : widget.businessName;
+
+    // Pass the exact same _employees instance to both pages — no copies.
     final List<Widget> pages = [
       TodayPaymentsPage(
         isAmharic: isAmharic,
@@ -385,7 +448,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
       ),
       ManageEmployeesPage(
         isAmharic: isAmharic,
-        businessName: widget.businessName,
+        businessName: displayBusinessName,
         employees: _employees,
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
@@ -393,10 +456,15 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
       NotificationsLogPage(isAmharic: isAmharic),
       OwnerMorePage(
         isAmharic: isAmharic,
-        businessName: widget.businessName,
-        ownerName: widget.ownerName,
+        businessName: displayBusinessName,
+        ownerName: displayOwnerName,
         currentLanguage: _currentLanguage,
-        onLanguageChanged: (lang) => setState(() => _currentLanguage = lang),
+        onLanguageChanged: (lang) {
+          // TODO: Replace with Firebase Auth / Firestore.
+          AppSession.language = lang;
+          AppSession.save();
+          setState(() => _currentLanguage = lang);
+        },
         onGoToHome: () => _onItemTapped(0),
         onGoToPremium: () => _openPremiumFlow(context),
       ),
@@ -421,7 +489,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                   size: 18,
                 ),
                 label: Text(
-                  isAmharic ? 'ችግር ሪፖርት ያድርጉ' : 'Report a Problem',
+                  isAmharic ? 'ችግሮችን ያሳውቁን' : 'Report a Problem',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -456,9 +524,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
         drawer: buildOwnerDrawer(
           context: context,
           isAmharic: isAmharic,
-          ownerName: widget.ownerName,
-          businessName: widget.businessName,
-          onLogout: () => Navigator.pop(context),
+          ownerName: displayOwnerName,
+          businessName: displayBusinessName,
+          isPremium: _isPremium,
+          onLogout: () {}, // actual logout is handled inside the drawer tile
           onGoToPremium: () => _showUpgradeTeaser(context),
         ),
 

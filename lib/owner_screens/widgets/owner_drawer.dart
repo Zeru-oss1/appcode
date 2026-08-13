@@ -3,6 +3,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/owner_screens/widgets/owner_profile_pages.dart';
 import 'package:paybirr/owner_screens/payment_premium_page.dart';
+import 'package:paybirr/services/app_session.dart';
+import 'package:paybirr/auth_screens/pin_login_screen.dart';
 
 Widget buildOwnerDrawer({
   required BuildContext context,
@@ -287,10 +289,10 @@ class _DrawerHeaderState extends State<_DrawerHeader> {
                 _isConnected
                     ? (widget.isAmharic ? 'ተገናኝቷል' : 'Connected')
                     : (widget.isAmharic ? 'በማገናኘት ላይ...' : 'Connecting...'),
-                style: TextStyle(
-                  color: AppColors.white.withValues(alpha: 0.80),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
+                style: const TextStyle(
+                  color: AppColors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               const Spacer(),
@@ -332,7 +334,7 @@ class _DrawerHeaderState extends State<_DrawerHeader> {
                     ),
                   ),
                   child: Text(
-                    widget.isAmharic ? '⭐ ፕሪሚየም' : '⭐ Premium',
+                    widget.isAmharic ? '⭐ ፕሪሚየም ተጠቃሚ' : '⭐ Premium user',
                     style: TextStyle(
                       color: AppColors.pending.withValues(alpha: 0.85),
                       fontSize: 11,
@@ -485,9 +487,22 @@ class _LogoutTile extends StatelessWidget {
             ),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              onLogout();
+            onPressed: () async {
+              Navigator.pop(ctx); // close dialog
+              Navigator.pop(context); // close drawer
+              // TODO: Replace with Firebase Auth / Firestore.
+              await AppSession.clearSession();
+              if (context.mounted) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) => PinLoginScreen(
+                      language: AppSession.language,
+                      onSuccess: () {},
+                    ),
+                  ),
+                  (route) => false,
+                );
+              }
             },
             child: Text(
               isAmharic ? 'አዎ፣ ውጣ' : 'Yes, Logout',

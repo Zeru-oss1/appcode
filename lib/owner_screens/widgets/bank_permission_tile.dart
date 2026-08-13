@@ -1,22 +1,36 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
 
-/// Widget የአንድ ባንክ ስም + ፍቃድ መስጫ ማብሪያ/ማጥፊያ (Switch) ያሳያል
+/// Widget — አንድ ባንክ ስም + switch ያሳያል
+/// isPremium ሲሆን premium banks ይበሩ፣ ካልሆነ lock ይሆናሉ
 class BankPermissionTile extends StatelessWidget {
-  final String bankName;
-  final bool isFree; // ነጻ ባንክ ከሆነ true (ቴሌብር/CBE)
+  final String bankName; // English key (stored in data)
+  final String? amharicName; // Amharic display name (optional)
+  final bool isFree;
+  final bool isPremium; // ← አዲስ — global premium state
   final bool isEnabled;
   final ValueChanged<bool> onChanged;
+  final VoidCallback? onLockedTap;
   final bool isAmharic;
 
   const BankPermissionTile({
     super.key,
     required this.bankName,
+    this.amharicName,
     required this.isFree,
+    required this.isPremium,
     required this.isEnabled,
     required this.onChanged,
     required this.isAmharic,
+    this.onLockedTap,
   });
+
+  String get _displayName {
+    if (isAmharic && amharicName != null) return amharicName!;
+    return bankName;
+  }
+
+  bool get _isLocked => !isFree && !isPremium;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +38,7 @@ class BankPermissionTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: _isLocked ? AppColors.greyBackground : AppColors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: AppColors.greyLight),
       ),
@@ -35,11 +49,11 @@ class BankPermissionTile extends StatelessWidget {
               children: [
                 Flexible(
                   child: Text(
-                    bankName,
-                    style: const TextStyle(
+                    _displayName,
+                    style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
-                      color: AppColors.black,
+                      color: _isLocked ? AppColors.greyMedium : AppColors.black,
                     ),
                   ),
                 ),
@@ -67,11 +81,25 @@ class BankPermissionTile extends StatelessWidget {
               ],
             ),
           ),
-          Switch(
-            value: isEnabled,
-            activeThumbColor: AppColors.blue,
-            onChanged: onChanged,
-          ),
+          // Locked → lock icon, Unlocked → switch
+          if (_isLocked)
+            GestureDetector(
+              onTap: onLockedTap,
+              child: const Padding(
+                padding: EdgeInsets.all(8.0),
+                child: Icon(
+                  Icons.lock_rounded,
+                  color: AppColors.greyMedium,
+                  size: 20,
+                ),
+              ),
+            )
+          else
+            Switch(
+              value: isEnabled,
+              activeColor: AppColors.blue,
+              onChanged: onChanged,
+            ),
         ],
       ),
     );

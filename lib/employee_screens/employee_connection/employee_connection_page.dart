@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../employee_main_screen.dart';
+import '../../services/app_session.dart';
 import 'connection_top_bar.dart';
 import 'waiting_invitation_view.dart';
 import 'invitation_found_view.dart';
@@ -70,13 +71,12 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
     return _ScreenState.waiting;
   }
 
-  void _handleRefresh() {
-    setState(() => _screenState = _resolveInitialState());
-  }
+  void _handleRefresh() =>
+      setState(() => _screenState = _resolveInitialState());
 
   void _handleConnect() {
     setState(() => _screenState = _ScreenState.connecting);
-    // TODO: ወደፊት Firebase pairing document እዚህ ላይ ይዘመናል
+    // TODO: ወደፊት Firebase pairing document እዚህ ላይ ይዘምናል
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (!mounted) return;
       setState(() => _screenState = _ScreenState.permission);
@@ -94,11 +94,24 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
     setState(() => _screenState = _ScreenState.success);
   }
 
-  void _handleGetStarted() {
+  // FLOW A employee final step:
+  // Save session data (await!) then navigate to EmployeeMainScreen.
+  // pushAndRemoveUntil removes the entire FLOW A stack so back button
+  // cannot return to ConnectionPage or RoleSelectionPage.
+  Future<void> _handleGetStarted() async {
+    // TODO: Replace with Firebase Auth / Firestore.
+    AppSession.businessName = _mockBusinessName;
+    AppSession.employeeName = widget.employeeName;
+    AppSession.role = 'employee';
+    // Always await save() before navigating — ensures FLOW B works correctly.
+    await AppSession.save();
+
+    if (!mounted) return;
+
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(
-        builder: (context) => EmployeeMainScreen(
+        builder: (_) => EmployeeMainScreen(
           language: _currentLanguage,
           employeeName: widget.employeeName,
           employeePhone: widget.employeePhone,
@@ -111,19 +124,18 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
 
   @override
   Widget build(BuildContext context) {
-    bool isAmharic = _currentLanguage == 'አማርኛ';
+    final isAmharic = _currentLanguage == 'አማርኛ';
 
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: ConnectionTopBar(
         onBackPressed: () {
-          // ተቀበል ከተባለ በኋላ (connecting, permission, success) ላይ ከሆነ ወደ ኋላ መመለስ አይሰራም
+          // Once connecting/permission/success — back is disabled.
           if (_screenState == _ScreenState.connecting ||
               _screenState == _ScreenState.permission ||
               _screenState == _ScreenState.success) {
-            return; // ምንም አያደርግም
+            return;
           }
-          // ገና ካልተቀበለ ግን ወደ ኋላ ይመለሳል
           Navigator.of(context).maybePop();
         },
         currentLanguage: _currentLanguage,

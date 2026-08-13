@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
+import '../services/bank_filter_service.dart';
 import 'widgets/messages/messages_search_filter_section.dart';
 import 'widgets/messages/messages_stats_strip.dart';
 import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
+import '../services/payment_limit_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -24,16 +26,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   DateTime? _selectedDate;
 
   final TextEditingController _searchController = TextEditingController();
+  final _bankService = BankFilterService();
+  final _limitService = PaymentLimitService();
 
   late List<Map<String, dynamic>> _messages;
-
-  final List<Map<String, dynamic>> _bankFilters = [
-    {'name': 'ቴሌብር', 'isFree': true},
-    {'name': 'CBE', 'isFree': true},
-    {'name': 'Dashen Bank', 'isFree': false},
-    {'name': 'Awash Bank', 'isFree': false},
-    {'name': 'Abyssinia Bank', 'isFree': false},
-  ];
 
   @override
   void initState() {
@@ -200,14 +196,17 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     }
   }
 
-  void _onBankFilterTap(String bankName, bool isFree) {
-    if (!isFree) {
+  void _onBankFilterTap(String bankKey, bool isFree) {
+    final isPremium = _limitService.isPremium;
+
+    // ── Premium bank ስለሆነ እና user premium ያልሆነ ከሆነ ──
+    if (!isFree && !isPremium) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             widget.isAmharic
-                ? '$bankName ን ለማጣራት እባክዎ የፕሪሚየም ተጠቃሚ ይሁኑ!'
-                : 'To filter by $bankName, please upgrade to Premium!',
+                ? '${_bankService.displayName(bankKey, widget.isAmharic)} ን ለማጣራት እባክዎ የፕሪሚየም ተጠቃሚ ይሁኑ!'
+                : 'To filter by ${_bankService.displayName(bankKey, false)}, please upgrade to Premium!',
             style: const TextStyle(
               fontWeight: FontWeight.bold,
               color: AppColors.white,
@@ -223,7 +222,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
       );
       return;
     }
-    setState(() => _selectedFilter = bankName);
+
+    setState(() => _selectedFilter = bankKey);
   }
 
   void _onMessageAction(String id, String newStatus) {
@@ -342,15 +342,23 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
             ),
 
             // ── Search + Filter chips ───────────────────────────────────────
-            MessagesSearchFilterSection(
-              isAmharic: isAmharic,
-              searchController: _searchController,
-              onSearchChanged: (v) => setState(() => _searchQuery = v),
-              selectedFilter: _selectedFilter,
-              pendingCount: _pendingCount,
-              bankFilters: _bankFilters,
-              onFilterSelected: (f) => setState(() => _selectedFilter = f),
-              onBankFilterTap: _onBankFilterTap,
+            StreamBuilder<List<Map<String, dynamic>>>(
+              stream: _bankService.banksStream,
+              initialData: _bankService.banks,
+              builder: (context, snapshot) {
+                final bankFilters = snapshot.data ?? _bankService.banks;
+
+                return MessagesSearchFilterSection(
+                  isAmharic: isAmharic,
+                  searchController: _searchController,
+                  onSearchChanged: (v) => setState(() => _searchQuery = v),
+                  selectedFilter: _selectedFilter,
+                  pendingCount: _pendingCount,
+                  bankFilters: bankFilters,
+                  onFilterSelected: (f) => setState(() => _selectedFilter = f),
+                  onBankFilterTap: _onBankFilterTap,
+                );
+              },
             ),
 
             // ── Summary card ────────────────────────────────────────────────

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../services/app_session.dart';
+import '../../auth_screens/pin_login_screen.dart';
 
 void showAccountPhoneChangeDialog(BuildContext context) {
   showDialog(
@@ -79,9 +81,22 @@ void showLogoutConfirmDialog(
           ),
         ),
         TextButton(
-          onPressed: () {
-            Navigator.pop(context);
+          onPressed: () async {
+            Navigator.pop(context); // close dialog
             onConfirmed();
+            // TODO: Replace with Firebase Auth / Firestore.
+            await AppSession.clearSession();
+            if (context.mounted) {
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(
+                  builder: (_) => PinLoginScreen(
+                    language: AppSession.language,
+                    onSuccess: () {},
+                  ),
+                ),
+                (route) => false,
+              );
+            }
           },
           child: const Text(
             '✅ አዎ፣ ውጣ',

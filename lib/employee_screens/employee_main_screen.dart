@@ -159,7 +159,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
                   size: 18,
                 ),
                 label: Text(
-                  isAmharic ? 'ችግር ሪፖርት ያድርጉ' : 'Report a Problem',
+                  isAmharic ? 'ችግሮችን ያሳውቁን' : 'Report a Problem',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

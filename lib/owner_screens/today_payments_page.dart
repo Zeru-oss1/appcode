@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
-
+import '../services/payment_limit_service.dart';
+import '../services/payment_limit_exceeded_sheet.dart';
+import 'payment_premium_page.dart';
 import 'widgets/home/system_health_card.dart';
 import 'widgets/home/daily_insight_card.dart';
 import 'widgets/home/quick_actions_row.dart';
@@ -30,6 +32,11 @@ class TodayPaymentsPage extends StatefulWidget {
 
 class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
   static const Color textColor = AppColors.black;
+  static const int _freePlanLimit = 2;
+  static const int _premiumPlanLimit = 4;
+
+  // ── PaymentLimitService — "ሰራተኛ ይመዝግቡ" limit check ────────
+  final _limitService = PaymentLimitService();
 
   final ScrollController _scrollController = ScrollController();
 
@@ -66,18 +73,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
 
   final int _dailyChangePercent = 18;
 
-  late List<Map<String, dynamic>> _banks;
-
   @override
   void initState() {
     super.initState();
-    _banks = [
-      {'name': 'ቴሌብር', 'isFree': true, 'enabled': true},
-      {'name': 'CBE', 'isFree': true, 'enabled': true},
-      {'name': 'Dashen Bank', 'isFree': false, 'enabled': false},
-      {'name': 'Awash Bank', 'isFree': false, 'enabled': false},
-      {'name': 'Abyssinia Bank', 'isFree': false, 'enabled': false},
-    ];
   }
 
   @override
@@ -86,15 +84,40 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
     super.dispose();
   }
 
+  // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
+  void _onAddEmployeeFromHome() {
+    final int employeeCount = widget.employees.length;
+    final bool isPremium = _limitService.isPremium;
+    final bool limitReached =
+        employeeCount >= (isPremium ? _premiumPlanLimit : _freePlanLimit);
+
+    if (limitReached) {
+      // Limit ሞልቷል — upgrade sheet ይከፈታል
+      showPaymentLimitExceededSheet(
+        context: context,
+        isAmharic: widget.isAmharic,
+        usedCount: employeeCount,
+        limitCount: isPremium ? _premiumPlanLimit : _freePlanLimit,
+        isPremium: isPremium,
+        onSeePlans: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PaymentPremiumPage(
+              isAmharic: widget.isAmharic,
+              onFinished: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+        isHardBlock: true,
+      );
+    } else {
+      // Limit አልሞላም — Employees tab ይሄዳል
+      widget.onGoToEmployees?.call();
+    }
+  }
+
   Future<void> _onRefresh() async {
     await Future.delayed(const Duration(seconds: 1));
     setState(() {});
-  }
-
-  void _onBankToggle(int index, bool value) {
-    setState(() {
-      _banks[index]['enabled'] = value;
-    });
   }
 
   void _onFixSystemHealthPressed() {
@@ -221,6 +244,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
                   isAmharic: isAmharic,
                   employees: widget.employees,
                   onViewAll: widget.onGoToEmployees,
+                  onAddEmployee: _onAddEmployeeFromHome,
                 ),
               ),
               const SizedBox(height: 16),
@@ -230,8 +254,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: BankChipsSection(
                   isAmharic: isAmharic,
-                  banks: _banks,
-                  onBankToggle: _onBankToggle,
+                  isPremium: _limitService.isPremium,
                   onPremiumTap: widget.onGoToPremium,
                 ),
               ),

@@ -11,19 +11,19 @@ class PremiumBenefitsList extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = isAmharic
         ? [
-            'ያልተገደበ ሰራተኞች',
-            'ሁሉንም የተደገፉ ባንኮች',
+            'ተጨማሪ ሰራተኞች',
+            'የተጨማሪ ባንኮች የክፍያ መልዕክት',
             'ፈጣን ድጋፍ',
             'ስማርት ሪፖርቶች',
-            'ያልተገደበ ታሪክ',
+            'ረዥም የክፍያ ታሪክ',
             'ቅድሚያ የሚሰጣቸው አፕዴቶች',
           ]
         : [
-            'Unlimited Employees',
-            'All Supported Banks',
+            'Add more employees',
+            'morenSupported Banks',
             'Faster Support',
             'Smart Reports',
-            'Unlimited History',
+            'Extended Payment History',
             'Priority Updates',
           ];
 

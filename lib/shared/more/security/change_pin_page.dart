@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/app_session.dart';
 
 /// PayBirr - Change PIN / ሚስጥር ቁጥር መቀየሪያ ገጽ
 /// 3 Steps: Verify current PIN → Enter new PIN → Confirm new PIN
@@ -26,9 +27,6 @@ class _ChangePinPageState extends State<ChangePinPage> {
   bool _obscureConfirm = true;
   bool _isLoading = false;
 
-  // TODO(Firebase): Replace with actual stored PIN verification
-  static const String _fakeStoredPin = '1234';
-
   bool get isAmharic => widget.isAmharic;
 
   @override
@@ -52,7 +50,7 @@ class _ChangePinPageState extends State<ChangePinPage> {
     );
   }
 
-  void _onNext() {
+  Future<void> _onNext() async {
     if (_step == 0) {
       // Verify current PIN
       final pin = _currentPinCtrl.text.trim();
@@ -64,7 +62,8 @@ class _ChangePinPageState extends State<ChangePinPage> {
         );
         return;
       }
-      if (pin != _fakeStoredPin) {
+      // TODO: Replace with Firebase Auth / Firestore.
+      if (pin != AppSession.pin) {
         _showError(
           isAmharic ? 'ሚስጥር ቁጥሩ ትክክል አይደለም' : 'Incorrect PIN. Try again.',
         );
@@ -83,7 +82,8 @@ class _ChangePinPageState extends State<ChangePinPage> {
         );
         return;
       }
-      if (pin == _fakeStoredPin) {
+      // TODO: Replace with Firebase Auth / Firestore.
+      if (pin == AppSession.pin) {
         _showError(
           isAmharic
               ? 'አዲሱ ሚስጥር ቁጥር ከድሮው ጋር አንድ አይሁን'
@@ -113,26 +113,29 @@ class _ChangePinPageState extends State<ChangePinPage> {
       }
 
       setState(() => _isLoading = true);
-      // TODO(Firebase): Save new PIN to Firestore / SharedPreferences
-      Future.delayed(const Duration(milliseconds: 800), () {
-        if (!mounted) return;
-        setState(() => _isLoading = false);
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isAmharic ? '✅ ሚስጥር ቁጥሩ ተቀይሯል!' : '✅ PIN changed successfully!',
-              style: const TextStyle(color: AppColors.white),
-            ),
-            backgroundColor: AppColors.blue,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            margin: const EdgeInsets.all(16),
+
+      // TODO: Replace with Firebase Auth / Firestore.
+      AppSession.pin = newPin;
+      await AppSession.save();
+
+      await Future.delayed(const Duration(milliseconds: 800));
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic ? '✅ ሚስጥር ቁጥሩ ተቀይሯል!' : '✅ PIN changed successfully!',
+            style: const TextStyle(color: AppColors.white),
           ),
-        );
-      });
+          backgroundColor: AppColors.blue,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          margin: const EdgeInsets.all(16),
+        ),
+      );
     }
   }
 
@@ -259,6 +262,15 @@ class _ChangePinPageState extends State<ChangePinPage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildStepIndicator() {
+    return LinearProgressIndicator(
+      value: (_step + 1) / 3,
+      backgroundColor: AppColors.greyLight,
+      valueColor: const AlwaysStoppedAnimation<Color>(AppColors.blue),
+      minHeight: 4,
     );
   }
 
@@ -430,36 +442,6 @@ class _ChangePinPageState extends State<ChangePinPage> {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildStepIndicator() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      child: Row(
-        children: List.generate(3, (i) {
-          final isActive = i <= _step;
-          final isCurrent = i == _step;
-          return Expanded(
-            child: Container(
-              margin: EdgeInsets.only(right: i < 2 ? 6 : 0),
-              height: 4,
-              decoration: BoxDecoration(
-                color: isActive ? AppColors.blue : AppColors.greyLight,
-                borderRadius: BorderRadius.circular(4),
-                boxShadow: isCurrent
-                    ? [
-                        BoxShadow(
-                          color: AppColors.blue.withValues(alpha: 0.3),
-                          blurRadius: 4,
-                        ),
-                      ]
-                    : null,
-              ),
-            ),
-          );
-        }),
       ),
     );
   }

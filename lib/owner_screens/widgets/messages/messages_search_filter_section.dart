@@ -9,7 +9,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
   final int pendingCount;
   final List<Map<String, dynamic>> bankFilters;
   final ValueChanged<String> onFilterSelected;
-  final void Function(String bankName, bool isFree) onBankFilterTap;
+  final void Function(String bankKey, bool isFree) onBankFilterTap;
 
   const MessagesSearchFilterSection({
     super.key,
@@ -102,9 +102,16 @@ class MessagesSearchFilterSection extends StatelessWidget {
                 badgeCount: pendingCount,
               ),
               ...bankFilters.map((bank) {
-                final name = bank['name'] as String;
-                final isFree = bank['isFree'] as bool;
-                return _bankChip(name: name, isFree: isFree);
+                final key = bank['key'] as String;
+                final isFree = bank['free'] == true || bank['isFree'] == true;
+                final displayName = isAmharic
+                    ? (bank['am'] as String? ?? key)
+                    : (bank['en'] as String? ?? key);
+                return _bankChip(
+                  key: key,
+                  displayName: displayName,
+                  isFree: isFree,
+                );
               }),
             ],
           ),
@@ -168,10 +175,14 @@ class MessagesSearchFilterSection extends StatelessWidget {
     );
   }
 
-  Widget _bankChip({required String name, required bool isFree}) {
-    final bool isSelected = selectedFilter == name;
+  Widget _bankChip({
+    required String key,
+    required String displayName,
+    required bool isFree,
+  }) {
+    final bool isSelected = selectedFilter == key;
     return GestureDetector(
-      onTap: () => onBankFilterTap(name, isFree),
+      onTap: () => onBankFilterTap(key, isFree),
       child: Container(
         margin: const EdgeInsets.only(right: 8),
         padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -196,7 +207,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
               const SizedBox(width: 4),
             ],
             Text(
-              name,
+              displayName,
               style: TextStyle(
                 color: isSelected
                     ? AppColors.white

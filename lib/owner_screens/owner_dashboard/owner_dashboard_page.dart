@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../owner_main_screen.dart';
+import '../payment_premium_page.dart';
+import '../../services/app_session.dart';
+import '../../services/payment_limit_service.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/add_employee_button.dart';
 import 'owner_employee/employee_section.dart';
@@ -97,8 +100,14 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     });
   }
 
+  static const int _freePlanLimit = 2;
+  static const int _premiumPlanLimit = 4;
+
   void _addEmployeeSlot() {
-    if (_employees.length < 2) {
+    final isPremium = PaymentLimitService().isPremium;
+    final limit = isPremium ? _premiumPlanLimit : _freePlanLimit;
+
+    if (_employees.length < limit) {
       setState(() {
         _employees.add({
           'controller': TextEditingController(),
@@ -113,7 +122,15 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         laterLabel: _t('later'),
         subscribeLabel: _t('premium_subscribe'),
         onSubscribe: () {
-          // TODO: ወደፊት ወደ Payment & Premium ገፅ ይወስዳል
+          // Dialog ሲዘጋ ወደ Premium upgrade ፔጅ ይሄዳል
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => PaymentPremiumPage(
+                isAmharic: widget.language == 'አማርኛ',
+                onFinished: () => Navigator.of(context).pop(),
+              ),
+            ),
+          );
         },
       );
     }
@@ -148,24 +165,23 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
 
-    bool hasEmployee = _employees.any(
-      (e) => e['status'] == 'pending' || e['status'] == 'connected',
-    );
-    if (!hasEmployee) {
-      _showSnack(_t('need_employee'), color: Colors.black87);
-      return;
-    }
-
+    // TODO(Firebase): ሰራተኛ pairing ከ Firestore ሲጨመር hasEmployee check ወደዚህ ይመለሳል።
+    // አሁን Firebase ስለሌለ — business name ካለ ቀጥታ ይሄዳል።
     _goToMainScreen();
   }
 
   void _goToMainScreen() {
+    final bName = _businessNameController.text.trim();
+    // TODO: Replace with Firebase Auth / Firestore.
+    AppSession.businessName = bName;
+    AppSession.save();
+
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
         builder: (context) => OwnerMainScreen(
           language: widget.language,
-          businessName: _businessNameController.text.trim(),
+          businessName: bName,
           ownerName: widget.ownerName,
         ),
       ),

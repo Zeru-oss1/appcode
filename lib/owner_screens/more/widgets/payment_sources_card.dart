@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/bank_filter_service.dart';
 import 'settings_tile.dart';
 import '../../widgets/premium/upgrade_bottom_sheet.dart';
 
-class PaymentSourcesCard extends StatefulWidget {
+class PaymentSourcesCard extends StatelessWidget {
   final bool isAmharic;
   final bool isPremium;
   final VoidCallback? onGoToPremium;
@@ -15,32 +16,78 @@ class PaymentSourcesCard extends StatefulWidget {
     this.onGoToPremium,
   });
 
-  @override
-  State<PaymentSourcesCard> createState() => _PaymentSourcesCardState();
-}
-
-class _PaymentSourcesCardState extends State<PaymentSourcesCard> {
-  final Map<String, bool> _freeSources = {'Telebirr': true, 'CBE': true};
-  final Map<String, bool> _premiumSourcesEnabled = {
-    'Awash': false,
-    'Dashen': false,
-    'Abyssinia': false,
-  };
-
-  void _openSourcesSheet() {
+  void _openSourcesSheet(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => Padding(
+      builder: (_) => _BankSourcesSheet(
+        isAmharic: isAmharic,
+        isPremium: isPremium,
+        onGoToPremium: onGoToPremium,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = BankFilterService();
+
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: service.banksStream,
+      initialData: service.banks,
+      builder: (context, snapshot) {
+        final banks = snapshot.data ?? service.banks;
+        final activeCount = banks.where((b) => b['enabled'] == true).length;
+
+        return MoreSectionCard(
+          children: [
+            SettingsTile(
+              icon: Icons.account_balance_outlined,
+              title: isAmharic ? 'የክፍያ መልዕክቶች ምንጮች' : 'Payment Message Sources',
+              subtitle: isAmharic
+                  ? '$activeCount ምንጮች ንቁ ናቸው'
+                  : '$activeCount sources active',
+              showDivider: false,
+              onTap: () => _openSourcesSheet(context),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ── Extracted sheet widget ───────────────────────────────────────────────────
+class _BankSourcesSheet extends StatelessWidget {
+  final bool isAmharic;
+  final bool isPremium;
+  final VoidCallback? onGoToPremium;
+
+  const _BankSourcesSheet({
+    required this.isAmharic,
+    required this.isPremium,
+    this.onGoToPremium,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final service = BankFilterService();
+
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: service.banksStream,
+      initialData: service.banks,
+      builder: (context, snapshot) {
+        final banks = snapshot.data ?? service.banks;
+        return Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Handle bar
               Center(
                 child: Container(
                   width: 40,
@@ -52,10 +99,9 @@ class _PaymentSourcesCardState extends State<PaymentSourcesCard> {
                 ),
               ),
               const SizedBox(height: 16),
+
               Text(
-                widget.isAmharic
-                    ? 'የክፍያ መልዕክቶች ምንጮች'
-                    : 'Payment Message Sources',
+                isAmharic ? 'የክፍያ መልዕክቶች ምንጮች' : 'Payment Message Sources',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 16,
@@ -63,109 +109,106 @@ class _PaymentSourcesCardState extends State<PaymentSourcesCard> {
               ),
               const SizedBox(height: 4),
               Text(
-                widget.isAmharic
+                isAmharic
                     ? 'የትኞቹ ባንኮች መልዕክት እንዲልኩልዎት ይምረጡ'
                     : 'Choose which banks can send you messages',
                 style: const TextStyle(fontSize: 12, color: AppColors.greyDark),
               ),
               const SizedBox(height: 12),
-              ..._freeSources.keys.map(
-                (bank) => SwitchListTile(
-                  value: _freeSources[bank]!,
-                  onChanged: (v) => setSheetState(
-                    () => setState(() => _freeSources[bank] = v),
+
+              ...List.generate(banks.length, (i) {
+                final b = banks[i];
+                final key = b['key'] as String;
+                final isFree = b['free'] == true;
+                final locked = !isFree && !isPremium;
+                final displayName = isAmharic
+                    ? b['am'] as String
+                    : b['en'] as String;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                    color: locked ? AppColors.greyBackground : AppColors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.greyLight),
                   ),
-                  activeThumbColor: AppColors.blue,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    bank,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  ),
-                  subtitle: Text(
-                    widget.isAmharic ? 'ነፃ' : 'Free',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.greyDark,
-                    ),
-                  ),
-                ),
-              ),
-              ..._premiumSourcesEnabled.keys.map((bank) {
-                final unlocked = widget.isPremium;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    bank,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  ),
-                  subtitle: Text(
-                    unlocked
-                        ? (widget.isAmharic ? 'ፕሪሚየም' : 'Premium')
-                        : (widget.isAmharic ? 'የተቆለፈ' : 'Locked'),
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.greyDark,
-                    ),
-                  ),
-                  trailing: unlocked
-                      ? Switch(
-                          value: _premiumSourcesEnabled[bank]!,
-                          activeThumbColor: AppColors.blue,
-                          onChanged: (v) => setSheetState(
-                            () => setState(
-                              () => _premiumSourcesEnabled[bank] = v,
+                  child: locked
+                      // ── Locked tile ──────────────────────────────────────
+                      ? ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                          ),
+                          title: Text(
+                            displayName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: AppColors.greyMedium,
                             ),
                           ),
+                          subtitle: Text(
+                            isAmharic ? 'ፕሪሚየም ያስፈልጋል' : 'Premium required',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.greyDark,
+                            ),
+                          ),
+                          trailing: const Icon(
+                            Icons.lock_rounded,
+                            color: AppColors.greyMedium,
+                            size: 20,
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            if (onGoToPremium != null) {
+                              onGoToPremium!();
+                            } else {
+                              showUpgradeBottomSheet(
+                                context: context,
+                                isAmharic: isAmharic,
+                                onSeePlans: () {},
+                              );
+                            }
+                          },
                         )
-                      : const Icon(
-                          Icons.lock_rounded,
-                          color: AppColors.greyMedium,
-                          size: 20,
+                      // ── Unlocked switch tile ──────────────────────────────
+                      : SwitchListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                          ),
+                          value: b['enabled'] == true,
+                          activeColor: AppColors.blue,
+                          onChanged: (v) => service.setBankEnabled(
+                            key,
+                            v,
+                            isPremium: isPremium,
+                          ),
+                          title: Text(
+                            displayName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: AppColors.black,
+                            ),
+                          ),
+                          subtitle: Text(
+                            isFree
+                                ? (isAmharic ? 'ነፃ' : 'Free')
+                                : (isAmharic ? 'ፕሪሚየም' : 'Premium'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isFree
+                                  ? AppColors.greyDark
+                                  : AppColors.blue,
+                            ),
+                          ),
                         ),
-                  onTap: unlocked
-                      ? null
-                      : () {
-                          Navigator.pop(context);
-                          showUpgradeBottomSheet(
-                            context: context,
-                            isAmharic: widget.isAmharic,
-                            onSeePlans: () => widget.onGoToPremium?.call(),
-                          );
-                        },
                 );
               }),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final activeCount =
-        _freeSources.values.where((v) => v).length +
-        _premiumSourcesEnabled.values.where((v) => v).length;
-    return MoreSectionCard(
-      children: [
-        SettingsTile(
-          icon: Icons.account_balance_outlined,
-          title: widget.isAmharic
-              ? 'የክፍያ መልዕክቶች ምንጮች'
-              : 'Payment Message Sources',
-          subtitle: widget.isAmharic
-              ? '$activeCount ምንጮች ንቁ ናቸው'
-              : '$activeCount sources active',
-          showDivider: false,
-          onTap: _openSourcesSheet,
-        ),
-      ],
+        );
+      },
     );
   }
 }

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/app_session.dart';
+import '../../../auth_screens/pin_login_screen.dart';
 
 // ***** Logout - Full Width Outlined, Red Border/Text *****
 class LogoutSection extends StatelessWidget {
@@ -30,9 +32,22 @@ class LogoutSection extends StatelessWidget {
             ),
           ),
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
+            onPressed: () async {
+              Navigator.pop(context); // close dialog
               onLoggedOut();
+              // TODO: Replace with Firebase Auth / Firestore.
+              await AppSession.clearSession();
+              if (context.mounted) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) => PinLoginScreen(
+                      language: AppSession.language,
+                      onSuccess: () {},
+                    ),
+                  ),
+                  (route) => false,
+                );
+              }
             },
             child: Text(
               isAmharic ? 'ውጣ' : 'Log out',

@@ -1,9 +1,18 @@
+import 'dart:async';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
+import '../services/payment_limit_service.dart';
 
-/// Shared transaction service for Home & History
-/// TODO(Firebase): Replace with Firestore real-time listener
+/// ─────────────────────────────────────────────────────────────────
+/// SharedTransactionService
+/// ─────────────────────────────────────────────────────────────────
+/// ሁለት ሃላፊነት አለው:
+///   1. In-memory transaction list (Home + History UI ለ Demo)
+///   2. PaymentLimitService ጋር ማገናኘት — ክፍያ ሲጨመር Firestore ላይ ይጽፋል
+///      እና limit check ይሰጣል
+/// ─────────────────────────────────────────────────────────────────
 class SharedTransactionService {
+  // ── Singleton ──────────────────────────────────────────────────
   static final SharedTransactionService _instance =
       SharedTransactionService._internal();
   factory SharedTransactionService() => _instance;
@@ -11,10 +20,13 @@ class SharedTransactionService {
 
   final List<CompletedTransaction> _transactions = [];
 
+  // PaymentLimitService singleton reference
+  final _limitService = PaymentLimitService();
+
+  // ─── Getters ───────────────────────────────────────────────────
   List<CompletedTransaction> get allTransactions =>
       List.unmodifiable(_transactions);
 
-  // Filter by status
   List<CompletedTransaction> get successTransactions =>
       _transactions.where((t) => t.status == 'success').toList();
 
@@ -24,7 +36,68 @@ class SharedTransactionService {
   List<CompletedTransaction> get expiredTransactions =>
       _transactions.where((t) => t.status == 'expired').toList();
 
-  void addTransaction(CompletedTransaction transaction) {
+  // ─── Limit delegation ──────────────────────────────────────────
+  /// PaymentLimitService ላሉ properties shortcuts
+  bool get isPremium => _limitService.isPremium;
+  int get usedCount => _limitService.activeCount;
+  int get currentLimit => _limitService.currentLimit;
+  int get remainingSlots => _limitService.remainingSlots;
+  bool get isLimitReached => _limitService.isLimitReached;
+
+  /// Limit ቅርብ ነው ወይ — ከ 3 ወይም ከ 5% ቀሪ ሲቀር soft warning
+  bool get isLimitWarning {
+    final remaining = _limitService.remainingSlots;
+    return !isLimitReached && remaining <= 3;
+  }
+
+  // ─── Streams ───────────────────────────────────────────────────
+  Stream<bool> get isPremiumStream => _limitService.isPremiumStream;
+  Stream<int> get paymentCountStream => _limitService.paymentCountStream;
+
+  // ─────────────────────────────────────────────────────────────
+  /// ዋና ክፍያ ጨምር — limit ካለፈ LimitReached ይመልሳል
+  /// [ownerUid] — null ከሆነ (Demo mode) Firestore skip ያደርጋል
+  // ─────────────────────────────────────────────────────────────
+  Future<TransactionAddResult> addTransaction(
+    CompletedTransaction transaction, {
+    String? ownerUid,
+  }) async {
+    // ── 1. Limit check ─────────────────────────────────────────
+    if (_limitService.isLimitReached) {
+      return TransactionAddResult.limitReached;
+    }
+
+    // ── 2. In-memory insert (UI ወዲያውኑ ያሳያል) ─────────────────
+    _transactions.insert(0, transaction);
+
+    // ── 3. Firestore write (ownerUid ካለ) ──────────────────────
+    if (ownerUid != null) {
+      final result = await _limitService.addPayment(
+        ownerUid: ownerUid,
+        senderName: transaction.senderName,
+        refNumber: transaction.refNumber,
+        bankTag: transaction.bankTag,
+        amount: transaction.amount,
+        cashierId: transaction.cashierId,
+        cashierName: transaction.cashierName,
+      );
+
+      if (result == PaymentAddResult.error) {
+        // Firestore write ቢሳካ — in-memory ውስጥ አለ፣ UI ይሰራል
+        // ግን Firestore count ቆጠራ ላይ ስህተት ሊኖር ስለሚችል
+        // error ን ወደ caller ማሳወቅ ተገቢ ነው
+        return TransactionAddResult.firestoreError;
+      }
+    }
+
+    return TransactionAddResult.success;
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  /// Legacy addTransaction (backward compat — Firebase ሳያስፈልግ)
+  /// ► ЙА EmployeeHomeTab ውስጥ _confirmPayment() ቀጥታ ሲጠቀም
+  // ─────────────────────────────────────────────────────────────
+  void addTransactionDirect(CompletedTransaction transaction) {
     _transactions.insert(0, transaction);
   }
 
@@ -40,6 +113,10 @@ class SharedTransactionService {
     _transactions.removeWhere((t) => t.status == 'expired');
   }
 
+  // ─────────────────────────────────────────────────────────────
+  /// Demo seed — App ሲጀምር sample ክፍያዎች ለ UI testing
+  /// ★ Limit count ውስጥ አይካተትም (local only)
+  // ─────────────────────────────────────────────────────────────
   void seedDemoData(String employeeName, String employeePhone) {
     if (_transactions.isNotEmpty) return;
 
@@ -83,7 +160,9 @@ class SharedTransactionService {
     ]);
   }
 
-  // Convert to TransactionModel for History page
+  // ─────────────────────────────────────────────────────────────
+  /// TransactionModel ለ History page — UI mapping
+  // ─────────────────────────────────────────────────────────────
   List<TransactionModel> toTransactionModels() {
     return _transactions.map((t) {
       Bank bank;
@@ -101,7 +180,7 @@ class SharedTransactionService {
       if (t.status == 'success') {
         status = TransactionStatus.success;
       } else if (t.status == 'pending') {
-        status = TransactionStatus.expired; // Use expired color for pending
+        status = TransactionStatus.expired;
       } else {
         status = TransactionStatus.failed;
       }
@@ -119,4 +198,13 @@ class SharedTransactionService {
       );
     }).toList();
   }
+}
+
+// ─────────────────────────────────────────────────────────────────
+/// addTransaction() ውጤት
+// ─────────────────────────────────────────────────────────────────
+enum TransactionAddResult {
+  success, // ሙሉ ስኬት
+  limitReached, // Limit ደርሷል — ክፍያ አልተቀበለም
+  firestoreError, // In-memory ተቀብሏል ግን Firestore write ሳይሳካ
 }

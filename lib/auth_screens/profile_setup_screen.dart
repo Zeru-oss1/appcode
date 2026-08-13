@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
-import 'pin_login_screen.dart';
+import '../services/app_session.dart';
+import 'role_selection_page.dart';
 import 'forgot_pin_screen.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   bool _isPinVisible = false;
   bool _isConfirmPinVisible = false;
   bool _hasProfilePicture = false;
+  bool _isSaving = false;
 
   @override
   void initState() {
@@ -43,11 +45,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     super.dispose();
   }
 
-  void _pickImage() {
-    setState(() {
-      _hasProfilePicture = true;
-    });
-  }
+  void _pickImage() => setState(() => _hasProfilePicture = true);
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -59,17 +57,24 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     );
   }
 
-  void _onContinuePressed() {
-    bool isAmharic = widget.language == 'አማርኛ';
+  // ─── FLOW A: ProfileSetupScreen → RoleSelectionPage ───────────────────────
+  // PIN ትክክለኛ ሲሆን AppSession ያስቀምጣልና ቀጥታ RoleSelectionPage ይሄዳል።
+  // PinLoginScreen ይህ flow ላይ አያስፈልግም።
+  Future<void> _onContinuePressed() async {
+    if (_isSaving) return;
+    final isAmharic = widget.language == 'አማርኛ';
 
-    if (_fullNameController.text.trim().isEmpty) {
+    final name = _fullNameController.text.trim();
+    final pin = _pinController.text.trim();
+    final conf = _confirmPinController.text.trim();
+
+    if (name.isEmpty) {
       _showError(
         isAmharic ? 'እባክዎ ሙሉ ስምዎን ያስገቡ!' : 'Please enter your full name!',
       );
       return;
     }
-
-    if (_fullNameController.text.trim().length < 2) {
+    if (name.length < 2) {
       _showError(
         isAmharic
             ? 'ስም ቢያንስ 2 ፊደል ያስገቡ!'
@@ -77,8 +82,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
       return;
     }
-
-    if (_pinController.text.trim().length != 4) {
+    if (pin.length != 4) {
       _showError(
         isAmharic
             ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
@@ -86,50 +90,35 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
       return;
     }
-
-    if (_pinController.text.trim() != _confirmPinController.text.trim()) {
+    if (pin != conf) {
       _showError(
         isAmharic ? 'ያስገቡት ሚስጥር ቁጥር አይመሳሰልም!' : 'The PINs do not match!',
       );
       return;
     }
 
+    setState(() => _isSaving = true);
+
+    // TODO: Replace with Firebase Auth / Firestore.
+    // Save profile to AppSession BEFORE navigating — await is required.
+    AppSession.language = widget.language;
+    AppSession.fullName = name;
+    AppSession.phoneNumber = widget.phoneNumber;
+    AppSession.pin = pin;
+    // role is intentionally NOT set here — RoleSelectionPage sets it.
+    await AppSession.save();
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    // FLOW A: Go directly to RoleSelectionPage — no PinLoginScreen in between.
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => PinLoginScreen(
+        builder: (_) => RoleSelectionPage(
           language: widget.language,
-          fullName: _fullNameController.text.trim(),
+          fullName: name,
           phoneNumber: widget.phoneNumber,
-          onForgotPin: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ForgotPinScreen(
-                  language: widget.language,
-                  onBackToPin: () => Navigator.pop(context),
-                  onSendCode: (phone) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('$phone ላይ ኮድ ተልኳል (ለሙከራ)')),
-                    );
-                  },
-                ),
-              ),
-            );
-          },
-          onSuccess: () {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(
-                builder: (context) => PinLoginScreen(
-                  language: widget.language,
-                  fullName: _fullNameController.text.trim(),
-                  phoneNumber: widget.phoneNumber,
-                  onSuccess: () {},
-                ),
-              ),
-            );
-          },
         ),
       ),
     );
@@ -181,7 +170,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    bool isAmharic = widget.language == 'አማርኛ';
+    final isAmharic = widget.language == 'አማርኛ';
 
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -205,6 +194,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // ── Profile picture ──────────────────────────────────────
               Center(
                 child: Stack(
                   children: [
@@ -247,6 +237,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ),
               ),
               const SizedBox(height: 35),
+
+              // ── Full Name ─────────────────────────────────────────────
               Text(
                 isAmharic ? 'ሙሉ ስም' : 'Full Name',
                 style: const TextStyle(
@@ -279,6 +271,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ),
               ),
               const SizedBox(height: 20),
+
+              // ── Phone (read-only) ─────────────────────────────────────
               Text(
                 isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
                 style: const TextStyle(
@@ -306,6 +300,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ),
               ),
               const SizedBox(height: 20),
+
+              // ── PIN ───────────────────────────────────────────────────
               Text(
                 isAmharic ? '4 አሃዝ ሚስጥር ቁጥር ያስገቡ' : 'Enter 4-digit PIN',
                 style: const TextStyle(
@@ -322,6 +318,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 onToggle: () => setState(() => _isPinVisible = !_isPinVisible),
               ),
               const SizedBox(height: 20),
+
+              // ── Confirm PIN ───────────────────────────────────────────
               Text(
                 isAmharic ? 'ሚስጥር ቁጥር ያረጋግጡ' : 'Confirm PIN',
                 style: const TextStyle(
@@ -340,6 +338,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 ),
               ),
               const SizedBox(height: 40),
+
+              // ── Continue button ───────────────────────────────────────
               Container(
                 width: double.infinity,
                 height: 50,
@@ -358,20 +358,26 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   color: Colors.transparent,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: _onContinuePressed,
+                    onTap: _isSaving ? null : _onContinuePressed,
                     child: Center(
-                      child: Text(
-                        isAmharic ? 'ቀጥል' : 'Continue',
-                        style: const TextStyle(
-                          color: AppColors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                      child: _isSaving
+                          ? const CircularProgressIndicator(
+                              color: AppColors.white,
+                              strokeWidth: 2,
+                            )
+                          : Text(
+                              isAmharic ? 'ቀጥል' : 'Continue',
+                              style: const TextStyle(
+                                color: AppColors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                     ),
                   ),
                 ),
               ),
+              const SizedBox(height: 20),
             ],
           ),
         ),

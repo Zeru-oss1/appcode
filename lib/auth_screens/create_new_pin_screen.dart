@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
 import 'pin_login_screen.dart';
 
 class CreateNewPinScreen extends StatefulWidget {
@@ -37,7 +38,7 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
     );
   }
 
-  void _onSavePressed() {
+  Future<void> _onSavePressed() async {
     bool isAmharic = widget.language == 'አማርኛ';
 
     if (_newPinController.text.trim().length != 4) {
@@ -62,6 +63,12 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
     }
 
     setState(() => isLoading = true);
+
+    // TODO: Replace with Firebase Auth / Firestore.
+    AppSession.pin = _newPinController.text.trim();
+    await AppSession.save();
+
+    if (!mounted) return;
 
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(

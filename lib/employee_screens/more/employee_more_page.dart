@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../services/app_session.dart';
 import '../../shared/more/help/shared_help_support_card.dart';
 import '../../shared/more/about/shared_about_legal_card.dart';
 import '../../shared/more/security/shared_security_settings_card.dart';
@@ -29,11 +30,34 @@ class EmployeeMorePage extends StatefulWidget {
 }
 
 class _EmployeeMorePageState extends State<EmployeeMorePage> {
-  final String _fullName = 'አበበ ተስፋዬ';
-  final String _phoneNumber = '+251 91 234 5678';
-  final String _shopName = 'አቢሲኒያ ንግድ';
+  // TODO: Replace with Firebase Auth / Firestore.
+  // Profile data sourced from AppSession.
+  late String _fullName;
+  late String _phoneNumber;
+
+  // Shop name: will come from AppSession.businessName once employee is connected.
+  // TODO: Replace with Firebase Auth / Firestore.
+  late String _shopName;
+
   final bool _isOnline = true;
   final String _lastSyncLabel = 'ከ30 ሰከንድ በፊት';
+
+  @override
+  void initState() {
+    super.initState();
+    // TODO: Replace with Firebase Auth / Firestore.
+    _fullName = AppSession.fullName.isNotEmpty
+        ? AppSession.fullName
+        : (AppSession.employeeName.isNotEmpty
+              ? AppSession.employeeName
+              : 'አበበ ተስፋዬ');
+    _phoneNumber = AppSession.phoneNumber.isNotEmpty
+        ? AppSession.phoneNumber
+        : '+251 91 234 5678';
+    _shopName = AppSession.businessName.isNotEmpty
+        ? AppSession.businessName
+        : 'አቢሲኒያ ንግድ';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -152,7 +176,7 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
               ),
             ],
           ),
-          // መውጫ
+          // መውጫ — logout is handled inside showLogoutConfirmDialog
           EmployeeMoreSection(
             tiles: [
               EmployeeMoreTile(

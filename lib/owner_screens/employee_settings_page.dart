@@ -659,7 +659,11 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
                 (bank) => _bankCheckboxRow(bank, _allowedBanks.contains(bank)),
               ),
               ..._lockedBanksAmharic.keys.map(
-                (bankKey) => _bankCheckboxRow(bankKey, false, locked: true),
+                (bankKey) => _bankCheckboxRow(
+                  bankKey,
+                  _allowedBanks.contains(bankKey),
+                  locked: !widget.isPremiumUser,
+                ),
               ),
               const SizedBox(height: 18),
 

@@ -1,9 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
+import '../owner_screens/owner_main_screen.dart';
+import '../employee_screens/employee_main_screen.dart';
 import 'forgot_pin_screen.dart';
 import 'role_selection_page.dart';
 
+/// PinLoginScreen is used in TWO contexts:
+///
+/// FLOW B — "ተመላሽ ተጠቃሚ" (app re-open or after logout):
+///   Launched from main.dart when AppSession.hasSavedUser == true.
+///   onSuccess is a no-op () {} — _navigateAfterLogin() handles everything
+///   via AppSession.role → OwnerMainScreen or EmployeeMainScreen directly.
+///
+/// FLOW A test path (rare):
+///   If role is still empty after ProfileSetupScreen (shouldn't normally happen),
+///   _navigateAfterLogin() falls through to RoleSelectionPage as a safety net.
 class PinLoginScreen extends StatefulWidget {
   final String language;
   final VoidCallback onSuccess;
@@ -30,32 +43,26 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     (_) => TextEditingController(),
   );
   final List<FocusNode> _focusNodes = List.generate(4, (_) => FocusNode());
-  bool _hasError = false;
 
-  final String _correctPin = '1234';
+  bool _hasError = false;
 
   @override
   void initState() {
     super.initState();
-    for (var node in _focusNodes) {
+    for (final node in _focusNodes) {
       node.addListener(() => setState(() {}));
     }
   }
 
   @override
   void dispose() {
-    for (var c in _controllers) {
-      c.dispose();
-    }
-    for (var f in _focusNodes) {
-      f.dispose();
-    }
+    for (final c in _controllers) c.dispose();
+    for (final f in _focusNodes) f.dispose();
     super.dispose();
   }
 
   void _onDigitChanged(String value, int index) {
     if (_hasError) setState(() => _hasError = false);
-
     if (value.isNotEmpty && index < 3) {
       _focusNodes[index + 1].requestFocus();
     }
@@ -65,30 +72,78 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     if (pin.length < 4) return;
     FocusScope.of(context).unfocus();
 
-    if (pin == _correctPin) {
+    // TODO: Replace with Firebase Auth / Firestore.
+    if (pin == AppSession.pin) {
+      // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
-
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => RoleSelectionPage(
-            language: widget.language,
-            fullName: widget.fullName,
-            phoneNumber: widget.phoneNumber,
-          ),
-        ),
-      );
+      // Always navigate based on AppSession.role — never rely on onSuccess for routing.
+      _navigateAfterLogin();
     } else {
       setState(() => _hasError = true);
-      for (var c in _controllers) {
-        c.clear();
-      }
+      for (final c in _controllers) c.clear();
       _focusNodes[0].requestFocus();
     }
   }
 
+  /// FLOW B routing — reads AppSession.role and navigates with pushAndRemoveUntil
+  /// so the PIN screen (and everything behind it) is fully removed from the stack.
+  void _navigateAfterLogin() {
+    // TODO: Replace with Firebase Auth / Firestore.
+    final role = AppSession.role;
+    debugPrint('[PinLoginScreen._navigateAfterLogin] role="$role"');
+
+    if (role == 'owner') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => OwnerMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            ownerName: AppSession.fullName.isNotEmpty
+                ? AppSession.fullName
+                : 'ባለቤት',
+          ),
+        ),
+        (route) => false,
+      );
+    } else if (role == 'employee') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => EmployeeMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            employeeName: AppSession.fullName.isNotEmpty
+                ? AppSession.fullName
+                : AppSession.employeeName,
+            employeePhone: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
+    } else {
+      // Safety net: role not yet saved (e.g. app killed mid FLOW A).
+      // Send to RoleSelectionPage so user can pick their role again.
+      debugPrint(
+        '[PinLoginScreen._navigateAfterLogin] role empty → RoleSelectionPage (safety net)',
+      );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionPage(
+            language: AppSession.language,
+            fullName: AppSession.fullName,
+            phoneNumber: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
+    }
+  }
+
   Widget _buildPinBox(int index) {
-    bool isFocused = _focusNodes[index].hasFocus;
+    final isFocused = _focusNodes[index].hasFocus;
     return Container(
       width: 55,
       height: 55,
@@ -121,7 +176,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
             counterText: '',
             border: InputBorder.none,
           ),
-          onChanged: (value) => _onDigitChanged(value, index),
+          onChanged: (v) => _onDigitChanged(v, index),
         ),
       ),
     );
@@ -129,7 +184,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    bool isAmharic = widget.language == 'አማርኛ';
+    final isAmharic = widget.language == 'አማርኛ';
 
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -140,9 +195,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.start,
             children: [
-              SizedBox(
-                height: MediaQuery.of(context).size.height * 0.12,
-              ),
+              SizedBox(height: MediaQuery.of(context).size.height * 0.12),
               Image.asset(
                 'assets/logo.png',
                 width: 85,
@@ -180,6 +233,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
                 ),
               ],
               const SizedBox(height: 32),
+              // ── Login button ──────────────────────────────────────────
               Container(
                 width: double.infinity,
                 height: 55,
@@ -214,25 +268,22 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
                 ),
               ),
               const SizedBox(height: 20),
+              // ── Forgot PIN ────────────────────────────────────────────
               TextButton(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => ForgotPinScreen(
-                        language: widget.language,
-                        onBackToPin: () {
-                          Navigator.pop(context);
-                        },
-                        onSendCode: (phone) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('$phone ላይ OTP ተልኳል')),
-                          );
-                        },
-                      ),
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ForgotPinScreen(
+                      language: widget.language,
+                      onBackToPin: () => Navigator.pop(context),
+                      onSendCode: (phone) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('$phone ላይ OTP ተልኳል')),
+                        );
+                      },
                     ),
-                  );
-                },
+                  ),
+                ),
                 child: Text(
                   isAmharic ? 'የሚስጥር ቁጥር ረስተዋል?' : 'Forgot PIN?',
                   style: const TextStyle(
