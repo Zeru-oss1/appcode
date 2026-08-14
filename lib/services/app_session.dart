@@ -1,11 +1,10 @@
+// TODO: Replace SharedPreferences with Firebase Auth/Firestore later.
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'firebase_service.dart';
 import 'payment_limit_service.dart';
 
 /// AppSession — single source of truth for all session/user data.
-/// Now syncs with Firebase Auth/Firestore for persistent cloud storage.
 ///
 /// Pure data/service class — no BuildContext, Navigator, Widgets, or UI here.
 class AppSession {
@@ -32,23 +31,19 @@ class AppSession {
 
   // TODO: Restore to false when Firebase is connected.
   // For local testing only — set true to see premium UI.
-  static bool isPremium = false;
+  static bool isPremium = true;
 
   // ─── hasSavedUser ─────────────────────────────────────────────────────────
-  /// true = Firebase user exists AND local PIN saved → PinLoginScreen (FLOW B)
-  /// false = No Firebase user OR no local PIN → LoginPage (FLOW A)
-  static bool get hasSavedUser {
-    final hasFirebaseUser = FirebaseService.currentUser != null;
-    final hasLocalPin = pin.isNotEmpty && phoneNumber.isNotEmpty;
-    return hasFirebaseUser && hasLocalPin;
-  }
+  /// true = pin + phoneNumber ሁለቱም ተቀምጠዋል → PinLoginScreen አሳይ (FLOW B)
+  /// false = አዲስ ተጠቃሚ → LoginPage አሳይ (FLOW A)
+  // TODO: Replace with Firebase Auth / Firestore.
+  static bool get hasSavedUser => pin.isNotEmpty && phoneNumber.isNotEmpty;
 
   // ─── load ─────────────────────────────────────────────────────────────────
-  /// Load session data from both SharedPreferences (local) and Firestore (cloud)
+  // TODO: Replace with Firebase Auth / Firestore.
   static Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Load local preferences first (fast)
     language = prefs.getString(keyLanguage) ?? 'English';
     fullName = prefs.getString(keyFullName) ?? '';
     phoneNumber = prefs.getString(keyPhoneNumber) ?? '';
@@ -56,43 +51,12 @@ class AppSession {
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
     employeeName = prefs.getString(keyEmployeeName) ?? '';
-    isPremium = prefs.getBool(keyIsPremium) ?? false;
+    isPremium = prefs.getBool(keyIsPremium) ?? isPremium;
 
-    // Sync with Firebase if user is logged in
-    final currentUser = FirebaseService.currentUser;
-    if (currentUser != null) {
-      try {
-        final userProfile = await FirebaseService.getUserProfile(
-          currentUser.uid,
-        );
-
-        if (userProfile != null) {
-          // Update from Firestore (cloud is source of truth)
-          fullName = userProfile['fullName'] ?? fullName;
-          phoneNumber = userProfile['phoneNumber'] ?? phoneNumber;
-          role = userProfile['role'] ?? role;
-          businessName = userProfile['businessName'] ?? businessName;
-          isPremium = userProfile['isPremium'] ?? false;
-
-          // Save synced data back to local storage
-          await prefs.setString(keyFullName, fullName);
-          await prefs.setString(keyPhoneNumber, phoneNumber);
-          await prefs.setString(keyRole, role);
-          await prefs.setString(keyBusinessName, businessName);
-          await prefs.setBool(keyIsPremium, isPremium);
-
-          debugPrint('✅ Synced user data from Firestore');
-        }
-      } catch (e) {
-        debugPrint('⚠️ Failed to sync from Firestore (using local cache): $e');
-        // Continue with local data if Firestore fails (offline support)
-      }
-    }
-
+    // TODO: Remove this block when Firebase is connected.
     if (isPremium) PaymentLimitService().debugSetPremium(true);
 
     debugPrint('─── AppSession.load() ───');
-    debugPrint('  Firebase User: ${currentUser?.uid ?? "NOT LOGGED IN"}');
     debugPrint('  hasSavedUser : $hasSavedUser');
     debugPrint(
       '  phone : "$phoneNumber"  pin : "${pin.isNotEmpty ? '****' : 'EMPTY'}"',
@@ -103,11 +67,10 @@ class AppSession {
   }
 
   // ─── save ─────────────────────────────────────────────────────────────────
-  /// Save session data to both SharedPreferences (local) and Firestore (cloud)
+  // TODO: Replace with Firebase Auth / Firestore.
   static Future<void> save() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Save to local storage (fast, always available)
     await prefs.setString(keyLanguage, language);
     await prefs.setString(keyFullName, fullName);
     await prefs.setString(keyPhoneNumber, phoneNumber);
@@ -117,28 +80,8 @@ class AppSession {
     await prefs.setString(keyEmployeeName, employeeName);
     await prefs.setBool(keyIsPremium, isPremium);
 
+    // TODO: Remove when Firebase is connected.
     PaymentLimitService().debugSetPremium(isPremium);
-
-    // Sync to Firestore if user is logged in
-    final userId = FirebaseService.currentUserId;
-    if (userId != null) {
-      try {
-        await FirebaseService.updateUserProfile(
-          userId: userId,
-          updates: {
-            'fullName': fullName,
-            'phoneNumber': phoneNumber,
-            'role': role,
-            'businessName': businessName,
-            'isPremium': isPremium,
-          },
-        );
-        debugPrint('✅ Synced user data to Firestore');
-      } catch (e) {
-        debugPrint('⚠️ Failed to sync to Firestore (saved locally): $e');
-        // Continue even if Firestore sync fails (offline support)
-      }
-    }
 
     debugPrint(
       '[AppSession.save()] phone="$phoneNumber" '
@@ -148,32 +91,18 @@ class AppSession {
   }
 
   // ─── deleteAccount ────────────────────────────────────────────────────────
-  /// Delete Account — ሁሉም local + cloud data ይሰረዛል።
-  /// Deletes Firebase user account and all associated Firestore data.
+  /// Delete Account — ሁሉም local data ይሰረዛል (ወደ ቅድመ-ምዝገባ state ይመለሳል)።
   ///
   /// clearSession() ከሆነ pin + phoneNumber ይቀራሉ (FLOW B — PinLoginScreen)
   /// deleteAccount() ከሆነ ሁሉም ይሰረዛል (FLOW A — LoginPage ከመጀመሪያ)
+  ///
+  /// TODO: Replace with Firebase Auth.currentUser.delete() + Firestore cleanup
+  ///       when Firebase is connected.
   static Future<void> deleteAccount() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Delete from Firebase first
-    final currentUser = FirebaseService.currentUser;
-    if (currentUser != null) {
-      try {
-        // TODO: Delete user's Firestore data before deleting auth account
-        // This should include: user profile, businesses, transactions, etc.
-
-        // Delete Firebase Auth account
-        await currentUser.delete();
-        debugPrint('✅ Firebase account deleted');
-      } catch (e) {
-        debugPrint('⚠️ Failed to delete Firebase account: $e');
-        // Continue with local deletion even if Firebase fails
-      }
-    }
-
-    // Delete all local data
-    await prefs.clear();
+    // ── ሁሉም fields ይሰረዛሉ ───────────────────────────────────────
+    await prefs.clear(); // All SharedPreferences data removed
 
     // In-memory reset — back to defaults
     language = 'English';
@@ -189,51 +118,53 @@ class AppSession {
     PaymentLimitService().debugSetPremium(false);
 
     debugPrint(
-      '[AppSession.deleteAccount()] ALL data deleted (local + Firebase) — '
+      '[AppSession.deleteAccount()] ALL data deleted — '
       'app returns to fresh install state (FLOW A — LoginPage)',
     );
     debugPrint('  hasSavedUser after delete: $hasSavedUser'); // Should be false
   }
 
   // ─── clearSession ─────────────────────────────────────────────────────────
-  /// Logout — Signs out from Firebase and clears session data.
-  /// Keeps pin + phoneNumber for quick re-login (FLOW B).
+  /// Logout — session data ይሰርዛል ነገር ግን pin + phoneNumber + role ይቀራሉ።
   ///
   /// ለምን pin + phoneNumber አይሰረዝም?
   ///   Logout ማለት "ስልኩን ለሌላ ሰው ልስጥ" ሳይሆን "አሁን ከ session እወጣለሁ" ማለት ነው።
   ///   ዳግም app ሲከፈት PinLoginScreen ይታያል (FLOW B) — LoginPage አይደለም።
+  ///   pin ቢጠፋ hasSavedUser=false ይሆናል → LoginPage → OTP → Profile setup
+  ///   ይህ ስህተት ነው — ተጠቃሚው ቀድሞ ተመዝግቧል።
+  ///
+  /// TODO: Replace with Firebase Auth.signOut() when Firebase is connected.
   static Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // Sign out from Firebase
-    try {
-      await FirebaseService.signOut();
-      debugPrint('✅ Signed out from Firebase');
-    } catch (e) {
-      debugPrint('⚠️ Failed to sign out from Firebase: $e');
-    }
+    // ── የሚሰረዙ fields (session-only data) ─────────────────────────
+    // language, fullName, businessName, employeeName — ዳግም ሲገቡ ከ Firestore ይመጣሉ
+    // isPremium — ዳግም ሲገቡ ከ Firestore ይነበባል
+    // ── የማይሰረዙ fields ─────────────────────────────────────────────
+    // pin, phoneNumber, role — ዳግም PinLoginScreen ለማሳየት ያስፈልጋሉ
 
-    // Clear session data (but keep pin + phoneNumber + role for FLOW B)
     await prefs.remove(keyLanguage);
-    await prefs.remove(keyFullName);
-    await prefs.remove(keyBusinessName);
-    await prefs.remove(keyEmployeeName);
-    // pin, phoneNumber, role are intentionally NOT removed for PinLoginScreen
+    // fullName, businessName, employeeName, phoneNumber, role, pin
+    // are intentionally NOT removed — they are needed for PinLoginScreen (FLOW B)
+    // and to restore UI after login without requiring Firebase.
+    // TODO: Remove all prefs.remove() calls when Firebase is connected —
+    //       FirebaseAuth.signOut() will be the only line needed.
 
-    // In-memory reset (partial)
+    // In-memory reset — only language is reset.
+    // pin, phoneNumber, role, fullName, businessName, employeeName all preserved
+    // so PinLoginScreen and OwnerMainScreen/EmployeeMainScreen show correct data.
     language = 'English';
-    fullName = '';
-    businessName = '';
-    employeeName = '';
-    // pin, phoneNumber, role preserved for FLOW B
+    // isPremium is intentionally NOT reset here for local testing.
+    // Firebase will restore it from Firestore on next login automatically.
+    // TODO: set isPremium = false here when Firebase is connected.
 
-    // Reset premium state on logout
-    isPremium = false;
-    await prefs.setBool(keyIsPremium, false);
-    PaymentLimitService().debugSetPremium(false);
+    // TODO: Remove when Firebase is connected.
+    // isPremium is intentionally NOT cleared on logout for local testing —
+    // Firebase will restore it from Firestore on next login automatically.
+    // PaymentLimitService().debugSetPremium(false);
 
     debugPrint(
-      '[AppSession.clearSession()] Firebase signed out — '
+      '[AppSession.clearSession()] session cleared — '
       'pin + phone + role preserved for PinLoginScreen (FLOW B)',
     );
     debugPrint('  hasSavedUser after logout: $hasSavedUser');

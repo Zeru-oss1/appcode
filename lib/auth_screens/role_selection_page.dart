@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
-import '../services/firebase_service.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 
@@ -29,7 +28,6 @@ class RoleSelectionPage extends StatefulWidget {
 
 class _RoleSelectionPageState extends State<RoleSelectionPage> {
   String? selectedRole;
-  bool _isSaving = false;
 
   final Map<String, Map<String, String>> pageTexts = {
     'አማርኛ': {
@@ -56,8 +54,6 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
   };
 
   Future<void> _onContinuePressed() async {
-    if (_isSaving) return;
-
     if (selectedRole == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -68,79 +64,41 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       return;
     }
 
-    setState(() => _isSaving = true);
+    // TODO: Replace with Firebase Auth / Firestore.
+    // Save role + identity fields to AppSession so FLOW B can skip this page.
+    AppSession.role = selectedRole!;
+    AppSession.fullName = widget.fullName;
+    AppSession.phoneNumber = widget.phoneNumber;
+    AppSession.language = widget.language;
+    await AppSession.save();
 
-    try {
-      // Get current Firebase user ID
-      final userId = FirebaseService.currentUserId;
+    if (!mounted) return;
 
-      if (userId == null) {
-        throw Exception('User not authenticated');
-      }
-
-      // Update user profile with selected role in Firestore
-      bool success = await FirebaseService.updateUserProfile(
-        userId: userId,
-        updates: {'role': selectedRole!},
-      );
-
-      if (!success) {
-        throw Exception('Failed to update role');
-      }
-
-      // Save role + identity fields to AppSession so FLOW B can skip this page.
-      AppSession.role = selectedRole!;
-      AppSession.fullName = widget.fullName;
-      AppSession.phoneNumber = widget.phoneNumber;
-      AppSession.language = widget.language;
-      await AppSession.save();
-
-      if (!mounted) return;
-      setState(() => _isSaving = false);
-
-      if (selectedRole == 'owner') {
-        // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => OwnerDashboardPage(
-              language: widget.language,
-              ownerName: widget.fullName,
-            ),
+    if (selectedRole == 'owner') {
+      // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OwnerDashboardPage(
+            language: widget.language,
+            ownerName: widget.fullName,
           ),
-        );
-      } else if (selectedRole == 'employee') {
-        // FLOW A employee: EmployeeConnectionPage is MANDATORY.
-        // It is the only place businessName is discovered (via mock/Firestore invitation).
-        // Never skip this page in FLOW A.
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (_) => EmployeeConnectionPage(
-              language: widget.language,
-              employeeName: widget.fullName,
-              employeePhone: widget.phoneNumber,
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isSaving = false);
-
-      final isAmharic = widget.language == 'አማርኛ';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic
-                ? 'ሚናዎን ማስቀመጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
-                : 'Failed to save role. Please try again.',
-          ),
-          backgroundColor: AppColors.error,
         ),
       );
-
-      debugPrint('Error saving role: $e');
+    } else if (selectedRole == 'employee') {
+      // FLOW A employee: EmployeeConnectionPage is MANDATORY.
+      // It is the only place businessName is discovered (via mock/Firestore invitation).
+      // Never skip this page in FLOW A.
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EmployeeConnectionPage(
+            language: widget.language,
+            employeeName: widget.fullName,
+            employeePhone: widget.phoneNumber,
+          ),
+        ),
+      );
     }
   }
 
@@ -345,21 +303,16 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
                       color: Colors.transparent,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: _isSaving ? null : _onContinuePressed,
+                        onTap: _onContinuePressed,
                         child: Center(
-                          child: _isSaving
-                              ? const CircularProgressIndicator(
-                                  color: AppColors.white,
-                                  strokeWidth: 2,
-                                )
-                              : Text(
-                                  texts['continue_btn']!,
-                                  style: const TextStyle(
-                                    color: AppColors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
+                          child: Text(
+                            texts['continue_btn']!,
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ),
                     ),
