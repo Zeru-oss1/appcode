@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 
@@ -64,39 +65,61 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       return;
     }
 
-    // TODO: Replace with Firebase Auth / Firestore.
-    // Save role + identity fields to AppSession so FLOW B can skip this page.
-    AppSession.role = selectedRole!;
-    AppSession.fullName = widget.fullName;
-    AppSession.phoneNumber = widget.phoneNumber;
-    AppSession.language = widget.language;
-    await AppSession.save();
+    try {
+      // Update role in Firestore
+      final user = FirebaseService.currentUser;
+      if (user != null) {
+        await FirebaseService.updateUserProfile(
+          userId: user.uid,
+          updates: {'role': selectedRole!},
+        );
+      }
 
-    if (!mounted) return;
+      // Save to AppSession (local storage)
+      AppSession.role = selectedRole!;
+      AppSession.fullName = widget.fullName;
+      AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.language = widget.language;
+      await AppSession.save();
 
-    if (selectedRole == 'owner') {
-      // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => OwnerDashboardPage(
-            language: widget.language,
-            ownerName: widget.fullName,
+      if (!mounted) return;
+
+      if (selectedRole == 'owner') {
+        // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => OwnerDashboardPage(
+              language: widget.language,
+              ownerName: widget.fullName,
+            ),
           ),
-        ),
-      );
-    } else if (selectedRole == 'employee') {
-      // FLOW A employee: EmployeeConnectionPage is MANDATORY.
-      // It is the only place businessName is discovered (via mock/Firestore invitation).
-      // Never skip this page in FLOW A.
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => EmployeeConnectionPage(
-            language: widget.language,
-            employeeName: widget.fullName,
-            employeePhone: widget.phoneNumber,
+        );
+      } else if (selectedRole == 'employee') {
+        // FLOW A employee: EmployeeConnectionPage is MANDATORY.
+        // It is the only place businessName is discovered (via mock/Firestore invitation).
+        // Never skip this page in FLOW A.
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => EmployeeConnectionPage(
+              language: widget.language,
+              employeeName: widget.fullName,
+              employeePhone: widget.phoneNumber,
+            ),
           ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.language == 'አማርኛ'
+                ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
+                : 'Error occurred, please try again!',
+          ),
+          backgroundColor: AppColors.error,
         ),
       );
     }
