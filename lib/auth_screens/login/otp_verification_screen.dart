@@ -1,20 +1,21 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:pinput/pinput.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/core/app_colors.dart';
+import '../../services/firebase_service.dart';
 import '../profile_setup_screen.dart';
 
 class OTPVerificationScreen extends StatefulWidget {
   final String language;
   final String phoneNumber;
-  // TODO: Add verificationId for Firebase implementation when backend is ready
   final String verificationId;
 
   const OTPVerificationScreen({
     super.key,
     required this.language,
     required this.phoneNumber,
-    this.verificationId = '',
+    required this.verificationId,
   });
 
   @override
@@ -65,11 +66,25 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     });
 
     try {
-      // TODO: Implement Firebase Auth logic here when ready
+      // Verify OTP with Firebase
+      UserCredential? userCredential = await FirebaseService.verifyOTP(
+        verificationId: widget.verificationId,
+        smsCode: otpCode,
+      );
 
-      // Temporary bypass for testing (UI only)
-      await Future.delayed(const Duration(milliseconds: 800));
+      if (userCredential == null) {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _otpController.clear();
+        });
+        _showError(
+          widget.language == 'አማርኛ' ? 'ያስገቡት ኮድ ትክክል አይደለም!' : 'Invalid code!',
+        );
+        return;
+      }
 
+      // Success - navigate to profile setup
       if (!mounted) return;
       _showSuccessAndNavigate();
     } catch (e) {
@@ -78,7 +93,24 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
         _isLoading = false;
         _otpController.clear();
       });
-      _showError(widget.language == 'አማርኛ' ? 'የማይታወቅ ስህተት' : 'Unknown Error');
+
+      String errorMessage = widget.language == 'አማርኛ'
+          ? 'ስህተት አጋጥሟል'
+          : 'Verification failed';
+
+      if (e is FirebaseAuthException) {
+        if (e.code == 'invalid-verification-code') {
+          errorMessage = widget.language == 'አማርኛ'
+              ? 'ያስገቡት ኮድ ትክክል አይደለም!'
+              : 'Invalid code!';
+        } else if (e.code == 'session-expired') {
+          errorMessage = widget.language == 'አማርኛ'
+              ? 'ጊዜው አልፏል። እባክዎ ደግመው ይሞክሩ።'
+              : 'Session expired. Please try again.';
+        }
+      }
+
+      _showError(errorMessage);
     }
   }
 
@@ -86,22 +118,53 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     setState(() {
       _isLoading = true;
     });
-    try {
-      // TODO: Call Firebase verifyPhoneNumber here to get new verificationId
-      // await FirebaseAuth.instance.verifyPhoneNumber(...)
 
-      // Temporary delay
-      await Future.delayed(const Duration(milliseconds: 600));
+    try {
+      // Resend OTP using Firebase
+      String? newVerificationId;
+
+      await FirebaseService.sendOTP(
+        phoneNumber: widget.phoneNumber,
+        onCodeSent: (verificationId) {
+          newVerificationId = verificationId;
+        },
+        onError: (error) {
+          if (!mounted) return;
+          setState(() {
+            _isLoading = false;
+          });
+          _showError(
+            widget.language == 'አማርኛ' ? 'ስህተት አጋጥሟል' : 'Failed to resend',
+          );
+        },
+      );
+
+      // Wait for callback
+      await Future.delayed(const Duration(milliseconds: 500));
 
       if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _otpController.clear();
-      });
-      _startTimer();
-      _showSuccessSnackBar(
-        widget.language == 'አማርኛ' ? 'ኮድ በድጋሚ ተልኳል!' : 'Code resent!',
-      );
+
+      if (newVerificationId != null) {
+        // Replace the route with new verificationId
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OTPVerificationScreen(
+              language: widget.language,
+              phoneNumber: widget.phoneNumber,
+              verificationId: newVerificationId!,
+            ),
+          ),
+        );
+
+        _showSuccessSnackBar(
+          widget.language == 'አማርኛ' ? 'ኮድ በድጋሚ ተልኳል!' : 'Code resent!',
+        );
+      } else {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {

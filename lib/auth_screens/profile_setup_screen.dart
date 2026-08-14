@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import 'role_selection_page.dart';
 import 'forgot_pin_screen.dart';
 
@@ -99,29 +100,61 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     setState(() => _isSaving = true);
 
-    // TODO: Replace with Firebase Auth / Firestore.
-    // Save profile to AppSession BEFORE navigating — await is required.
-    AppSession.language = widget.language;
-    AppSession.fullName = name;
-    AppSession.phoneNumber = widget.phoneNumber;
-    AppSession.pin = pin;
-    // role is intentionally NOT set here — RoleSelectionPage sets it.
-    await AppSession.save();
+    try {
+      // Get current Firebase user ID
+      final userId = FirebaseService.currentUserId;
 
-    if (!mounted) return;
-    setState(() => _isSaving = false);
+      if (userId == null) {
+        throw Exception('User not authenticated');
+      }
 
-    // FLOW A: Go directly to RoleSelectionPage — no PinLoginScreen in between.
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => RoleSelectionPage(
-          language: widget.language,
-          fullName: name,
-          phoneNumber: widget.phoneNumber,
+      // Create basic user profile in Firestore (without role)
+      // Role will be set in RoleSelectionPage
+      bool success = await FirebaseService.createUserProfile(
+        userId: userId,
+        fullName: name,
+        phoneNumber: widget.phoneNumber,
+        role: 'pending', // Temporary - will be updated after role selection
+      );
+
+      if (!success) {
+        throw Exception('Failed to create user profile');
+      }
+
+      // Save to local AppSession as well
+      AppSession.language = widget.language;
+      AppSession.fullName = name;
+      AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.pin = pin;
+      // role is intentionally NOT set here — RoleSelectionPage sets it.
+      await AppSession.save();
+
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+
+      // FLOW A: Go directly to RoleSelectionPage
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionPage(
+            language: widget.language,
+            fullName: name,
+            phoneNumber: widget.phoneNumber,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+
+      _showError(
+        isAmharic
+            ? 'መረጃዎን ማስቀመጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Failed to save profile. Please try again.',
+      );
+
+      debugPrint('Error saving profile: $e');
+    }
   }
 
   Widget _buildPinField({
