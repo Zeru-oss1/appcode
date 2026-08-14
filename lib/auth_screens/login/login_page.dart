@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/core/app_colors.dart';
+import '../../services/firebase_service.dart';
 import 'otp_verification_screen.dart';
-
 import 'contact_support_page.dart';
 
 class LoginPage extends StatefulWidget {
@@ -89,21 +88,40 @@ class _LoginPageState extends State<LoginPage> {
       isLoading = true;
     });
 
-    await Future.delayed(const Duration(milliseconds: 400));
-    if (!mounted) return;
-    setState(() {
-      isLoading = false;
-    });
+    // Send OTP via Firebase
+    await FirebaseService.sendOTP(
+      phoneNumber: fullPhone,
+      onCodeSent: (verificationId) {
+        if (!mounted) return;
+        setState(() {
+          isLoading = false;
+        });
 
-    // Navigate to the full OTP Verification Screen
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => OTPVerificationScreen(
-          language: selectedLanguage,
-          phoneNumber: fullPhone,
-        ),
-      ),
+        // Navigate with verificationId
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => OTPVerificationScreen(
+              language: selectedLanguage,
+              phoneNumber: fullPhone,
+              verificationId: verificationId,
+            ),
+          ),
+        );
+      },
+      onError: (error) {
+        if (!mounted) return;
+        setState(() {
+          isLoading = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${texts[selectedLanguage]!['error']!}$error'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      },
     );
   }
 
