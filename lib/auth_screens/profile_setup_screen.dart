@@ -4,7 +4,6 @@ import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
 import 'role_selection_page.dart';
-import 'forgot_pin_screen.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
   final String language;
@@ -102,10 +101,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     try {
       // Save to Firestore
+      final user = FirebaseService.currentUser;
+      if (user == null) throw Exception('User not authenticated');
+
       await FirebaseService.createUserProfile(
-        phoneNumber: widget.phoneNumber,
+        userId: user.uid,
         fullName: name,
-        language: widget.language,
+        phoneNumber: widget.phoneNumber,
+        role: 'pending', // Will be updated in RoleSelectionPage
       );
 
       // Save to AppSession (local storage)
