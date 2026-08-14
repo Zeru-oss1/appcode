@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import 'role_selection_page.dart';
 import 'forgot_pin_screen.dart';
 
@@ -99,29 +100,45 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
 
     setState(() => _isSaving = true);
 
-    // TODO: Replace with Firebase Auth / Firestore.
-    // Save profile to AppSession BEFORE navigating — await is required.
-    AppSession.language = widget.language;
-    AppSession.fullName = name;
-    AppSession.phoneNumber = widget.phoneNumber;
-    AppSession.pin = pin;
-    // role is intentionally NOT set here — RoleSelectionPage sets it.
-    await AppSession.save();
+    try {
+      // Save to Firestore
+      await FirebaseService.createUserProfile(
+        phoneNumber: widget.phoneNumber,
+        fullName: name,
+        language: widget.language,
+      );
 
-    if (!mounted) return;
-    setState(() => _isSaving = false);
+      // Save to AppSession (local storage)
+      AppSession.language = widget.language;
+      AppSession.fullName = name;
+      AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.pin = pin;
+      // role is intentionally NOT set here — RoleSelectionPage sets it.
+      await AppSession.save();
 
-    // FLOW A: Go directly to RoleSelectionPage — no PinLoginScreen in between.
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => RoleSelectionPage(
-          language: widget.language,
-          fullName: name,
-          phoneNumber: widget.phoneNumber,
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+
+      // FLOW A: Go directly to RoleSelectionPage
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionPage(
+            language: widget.language,
+            fullName: name,
+            phoneNumber: widget.phoneNumber,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      _showError(
+        isAmharic
+            ? 'መረጃዎን ማስቀመጥ አልተቻለም፣ እባክዎ እንደገና ይሞክሩ!'
+            : 'Failed to save profile. Please try again!',
+      );
+    }
   }
 
   Widget _buildPinField({
