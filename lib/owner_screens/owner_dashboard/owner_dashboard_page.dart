@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../owner_main_screen.dart';
 import '../payment_premium_page.dart';
 import '../../services/app_session.dart';
+import '../../services/firebase_service.dart';
 import '../../services/payment_limit_service.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/add_employee_button.dart';
@@ -170,22 +171,43 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     _goToMainScreen();
   }
 
-  void _goToMainScreen() {
+  void _goToMainScreen() async {
     final bName = _businessNameController.text.trim();
-    // TODO: Replace with Firebase Auth / Firestore.
-    AppSession.businessName = bName;
-    AppSession.save();
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => OwnerMainScreen(
-          language: widget.language,
-          businessName: bName,
-          ownerName: widget.ownerName,
+    try {
+      // Update businessName in Firestore
+      final user = FirebaseService.currentUser;
+      if (user != null) {
+        await FirebaseService.updateUserProfile(
+          userId: user.uid,
+          updates: {'businessName': bName},
+        );
+      }
+
+      // Save to AppSession (local storage)
+      AppSession.businessName = bName;
+      await AppSession.save();
+
+      if (!mounted) return;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => OwnerMainScreen(
+            language: widget.language,
+            businessName: bName,
+            ownerName: widget.ownerName,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
+            : 'Error occurred, please try again!',
+      );
+    }
   }
 
   Future<bool> _onWillPop() {
