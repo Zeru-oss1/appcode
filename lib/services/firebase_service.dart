@@ -68,11 +68,13 @@ class FirebaseService {
         // Find the test phone that matches the code
         for (var entry in _testPhoneNumbers.entries) {
           if (entry.value == smsCode) {
-            // Create fake credential and sign in
-            // Note: This won't work with real Firebase Auth
-            // For testing, we'll simulate success by returning null
-            // The app will treat this as success
-            return null; // Signal success for test mode
+            // Test mode: Sign in anonymously to create a Firebase user
+            // This creates a temporary user that can be used for Firestore
+            final userCredential = await _auth.signInAnonymously();
+            print(
+              'Test mode: Signed in anonymously - ${userCredential.user?.uid}',
+            );
+            return userCredential;
           }
         }
         throw Exception('Invalid test code');
