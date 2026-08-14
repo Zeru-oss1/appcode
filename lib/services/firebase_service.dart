@@ -15,6 +15,12 @@ class FirebaseService {
   // AUTHENTICATION METHODS
   // ============================================
 
+  // Test mode configuration
+  static const bool _isTestMode = true; // Set to false for production
+  static const Map<String, String> _testPhoneNumbers = {
+    '+251963971641': '123456',
+  };
+
   /// Send OTP to phone number
   static Future<void> sendOTP({
     required String phoneNumber,
@@ -22,6 +28,16 @@ class FirebaseService {
     required Function(String error) onError,
   }) async {
     try {
+      // Test mode: skip real SMS for test numbers
+      if (_isTestMode && _testPhoneNumbers.containsKey(phoneNumber)) {
+        // Fake verificationId for test mode
+        final fakeVerificationId =
+            'test_${DateTime.now().millisecondsSinceEpoch}';
+        onCodeSent(fakeVerificationId);
+        return;
+      }
+
+      // Real Firebase OTP
       await _auth.verifyPhoneNumber(
         phoneNumber: phoneNumber,
         verificationCompleted: (PhoneAuthCredential credential) async {
@@ -47,6 +63,22 @@ class FirebaseService {
     required String smsCode,
   }) async {
     try {
+      // Test mode: check test phone numbers
+      if (_isTestMode && verificationId.startsWith('test_')) {
+        // Find the test phone that matches the code
+        for (var entry in _testPhoneNumbers.entries) {
+          if (entry.value == smsCode) {
+            // Create fake credential and sign in
+            // Note: This won't work with real Firebase Auth
+            // For testing, we'll simulate success by returning null
+            // The app will treat this as success
+            return null; // Signal success for test mode
+          }
+        }
+        throw Exception('Invalid test code');
+      }
+
+      // Real Firebase verification
       PhoneAuthCredential credential = PhoneAuthProvider.credential(
         verificationId: verificationId,
         smsCode: smsCode,
@@ -54,7 +86,7 @@ class FirebaseService {
       return await _auth.signInWithCredential(credential);
     } catch (e) {
       print('Error verifying OTP: $e');
-      return null;
+      rethrow; // Re-throw to show error to user
     }
   }
 
