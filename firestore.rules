@@ -1,0 +1,89 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // User profiles - can read own profile, create on signup
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && request.auth.uid == userId;
+      allow delete: if false; // Prevent deletion
+    }
+    
+    // Business owners - can read/write own business
+    match /businesses/{businessId} {
+      allow read: if request.auth != null && 
+                     (resource.data.ownerId == request.auth.uid ||
+                      request.auth.uid in resource.data.employees);
+      allow create: if request.auth != null && 
+                       request.resource.data.ownerId == request.auth.uid;
+      allow update: if request.auth != null && 
+                       resource.data.ownerId == request.auth.uid;
+      allow delete: if request.auth != null && 
+                       resource.data.ownerId == request.auth.uid;
+    }
+    
+    // Employees - can read own employee record
+    match /employees/{employeeId} {
+      allow read: if request.auth != null && 
+                     (resource.data.employeeId == request.auth.uid ||
+                      resource.data.businessOwnerId == request.auth.uid);
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+                       (resource.data.businessOwnerId == request.auth.uid ||
+                        resource.data.employeeId == request.auth.uid);
+      allow delete: if request.auth != null && 
+                       resource.data.businessOwnerId == request.auth.uid;
+    }
+    
+    // Transactions - employees and business owners can read their transactions
+    match /transactions/{transactionId} {
+      allow read: if request.auth != null && 
+                     (resource.data.employeeId == request.auth.uid ||
+                      resource.data.businessOwnerId == request.auth.uid);
+      allow create: if request.auth != null && 
+                       request.resource.data.employeeId == request.auth.uid;
+      allow update: if request.auth != null && 
+                       resource.data.businessOwnerId == request.auth.uid;
+      allow delete: if false; // Don't allow deletion of transactions
+    }
+    
+    // Connection requests
+    match /connectionRequests/{requestId} {
+      allow read: if request.auth != null && 
+                     (resource.data.employeeId == request.auth.uid ||
+                      resource.data.businessOwnerId == request.auth.uid);
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+                       (resource.data.employeeId == request.auth.uid ||
+                        resource.data.businessOwnerId == request.auth.uid);
+      allow delete: if request.auth != null && 
+                       (resource.data.employeeId == request.auth.uid ||
+                        resource.data.businessOwnerId == request.auth.uid);
+    }
+    
+    // Messages/Notifications
+    match /notifications/{notificationId} {
+      allow read: if request.auth != null && 
+                     resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+                       resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null && 
+                       resource.data.userId == request.auth.uid;
+    }
+    
+    // Payment sources
+    match /paymentSources/{sourceId} {
+      allow read: if request.auth != null && 
+                     resource.data.businessOwnerId == request.auth.uid;
+      allow create: if request.auth != null && 
+                       request.resource.data.businessOwnerId == request.auth.uid;
+      allow update: if request.auth != null && 
+                       resource.data.businessOwnerId == request.auth.uid;
+      allow delete: if request.auth != null && 
+                       resource.data.businessOwnerId == request.auth.uid;
+    }
+  }
+}
