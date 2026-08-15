@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/pin_service.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
 import 'forgot_pin_screen.dart';
@@ -68,12 +69,14 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     }
   }
 
-  void _verifyPin(String pin) {
+  void _verifyPin(String pin) async {
     if (pin.length < 4) return;
     FocusScope.of(context).unfocus();
 
-    // TODO: Replace with Firebase Auth / Firestore.
-    if (pin == AppSession.pin) {
+    // Verify PIN using secure storage
+    final isValid = await PinService.verifyPin(pin);
+
+    if (isValid) {
       // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
       // Always navigate based on AppSession.role — never rely on onSuccess for routing.
