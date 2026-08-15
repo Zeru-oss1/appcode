@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'payment_limit_service.dart';
+import 'pin_service.dart';
 
 /// AppSession — single source of truth for all session/user data.
 ///
@@ -14,7 +15,7 @@ class AppSession {
   static const keyLanguage = 'language';
   static const keyFullName = 'full_name';
   static const keyPhoneNumber = 'phone_number';
-  static const keyPin = 'pin';
+  // PIN removed - now in secure storage (PinService)
   static const keyRole = 'role';
   static const keyBusinessName = 'business_name';
   static const keyEmployeeName = 'employee_name';
@@ -24,7 +25,7 @@ class AppSession {
   static String language = 'English';
   static String fullName = '';
   static String phoneNumber = '';
-  static String pin = '';
+  // PIN removed - use PinService instead
   static String role = '';
   static String businessName = '';
   static String employeeName = '';
@@ -34,10 +35,13 @@ class AppSession {
   static bool isPremium = true;
 
   // ─── hasSavedUser ─────────────────────────────────────────────────────────
-  /// true = pin + phoneNumber ሁለቱም ተቀምጠዋል → PinLoginScreen አሳይ (FLOW B)
+  /// true = PIN + phoneNumber ሁለቱም ተቀምጠዋል → PinLoginScreen አሳይ (FLOW B)
   /// false = አዲስ ተጠቃሚ → LoginPage አሳይ (FLOW A)
-  // TODO: Replace with Firebase Auth / Firestore.
-  static bool get hasSavedUser => pin.isNotEmpty && phoneNumber.isNotEmpty;
+  /// Now checks PinService for PIN existence
+  static Future<bool> get hasSavedUser async {
+    final hasPin = await PinService.hasPin();
+    return hasPin && phoneNumber.isNotEmpty;
+  }
 
   // ─── load ─────────────────────────────────────────────────────────────────
   // TODO: Replace with Firebase Auth / Firestore.
@@ -47,7 +51,7 @@ class AppSession {
     language = prefs.getString(keyLanguage) ?? 'English';
     fullName = prefs.getString(keyFullName) ?? '';
     phoneNumber = prefs.getString(keyPhoneNumber) ?? '';
-    pin = prefs.getString(keyPin) ?? '';
+    // PIN removed - check PinService instead
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
     employeeName = prefs.getString(keyEmployeeName) ?? '';
@@ -56,10 +60,11 @@ class AppSession {
     // TODO: Remove this block when Firebase is connected.
     if (isPremium) PaymentLimitService().debugSetPremium(true);
 
+    final hasPin = await PinService.hasPin();
     debugPrint('─── AppSession.load() ───');
-    debugPrint('  hasSavedUser : $hasSavedUser');
+    debugPrint('  hasSavedUser : ${hasPin && phoneNumber.isNotEmpty}');
     debugPrint(
-      '  phone : "$phoneNumber"  pin : "${pin.isNotEmpty ? '****' : 'EMPTY'}"',
+      '  phone : "$phoneNumber"  pin : "${hasPin ? '****' : 'EMPTY'}"',
     );
     debugPrint('  role : "$role"  business : "$businessName"');
     debugPrint('  isPremium : $isPremium');
@@ -74,7 +79,7 @@ class AppSession {
     await prefs.setString(keyLanguage, language);
     await prefs.setString(keyFullName, fullName);
     await prefs.setString(keyPhoneNumber, phoneNumber);
-    await prefs.setString(keyPin, pin);
+    // PIN removed - use PinService.savePin() instead
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
     await prefs.setString(keyEmployeeName, employeeName);
@@ -83,17 +88,18 @@ class AppSession {
     // TODO: Remove when Firebase is connected.
     PaymentLimitService().debugSetPremium(isPremium);
 
+    final hasPin = await PinService.hasPin();
     debugPrint(
       '[AppSession.save()] phone="$phoneNumber" '
-      'pin="${pin.isNotEmpty ? '****' : 'EMPTY'}" role="$role" '
+      'pin="${hasPin ? '****' : 'EMPTY'}" role="$role" '
       'business="$businessName" isPremium=$isPremium',
     );
   }
 
   // ─── deleteAccount ────────────────────────────────────────────────────────
-  /// Delete Account — ሁሉም local data ይሰረዛል (ወደ ቅድመ-ምዝገባ state ይመለሳል)።
+  /// Delete Account — ሁሉም local data ይሰረዛል (ወደ ቅድመ-ምዝገባ state ይመለሳል)।
   ///
-  /// clearSession() ከሆነ pin + phoneNumber ይቀራሉ (FLOW B — PinLoginScreen)
+  /// clearSession() ከሆነ PIN + phoneNumber ይቀራሉ (FLOW B — PinLoginScreen)
   /// deleteAccount() ከሆነ ሁሉም ይሰረዛል (FLOW A — LoginPage ከመጀመሪያ)
   ///
   /// TODO: Replace with Firebase Auth.currentUser.delete() + Firestore cleanup
@@ -104,11 +110,14 @@ class AppSession {
     // ── ሁሉም fields ይሰረዛሉ ───────────────────────────────────────
     await prefs.clear(); // All SharedPreferences data removed
 
+    // Delete PIN from secure storage
+    await PinService.deletePin();
+
     // In-memory reset — back to defaults
     language = 'English';
     fullName = '';
     phoneNumber = '';
-    pin = '';
+    // PIN removed - handled by PinService
     role = '';
     businessName = '';
     employeeName = '';
@@ -121,7 +130,8 @@ class AppSession {
       '[AppSession.deleteAccount()] ALL data deleted — '
       'app returns to fresh install state (FLOW A — LoginPage)',
     );
-    debugPrint('  hasSavedUser after delete: $hasSavedUser'); // Should be false
+    final hasSaved = await hasSavedUser;
+    debugPrint('  hasSavedUser after delete: $hasSaved'); // Should be false
   }
 
   // ─── clearSession ─────────────────────────────────────────────────────────
