@@ -4,9 +4,53 @@
 
 ---
 
-## 🆕 NEW FEATURES REQUESTED
+## 🆕 USER CLARIFICATIONS & CORRECTIONS
 
-### **1. App Update System** ⭐ CRITICAL
+### **❌ REMOVED: Payment Search Bar**
+**Clarification:** User did NOT request search bar above payment input.
+- The "ክፍያ ጠብቅ" (Wait for Payment) button is where employee enters payment amount
+- No search functionality needed there
+- **Action:** Removed from roadmap
+
+### **✅ CORRECTED: More Page Content**
+**Clarification:** User wants to **prepare placeholders** for future content
+- NOT create new dynamic content system now
+- Just ensure More page can accept content **later** when ready
+- Empty sections that can be filled via Firestore **in the future**
+- **Action:** Keep UI ready, implement dynamic loading later (Phase 7)
+
+### **✅ CONFIRMED: Force Update System**
+- Still required for production
+- Will be implemented in Phase 8 (pre-launch)
+
+---
+
+## 📋 CORRECTED IMPLEMENTATION ORDER
+
+### **Phase 1: Security & Foundation** (Current)
+1. ✅ PIN Encryption
+2. ✅ Input Validation
+3. ✅ Error Handling
+4. ⏳ Firebase Security Rules (next)
+
+### **Phase 5: ~~Search & Filter~~ Transaction History Features**
+- ~~Step 5.1: Employee payment search bar~~ ❌ REMOVED
+- Step 5.1: Transaction history filters (date, amount, status)
+- Step 5.2: History search (in history page, not payment page)
+- Step 5.3: Date range picker
+- Step 5.4: Export functionality
+
+### **Phase 7: Content Management** (Future)
+- More page already has UI sections
+- Will add Firestore data loading **later**
+- Placeholders exist, content will come from backend when ready
+
+### **Phase 8: App Update System** (Pre-Launch)
+- Force update dialog ✅
+- Optional update banner ✅
+- Version checking ✅
+
+---
 **Priority:** HIGH (before production launch)
 
 #### **Force Update (Mandatory)**
