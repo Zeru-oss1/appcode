@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/core/app_colors.dart';
 import '../../../services/app_session.dart';
+import '../../../services/pin_service.dart';
 
 /// PayBirr - Change PIN / ሚስጥር ቁጥር መቀየሪያ ገጽ
 /// 3 Steps: Verify current PIN → Enter new PIN → Confirm new PIN
@@ -62,8 +63,10 @@ class _ChangePinPageState extends State<ChangePinPage> {
         );
         return;
       }
-      // TODO: Replace with Firebase Auth / Firestore.
-      if (pin != AppSession.pin) {
+
+      // Verify with secure storage
+      final isValid = await PinService.verifyPin(pin);
+      if (!isValid) {
         _showError(
           isAmharic ? 'ሚስጥር ቁጥሩ ትክክል አይደለም' : 'Incorrect PIN. Try again.',
         );
@@ -82,8 +85,10 @@ class _ChangePinPageState extends State<ChangePinPage> {
         );
         return;
       }
-      // TODO: Replace with Firebase Auth / Firestore.
-      if (pin == AppSession.pin) {
+
+      // Check if new PIN is different from old
+      final currentPin = _currentPinCtrl.text.trim();
+      if (pin == currentPin) {
         _showError(
           isAmharic
               ? 'አዲሱ ሚስጥር ቁጥር ከድሮው ጋር አንድ አይሁን'
@@ -114,8 +119,10 @@ class _ChangePinPageState extends State<ChangePinPage> {
 
       setState(() => _isLoading = true);
 
-      // TODO: Replace with Firebase Auth / Firestore.
-      AppSession.pin = newPin;
+      // Save new PIN securely
+      await PinService.savePin(newPin);
+
+      // Keep AppSession.save() for other data
       await AppSession.save();
 
       await Future.delayed(const Duration(milliseconds: 800));
