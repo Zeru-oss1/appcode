@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/core/app_colors.dart';
 import '../../../services/app_session.dart';
+import '../../../services/input_validator.dart';
 import '../../../services/pin_service.dart';
 
 /// PayBirr - Change PIN / ሚስጥር ቁጥር መቀየሪያ ገጽ
@@ -82,6 +83,16 @@ class _ChangePinPageState extends State<ChangePinPage> {
           isAmharic
               ? 'እባክዎ አዲስ 4 አሃዝ ሚስጥር ቁጥር ያስገቡ'
               : 'Please enter a new 4-digit PIN',
+        );
+        return;
+      }
+
+      // Check for weak PIN
+      if (InputValidator.isWeakPIN(pin)) {
+        _showError(
+          isAmharic
+              ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
+              : 'Please choose a different PIN! (1111, 1234 not allowed)',
         );
         return;
       }

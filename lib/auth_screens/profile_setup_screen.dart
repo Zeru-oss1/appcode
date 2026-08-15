@@ -99,8 +99,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       return;
     }
 
-    // Validate PIN
-    if (!InputValidator.isValidPIN(pin)) {
+    // Validate PIN length and format
+    if (pin.length != 4 || !RegExp(r'^\d{4}$').hasMatch(pin)) {
       _showError(
         isAmharic
             ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
@@ -109,11 +109,12 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       return;
     }
 
+    // Check for weak PIN patterns
     if (InputValidator.isWeakPIN(pin)) {
       _showError(
         isAmharic
-            ? 'ይህ ሚስጥር ቁጥር በጣም ቀላል ነው! (1111, 1234 አይፈቀድም)'
-            : 'This PIN is too weak! (1111, 1234 not allowed)',
+            ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
+            : 'Please choose a different PIN! (1111, 1234 not allowed)',
       );
       return;
     }

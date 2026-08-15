@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/input_validator.dart';
 import '../services/pin_service.dart';
 import 'pin_login_screen.dart';
 
@@ -41,22 +42,36 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
 
   Future<void> _onSavePressed() async {
     bool isAmharic = widget.language == 'አማርኛ';
+    final newPin = _newPinController.text.trim();
+    final confirmPin = _confirmPinController.text.trim();
 
-    if (_newPinController.text.trim().length != 4) {
+    // Length validation
+    if (newPin.length != 4) {
       _showError(
         isAmharic ? 'እባክዎ ባለ 4 አሃዝ ኮድ ያስገቡ!' : 'Please enter a 4-digit PIN!',
       );
       return;
     }
 
-    if (_confirmPinController.text.trim().length != 4) {
+    if (confirmPin.length != 4) {
       _showError(
         isAmharic ? 'እባክዎ ኮዱን እንደገና ያረጋግጡ!' : 'Please confirm your PIN!',
       );
       return;
     }
 
-    if (_newPinController.text.trim() != _confirmPinController.text.trim()) {
+    // Weak PIN check
+    if (InputValidator.isWeakPIN(newPin)) {
+      _showError(
+        isAmharic
+            ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
+            : 'Please choose a different PIN! (1111, 1234 not allowed)',
+      );
+      return;
+    }
+
+    // Match validation
+    if (newPin != confirmPin) {
       _showError(
         isAmharic ? 'ያስገቡት ኮድ አይመሳሰልም!' : 'The PINs you entered do not match!',
       );
@@ -67,7 +82,7 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
 
     try {
       // Save new PIN securely using PinService
-      await PinService.savePin(_newPinController.text.trim());
+      await PinService.savePin(newPin);
       await AppSession.save();
 
       if (!mounted) return;
