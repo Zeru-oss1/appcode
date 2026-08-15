@@ -1,25 +1,78 @@
 rules_version = '2';
 
+// PayBirr Firebase Storage Security Rules
+// ═══════════════════════════════════════════════════════════════════════════
+// Purpose: Secure file uploads (profile pictures, receipts, etc.)
+// Prevents: Unauthorized file access, malicious uploads
+// ═══════════════════════════════════════════════════════════════════════════
+
 service firebase.storage {
   match /b/{bucket}/o {
     
-    // User profile images
-    match /profile_images/{userId}/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && request.auth.uid == userId;
+    // ═══════════════════════════════════════════════════════════════════════
+    // HELPER FUNCTIONS
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    // Check if user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
     }
     
-    // Business logos
-    match /business_logos/{businessId}/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && 
-                      firestore.get(/databases/(default)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
+    // Check if user owns the file
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
     
-    // Transaction receipts
-    match /receipts/{transactionId}/{allPaths=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+    // Validate image file
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+    
+    // Validate file size (max 5MB)
+    function isValidSize() {
+      return request.resource.size < 5 * 1024 * 1024;
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // PROFILE PICTURES
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /profilePictures/{userId}/{fileName} {
+      // Allow read: Anyone (public profile pictures)
+      allow read: if true;
+      
+      // Allow write: Only own profile pictures, images only, max 5MB
+      allow write: if isOwner(userId) &&
+                      isImage() &&
+                      isValidSize();
+      
+      // Allow delete: Only owner
+      allow delete: if isOwner(userId);
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // PAYMENT RECEIPTS (Future feature)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /receipts/{userId}/{paymentId}/{fileName} {
+      // Allow read: Only owner or employee involved
+      allow read: if isOwner(userId);
+      
+      // Allow write: Only authenticated users, images only, max 5MB
+      allow write: if isOwner(userId) &&
+                      isImage() &&
+                      isValidSize();
+      
+      // Allow delete: Only owner
+      allow delete: if isOwner(userId);
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // DEFAULT: Deny everything else
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

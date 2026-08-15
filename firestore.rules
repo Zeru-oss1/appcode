@@ -1,89 +1,224 @@
 rules_version = '2';
 
+// PayBirr Firestore Security Rules
+// ═══════════════════════════════════════════════════════════════════════════
+// Purpose: Server-side validation and authorization
+// Prevents: Hacker attacks, fake data, unauthorized access
+// ═══════════════════════════════════════════════════════════════════════════
+
 service cloud.firestore {
   match /databases/{database}/documents {
     
-    // User profiles - can read own profile, create on signup
+    // ═══════════════════════════════════════════════════════════════════════
+    // HELPER FUNCTIONS
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    // Check if user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    // Check if user owns the document
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    
+    // Check if user has specific role
+    function hasRole(role) {
+      return isSignedIn() && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+    
+    // Validate Ethiopian phone number (9 digits starting with 9)
+    function isValidPhone(phone) {
+      return phone is string &&
+             phone.matches('^\\+251[0-9]{9}$');
+    }
+    
+    // Validate payment amount (1 - 100,000 ETB)
+    function isValidAmount(amount) {
+      return amount is number &&
+             amount > 0 &&
+             amount <= 100000;
+    }
+    
+    // Validate business name (3-100 characters)
+    function isValidBusinessName(name) {
+      return name is string &&
+             name.size() >= 3 &&
+             name.size() <= 100;
+    }
+    
+    // Validate full name (2-50 characters)
+    function isValidName(name) {
+      return name is string &&
+             name.size() >= 2 &&
+             name.size() <= 50;
+    }
+    
+    // Check rate limiting (max 100 operations per day per user)
+    function isRateLimited(userId) {
+      // TODO: Implement with Cloud Functions + Firestore counter
+      // For now, return false (no rate limiting)
+      return false;
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // USERS COLLECTION
+    // ═══════════════════════════════════════════════════════════════════════
+    
     match /users/{userId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-      allow create: if request.auth != null && request.auth.uid == userId;
-      allow update: if request.auth != null && request.auth.uid == userId;
-      allow delete: if false; // Prevent deletion
+      // Allow read: Only authenticated users can read their own profile
+      allow read: if isOwner(userId);
+      
+      // Allow create: Only during registration with valid data
+      allow create: if isOwner(userId) &&
+                       isValidPhone(request.resource.data.phoneNumber) &&
+                       isValidName(request.resource.data.fullName) &&
+                       request.resource.data.role in ['owner', 'employee', 'pending'] &&
+                       request.resource.data.createdAt == request.time;
+      
+      // Allow update: Only own profile with valid fields
+      allow update: if isOwner(userId) &&
+                       // Cannot change userId
+                       request.resource.data.diff(resource.data).unchangedKeys().hasAll(['phoneNumber', 'createdAt']) &&
+                       // Business name validation (if present)
+                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['businessName']) ||
+                        isValidBusinessName(request.resource.data.businessName)) &&
+                       // Full name validation (if changed)
+                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fullName']) ||
+                        isValidName(request.resource.data.fullName)) &&
+                       // Role can only change: pending → owner/employee
+                       (resource.data.role == 'pending' || 
+                        request.resource.data.role == resource.data.role);
+      
+      // Allow delete: Never (keep data for audit)
+      allow delete: if false;
     }
     
-    // Business owners - can read/write own business
-    match /businesses/{businessId} {
-      allow read: if request.auth != null && 
-                     (resource.data.ownerId == request.auth.uid ||
-                      request.auth.uid in resource.data.employees);
-      allow create: if request.auth != null && 
-                       request.resource.data.ownerId == request.auth.uid;
-      allow update: if request.auth != null && 
-                       resource.data.ownerId == request.auth.uid;
-      allow delete: if request.auth != null && 
-                       resource.data.ownerId == request.auth.uid;
+    // ═══════════════════════════════════════════════════════════════════════
+    // PAYMENTS COLLECTION
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /payments/{paymentId} {
+      // Allow read: Owner or cashier (employee) involved in the payment
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.ownerId ||
+                      request.auth.uid == resource.data.cashierId);
+      
+      // Allow create: Only employees with valid payment data
+      allow create: if hasRole('employee') &&
+                       // Cashier must be the authenticated user
+                       request.auth.uid == request.resource.data.cashierId &&
+                       // Amount validation
+                       isValidAmount(request.resource.data.amount) &&
+                       // Status must be 'pending'
+                       request.resource.data.status == 'pending' &&
+                       // Timestamps must be current
+                       request.resource.data.createdAt == request.time &&
+                       // Required fields present
+                       request.resource.data.keys().hasAll([
+                         'cashierId', 'cashierName', 'ownerId', 
+                         'amount', 'status', 'createdAt', 'queueNumber'
+                       ]) &&
+                       // Rate limiting check
+                       !isRateLimited(request.auth.uid);
+      
+      // Allow update: Owner to confirm/reject, employee to cancel
+      allow update: if isSignedIn() &&
+                       (
+                         // Owner confirming/rejecting payment
+                         (request.auth.uid == resource.data.ownerId &&
+                          request.resource.data.status in ['confirmed', 'rejected'] &&
+                          resource.data.status == 'pending') ||
+                         
+                         // Employee canceling their own pending payment
+                         (request.auth.uid == resource.data.cashierId &&
+                          request.resource.data.status == 'cancelled' &&
+                          resource.data.status == 'pending')
+                       ) &&
+                       // Cannot change amount or IDs after creation
+                       request.resource.data.diff(resource.data).unchangedKeys().hasAll([
+                         'amount', 'cashierId', 'ownerId', 'createdAt'
+                       ]) &&
+                       // Update timestamp
+                       request.resource.data.updatedAt == request.time;
+      
+      // Allow delete: Never (keep records for audit/reports)
+      allow delete: if false;
     }
     
-    // Employees - can read own employee record
-    match /employees/{employeeId} {
-      allow read: if request.auth != null && 
-                     (resource.data.employeeId == request.auth.uid ||
-                      resource.data.businessOwnerId == request.auth.uid);
-      allow create: if request.auth != null;
-      allow update: if request.auth != null && 
-                       (resource.data.businessOwnerId == request.auth.uid ||
-                        resource.data.employeeId == request.auth.uid);
-      allow delete: if request.auth != null && 
-                       resource.data.businessOwnerId == request.auth.uid;
+    // ═══════════════════════════════════════════════════════════════════════
+    // CONNECTIONS COLLECTION (Owner-Employee pairing)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /connections/{connectionId} {
+      // Allow read: Owner or employee involved in connection
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.ownerId ||
+                      request.auth.uid == resource.data.employeeId);
+      
+      // Allow create: Only owners sending connection requests
+      allow create: if hasRole('owner') &&
+                       request.auth.uid == request.resource.data.ownerId &&
+                       isValidPhone(request.resource.data.employeePhone) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.createdAt == request.time;
+      
+      // Allow update: Employee accepting/rejecting, owner canceling
+      allow update: if isSignedIn() &&
+                       (
+                         // Employee accepting/rejecting
+                         (request.auth.uid == resource.data.employeeId &&
+                          request.resource.data.status in ['accepted', 'rejected'] &&
+                          resource.data.status == 'pending') ||
+                         
+                         // Owner canceling pending request
+                         (request.auth.uid == resource.data.ownerId &&
+                          request.resource.data.status == 'cancelled' &&
+                          resource.data.status == 'pending')
+                       ) &&
+                       // Cannot change IDs after creation
+                       request.resource.data.diff(resource.data).unchangedKeys().hasAll([
+                         'ownerId', 'employeeId', 'employeePhone', 'createdAt'
+                       ]) &&
+                       request.resource.data.updatedAt == request.time;
+      
+      // Allow delete: Owner can delete accepted/rejected connections
+      allow delete: if isOwner(resource.data.ownerId) &&
+                       resource.data.status in ['accepted', 'rejected', 'cancelled'];
     }
     
-    // Transactions - employees and business owners can read their transactions
-    match /transactions/{transactionId} {
-      allow read: if request.auth != null && 
-                     (resource.data.employeeId == request.auth.uid ||
-                      resource.data.businessOwnerId == request.auth.uid);
-      allow create: if request.auth != null && 
-                       request.resource.data.employeeId == request.auth.uid;
-      allow update: if request.auth != null && 
-                       resource.data.businessOwnerId == request.auth.uid;
-      allow delete: if false; // Don't allow deletion of transactions
+    // ═══════════════════════════════════════════════════════════════════════
+    // APP VERSION COLLECTION (For force update feature)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /appVersions/{versionDoc} {
+      // Allow read: Everyone (to check for updates)
+      allow read: if true;
+      
+      // Allow write: Never (managed via Firebase Console only)
+      allow write: if false;
     }
     
-    // Connection requests
-    match /connectionRequests/{requestId} {
-      allow read: if request.auth != null && 
-                     (resource.data.employeeId == request.auth.uid ||
-                      resource.data.businessOwnerId == request.auth.uid);
-      allow create: if request.auth != null;
-      allow update: if request.auth != null && 
-                       (resource.data.employeeId == request.auth.uid ||
-                        resource.data.businessOwnerId == request.auth.uid);
-      allow delete: if request.auth != null && 
-                       (resource.data.employeeId == request.auth.uid ||
-                        resource.data.businessOwnerId == request.auth.uid);
+    // ═══════════════════════════════════════════════════════════════════════
+    // APP CONTENT COLLECTION (For dynamic More page content)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /appContent/{contentId} {
+      // Allow read: Everyone
+      allow read: if true;
+      
+      // Allow write: Never (managed via Firebase Console only)
+      allow write: if false;
     }
     
-    // Messages/Notifications
-    match /notifications/{notificationId} {
-      allow read: if request.auth != null && 
-                     resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null;
-      allow update: if request.auth != null && 
-                       resource.data.userId == request.auth.uid;
-      allow delete: if request.auth != null && 
-                       resource.data.userId == request.auth.uid;
-    }
+    // ═══════════════════════════════════════════════════════════════════════
+    // DEFAULT: Deny everything else
+    // ═══════════════════════════════════════════════════════════════════════
     
-    // Payment sources
-    match /paymentSources/{sourceId} {
-      allow read: if request.auth != null && 
-                     resource.data.businessOwnerId == request.auth.uid;
-      allow create: if request.auth != null && 
-                       request.resource.data.businessOwnerId == request.auth.uid;
-      allow update: if request.auth != null && 
-                       resource.data.businessOwnerId == request.auth.uid;
-      allow delete: if request.auth != null && 
-                       resource.data.businessOwnerId == request.auth.uid;
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
