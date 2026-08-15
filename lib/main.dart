@@ -15,10 +15,11 @@ void main() async {
   await AppSession.load();
 
   // Debug: session state ን startup ላይ አረጋግጥ
+  final hasSaved = await AppSession.hasSavedUser;
   debugPrint('─── AppSession.load() complete ───');
-  debugPrint('  hasSavedUser : ${AppSession.hasSavedUser}');
+  debugPrint('  hasSavedUser : $hasSaved');
   debugPrint('  phoneNumber  : "${AppSession.phoneNumber}"');
-  debugPrint('  pin          : "${AppSession.pin.isNotEmpty ? '****' : ''}"');
+  debugPrint('  PIN          : Secure storage (check PinService)');
   debugPrint('  role         : "${AppSession.role}"');
   debugPrint('  fullName     : "${AppSession.fullName}"');
   debugPrint('  businessName : "${AppSession.businessName}"');
@@ -43,22 +44,41 @@ class PayBirrApp extends StatelessWidget {
     );
   }
 
-  /// FLOW B — ተመላሽ ተጠቃሚ: pin + phoneNumber ሁለቱም ካሉ → PinLoginScreen ቀጥታ።
+  /// FLOW B — ተመላሽ ተጠቃሚ: PIN + phoneNumber ሁለቱም ካሉ → PinLoginScreen ቀጥታ።
   /// FLOW A — አዲስ ተጠቃሚ: → LoginPage።
   Widget _resolveHome() {
-    // TODO: Replace with Firebase Auth / Firestore.
-    if (AppSession.hasSavedUser) {
-      debugPrint('[_resolveHome] hasSavedUser=true → PinLoginScreen (FLOW B)');
-      return PinLoginScreen(
-        language: AppSession.language,
-        fullName: AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber,
-        // FLOW B: onSuccess ምንም አይሆንም — navigation ሙሉ በሙሉ
-        // PinLoginScreen._navigateAfterLogin() ውስጥ AppSession.role ላይ ተመስርቶ ይሰራል።
-        onSuccess: () {},
-      );
-    }
-    debugPrint('[_resolveHome] hasSavedUser=false → LoginPage (FLOW A)');
+    // hasSavedUser is now async - use FutureBuilder
+    return FutureBuilder<bool>(
+      future: AppSession.hasSavedUser,
+      builder: (context, snapshot) {
+        // Show loading while checking
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        final hasSavedUser = snapshot.data ?? false;
+
+        if (hasSavedUser) {
+          debugPrint('[_resolveHome] hasSavedUser=true → PinLoginScreen (FLOW B)');
+          return PinLoginScreen(
+            language: AppSession.language,
+            fullName: AppSession.fullName,
+            phoneNumber: AppSession.phoneNumber,
+            // FLOW B: onSuccess ምንም አይሆንም — navigation ሙሉ በሙሉ
+            // PinLoginScreen._navigateAfterLogin() ውስጥ AppSession.role ላይ ተመስርቶ ይሰራል።
+            onSuccess: () {},
+          );
+        }
+        
+        debugPrint('[_resolveHome] hasSavedUser=false → LoginPage (FLOW A)');
+        return const LoginPage();
+      },
+    );
+  }
     return const LoginPage();
   }
 }
