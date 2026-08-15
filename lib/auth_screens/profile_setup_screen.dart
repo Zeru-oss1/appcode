@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
+import '../services/pin_service.dart';
 import 'role_selection_page.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
@@ -111,11 +112,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         role: 'pending', // Will be updated in RoleSelectionPage
       );
 
-      // Save to AppSession (local storage)
+      // Save PIN securely (hardware-encrypted)
+      await PinService.savePin(pin);
+
+      // Save to AppSession (local storage) - NO PIN!
       AppSession.language = widget.language;
       AppSession.fullName = name;
       AppSession.phoneNumber = widget.phoneNumber;
-      AppSession.pin = pin;
+      // PIN removed from AppSession - now in secure storage
       // role is intentionally NOT set here — RoleSelectionPage sets it.
       await AppSession.save();
 
