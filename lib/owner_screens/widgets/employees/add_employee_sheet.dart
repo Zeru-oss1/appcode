@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/input_validator.dart';
 
 void showAddEmployeeSheet({
   required BuildContext context,
@@ -176,9 +177,9 @@ void showAddEmployeeSheet({
                       borderRadius: BorderRadius.circular(12),
                       onTap: () {
                         String phone = phoneController.text.trim();
-                        if (phone.startsWith('0')) phone = phone.substring(1);
 
-                        if (phone.length != 9) {
+                        // Validate using InputValidator service
+                        if (!InputValidator.isValidEthiopianPhone(phone)) {
                           setSheetState(
                             () => phoneError = isAmharic
                                 ? 'እባክዎ ትክክለኛ ባለ 9 አሃዝ ቁጥር ያስገቡ'
@@ -186,8 +187,27 @@ void showAddEmployeeSheet({
                           );
                           return;
                         }
+
+                        // Sanitize employee name (XSS prevention)
+                        String rawName = nameController.text.trim();
+                        String employeeName = InputValidator.sanitizeName(
+                          rawName,
+                        );
+
+                        if (employeeName.isEmpty) {
+                          setSheetState(
+                            () => phoneError = isAmharic
+                                ? 'ስም ልክ ያልሆነ ቁምፊዎችን ይዟል'
+                                : 'Name contains invalid characters',
+                          );
+                          return;
+                        }
+
+                        // Clean phone for backend
+                        phone = InputValidator.cleanPhone(phone);
+
                         Navigator.pop(context);
-                        onConnect(phone, nameController.text.trim());
+                        onConnect(phone, employeeName);
                       },
                       child: Center(
                         child: Text(

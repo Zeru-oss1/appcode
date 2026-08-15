@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import '../../owner_screens/payment_premium_page.dart';
+import '../../services/input_validator.dart';
 import '../../services/payment_limit_exceeded_sheet.dart';
 import '../history/transaction_model.dart';
 import '../history/transaction_detail_sheet.dart';
@@ -107,21 +108,56 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // Payment Input submit
   // ══════════════════════════════════════════════════════════════
   void _submitPayment() {
-    final amount = double.tryParse(_amountController.text.trim());
+    final amountStr = _amountController.text.trim();
 
-    if (amount == null || amount <= 0) {
+    // Parse amount
+    final amount = InputValidator.parseAmount(amountStr);
+
+    if (amount == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
           content: Text(
             widget.isAmharic
-                ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'
-                : 'Please enter a valid amount',
+                ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
+                : 'Please enter a valid number',
           ),
         ),
       );
       return;
     }
+
+    // Validate amount using InputValidator
+    if (!InputValidator.isValidAmount(amount)) {
+      String errorMsg;
+      if (amount <= 0) {
+        errorMsg = widget.isAmharic
+            ? 'የክፍያ መጠን ከ 0 በላይ መሆን አለበት'
+            : 'Amount must be greater than 0';
+      } else if (amount > 100000) {
+        errorMsg = widget.isAmharic
+            ? 'የክፍያ መጠን ከ 100,000 ብር በላይ ሊሆን አይችልም'
+            : 'Amount cannot exceed 100,000 ETB';
+      } else {
+        errorMsg = widget.isAmharic
+            ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'
+            : 'Please enter a valid amount';
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(errorMsg),
+        ),
+      );
+      return;
+    }
+
+    // Sanitize note (XSS prevention)
+    final rawNote = _noteController.text.trim();
+    final note = InputValidator.sanitizeText(rawNote);
 
     // ── Hard block — limit ሙሉ ────────────────────────────────
     if (_transactionService.isLimitReached) {
@@ -156,7 +192,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     final payment = PendingPayment(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       amount: amount,
-      note: _noteController.text.trim(),
+      note: note, // Sanitized note
       queueNumber: _queueCounter,
       createdAt: DateTime.now(),
       expiresAt: DateTime.now().add(_pendingTimeout),

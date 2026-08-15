@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
+import '../services/input_validator.dart';
 import 'otp_verification_screen.dart';
 
 class ForgotPinScreen extends StatefulWidget {
@@ -42,9 +43,9 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
   void _onSendPressed() {
     bool isAmharic = widget.language == 'አማርኛ';
     String phone = _phoneController.text.trim();
-    if (phone.startsWith('0')) phone = phone.substring(1);
 
-    if (phone.length != 9) {
+    // Validate using InputValidator service
+    if (!InputValidator.isValidEthiopianPhone(phone)) {
       _showError(
         isAmharic
             ? 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!'
@@ -52,6 +53,9 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       );
       return;
     }
+
+    // Clean phone for Firebase
+    phone = InputValidator.cleanPhone(phone);
 
     FocusScope.of(context).unfocus();
     setState(() => isLoading = true);
@@ -116,7 +120,10 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                       ? 'የማረጋገጫ ኮድ ለመላክ ስልክ ቁጥርዎን ያስፈልገናል'
                       : 'We need your phone number to send a verification code',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.greyDark,
+                  ),
                 ),
                 const SizedBox(height: 32),
                 TextField(

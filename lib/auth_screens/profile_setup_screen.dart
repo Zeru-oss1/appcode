@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
+import '../services/input_validator.dart';
 import '../services/pin_service.dart';
 import 'role_selection_page.dart';
 
@@ -65,25 +66,41 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (_isSaving) return;
     final isAmharic = widget.language == 'አማርኛ';
 
-    final name = _fullNameController.text.trim();
+    final rawName = _fullNameController.text.trim();
     final pin = _pinController.text.trim();
     final conf = _confirmPinController.text.trim();
 
-    if (name.isEmpty) {
+    // Validate name
+    if (rawName.isEmpty) {
       _showError(
         isAmharic ? 'እባክዎ ሙሉ ስምዎን ያስገቡ!' : 'Please enter your full name!',
       );
       return;
     }
-    if (name.length < 2) {
+
+    // Sanitize name (XSS prevention)
+    final name = InputValidator.sanitizeName(rawName);
+
+    if (name.isEmpty) {
       _showError(
         isAmharic
-            ? 'ስም ቢያንስ 2 ፊደል ያስገቡ!'
+            ? 'ስም ልክ ያልሆነ ቁምፊዎችን ይዟል!'
+            : 'Name contains invalid characters!',
+      );
+      return;
+    }
+
+    if (!InputValidator.isValidName(name)) {
+      _showError(
+        isAmharic
+            ? 'ስም ቢያንስ 2 ፊደል መሆን አለበት!'
             : 'Name must be at least 2 characters!',
       );
       return;
     }
-    if (pin.length != 4) {
+
+    // Validate PIN
+    if (!InputValidator.isValidPIN(pin)) {
       _showError(
         isAmharic
             ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
@@ -91,6 +108,16 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       );
       return;
     }
+
+    if (InputValidator.isWeakPIN(pin)) {
+      _showError(
+        isAmharic
+            ? 'ይህ ሚስጥር ቁጥር በጣም ቀላል ነው! (1111, 1234 አይፈቀድም)'
+            : 'This PIN is too weak! (1111, 1234 not allowed)',
+      );
+      return;
+    }
+
     if (pin != conf) {
       _showError(
         isAmharic ? 'ያስገቡት ሚስጥር ቁጥር አይመሳሰልም!' : 'The PINs do not match!',

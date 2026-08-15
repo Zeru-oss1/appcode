@@ -4,6 +4,7 @@ import '../owner_main_screen.dart';
 import '../payment_premium_page.dart';
 import '../../services/app_session.dart';
 import '../../services/firebase_service.dart';
+import '../../services/input_validator.dart';
 import '../../services/payment_limit_service.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/add_employee_button.dart';
@@ -72,12 +73,15 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   void _sendRequest(int index) {
     TextEditingController controller = _employees[index]['controller'];
     String phone = controller.text.trim();
-    if (phone.startsWith('0')) phone = phone.substring(1);
 
-    if (phone.length != 9) {
+    // Validate using InputValidator service
+    if (!InputValidator.isValidEthiopianPhone(phone)) {
       _showSnack(_t('error_phone'));
       return;
     }
+
+    // Clean phone for backend
+    phone = InputValidator.cleanPhone(phone);
 
     FocusScope.of(context).unfocus();
     setState(() {
@@ -138,14 +142,21 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   }
 
   void _onSkipPressed() {
-    if (_businessNameController.text.trim().isEmpty) {
+    final bName = _businessNameController.text.trim();
+
+    if (bName.isEmpty) {
       _showSnack(_t('error_business_name'));
       return;
     }
-    if (_businessNameController.text.trim().length < 3) {
+
+    // Sanitize business name (XSS prevention)
+    final sanitized = InputValidator.sanitizeBusinessName(bName);
+
+    if (!InputValidator.isValidBusinessName(sanitized)) {
       _showSnack(_t('error_business_name_short'));
       return;
     }
+
     showSkipWarningDialog(
       context: context,
       title: _t('skip_title'),
@@ -157,11 +168,17 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   }
 
   void _onContinuePressed() {
-    if (_businessNameController.text.trim().isEmpty) {
+    final bName = _businessNameController.text.trim();
+
+    if (bName.isEmpty) {
       _showSnack(_t('error_business_name'));
       return;
     }
-    if (_businessNameController.text.trim().length < 3) {
+
+    // Sanitize business name (XSS prevention)
+    final sanitized = InputValidator.sanitizeBusinessName(bName);
+
+    if (!InputValidator.isValidBusinessName(sanitized)) {
       _showSnack(_t('error_business_name_short'));
       return;
     }
@@ -174,18 +191,21 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   void _goToMainScreen() async {
     final bName = _businessNameController.text.trim();
 
+    // Sanitize business name before saving
+    final sanitizedName = InputValidator.sanitizeBusinessName(bName);
+
     try {
       // Update businessName in Firestore
       final user = FirebaseService.currentUser;
       if (user != null) {
         await FirebaseService.updateUserProfile(
           userId: user.uid,
-          updates: {'businessName': bName},
+          updates: {'businessName': sanitizedName},
         );
       }
 
       // Save to AppSession (local storage)
-      AppSession.businessName = bName;
+      AppSession.businessName = sanitizedName;
       await AppSession.save();
 
       if (!mounted) return;
@@ -195,7 +215,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         MaterialPageRoute(
           builder: (context) => OwnerMainScreen(
             language: widget.language,
-            businessName: bName,
+            businessName: sanitizedName,
             ownerName: widget.ownerName,
           ),
         ),
