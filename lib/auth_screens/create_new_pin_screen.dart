@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/pin_service.dart';
 import 'pin_login_screen.dart';
 
 class CreateNewPinScreen extends StatefulWidget {
@@ -64,19 +65,36 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
 
     setState(() => isLoading = true);
 
-    // TODO: Replace with Firebase Auth / Firestore.
-    AppSession.pin = _newPinController.text.trim();
-    await AppSession.save();
+    try {
+      // Save new PIN securely using PinService
+      await PinService.savePin(_newPinController.text.trim());
+      await AppSession.save();
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (context) =>
-            PinLoginScreen(language: widget.language, onSuccess: () {}),
-      ),
-      (route) => false,
-    );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (context) =>
+              PinLoginScreen(language: widget.language, onSuccess: () {}),
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => isLoading = false);
+
+      // Show error
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.language == 'አማርኛ'
+                ? 'ሚስጥር ቁጥር ማስቀመጥ አልተቻለም!'
+                : 'Failed to save PIN!',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Widget _buildPinInput({

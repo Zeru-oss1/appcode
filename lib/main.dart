@@ -54,16 +54,16 @@ class PayBirrApp extends StatelessWidget {
         // Show loading while checking
         if (!snapshot.hasData) {
           return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(),
-            ),
+            body: Center(child: CircularProgressIndicator()),
           );
         }
 
         final hasSavedUser = snapshot.data ?? false;
 
         if (hasSavedUser) {
-          debugPrint('[_resolveHome] hasSavedUser=true → PinLoginScreen (FLOW B)');
+          debugPrint(
+            '[_resolveHome] hasSavedUser=true → PinLoginScreen (FLOW B)',
+          );
           return PinLoginScreen(
             language: AppSession.language,
             fullName: AppSession.fullName,
@@ -73,12 +73,10 @@ class PayBirrApp extends StatelessWidget {
             onSuccess: () {},
           );
         }
-        
+
         debugPrint('[_resolveHome] hasSavedUser=false → LoginPage (FLOW A)');
         return const LoginPage();
       },
     );
-  }
-    return const LoginPage();
   }
 }
