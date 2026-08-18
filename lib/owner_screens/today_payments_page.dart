@@ -4,7 +4,6 @@ import '../services/payment_limit_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
 import 'widgets/home/system_health_card.dart';
-import 'widgets/home/daily_insight_card.dart';
 import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
@@ -375,6 +374,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
                     // ***** 1. System Status Banner (conditional) *****
                     SystemStatusBanner(
                       notificationEnabled: _notificationEnabled,
+                      internetConnected: _internetConnected ?? false,
                       backgroundRunning: _backgroundRunning,
                       isAmharic: isAmharic,
                       onFixPressed: _onFixSystemHealthPressed,

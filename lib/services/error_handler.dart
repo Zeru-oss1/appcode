@@ -224,7 +224,7 @@ class ErrorHandler {
     BuildContext context,
     Future<void> Function() operation,
     bool isAmharic, {
-    String? errorContext,
+    String? contextMessage,
     bool showSuccessMessage = false,
     String? successMessage,
   }) async {
@@ -240,8 +240,8 @@ class ErrorHandler {
 
       return true;
     } catch (e, stackTrace) {
-      logError(context ?? 'safeExecute', e, stackTrace);
-      showErrorSnackbar(context, e, isAmharic, contextMessage: context);
+      logError(contextMessage ?? 'safeExecute', e, stackTrace);
+      showErrorSnackbar(context, e, isAmharic, contextMessage: contextMessage);
       return false;
     }
   }

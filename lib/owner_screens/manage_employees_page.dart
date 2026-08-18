@@ -3,11 +3,9 @@ import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/payment_limit_service.dart';
-import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
 import 'employee_settings_page.dart';
-import 'payment_premium_page.dart';
 
 class ManageEmployeesPage extends StatefulWidget {
   final bool isAmharic;
@@ -65,18 +63,6 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   Future<void> _onRefresh() async {
     await Future.delayed(const Duration(seconds: 1));
     setState(() {});
-  }
-
-  // ── Premium flow ───────────────────────────────────────────
-  void _openPremiumFlow() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PaymentPremiumPage(
-          isAmharic: isAmharic,
-          onFinished: () => Navigator.of(context).pop(),
-        ),
-      ),
-    );
   }
 
   // ── Add employee ─────────────────────────────────────────────────────────────
