@@ -40,7 +40,49 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 
 ## 🔄 CURRENT WORK
 
-### **Phase 1: Security & Foundation (In Progress)**
+### **Phase 2: Employee Flow & Connection (In Progress)**
+
+#### **✅ Step 2.1: Owner-Employee Connection (COMPLETE!)**
+**Status:** ✅ Fully Implemented with Real-time Firestore
+
+**Completed:**
+1. ✅ Owner Dashboard Firebase Integration
+   - ✅ Uncommented Firebase code in `owner_dashboard_page.dart`
+   - ✅ Real connection request creation (`FirebaseService.createConnectionRequest`)
+   - ✅ Connection cancellation (`FirebaseService.cancelConnectionRequest`)
+   - ✅ Real-time Stream Listener (`FirebaseService.listenToOwnerConnections`)
+   - ✅ Employee name auto-fill when connection accepted
+
+2. ✅ Employee Connection Flow
+   - ✅ Real-time invitation detection (Firebase Stream)
+   - ✅ Accept/Reject connection (Firestore updates)
+   - ✅ Business name synchronization
+   - ✅ Employee name synchronization
+
+3. ✅ UI Updates
+   - ✅ `employee_section.dart` - Show employee name when connected
+   - ✅ Status indicators: input → pending → connected
+   - ✅ Error handling for duplicate connections
+
+**Features:**
+- Owner sends request → Firestore document created
+- Employee sees invitation in real-time → Stream listener
+- Employee accepts → Name auto-filled on owner dashboard
+- Duplicate connection prevention (employee can only connect to one owner)
+- Pending invitation conflict detection
+
+**Files Modified:**
+- `lib/owner_screens/owner_dashboard/owner_dashboard_page.dart`
+  - Added StreamSubscription for real-time updates
+  - Uncommented Firebase integration in _sendRequest()
+  - Uncommented Firebase integration in _cancelRequest()
+  - Added _startListeningToConnections() method
+  - Employee name auto-fill from Firestore
+- `lib/owner_screens/owner_dashboard/owner_employee/employee_section.dart`
+  - Added employeeName parameter to _EmployeeStatusCard
+  - Updated UI to show employee name + phone when connected
+
+---
 
 #### **✅ Step 1.3: Error Handling & Logging (COMPLETE)**
 **Status:** ✅ Implemented
@@ -136,12 +178,55 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 
 ## 📊 NEXT STEPS (Roadmap)
 
-### **Phase 2: Employee Flow & Connection** ⏳ NEXT
+### **Phase 2: Employee Flow & Connection** ✅ COMPLETE!
 
-### **Phase 2: Employee Flow**
-- Step 2.1: Employee Connection System
-- Step 2.2: Employee Payment Verification
-- Step 2.3: Employee Permissions
+**የባለቤት-ሰራተኛ ግንኙነት (Owner-Employee Connection Flow):**
+
+#### **✅ በባለቤት በኩል (Owner Side):**
+1. ✅ ባለቤቱ በOwner Dashboard (`owner_dashboard_page.dart`) ውስጥ የሰራተኛውን ስልክ ቁጥር ያስገባል
+2. ✅ "ጥያቄ ላክ" (Send Request) ይጫናል
+3. ✅ Firebase Firestore ላይ connection request document ይፈጠራል:
+   - `connections/{requestId}` collection
+   - Fields: `ownerUid`, `ownerBusinessName`, `ownerPhoneNumber`, `employeePhoneNumber`, `status: 'pending'`
+4. ✅ Status ወደ "pending" (ቢጫ - ይጠባበቃል) ይለወጣል
+
+#### **✅ በሰራተኛ በኩል (Employee Side):**
+1. ✅ ሰራተኛው Login በሚያደርግበት ጊዜ የራሱን ስም እና ስልክ ቁጥር ያስገባል
+2. ✅ ወደ Employee Connection Page (`employee_connection_page.dart`) ይሄዳል
+3. ✅ **Real-time Firebase Stream Listener** ይጀምራል:
+   - `FirebaseService.listenToConnectionRequests(employeePhone)` 
+   - የራሱን ስልክ ቁጥር በመጠቀም pending requests ይፈልጋል
+4. ✅ ጥያቄ ሲመጣ:
+   - የባለቤቱን ስም (businessName)
+   - የባለቤቱን ስም (ownerName)  
+   - የባለቤቱን ስልክ ቁጥር
+   - የጥያቄው ጊዜ (invitation time ago)
+   - ማሳያ ያሳያል
+5. ✅ ሰራተኛው "አስተሳሰር" (Connect) ወይም "አትቀበልም" (Decline) መምረጥ ይችላል
+6. ✅ "አስተሳሰር" ሲጫን:
+   - `FirebaseService.acceptConnection()` ይጠራል
+   - Connection status → `'accepted'` ይለወጣል
+   - የባለቤቱ businessName በAppSession ውስጥ ይቀመጣል
+   - ወደ Employee Main Screen ይሄዳል
+
+#### **✅ Auto-fill የሰራተኛ ስም (Name Synchronization):**
+የሰራተኛው ስም በሚከተሉት ቦታዎች ይታያል:
+- ✅ `employee_connection_page.dart` - ሲገናኝ የሚያየው
+- ✅ `employee_main_screen.dart` - Main screen ላይ
+- ✅ `employee_more_page.dart` - Profile ላይ
+- ✅ `AppSession.employeeName` - በሁሉም ቦታ available
+
+**Data Flow:**
+```
+1. Employee Login → enters name → saved to AppSession.employeeName
+2. Connection Accept → businessName from owner → saved to AppSession.businessName
+3. Employee screens read from AppSession (not Firestore yet)
+```
+
+### **Phase 2: Employee Flow** ✅ Step 2.1 COMPLETE!
+- ✅ Step 2.1: Employee Connection System (COMPLETE - Real-time Firestore + Name auto-fill)
+- ⏳ Step 2.2: Employee Payment Verification (Next - Replace dummy data)
+- ⏳ Step 2.3: Employee Permissions (Future)
 
 ### **Phase 3: Real-time Features**
 - Step 3.1: Push Notifications (FCM)

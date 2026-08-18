@@ -153,39 +153,35 @@ service cloud.firestore {
     // ═══════════════════════════════════════════════════════════════════════
     
     match /connections/{connectionId} {
-      // Allow read: Owner or employee involved in connection
-      allow read: if isSignedIn() &&
-                     (request.auth.uid == resource.data.ownerId ||
-                      request.auth.uid == resource.data.employeeId);
+      // Allow read: Any authenticated user can read (needed to check if employee is already connected)
+      allow read: if isSignedIn();
       
       // Allow create: Only owners sending connection requests
       allow create: if hasRole('owner') &&
-                       request.auth.uid == request.resource.data.ownerId &&
-                       isValidPhone(request.resource.data.employeePhone) &&
-                       request.resource.data.status == 'pending' &&
-                       request.resource.data.createdAt == request.time;
+                       request.auth.uid == request.resource.data.ownerUid &&
+                       isValidPhone(request.resource.data.employeePhoneNumber) &&
+                       request.resource.data.status == 'pending';
       
       // Allow update: Employee accepting/rejecting, owner canceling
       allow update: if isSignedIn() &&
                        (
                          // Employee accepting/rejecting
-                         (request.auth.uid == resource.data.employeeId &&
+                         (request.auth.uid == request.resource.data.employeeUid &&
                           request.resource.data.status in ['accepted', 'rejected'] &&
                           resource.data.status == 'pending') ||
                          
                          // Owner canceling pending request
-                         (request.auth.uid == resource.data.ownerId &&
+                         (request.auth.uid == resource.data.ownerUid &&
                           request.resource.data.status == 'cancelled' &&
                           resource.data.status == 'pending')
                        ) &&
                        // Cannot change IDs after creation
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll([
-                         'ownerId', 'employeeId', 'employeePhone', 'createdAt'
-                       ]) &&
-                       request.resource.data.updatedAt == request.time;
+                         'ownerUid', 'employeePhoneNumber'
+                       ]);
       
       // Allow delete: Owner can delete accepted/rejected connections
-      allow delete: if isOwner(resource.data.ownerId) &&
+      allow delete: if isOwner(resource.data.ownerUid) &&
                        resource.data.status in ['accepted', 'rejected', 'cancelled'];
     }
     

@@ -35,7 +35,6 @@ class OwnerDashboardTexts {
       'exit_title': 'መውጣት ይፈልጋሉ?',
       'yes': 'አዎ',
       'no': 'አይ',
-      'test_connected': 'ለሙከራ፡ ተገናኘ',
     },
     'English': {
       'business_name_title': 'Enter Business Name',
@@ -73,7 +72,6 @@ class OwnerDashboardTexts {
       'exit_title': 'Do you want to exit?',
       'yes': 'Yes',
       'no': 'No',
-      'test_connected': 'Test: Mark Connected',
     },
   };
 

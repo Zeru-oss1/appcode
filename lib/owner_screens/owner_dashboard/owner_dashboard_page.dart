@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../owner_main_screen.dart';
@@ -35,6 +36,7 @@ class OwnerDashboardPage extends StatefulWidget {
 class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   late final TextEditingController _businessNameController;
   final List<Map<String, dynamic>> _employees = [];
+  StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
 
   String _t(String key) => OwnerDashboardTexts.get(widget.language, key);
 
@@ -43,6 +45,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     super.initState();
     _businessNameController = TextEditingController(text: widget.businessName);
     _employees.add({'controller': TextEditingController(), 'status': 'input'});
+    _startListeningToConnections();
   }
 
   @override
@@ -51,7 +54,55 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     for (var emp in _employees) {
       (emp['controller'] as TextEditingController).dispose();
     }
+    _connectionSubscription?.cancel();
     super.dispose();
+  }
+
+  /// ✅ NEW: Listen to connection updates in real-time
+  void _startListeningToConnections() {
+    final user = FirebaseService.currentUser;
+    if (user == null) return;
+
+    _connectionSubscription = FirebaseService.listenToOwnerConnections(user.uid)
+        .listen(
+          (connections) {
+            if (!mounted) return;
+
+            // Update employee status based on Firestore data
+            for (var emp in _employees) {
+              final phoneNumber = emp['phoneNumber'] as String?;
+              if (phoneNumber == null) continue;
+
+              // Find matching connection
+              final connection = connections.firstWhere(
+                (c) => c['employeePhoneNumber'] == phoneNumber,
+                orElse: () => <String, dynamic>{},
+              );
+
+              if (connection.isNotEmpty) {
+                final status = connection['status'] as String;
+                final employeeName = connection['employeeName'] as String?;
+
+                setState(() {
+                  emp['requestId'] = connection['id'];
+
+                  if (status == 'accepted' && employeeName != null) {
+                    emp['status'] = 'connected';
+                    emp['employeeName'] = employeeName; // ✅ Auto-fill name!
+                  } else if (status == 'pending') {
+                    emp['status'] = 'pending';
+                  } else if (status == 'rejected' || status == 'cancelled') {
+                    emp['status'] = 'input';
+                    emp['requestId'] = null;
+                  }
+                });
+              }
+            }
+          },
+          onError: (error) {
+            print('🔴 Firebase Stream Error: $error');
+          },
+        );
   }
 
   void _showSnack(String message, {Color color = Colors.redAccent}) {
@@ -70,7 +121,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   // ሎጂክ / STATE (Firebase Firestore ስናገናኝ የሚነካካው ሁሉ እዚህ ብቻ ነው)
   // ============================================================
 
-  void _sendRequest(int index) {
+  void _sendRequest(int index) async {
     TextEditingController controller = _employees[index]['controller'];
     String phone = controller.text.trim();
 
@@ -88,21 +139,123 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       _employees[index]['status'] = 'pending';
     });
 
-    // TODO: ወደፊት Firebase Firestore ላይ pairing request document ይፈጠራል
+    // ✅ FIREBASE: Create connection request in Firestore
+    final user = FirebaseService.currentUser;
+    if (user == null) {
+      _showSnack(
+        widget.language == 'አማርኛ' ? 'እባክዎ እንደገና ይግቡ' : 'Please login again',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
+
+    final businessName = _businessNameController.text.trim();
+    if (businessName.isEmpty) {
+      _showSnack(_t('error_business_name'));
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
+
+    // Get owner phone from AppSession or Firebase
+    final ownerPhone =
+        FirebaseService.currentUserPhoneNumber ?? AppSession.phoneNumber;
+    if (ownerPhone.isEmpty) {
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'የስልክ ቁጥር አልተገኘም'
+            : 'Phone number not found',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
+
+    final requestId = await FirebaseService.createConnectionRequest(
+      ownerUid: user.uid,
+      ownerName: widget.ownerName,
+      ownerBusinessName: businessName,
+      ownerPhoneNumber: ownerPhone,
+      employeePhoneNumber: phone,
+    );
+
+    print('🔍 [OwnerDashboard] createConnectionRequest returned: $requestId');
+    print('   Owner UID: ${user.uid}');
+    print('   Owner Name: ${widget.ownerName}');
+    print('   Business: $businessName');
+    print('   Owner Phone: $ownerPhone');
+    print('   Employee Phone: $phone');
+
+    if (requestId == null) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ጥያቄ መላክ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ። Console logs ይመልከቱ።'
+            : 'Failed to send request, please try again. Check console logs.',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == 'ALREADY_CONNECTED') {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጋር ተገናኝቷል'
+            : 'This employee is already connected to another owner',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == 'PENDING_FROM_OTHER') {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጥያቄ አለው'
+            : 'This employee has a pending request from another owner',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else {
+      // Success - store requestId for future use
+      if (!mounted) return;
+      setState(() {
+        _employees[index]['requestId'] = requestId;
+        _employees[index]['phoneNumber'] = phone;
+      });
+    }
   }
 
-  void _cancelRequest(int index) {
-    setState(() {
-      _employees[index]['status'] = 'input';
-    });
-    // TODO: ወደፊት Firestore ላይ ያለውን pairing request ይሰርዛል
-  }
+  void _cancelRequest(int index) async {
+    final requestId = _employees[index]['requestId'];
+    if (requestId == null) {
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
 
-  void _markConnectedForTesting(int index) {
-    // ***** ለሙከራ ብቻ (TEMPORARY): Firebase ስናገናኝ ይህ በራሱ በ Firestore listener ይተካል *****
-    setState(() {
-      _employees[index]['status'] = 'connected';
-    });
+    // ✅ FIREBASE: Cancel connection request in Firestore
+    final success = await FirebaseService.cancelConnectionRequest(requestId);
+
+    if (!mounted) return;
+
+    if (success) {
+      setState(() {
+        _employees[index]['status'] = 'input';
+        _employees[index]['requestId'] = null;
+      });
+    } else {
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'መሰረዝ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
+            : 'Failed to cancel, please try again',
+      );
+    }
   }
 
   static const int _freePlanLimit = 2;
@@ -277,7 +430,6 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
                         t: _t,
                         onSendRequest: _sendRequest,
                         onCancelRequest: _cancelRequest,
-                        onMarkConnectedForTesting: _markConnectedForTesting,
                       ),
                       const SizedBox(height: 14),
                       AddEmployeeButton(

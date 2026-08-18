@@ -10,7 +10,6 @@ class EmployeeSection extends StatelessWidget {
   final String Function(String key) t;
   final void Function(int index) onSendRequest;
   final void Function(int index) onCancelRequest;
-  final void Function(int index) onMarkConnectedForTesting;
 
   const EmployeeSection({
     super.key,
@@ -18,7 +17,6 @@ class EmployeeSection extends StatelessWidget {
     required this.t,
     required this.onSendRequest,
     required this.onCancelRequest,
-    required this.onMarkConnectedForTesting,
   });
 
   @override
@@ -56,8 +54,10 @@ class EmployeeSection extends StatelessWidget {
               );
             } else {
               final bool isConnected = status == 'connected';
+              final String? employeeName = employees[index]['employeeName'];
               entryWidget = _EmployeeStatusCard(
                 phone: cleanPhoneNumber(controller.text.trim()),
+                employeeName: employeeName, // ✅ Pass employee name
                 isConnected: isConnected,
                 statusLabel: isConnected
                     ? t('connected_status')
@@ -66,9 +66,7 @@ class EmployeeSection extends StatelessWidget {
                     ? t('connected_desc')
                     : t('pending_desc'),
                 cancelLabel: t('cancel_request'),
-                testLabel: t('test_connected'),
                 onCancel: () => onCancelRequest(index),
-                onTestConnect: () => onMarkConnectedForTesting(index),
               );
             }
 
@@ -185,23 +183,21 @@ class _EmployeeInputRow extends StatelessWidget {
 
 class _EmployeeStatusCard extends StatelessWidget {
   final String phone;
+  final String? employeeName; // ✅ NEW: Employee name from Firestore
   final bool isConnected;
   final String statusLabel;
   final String description;
   final String cancelLabel;
-  final String testLabel;
   final VoidCallback onCancel;
-  final VoidCallback onTestConnect;
 
   const _EmployeeStatusCard({
     required this.phone,
+    this.employeeName, // ✅ Optional parameter
     required this.isConnected,
     required this.statusLabel,
     required this.description,
     required this.cancelLabel,
-    required this.testLabel,
     required this.onCancel,
-    required this.onTestConnect,
   });
 
   @override
@@ -227,14 +223,43 @@ class _EmployeeStatusCard extends StatelessWidget {
             children: [
               const Icon(Icons.person, size: 18, color: AppColors.blue),
               const SizedBox(width: 6),
-              Text(
-                '+251$phone',
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  color: AppColors.black,
+              // ✅ Show employee name if connected, otherwise phone number
+              if (isConnected &&
+                  employeeName != null &&
+                  employeeName!.isNotEmpty)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        employeeName!,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: AppColors.black,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '+251$phone',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.greyDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Text(
+                  '+251$phone',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: AppColors.black,
+                  ),
                 ),
-              ),
               const Spacer(),
               Icon(Icons.circle, size: 10, color: borderColor),
               const SizedBox(width: 4),
@@ -273,18 +298,6 @@ class _EmployeeStatusCard extends StatelessWidget {
                   child: Text(
                     cancelLabel,
                     style: const TextStyle(fontSize: 12.5),
-                  ),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: onTestConnect,
-                  child: Text(
-                    testLabel,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.greyMedium,
-                      fontStyle: FontStyle.italic,
-                    ),
                   ),
                 ),
               ],
