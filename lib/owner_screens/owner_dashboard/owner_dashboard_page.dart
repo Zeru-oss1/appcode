@@ -131,8 +131,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
 
-    // Clean phone for backend
-    phone = InputValidator.cleanPhone(phone);
+    // ✅ FIX: Format phone with +251 prefix for Firebase
+    phone = InputValidator.formatPhoneInternational(phone);
 
     FocusScope.of(context).unfocus();
     setState(() {
