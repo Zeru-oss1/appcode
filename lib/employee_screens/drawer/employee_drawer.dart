@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
 import '../../auth_screens/pin_login_screen.dart';
+import '../../auth_screens/login/login_page.dart';
 import 'profile/employee_profile_page.dart';
 import 'employee_drawer_dialogs.dart';
 import '../more/employee_more_dialogs.dart';
@@ -304,6 +305,41 @@ class EmployeeDrawer extends StatelessWidget {
 
                   // Divider
                   const Divider(color: AppColors.greyLight, height: 1),
+
+                  // 🧪 TEST MODE: Switch Account
+                  if (const bool.fromEnvironment('dart.vm.product') == false)
+                    ListTile(
+                      leading: const Text('🔄', style: TextStyle(fontSize: 20)),
+                      title: const Text(
+                        '🧪 Switch Account (Test)',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                      onTap: () {
+                        Navigator.pop(context); // Close drawer
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(
+                            builder: (_) => const Scaffold(
+                              body: Center(child: CircularProgressIndicator()),
+                            ),
+                          ),
+                          (route) => false,
+                        );
+                        // Delay to show loading, then navigate to login
+                        Future.delayed(const Duration(milliseconds: 500), () {
+                          if (context.mounted) {
+                            Navigator.of(context).pushReplacement(
+                              MaterialPageRoute(
+                                builder: (_) => const LoginPage(),
+                              ),
+                            );
+                          }
+                        });
+                      },
+                    ),
 
                   // Logout
                   ListTile(

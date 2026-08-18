@@ -16,6 +16,13 @@ class TodayPaymentsPage extends StatefulWidget {
   final VoidCallback? onGoToEmployees;
   final VoidCallback? onGoToPremium;
   final VoidCallback? onGoToMessages;
+  final String businessName;
+  final String ownerName;
+  final bool isPremium;
+  final int announcementCount;
+  final VoidCallback? onShowAnnouncements;
+  final VoidCallback? onShowUpgradeTeaser;
+  final VoidCallback? onOpenDrawer;
 
   const TodayPaymentsPage({
     super.key,
@@ -24,6 +31,13 @@ class TodayPaymentsPage extends StatefulWidget {
     this.onGoToEmployees,
     this.onGoToPremium,
     this.onGoToMessages,
+    required this.businessName,
+    required this.ownerName,
+    required this.isPremium,
+    required this.announcementCount,
+    this.onShowAnnouncements,
+    this.onShowUpgradeTeaser,
+    this.onOpenDrawer,
   });
 
   @override
@@ -40,8 +54,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
 
   final ScrollController _scrollController = ScrollController();
 
-  bool _notificationEnabled = true;
-  bool _internetConnected = true;
+  bool _notificationEnabled = false;
+  bool? _internetConnected =
+      null; // ✅ Testing: null=checking, false=no internet, true=connected
   bool _backgroundRunning = false;
 
   final List<Map<String, dynamic>> _dummyMessages = [
@@ -151,117 +166,793 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
         .where((e) => e['isOnline'] == true)
         .length;
 
-    return Container(
-      color: AppColors.greyBackground,
-      child: RefreshIndicator(
-        color: AppColors.blue,
-        backgroundColor: Colors.white,
-        onRefresh: _onRefresh,
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ***** 1. System Status Banner (conditional) *****
-              SystemStatusBanner(
-                notificationEnabled: _notificationEnabled,
-                internetConnected: _internetConnected,
-                backgroundRunning: _backgroundRunning,
-                isAmharic: isAmharic,
-                onFixPressed: _onFixSystemHealthPressed,
+    final displayName = widget.ownerName.isNotEmpty ? widget.ownerName : 'ባለቤት';
+    final initials = displayName.isNotEmpty
+        ? displayName[0].toUpperCase()
+        : '?';
+
+    return Scaffold(
+      backgroundColor: AppColors.greyBackground,
+      body: Column(
+        children: [
+          // ***** ቋሚ ክፍል (Fixed - scroll አይደረግበትም) *****
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [AppColors.blue, Color(0xFF0D47A1)],
               ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                child: SizedBox(
-                  height:
-                      (!_notificationEnabled ||
-                          !_internetConnected ||
-                          !_backgroundRunning)
-                      ? 12
-                      : 8,
+              // ✅ Rounded bottom corners for smooth transition
+              borderRadius: BorderRadius.only(
+                bottomLeft: Radius.circular(28),
+                bottomRight: Radius.circular(28),
+              ),
+              // ✅ Shadow for depth
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x20000000),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                  spreadRadius: -2,
+                ),
+              ],
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  // ── AppBar content (avatar, business name, bell, upgrade button) ──
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 16, 6),
+                    child: Row(
+                      children: [
+                        // Avatar - white glass effect
+                        Builder(
+                          builder: (ctx) => GestureDetector(
+                            onTap: widget.onOpenDrawer,
+                            child: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppColors.white.withValues(alpha: 0.20),
+                                border: Border.all(
+                                  color: AppColors.white.withValues(
+                                    alpha: 0.30,
+                                  ),
+                                  width: 1.5,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                initials,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        // Shop name - white text
+                        Expanded(
+                          child: Text(
+                            widget.businessName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.white,
+                              fontSize: 17,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        // Notification bell - white icon with clear white circle
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: AppColors.white.withValues(alpha: 0.20),
+                              ),
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                onPressed: widget.onShowAnnouncements,
+                                icon: const Icon(
+                                  Icons.notifications_none_rounded,
+                                  color: AppColors.white,
+                                  size: 22,
+                                ),
+                              ),
+                            ),
+                            if (widget.announcementCount > 0)
+                              Positioned(
+                                top: 0,
+                                right: 0,
+                                child: Container(
+                                  width: 17,
+                                  height: 17,
+                                  decoration: const BoxDecoration(
+                                    color: AppColors.error,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${widget.announcementCount}',
+                                    style: const TextStyle(
+                                      color: AppColors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(width: 8),
+                        // Premium badge - keeps gold color for contrast
+                        GestureDetector(
+                          onTap: widget.onShowUpgradeTeaser,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: widget.isPremium ? 8 : 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.premium,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: widget.isPremium
+                                ? const Icon(
+                                    Icons.star_rounded,
+                                    color: AppColors.white,
+                                    size: 16,
+                                  )
+                                : Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.star_rounded,
+                                        color: AppColors.white,
+                                        size: 14,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        isAmharic ? 'ያሳድጉ' : 'Upgrade',
+                                        style: const TextStyle(
+                                          color: AppColors.white,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // ── "3 stats" Analytics card content (seamlessly integrated) ──
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                    child: _buildTodayStatsContent(
+                      isAmharic: isAmharic,
+                      totalIncoming: _dummyMessages.length,
+                      forwardedCount: forwardedCount,
+                      pendingCount: pendingMsgCount,
+                      failedCount: failedCount,
+                      activeEmployeesCount: onlineEmployeesCount,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // ✅ Internet status indicator (conditionally rendered below blue bar)
+          _buildInternetIndicator(isAmharic: isAmharic),
+
+          // ***** Scrollable ክ�ፍል (System Health, Insight, Quick Actions,
+          // Employee Status, Messages, Banks) *****
+          Expanded(
+            child: RefreshIndicator(
+              color: AppColors.blue,
+              backgroundColor: Colors.white,
+              onRefresh: _onRefresh,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(0, 16, 0, 90),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // ***** 1. System Status Banner (conditional) *****
+                    SystemStatusBanner(
+                      notificationEnabled: _notificationEnabled,
+                      backgroundRunning: _backgroundRunning,
+                      isAmharic: isAmharic,
+                      onFixPressed: _onFixSystemHealthPressed,
+                    ),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 250),
+                      curve: Curves.easeInOut,
+                      child: SizedBox(
+                        height: (!_notificationEnabled || !_backgroundRunning)
+                            ? 12
+                            : 8,
+                      ),
+                    ),
+
+                    // ***** 2. Business Insight Card (Card B only - the chart card) *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: _buildInsightCard(
+                        isAmharic: isAmharic,
+                        changePercent: _dailyChangePercent,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // ***** 3. Recent Payment Messages *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: RecentMessagesSection(
+                        isAmharic: isAmharic,
+                        messages: _dummyMessages,
+                        onViewAll: widget.onGoToMessages,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // ***** 4. Quick Actions *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Text(
+                        isAmharic ? 'ፈጣን ምርጫዎች' : 'Quick Actions',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: HomeQuickActions(
+                        isAmharic: isAmharic,
+                        onGoToEmployees: widget.onGoToEmployees,
+                        onGoToBanks: null,
+                        onGoToPremium: widget.onGoToPremium,
+                        onGoToMessages: widget.onGoToMessages,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // ***** 5. Employee Status *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: EmployeeStatusSection(
+                        isAmharic: isAmharic,
+                        employees: widget.employees,
+                        onViewAll: widget.onGoToEmployees,
+                        onAddEmployee: _onAddEmployeeFromHome,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // ***** 6. Banks *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: BankChipsSection(
+                        isAmharic: isAmharic,
+                        isPremium: _limitService.isPremium,
+                        onPremiumTap: widget.onGoToPremium,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-              // ***** 2. Today's Activity + Business Insight (unified card) *****
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: TodayActivityCard(
-                  isAmharic: isAmharic,
-                  totalIncoming: _dummyMessages.length,
-                  forwardedCount: forwardedCount,
-                  pendingCount: pendingMsgCount,
-                  failedCount: failedCount,
-                  activeEmployeesCount: onlineEmployeesCount,
-                  changePercent: _dailyChangePercent,
-                  onInsightTap: widget.onGoToMessages,
+  // ── Helper: Build the "3 stats" content (date badge + total + 4 stats) ──
+  Widget _buildTodayStatsContent({
+    required bool isAmharic,
+    required int totalIncoming,
+    required int forwardedCount,
+    required int pendingCount,
+    required int failedCount,
+    required int activeEmployeesCount,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // ── Row 1: date badge + title badge (both same style) ──
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // ✅ Calendar pill (date badge)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.25),
+                  width: 1,
                 ),
               ),
-              const SizedBox(height: 16),
-
-              // ***** 3. Recent Payment Messages *****
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: RecentMessagesSection(
-                  isAmharic: isAmharic,
-                  messages: _dummyMessages,
-                  onViewAll: widget.onGoToMessages,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.calendar_today_rounded,
+                    size: 11,
+                    color: AppColors.white,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _getFormattedDate(),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.white,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Spacer(),
+            // ✅ Title badge (matching style with date)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: AppColors.white.withValues(alpha: 0.25),
+                  width: 1,
                 ),
               ),
-              const SizedBox(height: 20),
+              child: Text(
+                isAmharic ? 'የዛሬ እንቅስቃሴ' : "Today's Activity",
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.white,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+          ],
+        ),
 
-              // ***** 4. Quick Actions *****
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  isAmharic ? 'ፈጣን ምርጫዎች' : 'Quick Actions',
+        const SizedBox(height: 8),
+
+        // ── Row 2: big total + 4 stats (no dividers, equal-width columns) ──
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            // Total block
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  totalIncoming.toString(),
                   style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
+                    fontSize: 36,
+                    height: 1.0,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.white,
+                    letterSpacing: -1,
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: HomeQuickActions(
-                  isAmharic: isAmharic,
-                  onGoToEmployees: widget.onGoToEmployees,
-                  onGoToBanks: null,
-                  onGoToPremium: widget.onGoToPremium,
-                  onGoToMessages: widget.onGoToMessages,
+                const SizedBox(height: 2),
+                Text(
+                  isAmharic ? 'ጠቅላላ መልዕክቶች' : 'Total Messages',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.white.withValues(alpha: 0.65),
+                    letterSpacing: 0.1,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
+              ],
+            ),
 
-              // ***** 5. Employee Status *****
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: EmployeeStatusSection(
-                  isAmharic: isAmharic,
-                  employees: widget.employees,
-                  onViewAll: widget.onGoToEmployees,
-                  onAddEmployee: _onAddEmployeeFromHome,
-                ),
-              ),
-              const SizedBox(height: 16),
+            const SizedBox(width: 16),
 
-              // ***** 6. Banks *****
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: BankChipsSection(
-                  isAmharic: isAmharic,
-                  isPremium: _limitService.isPremium,
-                  onPremiumTap: widget.onGoToPremium,
+            // ✅ 4 stat chips in equal-width Expanded columns (no dividers)
+            Expanded(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  Expanded(
+                    child: _StatChip(
+                      icon: Icons.check_circle_rounded,
+                      value: forwardedCount,
+                      label: isAmharic ? 'ተላልፏ' : 'Fwd',
+                      iconColor: AppColors.white,
+                    ),
+                  ),
+                  Expanded(
+                    child: _StatChip(
+                      icon: Icons.hourglass_top_rounded,
+                      value: pendingCount,
+                      label: isAmharic ? 'ይጠበቃል' : 'Wait',
+                      iconColor: AppColors.pending,
+                    ),
+                  ),
+                  Expanded(
+                    child: _StatChip(
+                      icon: Icons.close_rounded,
+                      value: failedCount,
+                      label: isAmharic ? 'አልተላለፈም' : 'Failed',
+                      iconColor: AppColors.error,
+                    ),
+                  ),
+                  Expanded(
+                    child: _StatChip(
+                      icon: Icons.people_alt_rounded,
+                      value: activeEmployeesCount,
+                      label: isAmharic ? 'ሰራተኛ' : 'Staff',
+                      iconColor: AppColors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ── Helper: Build the Insight card (Card B - chart only) ──
+  Widget _buildInsightCard({
+    required bool isAmharic,
+    required int changePercent,
+  }) {
+    final bool isUp = changePercent >= 0;
+    final int pct = changePercent.abs();
+
+    return GestureDetector(
+      onTap: widget.onGoToMessages,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: AppColors.blue.withValues(alpha: 0.10)),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.black.withValues(alpha: 0.05),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+              spreadRadius: -2,
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            // trend icon box
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: isUp
+                    ? AppColors.blue.withValues(alpha: 0.10)
+                    : AppColors.error.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                isUp ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                size: 18,
+                color: isUp ? AppColors.blue : AppColors.error,
+              ),
+            ),
+            const SizedBox(width: 12),
+
+            // percent + label
+            Expanded(
+              child: RichText(
+                text: TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '${isUp ? '+' : '-'}$pct%  ',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: isUp ? AppColors.blue : AppColors.error,
+                      ),
+                    ),
+                    TextSpan(
+                      text: isAmharic ? 'ከትናንት ጋር ሲነጻጸር' : 'vs yesterday',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.greyDark,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+
+            // Sparkline
+            _buildSparkline(AppColors.blue),
+
+            const SizedBox(width: 6),
+            Icon(
+              Icons.chevron_right_rounded,
+              size: 16,
+              color: AppColors.greyMedium,
+            ),
+          ],
         ),
       ),
     );
   }
+
+  // ── Helper: Build sparkline ──
+  Widget _buildSparkline(Color color) {
+    return CustomPaint(
+      size: const Size(52, 22),
+      painter: _SparklinePainter(
+        points: const [0.45, 0.38, 0.60, 0.50, 0.70, 0.62, 1.0],
+        color: color,
+      ),
+    );
+  }
+
+  // ── Ethiopian calendar helper ──
+  String _getFormattedDate() {
+    final g = DateTime.now();
+    final etMonthsAm = [
+      'መስከረም',
+      'ጥቅምት',
+      'ህዳር',
+      'ታህሳስ',
+      'ጥር',
+      'የካቲት',
+      'መጋቢት',
+      'ሚያዚያ',
+      'ግንቦት',
+      'ሰኔ',
+      'ሐምሌ',
+      'ነሐሴ',
+      'ጳጉሜ',
+    ];
+    final etMonthsEn = [
+      'Meskerm',
+      'Tikimt',
+      'Hidar',
+      'Tahsas',
+      'Tir',
+      'Yekatit',
+      'Megabit',
+      'Miazia',
+      'Ginbot',
+      'Sene',
+      'Hamle',
+      'Nehase',
+      'Pagume',
+    ];
+    final jdn = _toJDN(g.year, g.month, g.day);
+    final etDate = _jdnToEthiopian(jdn);
+    final mIdx = (etDate[1] - 1).clamp(0, 12);
+    return widget.isAmharic
+        ? '${etMonthsAm[mIdx]} ${etDate[2]}'
+        : '${etMonthsEn[mIdx]} ${etDate[2]}';
+  }
+
+  int _toJDN(int y, int m, int d) {
+    final a = (14 - m) ~/ 12;
+    final yr = y + 4800 - a;
+    final mo = m + 12 * a - 3;
+    return d +
+        (153 * mo + 2) ~/ 5 +
+        365 * yr +
+        yr ~/ 4 -
+        yr ~/ 100 +
+        yr ~/ 400 -
+        32045;
+  }
+
+  List<int> _jdnToEthiopian(int jdn) {
+    final r = (jdn - 1723856) % 1461;
+    final n = r % 365 + 365 * (r ~/ 1460);
+    final year = 4 * ((jdn - 1723856) ~/ 1461) + r ~/ 365 - r ~/ 1460;
+    final month = n ~/ 30 + 1;
+    final day = n % 30 + 1;
+    return [year, month, day];
+  }
+
+  // ✅ Helper: Build Internet indicator (conditionally rendered)
+  Widget _buildInternetIndicator({required bool isAmharic}) {
+    // Connected → no widget shown (SizedBox.shrink())
+    if (_internetConnected == true) {
+      return const SizedBox.shrink();
+    }
+
+    // Checking state (null) → show loading indicator
+    if (_internetConnected == null) {
+      return Container(
+        color: AppColors.pending.withValues(alpha: 0.15),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 10,
+              height: 10,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.5,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  AppColors.white.withValues(alpha: 0.8),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...',
+              style: TextStyle(
+                fontSize: 10,
+                color: AppColors.white.withValues(alpha: 0.8),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Disconnected (false) → show error indicator
+    return Container(
+      color: AppColors.error.withValues(alpha: 0.15),
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.wifi_off, size: 12, color: AppColors.error),
+          const SizedBox(width: 6),
+          Text(
+            isAmharic ? 'ኢንተርኔት የለም' : 'No Internet',
+            style: const TextStyle(
+              fontSize: 10,
+              color: AppColors.error,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _StatChip — compact icon + number + label
+// ─────────────────────────────────────────────────────────────────────────────
+class _StatChip extends StatelessWidget {
+  final IconData icon;
+  final int value;
+  final String label;
+  final Color iconColor;
+
+  const _StatChip({
+    required this.icon,
+    required this.value,
+    required this.label,
+    required this.iconColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: iconColor),
+        const SizedBox(height: 3),
+        Text(
+          value.toString(),
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: AppColors.white,
+            height: 1.0,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w500,
+            color: AppColors.white.withValues(alpha: 0.60),
+            letterSpacing: 0.1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _SparklinePainter — simple sparkline painter
+// ─────────────────────────────────────────────────────────────────────────────
+class _SparklinePainter extends CustomPainter {
+  final List<double> points;
+  final Color color;
+
+  _SparklinePainter({required this.points, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.90)
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [color.withValues(alpha: 0.20), color.withValues(alpha: 0.0)],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
+      ..style = PaintingStyle.fill;
+
+    final path = Path();
+    final fillPath = Path();
+    final step = size.width / (points.length - 1);
+
+    Offset? prev;
+    for (int i = 0; i < points.length; i++) {
+      final x = i * step;
+      final y = size.height - (points[i] * size.height * 0.85 + 1);
+      final pt = Offset(x, y);
+
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+        fillPath.moveTo(pt.dx, size.height);
+        fillPath.lineTo(pt.dx, pt.dy);
+      } else {
+        // smooth bezier
+        final cp1 = Offset(prev!.dx + step * 0.5, prev.dy);
+        final cp2 = Offset(pt.dx - step * 0.5, pt.dy);
+        path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, pt.dx, pt.dy);
+        fillPath.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, pt.dx, pt.dy);
+      }
+      prev = pt;
+    }
+
+    fillPath.lineTo(prev!.dx, size.height);
+    fillPath.close();
+
+    canvas.drawPath(fillPath, fillPaint);
+    canvas.drawPath(path, paint);
+
+    // dot at last visible point
+    canvas.drawCircle(prev, 2.5, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_SparklinePainter old) => old.color != color;
 }

@@ -113,8 +113,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     if (InputValidator.isWeakPIN(pin)) {
       _showError(
         isAmharic
-            ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
-            : 'Please choose a different PIN! (1111, 1234 not allowed)',
+            ? 'እባክዎ ሌላ ሚስጥር ይምረጡ! (ተራ ቁጥር ሙሉ ተመሳሳይ አይፈቀድም)'
+            : 'Please choose a different PIN! (easy number not allowed)',
       );
       return;
     }

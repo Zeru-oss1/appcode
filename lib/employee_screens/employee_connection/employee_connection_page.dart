@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../employee_main_screen.dart';
 import '../../services/app_session.dart';
+import '../../services/firebase_service.dart';
 import 'connection_top_bar.dart';
 import 'waiting_invitation_view.dart';
 import 'invitation_found_view.dart';
@@ -9,9 +11,7 @@ import 'notification_permission_view.dart';
 import '../widgets/employee_connection/connection_success_view.dart';
 
 // ***** Employee Handshake / Connection Screen *****
-// Firebase ገና ስላልተገናኘ ሁሉም State-ዎች በ Mock Data ይሰራሉ
-// States: Waiting -> Offline / Expired -> Invitation Found -> Connecting ->
-//         Notification Permission -> Success
+// Real-time Firebase Stream for connection invitations
 
 enum _ScreenState {
   waiting,
@@ -41,72 +41,163 @@ class EmployeeConnectionPage extends StatefulWidget {
 
 class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
   late String _currentLanguage;
-
-  // ============================================================
-  // 🧪 MOCK DATA - Firebase ሲገናኝ እነዚህ በ Firestore Stream ይተካሉ
-  // ============================================================
-  static const bool _mockIsOffline = false;
-  static const bool _mockInvitationFound = true;
-  static const bool _mockInvitationExpired = false;
-
-  static const String _mockBusinessName = 'ዛኪር ንግድ';
-  static const String _mockOwnerName = 'ዛኪር መሐመድ';
-  static const String _mockOwnerPhone = '+251911223344';
-  static const String _mockInvitationTime = '2 ደቂቃ በፊት';
-  // ============================================================
-
   late _ScreenState _screenState;
+
+  // Firebase stream
+  StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
+  Map<String, dynamic>? _currentInvitation;
+  bool _isProcessing = false;
 
   @override
   void initState() {
     super.initState();
     _currentLanguage = widget.language;
-    _screenState = _resolveInitialState();
+    _screenState = _ScreenState.waiting;
+    _startListeningForInvitations();
   }
 
-  _ScreenState _resolveInitialState() {
-    if (_mockIsOffline) return _ScreenState.offline;
-    if (_mockInvitationExpired) return _ScreenState.expired;
-    if (_mockInvitationFound) return _ScreenState.invitationFound;
-    return _ScreenState.waiting;
+  @override
+  void dispose() {
+    _connectionSubscription?.cancel();
+    super.dispose();
   }
 
-  void _handleRefresh() =>
-      setState(() => _screenState = _resolveInitialState());
+  /// Start listening for connection invitations
+  void _startListeningForInvitations() {
+    _connectionSubscription =
+        FirebaseService.listenToConnectionRequests(widget.employeePhone).listen(
+          (invitations) {
+            if (!mounted) return;
 
-  void _handleConnect() {
-    setState(() => _screenState = _ScreenState.connecting);
-    // TODO: ወደፊት Firebase pairing document እዚህ ላይ ይዘምናል
-    Future.delayed(const Duration(milliseconds: 1200), () {
-      if (!mounted) return;
-      setState(() => _screenState = _ScreenState.permission);
+            if (invitations.isNotEmpty) {
+              // Found invitation
+              final invitation = invitations.first;
+              setState(() {
+                _currentInvitation = invitation;
+                _screenState = _ScreenState.invitationFound;
+              });
+            } else {
+              // No invitations
+              if (_screenState != _ScreenState.connecting &&
+                  _screenState != _ScreenState.permission &&
+                  _screenState != _ScreenState.success) {
+                setState(() {
+                  _currentInvitation = null;
+                  _screenState = _ScreenState.waiting;
+                });
+              }
+            }
+          },
+          onError: (error) {
+            print('🔴 Firebase Stream Error: $error');
+            if (!mounted) return;
+            setState(() => _screenState = _ScreenState.offline);
+          },
+        );
+  }
+
+  void _handleRefresh() {
+    // Restart stream listener
+    _connectionSubscription?.cancel();
+    setState(() {
+      _screenState = _ScreenState.waiting;
+      _currentInvitation = null;
     });
+    _startListeningForInvitations();
   }
 
-  void _handleDeclineConfirmed() {
-    // TODO: ወደፊት Firestore ላይ ያለውን Invitation Delete ማድረግ
-    setState(() => _screenState = _ScreenState.waiting);
+  void _handleConnect() async {
+    if (_isProcessing || _currentInvitation == null) return;
+
+    setState(() {
+      _isProcessing = true;
+      _screenState = _ScreenState.connecting;
+    });
+
+    // Get current user
+    final user = FirebaseService.currentUser;
+    if (user == null) {
+      if (!mounted) return;
+      _showError(
+        _currentLanguage == 'አማርኛ' ? 'እባክዎ እንደገና ይግቡ' : 'Please login again',
+      );
+      setState(() {
+        _isProcessing = false;
+        _screenState = _ScreenState.invitationFound;
+      });
+      return;
+    }
+
+    // Accept connection in Firestore
+    final success = await FirebaseService.acceptConnection(
+      requestId: _currentInvitation!['id'],
+      employeeUid: user.uid,
+      employeeName: widget.employeeName,
+    );
+
+    if (!mounted) return;
+
+    if (success) {
+      // Save business name to session
+      AppSession.businessName = _currentInvitation!['ownerBusinessName'] ?? '';
+      AppSession.employeeName = widget.employeeName;
+      AppSession.role = 'employee';
+      await AppSession.save();
+
+      setState(() {
+        _isProcessing = false;
+        _screenState = _ScreenState.permission;
+      });
+    } else {
+      _showError(
+        _currentLanguage == 'አማርኛ'
+            ? 'ግንኙነት መፍጠር አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
+            : 'Failed to connect, please try again',
+      );
+      setState(() {
+        _isProcessing = false;
+        _screenState = _ScreenState.invitationFound;
+      });
+    }
+  }
+
+  void _handleDeclineConfirmed() async {
+    if (_isProcessing || _currentInvitation == null) return;
+
+    setState(() => _isProcessing = true);
+
+    final success = await FirebaseService.rejectConnection(
+      _currentInvitation!['id'],
+    );
+
+    if (!mounted) return;
+
+    if (success) {
+      setState(() {
+        _isProcessing = false;
+        _currentInvitation = null;
+        _screenState = _ScreenState.waiting;
+      });
+    } else {
+      _showError(
+        _currentLanguage == 'አማርኛ'
+            ? 'መሰረዝ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
+            : 'Failed to decline, please try again',
+      );
+      setState(() => _isProcessing = false);
+    }
   }
 
   void _handlePermissionContinue() {
-    // TODO: ወደፊት Native Notification Permission Dialog እዚህ ይከፈታል
-    // TODO: ወደፊት FCM Token Save ወደ Firebase ይደረጋል
+    // TODO: Native notification permission request (Phase 3)
+    // TODO: FCM token save (Phase 3)
     setState(() => _screenState = _ScreenState.success);
   }
 
-  // FLOW A employee final step:
-  // Save session data (await!) then navigate to EmployeeMainScreen.
-  // pushAndRemoveUntil removes the entire FLOW A stack so back button
-  // cannot return to ConnectionPage or RoleSelectionPage.
   Future<void> _handleGetStarted() async {
-    // TODO: Replace with Firebase Auth / Firestore.
-    AppSession.businessName = _mockBusinessName;
-    AppSession.employeeName = widget.employeeName;
-    AppSession.role = 'employee';
-    // Always await save() before navigating — ensures FLOW B works correctly.
-    await AppSession.save();
-
     if (!mounted) return;
+
+    final businessName = _currentInvitation?['ownerBusinessName'] ?? '';
 
     Navigator.pushAndRemoveUntil(
       context,
@@ -115,11 +206,55 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
           language: _currentLanguage,
           employeeName: widget.employeeName,
           employeePhone: widget.employeePhone,
-          businessName: _mockBusinessName,
+          businessName: businessName,
         ),
       ),
       (route) => false,
     );
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.redAccent,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        margin: const EdgeInsets.all(16),
+      ),
+    );
+  }
+
+  String _getInvitationTimeAgo() {
+    if (_currentInvitation == null) return '';
+
+    final requestedAt = _currentInvitation!['requestedAt'];
+    if (requestedAt == null) return '';
+
+    try {
+      final timestamp = requestedAt as dynamic;
+      final DateTime time = timestamp.toDate();
+      final now = DateTime.now();
+      final difference = now.difference(time);
+
+      if (difference.inMinutes < 1) {
+        return _currentLanguage == 'አማርኛ' ? 'አሁን' : 'just now';
+      } else if (difference.inMinutes < 60) {
+        return _currentLanguage == 'አማርኛ'
+            ? '${difference.inMinutes} ደቂቃ በፊት'
+            : '${difference.inMinutes} min ago';
+      } else if (difference.inHours < 24) {
+        return _currentLanguage == 'አማርኛ'
+            ? '${difference.inHours} ሰዓት በፊት'
+            : '${difference.inHours} hr ago';
+      } else {
+        return _currentLanguage == 'አማርኛ'
+            ? '${difference.inDays} ቀን በፊት'
+            : '${difference.inDays} day ago';
+      }
+    } catch (e) {
+      return '';
+    }
   }
 
   @override
@@ -185,14 +320,25 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         );
       case _ScreenState.invitationFound:
       case _ScreenState.connecting:
+        if (_currentInvitation == null) {
+          return WaitingInvitationView(
+            key: const ValueKey('loading'),
+            isAmharic: isAmharic,
+            subState: WaitingSubState.waiting,
+            employeePhone: widget.employeePhone,
+            isOnline: true,
+            onRefresh: _handleRefresh,
+          );
+        }
         return InvitationFoundView(
           key: const ValueKey('invitationFound'),
           isAmharic: isAmharic,
-          businessName: _mockBusinessName,
-          ownerName: _mockOwnerName,
-          ownerPhone: _mockOwnerPhone,
-          invitationTime: _mockInvitationTime,
-          isConnecting: _screenState == _ScreenState.connecting,
+          businessName: _currentInvitation!['ownerBusinessName'] ?? '',
+          ownerName: _currentInvitation!['ownerName'] ?? '',
+          ownerPhone: _currentInvitation!['ownerPhoneNumber'] ?? '',
+          invitationTime: _getInvitationTimeAgo(),
+          isConnecting:
+              _screenState == _ScreenState.connecting || _isProcessing,
           onConnect: _handleConnect,
           onDeclineConfirmed: _handleDeclineConfirmed,
         );
@@ -206,7 +352,7 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         return ConnectionSuccessView(
           key: const ValueKey('success'),
           isAmharic: isAmharic,
-          businessName: _mockBusinessName,
+          businessName: _currentInvitation?['ownerBusinessName'] ?? '',
           onGetStarted: _handleGetStarted,
         );
     }

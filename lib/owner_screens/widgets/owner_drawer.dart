@@ -4,7 +4,9 @@ import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/owner_screens/widgets/owner_profile_pages.dart';
 import 'package:paybirr/owner_screens/payment_premium_page.dart';
 import 'package:paybirr/services/app_session.dart';
+import 'package:paybirr/services/firebase_service.dart';
 import 'package:paybirr/auth_screens/pin_login_screen.dart';
+import 'package:paybirr/auth_screens/login/login_page.dart';
 
 Widget buildOwnerDrawer({
   required BuildContext context,
@@ -47,6 +49,56 @@ Widget buildOwnerDrawer({
               const SizedBox(height: 24),
               const Divider(height: 1, color: AppColors.greyLight),
               const SizedBox(height: 8),
+
+              // 🧪 TEST MODE: Switch Account
+              if (const bool.fromEnvironment('dart.vm.product') == false)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: AppColors.blue.withValues(alpha: 0.10),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.swap_horiz_rounded,
+                      color: AppColors.blue,
+                      size: 20,
+                    ),
+                  ),
+                  title: const Text(
+                    '🧪 Switch Account (Test)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: AppColors.blue,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(context); // Close drawer
+                    Navigator.of(context).pushAndRemoveUntil(
+                      MaterialPageRoute(
+                        builder: (_) => const Scaffold(
+                          body: Center(child: CircularProgressIndicator()),
+                        ),
+                      ),
+                      (route) => false,
+                    );
+                    // Delay to show loading, then navigate to login
+                    Future.delayed(const Duration(milliseconds: 500), () {
+                      if (context.mounted) {
+                        Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(builder: (_) => const LoginPage()),
+                        );
+                      }
+                    });
+                  },
+                ),
+
               _LogoutTile(isAmharic: isAmharic, onLogout: onLogout),
             ],
           ),
@@ -490,8 +542,11 @@ class _LogoutTile extends StatelessWidget {
             onPressed: () async {
               Navigator.pop(ctx); // close dialog
               Navigator.pop(context); // close drawer
-              // TODO: Replace with Firebase Auth / Firestore.
+
+              // ✅ Clear both AppSession AND Firebase
               await AppSession.clearSession();
+              await FirebaseService.signOut();
+
               if (context.mounted) {
                 Navigator.of(context).pushAndRemoveUntil(
                   MaterialPageRoute(

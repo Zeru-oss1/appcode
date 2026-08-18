@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import '../services/payment_limit_service.dart';
 import 'today_payments_page.dart';
 import 'manage_employees_page.dart';
@@ -37,70 +39,142 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
 
   final int _announcementCount = 2;
 
+  // ✅ GlobalKey for Scaffold to properly open drawer
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
   // ── PaymentLimitService ─────────────────────────────────────
   final _limitService = PaymentLimitService();
   StreamSubscription<bool>? _premiumSub;
   bool _isPremium = false;
 
-  // ── Shared employees list — single source of truth.
-  // Both TodayPaymentsPage and ManageEmployeesPage receive the exact same
-  // List instance. No List.from(), toList(), or copy is ever created.
-  final List<Map<String, dynamic>> _employees = [
-    {
-      'id': '1',
-      'name': 'ሙሉጌታ አለሙ',
-      'phone': '911223344',
-      'role': 'ካሽዬር',
-      'isPending': false,
-      'isOnline': true,
-      'isPaused': false,
-      'permissionType': 'all',
-      'allowedBanks': ['ቴሌብር', 'CBE'],
-      'workStartHour': 8,
-      'workStartMinute': 0,
-      'workEndHour': 17,
-      'workEndMinute': 0,
-      'todayMessageCount': 5,
-    },
-    {
-      'id': '2',
-      'name': 'ሰለሞን',
-      'phone': '922334455',
-      'role': null,
-      'isPending': true,
-      'isOnline': false,
-      'isPaused': false,
-      'permissionType': 'manual',
-      'allowedBanks': ['CBE'],
-      'todayMessageCount': 0,
-    },
-  ];
+  // ── Real employees from Firebase (replaced mock data) ─────────
+  List<Map<String, dynamic>> _employees = [];
+  StreamSubscription<QuerySnapshot>? _connectionsSubscription;
 
   @override
   void initState() {
     super.initState();
-    // TODO: Replace with Firebase Auth / Firestore.
     _currentLanguage = AppSession.language.isNotEmpty
         ? AppSession.language
         : widget.language;
 
     // ── PaymentLimitService ─────────────────────────────────────
-    // Re-sync premium state on every screen init — handles the case where
-    // the user logs out and back in within the same app session.
-    // TODO: Remove when Firebase is connected.
+    // Re-sync premium state on every screen init
     PaymentLimitService().debugSetPremium(AppSession.isPremium);
     _isPremium = _limitService.isPremium;
     _premiumSub = _limitService.isPremiumStream.listen((val) {
       if (mounted) setState(() => _isPremium = val);
     });
 
-    // TODO(Firebase): login ሲሆን ownerUid ን ስጥ
-    // _limitService.initialize(ownerUid: FirebaseAuth.instance.currentUser!.uid);
+    // ── Load real employees from Firebase ───────────────────────
+    _loadConnectedEmployees();
+  }
+
+  /// ✅ NEW: Load connected employees from Firestore in real-time
+  void _loadConnectedEmployees() {
+    final currentUid = FirebaseService.currentUserId;
+    if (currentUid == null) {
+      print('❌ Cannot load employees: No user logged in');
+      setState(() {
+        _employees = [];
+      });
+      return;
+    }
+
+    print('🔄 Loading employees for owner: $currentUid');
+
+    // Listen to real-time connection updates
+    _connectionsSubscription = FirebaseFirestore.instance
+        .collection('connections')
+        .where('ownerUid', isEqualTo: currentUid)
+        .snapshots()
+        .listen(
+          (snapshot) async {
+            print('📡 Received ${snapshot.docs.length} connections');
+
+            final List<Map<String, dynamic>> loadedEmployees = [];
+
+            for (var connectionDoc in snapshot.docs) {
+              final data = connectionDoc.data();
+              final employeeUid = data['employeeUid'] as String?;
+              final status = data['status'] as String?;
+              final employeePhone = data['employeePhoneNumber'] as String?;
+
+              // ✅ FIX: Handle pending connections which don't have an employeeUid yet
+              if (status == 'pending') {
+                loadedEmployees.add({
+                  'id': connectionDoc.id, // Use connectionId as temporary ID
+                  'name': '', // Will fall back to 'ስም በመጠበቅ ላይ' in UI
+                  'phone': employeePhone ?? 'N/A',
+                  'role': null,
+                  'isPending': true,
+                  'isOnline': false,
+                  'isPaused': false,
+                  'permissionType': 'all',
+                  'allowedBanks': ['ቴሌብር', 'CBE'],
+                  'workStartHour': 8,
+                  'workStartMinute': 0,
+                  'workEndHour': 17,
+                  'workEndMinute': 0,
+                  'todayMessageCount': 0,
+                  'status': status,
+                  'connectionId': connectionDoc.id,
+                });
+                print('✅ Loaded pending employee: $employeePhone');
+                continue;
+              }
+
+              if (employeeUid == null) continue;
+
+              // ✅ FIX: Use data from the connection document instead of fetching from 'users' collection.
+              // Firestore rules prevent owners from reading employee user profiles directly.
+              final employeeName = data['employeeName'] as String?;
+              final fullName = employeeName ?? 'Unknown';
+              final phoneNumber = employeePhone ?? 'N/A';
+
+              // Build employee map
+              loadedEmployees.add({
+                'id': employeeUid,
+                'name': fullName,
+                'phone': phoneNumber,
+                'role':
+                    data['role']
+                        as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
+                'isPending': false, // Since status is not pending
+                'isOnline': false, // TODO: Add online status tracking
+                'isPaused': false, // TODO: Add pause functionality
+                'permissionType': 'all', // TODO: Load from settings
+                'allowedBanks': ['ቴሌብር', 'CBE'], // TODO: Load from settings
+                'workStartHour': 8, // TODO: Load from settings
+                'workStartMinute': 0,
+                'workEndHour': 17,
+                'workEndMinute': 0,
+                'todayMessageCount': 0, // TODO: Count from messages collection
+                'status': status,
+                'connectionId': connectionDoc.id,
+              });
+
+              print('✅ Loaded employee: $fullName ($status)');
+            }
+
+            if (mounted) {
+              setState(() {
+                _employees = loadedEmployees;
+              });
+            }
+
+            print('✅ Total employees loaded: ${loadedEmployees.length}');
+          },
+          onError: (error) {
+            print('❌ Error listening to connections: $error');
+          },
+        );
   }
 
   @override
   void dispose() {
     _premiumSub?.cancel();
+    _connectionsSubscription?.cancel(); // ✅ Clean up stream
     super.dispose();
   }
 
@@ -180,6 +254,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
     showReportProblemSheet(context, isAmharic: isAmharic);
   }
 
+  // No longer used - AppBar is built directly in TodayPaymentsPage
+  // Kept for reference in case other tabs need it
   PreferredSizeWidget _buildHomeAppBar(BuildContext context, bool isAmharic) {
     // TODO: Replace with Firebase Auth / Firestore.
     final displayName = AppSession.fullName.isNotEmpty
@@ -293,49 +369,41 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                   onTap: () => _showUpgradeTeaser(context),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 300),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: _isPremium ? 8 : 12,
                       vertical: 6,
                     ),
                     decoration: BoxDecoration(
-                      color: _isPremium
-                          ? const Color(0xFFFEF3C7)
-                          : AppColors.blue.withValues(alpha: 0.08),
+                      color: AppColors.premium,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: _isPremium
-                            ? const Color(0xFFF59E0B)
-                            : AppColors.blue,
-                        width: 1,
-                      ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isPremium
-                              ? Icons.star_rounded
-                              : Icons.workspace_premium_rounded,
-                          color: _isPremium
-                              ? const Color(0xFFD97706)
-                              : AppColors.blue,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          _isPremium
-                              ? (isAmharic ? 'ፕሪሚየም' : 'Premium')
-                              : (isAmharic ? 'ያሳድጉ' : 'Upgrade'),
-                          style: TextStyle(
-                            color: _isPremium
-                                ? const Color(0xFFD97706)
-                                : AppColors.blue,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
+                    child: _isPremium
+                        // ── ፕሪሚየም: ★ icon ብቻ ──
+                        ? const Icon(
+                            Icons.star_rounded,
+                            color: AppColors.white,
+                            size: 16,
+                          )
+                        // ── ነፃ: icon + "ያሳድጉ" ──
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.star_rounded,
+                                color: AppColors.white,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                isAmharic ? 'ያሳድጉ' : 'Upgrade',
+                                style: const TextStyle(
+                                  color: AppColors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ],
@@ -445,6 +513,13 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
         onGoToEmployees: () => _onItemTapped(1),
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
+        businessName: displayBusinessName,
+        ownerName: displayOwnerName,
+        isPremium: _isPremium,
+        announcementCount: _announcementCount,
+        onShowAnnouncements: () => _showAppAnnouncements(context),
+        onShowUpgradeTeaser: () => _showUpgradeTeaser(context),
+        onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
       ),
       ManageEmployeesPage(
         isAmharic: isAmharic,
@@ -472,114 +547,127 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
 
     return WillPopScope(
       onWillPop: _onWillPop,
-      child: Scaffold(
-        backgroundColor: pageBgColor,
-        floatingActionButton: _selectedIndex == 0
-            ? FloatingActionButton.extended(
-                onPressed: () => _showReportSheet(isAmharic),
-                backgroundColor: AppColors.white,
-                elevation: 3,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30),
-                  side: BorderSide(color: AppColors.greyLight, width: 1.5),
-                ),
-                icon: const Icon(
-                  Icons.flag_outlined,
-                  color: AppColors.greyDark,
-                  size: 18,
-                ),
-                label: Text(
-                  isAmharic ? 'ችግሮችን ያሳውቁን' : 'Report a Problem',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.greyDark,
+      child: Stack(
+        children: [
+          Scaffold(
+            key: _scaffoldKey,
+            backgroundColor: pageBgColor,
+            // ✅ Disable drawer swipe gesture to prevent white edge affordance
+            drawerEnableOpenDragGesture: false,
+            floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+            floatingActionButton: _selectedIndex == 0
+                ? FloatingActionButton.extended(
+                    onPressed: () => _showReportSheet(isAmharic),
+                    backgroundColor: AppColors.white,
+                    elevation: 3,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(30),
+                      side: BorderSide(color: AppColors.greyLight, width: 1.5),
+                    ),
+                    icon: const Icon(
+                      Icons.flag_outlined,
+                      color: AppColors.greyDark,
+                      size: 18,
+                    ),
+                    label: Text(
+                      isAmharic ? 'ችግሮችን ያሳውቁን' : 'Report a Problem',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.greyDark,
+                      ),
+                    ),
+                  )
+                : null,
+            appBar: _selectedIndex != 0
+                ? AppBar(
+                    backgroundColor: AppColors.white,
+                    elevation: 1,
+                    shadowColor: AppColors.black.withValues(alpha: 0.08),
+                    centerTitle: true,
+                    automaticallyImplyLeading: false,
+                    iconTheme: const IconThemeData(color: primaryColor),
+                    title: Text(
+                      _selectedIndex == 1
+                          ? (isAmharic ? 'ሰራተኞች ማስተዳደሪያ' : 'Manage Employees')
+                          : (_selectedIndex == 2
+                                ? (isAmharic
+                                      ? 'የክፍያ መልዕክቶች'
+                                      : 'Payment Messages')
+                                : (isAmharic ? 'ተጨማሪ' : 'More')),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: primaryColor,
+                        fontSize: 19,
+                      ),
+                    ),
+                  )
+                : null,
+
+            drawer: _selectedIndex == 0
+                ? buildOwnerDrawer(
+                    context: context,
+                    isAmharic: isAmharic,
+                    ownerName: displayOwnerName,
+                    businessName: displayBusinessName,
+                    isPremium: _isPremium,
+                    onLogout:
+                        () {}, // actual logout is handled inside the drawer tile
+                    onGoToPremium: () => _showUpgradeTeaser(context),
+                  )
+                : null,
+
+            body: pages[_selectedIndex],
+
+            bottomNavigationBar: Container(
+              decoration: BoxDecoration(
+                color: AppColors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.black.withValues(alpha: 0.04),
+                    blurRadius: 12,
+                    offset: const Offset(0, -2),
                   ),
-                ),
-              )
-            : null,
-        appBar: _selectedIndex == 0
-            ? _buildHomeAppBar(context, isAmharic)
-            : AppBar(
+                ],
+              ),
+              child: BottomNavigationBar(
+                currentIndex: _selectedIndex,
+                onTap: _onItemTapped,
+                type: BottomNavigationBarType.fixed,
                 backgroundColor: AppColors.white,
-                elevation: 1,
-                shadowColor: AppColors.black.withValues(alpha: 0.08),
-                centerTitle: true,
-                automaticallyImplyLeading: false,
-                iconTheme: const IconThemeData(color: primaryColor),
-                title: Text(
-                  _selectedIndex == 1
-                      ? (isAmharic ? 'ሰራተኞች ማስተዳደሪያ' : 'Manage Employees')
-                      : (_selectedIndex == 2
-                            ? (isAmharic ? 'የክፍያ መልዕክቶች' : 'Payment Messages')
-                            : (isAmharic ? 'ተጨማሪ' : 'More')),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: primaryColor,
-                    fontSize: 19,
-                  ),
+                selectedItemColor: primaryColor,
+                unselectedItemColor: AppColors.greyMedium,
+                selectedLabelStyle: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
                 ),
+                unselectedLabelStyle: const TextStyle(
+                  fontWeight: FontWeight.normal,
+                  fontSize: 11,
+                ),
+                elevation: 0,
+                items: [
+                  BottomNavigationBarItem(
+                    icon: _navIcon(Icons.home_filled, 0),
+                    label: isAmharic ? 'ዋና ገፅ' : 'Home',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _navIcon(Icons.people_alt_rounded, 1),
+                    label: isAmharic ? 'ሰራተኞች' : 'Employees',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _navIcon(Icons.chat_bubble_rounded, 2),
+                    label: isAmharic ? 'መልዕክቶች' : 'Messages',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _navIcon(Icons.grid_view_rounded, 3),
+                    label: isAmharic ? 'ተጨማሪ' : 'More',
+                  ),
+                ],
               ),
-
-        drawer: buildOwnerDrawer(
-          context: context,
-          isAmharic: isAmharic,
-          ownerName: displayOwnerName,
-          businessName: displayBusinessName,
-          isPremium: _isPremium,
-          onLogout: () {}, // actual logout is handled inside the drawer tile
-          onGoToPremium: () => _showUpgradeTeaser(context),
-        ),
-
-        body: pages[_selectedIndex],
-
-        bottomNavigationBar: Container(
-          decoration: BoxDecoration(
-            color: AppColors.white,
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.black.withValues(alpha: 0.04),
-                blurRadius: 12,
-                offset: const Offset(0, -2),
-              ),
-            ],
-          ),
-          child: BottomNavigationBar(
-            currentIndex: _selectedIndex,
-            onTap: _onItemTapped,
-            type: BottomNavigationBarType.fixed,
-            backgroundColor: AppColors.white,
-            selectedItemColor: primaryColor,
-            unselectedItemColor: AppColors.greyMedium,
-            selectedLabelStyle: const TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
             ),
-            unselectedLabelStyle: const TextStyle(
-              fontWeight: FontWeight.normal,
-              fontSize: 11,
-            ),
-            elevation: 0,
-            items: [
-              BottomNavigationBarItem(
-                icon: _navIcon(Icons.home_filled, 0),
-                label: isAmharic ? 'ዋና ገፅ' : 'Home',
-              ),
-              BottomNavigationBarItem(
-                icon: _navIcon(Icons.people_alt_rounded, 1),
-                label: isAmharic ? 'ሰራተኞች' : 'Employees',
-              ),
-              BottomNavigationBarItem(
-                icon: _navIcon(Icons.chat_bubble_rounded, 2),
-                label: isAmharic ? 'መልዕክቶች' : 'Messages',
-              ),
-              BottomNavigationBarItem(
-                icon: _navIcon(Icons.grid_view_rounded, 3),
-                label: isAmharic ? 'ተጨማሪ' : 'More',
-              ),
-            ],
           ),
-        ),
+        ],
       ),
     );
   }
