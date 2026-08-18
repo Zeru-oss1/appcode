@@ -52,7 +52,9 @@ class ErrorHandler {
       return isAmharic ? 'የተሳሳተ ማረጋገጫ ኮድ!' : 'Invalid verification code!';
     }
     if (errorStr.contains('session-expired')) {
-      return isAmharic ? 'ክፍለ ጊዜ አልቋል! እንደገና ይሞክሩ።' : 'Session expired! Try again.';
+      return isAmharic
+          ? 'ክፍለ ጊዜ አልቋል! እንደገና ይሞክሩ።'
+          : 'Session expired! Try again.';
     }
     if (errorStr.contains('too-many-requests')) {
       return isAmharic
@@ -121,10 +123,7 @@ class ErrorHandler {
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(color: Colors.white),
-        ),
+        content: Text(message, style: const TextStyle(color: Colors.white)),
         backgroundColor: Colors.red[700],
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 4),
@@ -145,10 +144,7 @@ class ErrorHandler {
   }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(color: Colors.white),
-        ),
+        content: Text(message, style: const TextStyle(color: Colors.white)),
         backgroundColor: Colors.green[700],
         behavior: SnackBarBehavior.floating,
         duration: duration,
@@ -164,10 +160,7 @@ class ErrorHandler {
   }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(color: Colors.white),
-        ),
+        content: Text(message, style: const TextStyle(color: Colors.white)),
         backgroundColor: Colors.blue[700],
         behavior: SnackBarBehavior.floating,
         duration: duration,
@@ -231,7 +224,7 @@ class ErrorHandler {
     BuildContext context,
     Future<void> Function() operation,
     bool isAmharic, {
-    String? context,
+    String? errorContext,
     bool showSuccessMessage = false,
     String? successMessage,
   }) async {
@@ -241,20 +234,14 @@ class ErrorHandler {
       if (showSuccessMessage) {
         showSuccessSnackbar(
           context,
-          successMessage ??
-              (isAmharic ? 'ተሳክቷል!' : 'Success!'),
+          successMessage ?? (isAmharic ? 'ተሳክቷል!' : 'Success!'),
         );
       }
 
       return true;
     } catch (e, stackTrace) {
       logError(context ?? 'safeExecute', e, stackTrace);
-      showErrorSnackbar(
-        context,
-        e,
-        isAmharic,
-        contextMessage: context,
-      );
+      showErrorSnackbar(context, e, isAmharic, contextMessage: context);
       return false;
     }
   }
@@ -293,16 +280,10 @@ class ErrorHandler {
   }
 
   /// Show validation error
-  static void showValidationError(
-    BuildContext context,
-    String message,
-  ) {
+  static void showValidationError(BuildContext context, String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(color: Colors.white),
-        ),
+        content: Text(message, style: const TextStyle(color: Colors.white)),
         backgroundColor: Colors.orange[700],
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 3),
