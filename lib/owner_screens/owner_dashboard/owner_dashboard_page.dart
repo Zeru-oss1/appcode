@@ -194,8 +194,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       if (!mounted) return;
       _showSnack(
         widget.language == 'አማርኛ'
-            ? 'ጥያቄ መላክ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ። Console logs ይመልከቱ።'
-            : 'Failed to send request, please try again. Check console logs.',
+            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
+            : 'An error occurred, please try again',
       );
       setState(() {
         _employees[index]['status'] = 'input';
@@ -221,8 +221,14 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         _employees[index]['status'] = 'input';
       });
     } else {
-      // Success - store requestId for future use
+      // ✅ SUCCESS - Show confirmation message
       if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ጥያቄዎ ተልኳል፣ ሰራተኛዎ እስኪቀበል ይጠብቁ'
+            : 'Request sent, waiting for employee to accept',
+        color: AppColors.success, // Green success color
+      );
       setState(() {
         _employees[index]['requestId'] = requestId;
         _employees[index]['phoneNumber'] = phone;

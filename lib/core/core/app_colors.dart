@@ -38,8 +38,8 @@ class AppColors {
   // ============================================================
 
   /// Success messages and completed status.
-  static const Color success = blue;
-  // ባክግራውንድ ሰማያዊ ሆኖ በነጭ ቲክ
+  static const Color success = Color(0xFF059669); // Green
+
   /// Error messages and destructive actions.
   static const Color error = Color(0xFFDC2626);
 
