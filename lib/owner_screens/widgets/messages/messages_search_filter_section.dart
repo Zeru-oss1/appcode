@@ -10,6 +10,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
   final List<Map<String, dynamic>> bankFilters;
   final ValueChanged<String> onFilterSelected;
   final void Function(String bankKey, bool isFree) onBankFilterTap;
+  final bool isPremium;
 
   const MessagesSearchFilterSection({
     super.key,
@@ -21,6 +22,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
     required this.bankFilters,
     required this.onFilterSelected,
     required this.onBankFilterTap,
+    this.isPremium = false,
   });
 
   @override
@@ -181,6 +183,8 @@ class MessagesSearchFilterSection extends StatelessWidget {
     required bool isFree,
   }) {
     final bool isSelected = selectedFilter == key;
+    final bool isLocked = !isFree && !isPremium;
+
     return GestureDetector(
       onTap: () => onBankFilterTap(key, isFree),
       child: Container(
@@ -198,11 +202,11 @@ class MessagesSearchFilterSection extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!isFree) ...[
+            if (isLocked) ...[
               Icon(
                 Icons.lock_rounded,
                 size: 11,
-                color: isSelected ? AppColors.white : AppColors.blue,
+                color: isSelected ? AppColors.white : AppColors.greyDark,
               ),
               const SizedBox(width: 4),
             ],
@@ -211,7 +215,7 @@ class MessagesSearchFilterSection extends StatelessWidget {
               style: TextStyle(
                 color: isSelected
                     ? AppColors.white
-                    : (isFree ? AppColors.greyDark : AppColors.blue),
+                    : (isLocked ? AppColors.greyDark : AppColors.blue),
                 fontWeight: FontWeight.w600,
                 fontSize: 12.5,
               ),

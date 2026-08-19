@@ -8,6 +8,7 @@ import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
 import '../services/payment_limit_service.dart';
+import '../services/payment_messages_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -28,15 +29,35 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   final TextEditingController _searchController = TextEditingController();
   final _bankService = BankFilterService();
   final _limitService = PaymentLimitService();
-
-  late List<Map<String, dynamic>> _messages;
+  
+  // ✅ Premium Stream
+  late final Stream<bool> _premiumSub; // keeping it simple since it's a broadcast or local state
 
   @override
   void initState() {
     super.initState();
-    _messages = _buildDummyMessages();
     Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted) setState(() => _isLoading = false);
+    });
+
+    // Listen to premium upgrades to auto-refresh UI
+    _limitService.isPremiumStream.listen((isPremium) {
+      if (mounted) {
+        setState(() {}); // refresh the UI (e.g. unlock banks)
+        if (isPremium) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                widget.isAmharic
+                    ? '🎉 አገልግሎቱ ንቁ ነው! ባንኮቹን ያብሩ'
+                    : '🎉 Premium active! Turn on banks',
+              ),
+              backgroundColor: AppColors.success,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      }
     });
   }
 
@@ -46,91 +67,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     super.dispose();
   }
 
-  List<Map<String, dynamic>> _buildDummyMessages() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-    final todayLabel = widget.isAmharic ? 'ዛሬ' : 'Today';
-    final yesterdayLabel = widget.isAmharic ? 'ትናንት' : 'Yesterday';
-
-    return [
-      {
-        'id': '1',
-        'customerName': 'አበበ ከበደ',
-        'customerPhone': '0912 34 56 78',
-        'amount': 450.0,
-        'bank': 'ቴሌብር',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '10:42 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 10, minutes: 42)),
-        'dateLabel': todayLabel,
-        'referenceNumber': 'TB-994827',
-        'rawSms':
-            'ውድ ደንበኛ፣ ብር 450.00 ከአበበ ከበደ ደርሶዎታል። የአካውንት ቀሪ ሂሳብ ብር 12,450.00። አመሰግናለን።',
-      },
-      {
-        'id': '2',
-        'customerName': 'ሰላም ተስፋዬ',
-        'customerPhone': '0922 11 22 33',
-        'amount': 1200.0,
-        'bank': 'CBE',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '10:15 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 10, minutes: 15)),
-        'dateLabel': todayLabel,
-        'referenceNumber': 'CBE-118820',
-        'rawSms':
-            'Dear Customer, ETB 1,200.00 has been credited to your account by ሰላም ተስፋዬ. Available balance ETB 34,120.00.',
-      },
-      {
-        'id': '3',
-        'customerName': 'ዳዊት ግርማ',
-        'customerPhone': '0933 44 55 66',
-        'amount': 5300.0,
-        'bank': 'ቴሌብር',
-        'status': 'pending',
-        'employeeName': 'ማርያም ደምሴ',
-        'time': '9:50 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 9, minutes: 50)),
-        'dateLabel': todayLabel,
-        'referenceNumber': 'TB-994811',
-        'rawSms':
-            'ውድ ደንበኛ፣ ብር 5,300.00 ከዳዊት ግርማ ደርሶዎታል። የአካውንት ቀሪ ሂሳብ ብር 20,750.00። አመሰግናለን።',
-      },
-      {
-        'id': '4',
-        'customerName': 'ሔኖክ ተስፋ',
-        'customerPhone': '0944 22 33 44',
-        'amount': 220.0,
-        'bank': 'CBE',
-        'status': 'ignored',
-        'employeeName': 'ማርያም ደምሴ',
-        'time': '8:05 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 8, minutes: 5)),
-        'dateLabel': todayLabel,
-        'referenceNumber': 'CBE-118750',
-        'rawSms':
-            'Dear Customer, ETB 220.00 has been credited to your account by ሔኖክ ተስፋ. Available balance ETB 33,100.00.',
-      },
-      {
-        'id': '5',
-        'customerName': 'ፍሬሕይወት ታደሰ',
-        'customerPhone': '0955 66 77 88',
-        'amount': 800.0,
-        'bank': 'CBE',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '4:10 ከሰዓት',
-        'dateTime': yesterday.add(const Duration(hours: 16, minutes: 10)),
-        'dateLabel': yesterdayLabel,
-        'referenceNumber': 'CBE-118600',
-        'rawSms':
-            'Dear Customer, ETB 800.00 has been credited to your account by ፍሬሕይወት ታደሰ. Available balance ETB 32,300.00.',
-      },
-    ];
-  }
+  List<Map<String, dynamic>> get _messages => PaymentMessagesService().messages;
 
   List<Map<String, dynamic>> get _filteredMessages {
     return _messages.where((m) {
@@ -163,7 +100,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   Map<String, List<Map<String, dynamic>>> get _groupedMessages {
     final Map<String, List<Map<String, dynamic>>> grouped = {};
     for (var m in _filteredMessages) {
-      grouped.putIfAbsent(m['dateLabel'], () => []).add(m);
+      final label = widget.isAmharic 
+          ? (m['dateLabelAm'] ?? m['dateLabel'] ?? 'ዛሬ')
+          : (m['dateLabelEn'] ?? m['dateLabel'] ?? 'Today');
+      grouped.putIfAbsent(label, () => []).add(m);
     }
     return grouped;
   }
@@ -227,10 +167,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   }
 
   void _onMessageAction(String id, String newStatus) {
-    setState(() {
-      final index = _messages.indexWhere((m) => m['id'] == id);
-      if (index != -1) _messages[index]['status'] = newStatus;
-    });
+    PaymentMessagesService().updateStatus(id, newStatus);
+    setState(() {}); // trigger rebuild so local getters reflect new state
     final isAmharic = widget.isAmharic;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -357,6 +295,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                   bankFilters: bankFilters,
                   onFilterSelected: (f) => setState(() => _selectedFilter = f),
                   onBankFilterTap: _onBankFilterTap,
+                  isPremium: _limitService.isPremium,
                 );
               },
             ),

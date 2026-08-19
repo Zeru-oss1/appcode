@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
 class MessageCard extends StatelessWidget {
@@ -6,7 +6,7 @@ class MessageCard extends StatelessWidget {
   final bool isAmharic;
   final VoidCallback onTap;
   final VoidCallback onForward;
-  final VoidCallback onIgnore;
+  final VoidCallback onIgnore; // ✅ ሰርዝ ሲነካ → ignored ይሆናል
 
   const MessageCard({
     super.key,
@@ -21,43 +21,39 @@ class MessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (_isPending) return _buildPendingCard();
+    if (_isPending) return _buildPendingCard(context);
     return _buildNormalCard();
   }
 
-  // ── Normal card ─────────────────────────────────────────────────────────────
+  // ─────────────────────────────────────────────────────────────
+  // Normal card  (forwarded / ignored)
+  // ─────────────────────────────────────────────────────────────
   Widget _buildNormalCard() {
     final String status = message['status'] as String;
     final String customerName = message['customerName'] as String;
     final double amount = message['amount'] as double;
     final String bank = message['bank'] as String;
     final String time = message['time'] as String;
-    final String employeeName = message['employeeName'] as String;
+    final String employeeName = (message['employeeName'] as String?) ?? '';
 
     final bool isForwarded = status == 'forwarded';
 
-    final String statusLabel = isForwarded
-        ? (isAmharic ? 'ለ $employeeName' : employeeName)
-        : (isAmharic ? 'አልተላለፈም' : 'Not forwarded');
-
-    final Color statusColor = isForwarded ? AppColors.blue : AppColors.error;
-
     return Material(
       color: AppColors.white,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
             color: AppColors.white,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.greyLight),
             boxShadow: [
               BoxShadow(
                 color: AppColors.black.withValues(alpha: 0.04),
-                blurRadius: 10,
+                blurRadius: 8,
                 offset: const Offset(0, 2),
               ),
             ],
@@ -65,26 +61,12 @@ class MessageCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Avatar ────────────────────────────────────────────────────
-              CircleAvatar(
-                radius: 21,
-                backgroundColor: AppColors.blue.withValues(alpha: 0.1),
-                child: Text(
-                  customerName.isNotEmpty ? customerName[0].toUpperCase() : '?',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.blue,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-
-              // ── Middle: name + status label ───────────────────────────────
+              // ── Left: info ───────────────────────────────────────────────
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Customer name
                     Text(
                       customerName,
                       style: const TextStyle(
@@ -93,39 +75,39 @@ class MessageCard extends StatelessWidget {
                         color: AppColors.black,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Row(
-                      children: [
-                        Icon(
-                          isForwarded
-                              ? Icons.check_circle_outline_rounded
-                              : Icons.cancel_outlined,
-                          size: 12,
-                          color: statusColor,
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            statusLabel,
-                            style: TextStyle(
+                    const SizedBox(height: 5),
+                    // Forwarded-to / not-forwarded label
+                    if (isForwarded && employeeName.isNotEmpty)
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.person_outline_rounded,
+                            size: 12,
+                            color: AppColors.greyDark,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            isAmharic
+                                ? 'ለ $employeeName ተልኳል'
+                                : 'Sent to $employeeName',
+                            style: const TextStyle(
                               fontSize: 12,
-                              color: statusColor,
+                              color: AppColors.greyDark,
                               fontWeight: FontWeight.w500,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
+                        ],
+                      ),
+                    const SizedBox(height: 8),
                     // Status chip
                     _StatusChip(status: status, isAmharic: isAmharic),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
 
-              // ── Right: amount + time + bank badge ─────────────────────────
+              // ── Right: amount + time + bank ──────────────────────────────
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -137,15 +119,15 @@ class MessageCard extends StatelessWidget {
                       color: AppColors.black,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     time,
                     style: const TextStyle(
                       fontSize: 11,
-                      color: AppColors.greyDark,
+                      color: AppColors.greyMedium,
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 6),
                   _BankBadge(bank: bank),
                 ],
               ),
@@ -156,50 +138,38 @@ class MessageCard extends StatelessWidget {
     );
   }
 
-  // ── Pending card — same layout as normal card ──────────────────────────────
-  Widget _buildPendingCard() {
+  // ─────────────────────────────────────────────────────────────
+  // Pending card  — chip + "ሰርዝ" button
+  // ─────────────────────────────────────────────────────────────
+  Widget _buildPendingCard(BuildContext context) {
     final String customerName = message['customerName'] as String;
     final double amount = message['amount'] as double;
     final String bank = message['bank'] as String;
     final String time = message['time'] as String;
 
     return Material(
-      color: AppColors.pending.withValues(alpha: 0.06),
-      borderRadius: BorderRadius.circular(18),
+      color: AppColors.pending.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: AppColors.pending.withValues(alpha: 0.35),
+              color: AppColors.pending.withValues(alpha: 0.30),
             ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Avatar ────────────────────────────────────────────────────
-              CircleAvatar(
-                radius: 21,
-                backgroundColor: AppColors.pending.withValues(alpha: 0.15),
-                child: Text(
-                  customerName.isNotEmpty ? customerName[0].toUpperCase() : '?',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.pending,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-
-              // ── Middle: name + sub-label + chip ───────────────────────────
+              // ── Left: info ───────────────────────────────────────────────
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Customer name
                     Text(
                       customerName,
                       style: const TextStyle(
@@ -208,35 +178,50 @@ class MessageCard extends StatelessWidget {
                         color: AppColors.black,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    // sub-label — pending ሲሆን "ይጠባበቃል" ይበላል
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.hourglass_top_rounded,
-                          size: 12,
-                          color: AppColors.pending,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          isAmharic ? 'ይጠባበቃል' : 'Waiting',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.pending,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    // ✅ Same status chip as normal card
+                    const SizedBox(height: 8),
+                    // ✅ Pending chip
                     _StatusChip(status: 'pending', isAmharic: isAmharic),
+                    const SizedBox(height: 10),
+                    // ✅ "ሰርዝ" button — ሲነካ ignored ይሆናል
+                    GestureDetector(
+                      onTap: onIgnore,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.greyBackground,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: AppColors.greyLight),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.close_rounded,
+                              size: 13,
+                              color: AppColors.greyDark,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isAmharic ? 'ሰርዝ' : 'Dismiss',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.greyDark,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
 
-              // ── Right: amount + time + bank badge ─────────────────────────
+              // ── Right: amount + time + bank ──────────────────────────────
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -248,15 +233,15 @@ class MessageCard extends StatelessWidget {
                       color: AppColors.black,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     time,
                     style: const TextStyle(
                       fontSize: 11,
-                      color: AppColors.greyDark,
+                      color: AppColors.greyMedium,
                     ),
                   ),
-                  const SizedBox(height: 5),
+                  const SizedBox(height: 6),
                   _BankBadge(bank: bank),
                 ],
               ),
@@ -268,7 +253,7 @@ class MessageCard extends StatelessWidget {
   }
 }
 
-// ── Bank badge ──────────────────────────────────────────────────────────────
+// ── Bank badge ────────────────────────────────────────────────────────────────
 class _BankBadge extends StatelessWidget {
   final String bank;
   const _BankBadge({required this.bank});
@@ -278,23 +263,23 @@ class _BankBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: AppColors.blue.withValues(alpha: 0.08),
+        color: AppColors.greyBackground,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.blue.withValues(alpha: 0.2)),
+        border: Border.all(color: AppColors.greyLight),
       ),
       child: Text(
         bank,
         style: const TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.bold,
-          color: AppColors.blue,
+          color: AppColors.greyDark,
         ),
       ),
     );
   }
 }
 
-// ── Status chip ──────────────────────────────────────────────────────────────
+// ── Status chip ───────────────────────────────────────────────────────────────
 class _StatusChip extends StatelessWidget {
   final String status;
   final bool isAmharic;
@@ -303,48 +288,68 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isForwarded = status == 'forwarded';
-    final bool isIgnored = status == 'ignored';
     final bool isPending = status == 'pending';
+    final bool isIgnored = status == 'ignored';
 
-    final Color bg = isForwarded
-        ? AppColors.blue.withValues(alpha: 0.1)
-        : isIgnored
-        ? AppColors.greyLight
-        : isPending
-        ? AppColors.pending.withValues(alpha: 0.12)
-        : AppColors.error.withValues(alpha: 0.1);
+    final Color bg;
+    final Color fg;
+    final String label;
+    final IconData icon;
 
-    final Color fg = isForwarded
-        ? AppColors.blue
-        : isIgnored
-        ? AppColors.greyDark
-        : isPending
-        ? AppColors.pending
-        : AppColors.error;
-
-    final String label = isForwarded
-        ? (isAmharic ? '✔ ተላልፏል' : '✔ Forwarded')
-        : isIgnored
-        ? (isAmharic ? '— ተሰርዟል' : '— Ignored')
-        : isPending
-        ? (isAmharic ? '⏳ ይጠባበቃል' : '⏳ Pending')
-        : (isAmharic ? '✖ አልተላለፈም' : '✖ Not forwarded');
+    if (isForwarded) {
+      bg = AppColors.blue.withValues(alpha: 0.10);
+      fg = AppColors.blue;
+      label = isAmharic ? 'ተላልፏል' : 'Forwarded';
+      icon = Icons.check_circle_outline_rounded;
+    } else if (isPending) {
+      bg = AppColors.pending.withValues(alpha: 0.12);
+      fg = AppColors.pending;
+      label = isAmharic ? 'ይጠባበቃል' : 'Pending';
+      icon = Icons.hourglass_top_rounded;
+    } else if (isIgnored) {
+      bg = AppColors.greyLight;
+      fg = AppColors.greyDark;
+      label = isAmharic ? 'ተሰርዟል' : 'Dismissed';
+      icon = Icons.remove_circle_outline_rounded;
+    } else if (status == 'expired') {
+      bg = AppColors.greyBackground;
+      fg = AppColors.greyMedium;
+      label = isAmharic ? 'ጊዜው አልፎበታል' : 'Expired';
+      icon = Icons.timer_off_outlined;
+    } else {
+      // not forwarded
+      bg = AppColors.error.withValues(alpha: 0.10);
+      fg = AppColors.error;
+      label = isAmharic ? 'አልተላለፈም' : 'Not forwarded';
+      icon = Icons.cancel_outlined;
+    }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Text(
-        label,
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: fg),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// ── Public StatusBadge (used by detail sheet) ────────────────────────────────
+// ── Public StatusBadge (used by detail sheet) ─────────────────────────────────
 class StatusBadge extends StatelessWidget {
   final String status;
   final bool isAmharic;
@@ -354,26 +359,32 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isForwarded = status == 'forwarded';
-    final bool isIgnored = status == 'ignored';
+    final bool isIgnored   = status == 'ignored';
+    final bool isExpired   = status == 'expired';
 
     final Color bg = isForwarded
         ? AppColors.blue.withValues(alpha: 0.1)
         : isIgnored
         ? AppColors.greyLight
+        : isExpired
+        ? AppColors.greyBackground
         : AppColors.error.withValues(alpha: 0.1);
 
     final Color fg = isForwarded
         ? AppColors.blue
         : isIgnored
         ? AppColors.greyDark
+        : isExpired
+        ? AppColors.greyMedium
         : AppColors.error;
 
     final String label = isForwarded
         ? (isAmharic ? 'ተላልፏል' : 'Forwarded')
         : isIgnored
-        ? (isAmharic ? 'ችላ ተብሏል' : 'Ignored')
+        ? (isAmharic ? 'ተሰርዟል' : 'Dismissed')
+        : isExpired
+        ? (isAmharic ? 'ጊዜው አልፎበታል' : 'Expired')
         : (isAmharic ? 'በመጠባበቅ ላይ' : 'Pending');
-
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(

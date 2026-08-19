@@ -52,22 +52,22 @@ class MessageDetailSheet extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          _row(isAmharic ? 'ባንክ' : 'Bank', message['bank']),
+          _row(isAmharic ? 'ባንክ' : 'Bank', (message['bank'] as String?) ?? ''),
           _row(
             isAmharic ? 'የገንዘብ መጠን' : 'Amount',
-            '${(message['amount'] as double).toStringAsFixed(2)} ${isAmharic ? 'ብር' : 'ETB'}',
+            '${((message['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)} ${isAmharic ? 'ብር' : 'ETB'}',
           ),
-          _row(isAmharic ? 'የላከው ደንበኛ' : 'Sender', message['customerName']),
-          _row(isAmharic ? 'ስልክ ቁጥር' : 'Phone', message['customerPhone']),
+          _row(isAmharic ? 'የላከው ደንበኛ' : 'Sender', (message['customerName'] as String?) ?? ''),
+          _row(isAmharic ? 'ስልክ ቁጥር' : 'Phone', (message['customerPhone'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'Not specified')),
           _row(
             isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
-            message['employeeName'],
+            (message['employeeName'] as String?) ?? (isAmharic ? 'አልተመደበም' : 'Not assigned'),
           ),
           _row(
             isAmharic ? 'ሰዓት' : 'Time',
-            '${message['time']} • ${message['dateLabel']}',
+            '${message['time'] ?? ''} • ${isAmharic ? (message['dateLabelAm'] ?? message['dateLabel'] ?? 'ዛሬ') : (message['dateLabelEn'] ?? message['dateLabel'] ?? 'Today')}',
           ),
-          _row('Reference', message['referenceNumber']),
+          _row('Reference', (message['referenceNumber'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A')),
           const SizedBox(height: 10),
 
           // Raw SMS
@@ -80,7 +80,7 @@ class MessageDetailSheet extends StatelessWidget {
               border: Border.all(color: AppColors.greyLight),
             ),
             child: Text(
-              message['rawSms'],
+              (message['rawSms'] as String?) ?? '',
               style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
             ),
           ),
@@ -92,7 +92,7 @@ class MessageDetailSheet extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: message['rawSms']));
+                    Clipboard.setData(ClipboardData(text: (message['rawSms'] as String?) ?? ''));
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),

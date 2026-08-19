@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
+import '../../../../services/payment_messages_service.dart';
 import '../../widgets/messages/message_card.dart';
 import '../../widgets/messages/message_detail_sheet.dart';
 
@@ -71,19 +72,39 @@ class RecentMessagesSection extends StatelessWidget {
         if (messages.isEmpty)
           _emptyState()
         else
-          ...messages
-              .take(3)
-              .map(
-                (m) => MessageCard(
-                  message: m,
-                  isAmharic: isAmharic,
-                  // ✅ tap → detail sheet (same as Messages tab)
-                  onTap: () => _openDetail(context, m),
-                  onForward: () {},
-                  onIgnore: () {},
+          ...messages.take(3).map(
+                (m) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: MessageCard(
+                    message: m,
+                    isAmharic: isAmharic,
+                    // ✅ tap → detail sheet (same as Messages tab)
+                    onTap: () => _openDetail(context, m),
+                    onForward: () {
+                      PaymentMessagesService().updateStatus(m['id'], 'forwarded');
+                      _showActionSnackbar(context, 'forwarded');
+                    },
+                    onIgnore: () {
+                      PaymentMessagesService().updateStatus(m['id'], 'ignored');
+                      _showActionSnackbar(context, 'ignored');
+                    },
+                  ),
                 ),
               ),
       ],
+    );
+  }
+
+  void _showActionSnackbar(BuildContext context, String newStatus) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          newStatus == 'forwarded'
+              ? (isAmharic ? 'የክፍያ መልዕክቱ ተላልፏል' : 'Payment message forwarded')
+              : (isAmharic ? 'የክፍያ መልዕክቱ ችላ ተብሏል' : 'Payment message ignored'),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
     );
   }
 

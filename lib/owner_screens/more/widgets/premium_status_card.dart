@@ -34,7 +34,7 @@ class PremiumStatusCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    isAmharic ? 'ፕሪሚየም ንቁ ነው' : 'Premium Active',
+                    isAmharic ? 'አገልግሎቱ ንቁ ነው' : 'Plan Active',
                     style: const TextStyle(
                       color: AppColors.white,
                       fontWeight: FontWeight.bold,
@@ -132,12 +132,12 @@ class PremiumStatusCard extends StatelessWidget {
             child: ElevatedButton.icon(
               onPressed: onTap,
               icon: const Icon(
-                Icons.workspace_premium_rounded,
+                Icons.star_rounded,
                 size: 18,
                 color: AppColors.white,
               ),
               label: Text(
-                isAmharic ? 'ወደ ፕሪሚየም አሳድግ' : 'Upgrade to Premium',
+                isAmharic ? 'ይክፈሉ — ሁሉም ባንኮች' : 'Upgrade — All Banks',
                 style: const TextStyle(
                   color: AppColors.white,
                   fontWeight: FontWeight.bold,

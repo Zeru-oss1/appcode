@@ -18,7 +18,7 @@ Widget buildOwnerDrawer({
   bool isPremium = false,
 }) {
   return Drawer(
-    backgroundColor: AppColors.greyBackground,
+    backgroundColor: AppColors.white,
     child: Column(
       children: [
         _DrawerHeader(
@@ -27,65 +27,30 @@ Widget buildOwnerDrawer({
           isAmharic: isAmharic,
           isPremium: isPremium,
         ),
+
+        // ── Menu items ────────────────────────────────────────────────
         Expanded(
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
+
+              // ── Upgrade row (not premium only) ──────────────────────
               if (!isPremium) ...[
-                _UpgradeCard(isAmharic: isAmharic),
-                const SizedBox(height: 8),
-                Text(
-                  isAmharic
-                      ? 'የላቁ ሪፖርቶች፣ የሰራተኛ አስተዳደር እና ሌሎች ፕሪሚየም ባህሪያትን ክፈት።'
-                      : 'Unlock premium features such as advanced reports, employee management and more.',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.greyDark,
-                    height: 1.4,
-                  ),
-                ),
-              ] else
-                const _PremiumActiveBadge(),
-              const SizedBox(height: 24),
-              const Divider(height: 1, color: AppColors.greyLight),
-              const SizedBox(height: 8),
+                _PremiumUpgradeTile(isAmharic: isAmharic),
+                const SizedBox(height: 4),
+              ],
 
-              // 🧪 TEST MODE: Switch Account
-              if (const bool.fromEnvironment('dart.vm.product') == false)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 2,
-                  ),
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppColors.blue.withValues(alpha: 0.10),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.swap_horiz_rounded,
-                      color: AppColors.blue,
-                      size: 20,
-                    ),
-                  ),
-                  title: const Text(
-                    '🧪 Switch Account (Test)',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      color: AppColors.blue,
-                    ),
-                  ),
+              // ── Switch account (test mode only) ─────────────────────
+              if (const bool.fromEnvironment('dart.vm.product') == false) ...[
+                _DrawerTile(
+                  iconData: Icons.swap_horiz_rounded,
+                  iconColor: AppColors.blue,
+                  iconBg: Color(0xFFE8F0FE),
+                  title: 'Switch Account',
+                  subtitle: '🧪 Test mode',
                   onTap: () async {
-                    Navigator.pop(context); // Close drawer
-
-                    // Clear session data
-                    await AppSession.clearSession();
-                    await FirebaseService.signOut();
-
-                    // Navigate directly to login
+                    Navigator.pop(context);
+                    AppSession.clearSession();
                     if (context.mounted) {
                       Navigator.of(context).pushAndRemoveUntil(
                         MaterialPageRoute(builder: (_) => const LoginPage()),
@@ -94,36 +59,40 @@ Widget buildOwnerDrawer({
                     }
                   },
                 ),
+                const Divider(
+                  height: 1,
+                  indent: 56,
+                  color: AppColors.greyLight,
+                ),
+              ],
 
-              _LogoutTile(isAmharic: isAmharic, onLogout: onLogout),
+              // ── Logout ──────────────────────────────────────────────
+              _DrawerTile(
+                iconData: Icons.logout_rounded,
+                iconColor: AppColors.error,
+                iconBg: Color(0xFFFFEBEB),
+                title: isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
+                onTap: () => _showLogoutDialog(
+                  context,
+                  isAmharic: isAmharic,
+                  onLogout: onLogout,
+                ),
+              ),
             ],
           ),
         ),
-        // ─── Version (Bottom Aligned) ───────────────────────────────
+
+        // ── Footer ────────────────────────────────────────────────────
         const Divider(height: 1, color: AppColors.greyLight),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            children: [
-              Text(
-                'PayBirr',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.greyMedium,
-                ),
-              ),
-              SizedBox(height: 2),
-              Text(
-                'Version 1.0.0',
-                style: TextStyle(fontSize: 11.5, color: AppColors.greyMedium),
-              ),
-              SizedBox(height: 2),
-              Text(
-                '© 2026 PayBirr',
-                style: TextStyle(fontSize: 11, color: AppColors.greyMedium),
-              ),
-            ],
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Text(
+            'PayBirr  ·  v1.0.0',
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: AppColors.greyMedium,
+              letterSpacing: 0.3,
+            ),
           ),
         ),
       ],
@@ -131,7 +100,198 @@ Widget buildOwnerDrawer({
   );
 }
 
-// ─── Header ────────────────────────────────────────────────────────────────
+// ─── Logout dialog (extracted) ─────────────────────────────────────────────
+
+void _showLogoutDialog(
+  BuildContext context, {
+  required bool isAmharic,
+  required VoidCallback onLogout,
+}) {
+  showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+      ),
+      content: Text(
+        isAmharic
+            ? 'ከአካውንትዎ መውጣት ይፈልጋሉ?'
+            : 'Are you sure you want to logout?',
+        style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(
+            isAmharic ? 'ሰርዝ' : 'Cancel',
+            style: const TextStyle(color: AppColors.greyDark),
+          ),
+        ),
+        TextButton(
+          onPressed: () async {
+            Navigator.pop(ctx);
+            Navigator.pop(context);
+            await AppSession.clearSession();
+            await FirebaseService.signOut();
+            if (context.mounted) {
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(
+                  builder: (_) => PinLoginScreen(
+                    language: AppSession.language,
+                    onSuccess: () {},
+                  ),
+                ),
+                (route) => false,
+              );
+            }
+          },
+          child: Text(
+            isAmharic ? 'አዎ፣ ውጣ' : 'Yes, Logout',
+            style: const TextStyle(
+              color: AppColors.error,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+// ─── Premium Upgrade Tile ──────────────────────────────────────────────────
+
+class _PremiumUpgradeTile extends StatelessWidget {
+  final bool isAmharic;
+  const _PremiumUpgradeTile({required this.isAmharic});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: () {
+        Navigator.pop(context);
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PaymentPremiumPage(isAmharic: isAmharic),
+          ),
+        );
+      },
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.premiumLight,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: AppColors.premium.withValues(alpha: 0.55),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.star_rounded, color: AppColors.premium, size: 22),
+            const SizedBox(width: 12),
+            Text(
+              isAmharic ? 'ያሳድጉ' : 'Upgrade',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: AppColors.premium,
+              ),
+            ),
+            const Spacer(),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.premium,
+              size: 20,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Drawer Tile (Telegram-style) ──────────────────────────────────────────
+
+class _DrawerTile extends StatelessWidget {
+  final IconData iconData;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  const _DrawerTile({
+    required this.iconData,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            // Colored icon container
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(iconData, color: iconColor, size: 20),
+            ),
+            const SizedBox(width: 16),
+            // Title + subtitle
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.black,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.greyDark,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.greyLight,
+              size: 20,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Header (Telegram-style: gradient + avatar + info) ────────────────────
 
 class _DrawerHeader extends StatefulWidget {
   final String ownerName;
@@ -177,423 +337,205 @@ class _DrawerHeaderState extends State<_DrawerHeader> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.only(top: 52, left: 24, right: 16, bottom: 20),
-      decoration: BoxDecoration(
-        color: AppColors.blue,
-        borderRadius: const BorderRadius.only(
-          bottomLeft: Radius.circular(20),
-          bottomRight: Radius.circular(20),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.blue.withValues(alpha: 0.20),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+    final topPad = MediaQuery.of(context).padding.top;
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProfileViewPage(
+            ownerName: widget.ownerName,
+            businessName: widget.businessName,
+            isAmharic: widget.isAmharic,
           ),
-        ],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Stack(
-                children: [
-                  GestureDetector(
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => ProfileViewPage(
-                          ownerName: widget.ownerName,
-                          businessName: widget.businessName,
-                          isAmharic: widget.isAmharic,
-                        ),
-                      ),
-                    ),
-                    child: Container(
+      child: Container(
+        width: double.infinity,
+        padding: EdgeInsets.only(
+          top: topPad + 20,
+          left: 20,
+          right: 16,
+          bottom: 18,
+        ),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AppColors.blue, Color(0xFF0D47A1)],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Top row: avatar + close ──────────────────────────────
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Avatar
+                Stack(
+                  children: [
+                    Container(
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.white, width: 2),
+                        border: Border.all(
+                          color: AppColors.white.withValues(alpha: 0.70),
+                          width: 2.5,
+                        ),
                       ),
                       child: CircleAvatar(
-                        radius: 35,
-                        backgroundColor: AppColors.white.withValues(
-                          alpha: 0.18,
-                        ),
+                        radius: 32,
+                        backgroundColor:
+                            AppColors.white.withValues(alpha: 0.18),
                         child: Text(
                           widget.ownerName.isNotEmpty
                               ? widget.ownerName[0].toUpperCase()
                               : '?',
                           style: const TextStyle(
-                            fontSize: 28,
+                            fontSize: 24,
                             fontWeight: FontWeight.bold,
                             color: AppColors.white,
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: GestureDetector(
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => ProfileEditPage(
-                            ownerName: widget.ownerName,
-                            businessName: widget.businessName,
-                            isAmharic: widget.isAmharic,
+                    // Edit pencil
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: GestureDetector(
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ProfileEditPage(
+                              ownerName: widget.ownerName,
+                              businessName: widget.businessName,
+                              isAmharic: widget.isAmharic,
+                            ),
+                          ),
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: const BoxDecoration(
+                            color: AppColors.white,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.edit_outlined,
+                            color: AppColors.blue,
+                            size: 11,
                           ),
                         ),
                       ),
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: AppColors.white,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: AppColors.blue, width: 1.5),
-                        ),
-                        child: const Icon(
-                          Icons.edit_outlined,
-                          color: AppColors.blue,
-                          size: 13,
-                        ),
+                    ),
+                  ],
+                ),
+
+                const Spacer(),
+
+                // Close
+                GestureDetector(
+                  onTap: () => Navigator.pop(context),
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: AppColors.white.withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close,
+                      color: AppColors.white,
+                      size: 18,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            // ── Business name + premium badge ────────────────────────
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.businessName,
+                    style: const TextStyle(
+                      color: AppColors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.2,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                // Premium: ★ badge only (icon-only — as decided)
+                if (widget.isPremium) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      color: AppColors.premiumLight.withValues(alpha: 0.25),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: AppColors.premium,
+                        width: 1.2,
                       ),
+                    ),
+                    child: const Icon(
+                      Icons.star_rounded,
+                      color: AppColors.premium,
+                      size: 14,
                     ),
                   ),
                 ],
+              ],
+            ),
+
+            const SizedBox(height: 3),
+
+            // ── Owner name ───────────────────────────────────────────
+            Text(
+              widget.ownerName,
+              style: TextStyle(
+                color: AppColors.white.withValues(alpha: 0.72),
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
               ),
-              const Spacer(),
-              IconButton(
-                icon: const Icon(Icons.close, color: AppColors.white, size: 22),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Icon(
-                Icons.storefront_rounded,
-                color: AppColors.white,
-                size: 18,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  widget.businessName,
-                  style: const TextStyle(
-                    color: AppColors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+              overflow: TextOverflow.ellipsis,
+            ),
+
+            const SizedBox(height: 12),
+
+            // ── Status row ───────────────────────────────────────────
+            Row(
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _isConnected
+                        ? AppColors.success
+                        : AppColors.error.withValues(alpha: 0.85),
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              Icon(
-                Icons.person_rounded,
-                color: AppColors.white.withValues(alpha: 0.75),
-                size: 16,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  widget.ownerName,
+                const SizedBox(width: 5),
+                Text(
+                  _isConnected
+                      ? (widget.isAmharic ? 'ተገናኝቷል' : 'Connected')
+                      : (widget.isAmharic ? 'ኢንተርኔት የለም' : 'No Internet'),
                   style: TextStyle(
-                    color: AppColors.white.withValues(alpha: 0.75),
-                    fontSize: 14,
+                    color: AppColors.white.withValues(alpha: 0.80),
+                    fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // ─── Bottom row: [status dot + Connected] ──→ [Free/Premium badge] ───
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _isConnected
-                      ? AppColors.success
-                      : AppColors.error.withValues(alpha: 0.65),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                _isConnected
-                    ? (widget.isAmharic ? 'ተገናኝቷል' : 'Connected')
-                    : (widget.isAmharic ? 'በማገናኘት ላይ...' : 'Connecting...'),
-                style: const TextStyle(
-                  color: AppColors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              if (!widget.isPremium)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppColors.white.withValues(alpha: 0.35),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    widget.isAmharic ? 'ነጻ ተጠቃሚ' : 'Free User',
-                    style: const TextStyle(
-                      color: AppColors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.pending.withValues(alpha: 0.20),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppColors.pending.withValues(alpha: 0.60),
-                      width: 1,
-                    ),
-                  ),
-                  child: Text(
-                    widget.isAmharic ? '⭐ ፕሪሚየም ተጠቃሚ' : '⭐ Premium user',
-                    style: TextStyle(
-                      color: AppColors.pending.withValues(alpha: 0.85),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Upgrade Card ──────────────────────────────────────────────────────────
-
-class _UpgradeCard extends StatelessWidget {
-  final bool isAmharic;
-
-  const _UpgradeCard({required this.isAmharic});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: Ink(
-        decoration: BoxDecoration(
-          color: AppColors.blue,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.blue.withValues(alpha: 0.28),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
+              ],
             ),
           ],
         ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            Navigator.pop(context);
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => PaymentPremiumPage(isAmharic: isAmharic),
-              ),
-            );
-          },
-          child: SizedBox(
-            height: 58,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.workspace_premium_rounded,
-                    color: AppColors.white,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      isAmharic ? ' ፕሪሚየም ክፈት' : ' Upgrade to Premium',
-                      style: const TextStyle(
-                        color: AppColors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.white,
-                    size: 22,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
       ),
-    );
-  }
-}
-
-// ─── Premium Active Badge ──────────────────────────────────────────────────
-
-class _PremiumActiveBadge extends StatelessWidget {
-  const _PremiumActiveBadge();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.pending.withValues(alpha: 0.10),
-        border: Border.all(color: AppColors.pending, width: 1.5),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.star_rounded, color: AppColors.pending, size: 16),
-          const SizedBox(width: 6),
-          Text(
-            'Premium Active',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: AppColors.pending,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─── Logout Tile ───────────────────────────────────────────────────────────
-
-class _LogoutTile extends StatelessWidget {
-  final bool isAmharic;
-  final VoidCallback onLogout;
-
-  const _LogoutTile({required this.isAmharic, required this.onLogout});
-
-  void _confirm(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-        ),
-        content: Text(
-          isAmharic
-              ? 'ከአካውንትዎ መውጣት ይፈልጋሉ?'
-              : 'Are you sure you want to logout?',
-          style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(
-              isAmharic ? 'ሰርዝ' : 'Cancel',
-              style: const TextStyle(color: AppColors.greyDark),
-            ),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx); // close dialog
-              Navigator.pop(context); // close drawer
-
-              // ✅ Clear both AppSession AND Firebase
-              await AppSession.clearSession();
-              await FirebaseService.signOut();
-
-              if (context.mounted) {
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(
-                    builder: (_) => PinLoginScreen(
-                      language: AppSession.language,
-                      onSuccess: () {},
-                    ),
-                  ),
-                  (route) => false,
-                );
-              }
-            },
-            child: Text(
-              isAmharic ? 'አዎ፣ ውጣ' : 'Yes, Logout',
-              style: const TextStyle(
-                color: AppColors.error,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      leading: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: AppColors.error.withValues(alpha: 0.10),
-          shape: BoxShape.circle,
-        ),
-        child: const Icon(
-          Icons.logout_rounded,
-          color: AppColors.error,
-          size: 20,
-        ),
-      ),
-      title: Text(
-        isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
-        style: const TextStyle(
-          fontWeight: FontWeight.w600,
-          fontSize: 15,
-          color: AppColors.error,
-        ),
-      ),
-      onTap: () => _confirm(context),
     );
   }
 }

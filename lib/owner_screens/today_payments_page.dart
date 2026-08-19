@@ -1,15 +1,15 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
-import 'widgets/home/status_indicators/system_health_card.dart';
 import 'widgets/home/status_indicators/internet_status_pill.dart';
 import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
+import '../services/payment_messages_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -21,9 +21,9 @@ class TodayPaymentsPage extends StatefulWidget {
   final String ownerName;
   final bool isPremium;
   final int announcementCount;
-  final VoidCallback? onShowAnnouncements;
-  final VoidCallback? onShowUpgradeTeaser;
-  final VoidCallback? onOpenDrawer;
+  final VoidCallback onShowAnnouncements;
+  final VoidCallback onShowUpgradeTeaser;
+  final VoidCallback onOpenDrawer;
 
   const TodayPaymentsPage({
     super.key,
@@ -36,13 +36,56 @@ class TodayPaymentsPage extends StatefulWidget {
     required this.ownerName,
     required this.isPremium,
     required this.announcementCount,
-    this.onShowAnnouncements,
-    this.onShowUpgradeTeaser,
-    this.onOpenDrawer,
+    required this.onShowAnnouncements,
+    required this.onShowUpgradeTeaser,
+    required this.onOpenDrawer,
   });
 
   @override
   State<TodayPaymentsPage> createState() => _TodayPaymentsPageState();
+}
+
+class _StatusPillBase extends StatelessWidget {
+  final bool isAmharic;
+  final String text;
+  final IconData icon;
+
+  const _StatusPillBase({
+    required this.isAmharic,
+    required this.text,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.30),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: AppColors.error.withValues(alpha: 0.65),
+          width: 0.5,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 10, color: AppColors.white),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: const TextStyle(
+              fontSize: 10,
+              color: AppColors.white,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _TodayPaymentsPageState extends State<TodayPaymentsPage>
@@ -56,42 +99,17 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   final ScrollController _scrollController = ScrollController();
 
-  bool _notificationEnabled = false;
+  final bool _notificationEnabled = false;
   bool? _internetConnected =
       null; // ✅ Testing: null=checking, false=no internet, true=connected
-  bool _backgroundRunning = false;
+  final bool _backgroundRunning = false;
 
   // ✅ Animation controller for success banner auto-hide
   late AnimationController _successBannerController;
   Timer? _successBannerTimer;
   bool _showSuccessBanner = false;
 
-  final List<Map<String, dynamic>> _dummyMessages = [
-    {
-      'customerName': 'አበበ ከበደ',
-      'amount': 450.0,
-      'time': '10:42 ጠዋት',
-      'bank': 'ቴሌብር',
-      'status': 'forwarded',
-      'employeeName': 'ሙሉጌታ አለሙ',
-    },
-    {
-      'customerName': 'ሰላም ተስፋዬ',
-      'amount': 1200.0,
-      'time': '10:15 ጠዋት',
-      'bank': 'CBE',
-      'status': 'forwarded',
-      'employeeName': 'ሙሉጌታ አለሙ',
-    },
-    {
-      'customerName': 'ዳዊት ግርማ',
-      'amount': 300.0,
-      'time': '9:50 ጠዋት',
-      'bank': 'ቴሌብር',
-      'status': 'waiting',
-      'employeeName': 'ማርያም ደምሴ',
-    },
-  ];
+  // _dummyMessages removed, using PaymentMessagesService
 
   final int _dailyChangePercent = 18;
 
@@ -199,15 +217,17 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   @override
   Widget build(BuildContext context) {
     bool isAmharic = widget.isAmharic;
-    int forwardedCount = _dummyMessages
+
+    // ✅ Get messages from PaymentMessagesService
+    final allMessages = PaymentMessagesService().messages;
+
+    int forwardedCount = allMessages
         .where((m) => m['status'] == 'forwarded')
         .length;
-    int pendingMsgCount = _dummyMessages
+    int pendingMsgCount = allMessages
         .where((m) => m['status'] == 'waiting')
         .length;
-    int failedCount = _dummyMessages
-        .where((m) => m['status'] == 'failed')
-        .length;
+    int failedCount = allMessages.where((m) => m['status'] == 'failed').length;
     int onlineEmployeesCount = widget.employees
         .where((e) => e['isOnline'] == true)
         .length;
@@ -298,30 +318,56 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                           ),
                         ),
                         const SizedBox(width: 12),
-                        // Shop name + internet pill in one row
+                        // Shop name + status pills
                         Expanded(
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Flexible(
-                                child: Text(
-                                  widget.businessName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.white,
-                                    fontSize: 15,
-                                    letterSpacing: 0.3,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
+                              Text(
+                                widget.businessName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.white,
+                                  fontSize: 15,
+                                  letterSpacing: 0.3,
                                 ),
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              const SizedBox(width: 8),
-                              // ✅ Internet status pill - inside header
-                              InternetStatusPill(
-                                status: _internetConnected,
-                                showConnected: _showSuccessBanner,
-                                connectedAnimation: _successBannerController,
-                                isAmharic: isAmharic,
-                              ),
+                              if (!_internetConnected ||
+                                  !_backgroundRunning ||
+                                  !_notificationEnabled ||
+                                  (_internetConnected && _showSuccessBanner))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Wrap(
+                                    spacing: 4,
+                                    runSpacing: 4,
+                                    children: [
+                                      // Internet
+                                      InternetStatusPill(
+                                        status: _internetConnected,
+                                        showConnected: _showSuccessBanner,
+                                        connectedAnimation: _successBannerController,
+                                        isAmharic: isAmharic,
+                                      ),
+                                      // Background (only shows if false)
+                                      if (!_backgroundRunning)
+                                        _StatusPillBase(
+                                          isAmharic: isAmharic,
+                                          text: isAmharic ? 'Background ቆሟል' : 'Bg Stopped',
+                                          icon: Icons.sync_problem_rounded,
+                                        ),
+                                      // Notifications (only shows if false)
+                                      if (!_notificationEnabled)
+                                        _StatusPillBase(
+                                          isAmharic: isAmharic,
+                                          text: isAmharic ? 'Notification ጠፍቷል' : 'Notif Off',
+                                          icon: Icons.notifications_off_rounded,
+                                        ),
+                                    ],
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -441,7 +487,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                     child: _buildTodayStatsContent(
                       isAmharic: isAmharic,
-                      totalIncoming: _dummyMessages.length,
+                      totalIncoming: allMessages.length,
                       forwardedCount: forwardedCount,
                       pendingCount: pendingMsgCount,
                       failedCount: failedCount,
@@ -460,18 +506,12 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
               backgroundColor: Colors.white,
               onRefresh: _onRefresh,
               child: SingleChildScrollView(
+                controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(0, 16, 0, 90),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // ***** 1. System Status Banner (notification + background only) *****
-                    SystemStatusBanner(
-                      notificationEnabled: _notificationEnabled,
-                      backgroundRunning: _backgroundRunning,
-                      isAmharic: isAmharic,
-                      onFixPressed: _onFixSystemHealthPressed,
-                    ),
                     const SizedBox(height: 12),
 
                     // ***** 2. Business Insight Card (Card B only - the chart card) *****
@@ -487,10 +527,17 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     // ***** 3. Recent Payment Messages *****
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: RecentMessagesSection(
-                        isAmharic: isAmharic,
-                        messages: _dummyMessages,
-                        onViewAll: widget.onGoToMessages,
+                      child: StreamBuilder<List<Map<String, dynamic>>>(
+                        stream: PaymentMessagesService().messagesStream,
+                        initialData: PaymentMessagesService().messages,
+                        builder: (context, snapshot) {
+                          final messages = snapshot.data ?? [];
+                          return RecentMessagesSection(
+                            isAmharic: isAmharic,
+                            messages: messages,
+                            onViewAll: widget.onGoToMessages,
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -498,13 +545,23 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     // ***** 4. Quick Actions *****
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(
-                        isAmharic ? 'ፈጣን ምርጫዎች' : 'Quick Actions',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
-                        ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.flash_on_rounded,
+                            size: 17,
+                            color: AppColors.blue,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            isAmharic ? 'ፈጣን ምርጫዎች' : 'Quick Actions',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: textColor,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -513,7 +570,15 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       child: HomeQuickActions(
                         isAmharic: isAmharic,
                         onGoToEmployees: widget.onGoToEmployees,
-                        onGoToBanks: null,
+                        onGoToBanks: () {
+                          if (_scrollController.hasClients) {
+                            _scrollController.animateTo(
+                              _scrollController.position.maxScrollExtent,
+                              duration: const Duration(milliseconds: 500),
+                              curve: Curves.easeInOut,
+                            );
+                          }
+                        },
                         onGoToPremium: widget.onGoToPremium,
                         onGoToMessages: widget.onGoToMessages,
                       ),
@@ -713,7 +778,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }) {
     final bool isUp = changePercent >= 0;
     final int pct = changePercent.abs();
-    final Color accentColor = isUp ? AppColors.success : AppColors.error;
 
     return GestureDetector(
       onTap: widget.onGoToMessages,
@@ -721,39 +785,36 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
           color: AppColors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: accentColor.withValues(alpha: 0.18),
-            width: 1.2,
-          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.greyLight),
           boxShadow: [
             BoxShadow(
-              color: accentColor.withValues(alpha: 0.08),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
+              color: AppColors.black.withValues(alpha: 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             ),
           ],
         ),
         child: Row(
           children: [
-            // ── Trend icon ────────────────────────────────────────────────
+            // ── Trend icon — grey ─────────────────────────────────────────
             Container(
-              width: 46,
-              height: 46,
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
-                color: accentColor.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(13),
+                color: AppColors.greyBackground,
+                borderRadius: BorderRadius.circular(12),
               ),
               alignment: Alignment.center,
               child: Icon(
                 isUp ? Icons.trending_up_rounded : Icons.trending_down_rounded,
-                size: 24,
-                color: accentColor,
+                size: 22,
+                color: AppColors.greyDark,
               ),
             ),
             const SizedBox(width: 14),
 
-            // ── Text block ───────────────────────────────────────────────
+            // ── Text block ────────────────────────────────────────────────
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -761,76 +822,75 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                 children: [
                   // Title
                   Text(
-                    isAmharic ? 'የዛሬ የክፍያ መልዕክቶች' : 'Today\'s payment messages',
+                    isAmharic ? 'የዛሬ የክፍያ መልዕክቶች' : "Today's payment messages",
                     style: const TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w500,
                       color: AppColors.greyDark,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  // Percent + direction label
+                  const SizedBox(height: 5),
+                  // Percent + "ጨምሯል/ቀንሷል" badge
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Text(
                         '${isUp ? '+' : '-'}$pct%',
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
-                          color: accentColor,
+                          color: AppColors.black,
                           height: 1.1,
                           letterSpacing: -0.5,
                         ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+                          horizontal: 8,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: accentColor.withValues(alpha: 0.10),
+                          color: AppColors.greyBackground,
                           borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: AppColors.greyLight),
                         ),
                         child: Text(
                           isUp
                               ? (isAmharic ? 'ጨምሯል' : 'Increased')
                               : (isAmharic ? 'ቀንሷል' : 'Decreased'),
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.bold,
-                            color: accentColor,
+                            color: AppColors.greyDark,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Text(
                     isAmharic ? 'ከትናንት ጋር ሲነጻጸር' : 'Compared to yesterday',
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 11,
-                      color: AppColors.greyDark.withValues(alpha: 0.60),
-                      fontWeight: FontWeight.w400,
+                      color: AppColors.greyMedium,
                     ),
                   ),
                 ],
               ),
             ),
 
-            // ── Sparkline ────────────────────────────────────────────────
+            // ── Sparkline + blue chevron ──────────────────────────────────
             Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _buildSparkline(accentColor),
+                _buildSparkline(AppColors.greyMedium),
                 const SizedBox(height: 4),
-                Icon(
+                const Icon(
                   Icons.chevron_right_rounded,
-                  size: 18,
-                  color: AppColors.greyMedium,
+                  size: 20,
+                  color: AppColors.blue, // ✅ ቀስቷ ብቻ ሰማያዊ
                 ),
               ],
             ),
