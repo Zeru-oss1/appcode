@@ -318,26 +318,21 @@ class EmployeeDrawer extends StatelessWidget {
                           color: AppColors.blue,
                         ),
                       ),
-                      onTap: () {
+                      onTap: () async {
                         Navigator.pop(context); // Close drawer
-                        Navigator.of(context).pushAndRemoveUntil(
-                          MaterialPageRoute(
-                            builder: (_) => const Scaffold(
-                              body: Center(child: CircularProgressIndicator()),
+
+                        // Clear session data
+                        await AppSession.clearSession();
+
+                        // Navigate directly to login
+                        if (context.mounted) {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(
+                              builder: (_) => const LoginPage(),
                             ),
-                          ),
-                          (route) => false,
-                        );
-                        // Delay to show loading, then navigate to login
-                        Future.delayed(const Duration(milliseconds: 500), () {
-                          if (context.mounted) {
-                            Navigator.of(context).pushReplacement(
-                              MaterialPageRoute(
-                                builder: (_) => const LoginPage(),
-                              ),
-                            );
-                          }
-                        });
+                            (route) => false,
+                          );
+                        }
                       },
                     ),
 

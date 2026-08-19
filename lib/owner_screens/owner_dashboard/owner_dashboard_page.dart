@@ -9,7 +9,6 @@ import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/payment_limit_service.dart';
 import 'owner_dashboard_texts.dart';
-import 'owner_employee/add_employee_button.dart';
 import 'owner_employee/employee_section.dart';
 import 'widgets/business_name_card.dart';
 import 'widgets/continue_button.dart';
@@ -408,7 +407,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     return WillPopScope(
       onWillPop: _onWillPop,
       child: Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: AppColors.greyBackground,
         body: SafeArea(
           child: Column(
             children: [
@@ -423,7 +422,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
               ),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                   child: Column(
                     children: [
                       BusinessNameCard(
@@ -431,25 +430,31 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
                         title: _t('business_name_title'),
                         hint: _t('business_name_hint'),
                       ),
-                      const SizedBox(height: 18),
+                      const SizedBox(height: 20),
                       EmployeeSection(
                         employees: _employees,
                         t: _t,
                         onSendRequest: _sendRequest,
                         onCancelRequest: _cancelRequest,
-                      ),
-                      const SizedBox(height: 14),
-                      AddEmployeeButton(
-                        label: _t('add_employee'),
-                        onPressed: _addEmployeeSlot,
+                        onAddEmployee: _addEmployeeSlot,
                       ),
                     ],
                   ),
                 ),
               ),
               // ***** ከታች ቋሚ የሆነው "እሺ ቀጥል" ቁልፍ *****
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.white,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, -4),
+                    ),
+                  ],
+                ),
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: ContinueButton(
                   label: _t('ok_continue'),
                   onPressed: _onContinuePressed,

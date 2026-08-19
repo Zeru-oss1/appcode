@@ -1,0 +1,16 @@
+{
+  "name": "paybirr-admin",
+  "version": "1.0.0",
+  "description": "PayBirr Firebase Admin Scripts",
+  "scripts": {
+    "users:list": "node scripts/manage_users.js list",
+    "users:connected": "node scripts/manage_users.js list-connected",
+    "users:disconnect": "node scripts/manage_users.js disconnect",
+    "users:reconnect": "node scripts/manage_users.js reconnect",
+    "users:delete": "node scripts/manage_users.js delete",
+    "users:disconnect-all-employees": "node scripts/manage_users.js disconnect-all-employees"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.0.0"
+  }
+}

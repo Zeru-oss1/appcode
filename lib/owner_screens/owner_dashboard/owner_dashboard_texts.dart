@@ -10,6 +10,7 @@ class OwnerDashboardTexts {
       'employee_section_title': 'ሰራተኛ ይጨምሩ',
       'employee_section_subtitle': 'የሰራተኛዎን ስልክ ቁጥር ያገናኙ',
       'employee_hint': 'የሰራተኛ ስልክ ቁጥር',
+      'employee_empty_hint': '💡 የሰራተኛዎን ስልክ ቁጥር በማስገባት ጥያቄ ይላኩ',
       'send_request': 'ጥያቄ ላክ',
       'pending_status': 'በመጠባበቅ ላይ',
       'pending_desc': 'ሰራተኛው ወደ PayBirr በሰራተኝነት ገብቶ የግንኙነት ጥያቄውን እስኪቀበል ይጠብቁ።',
@@ -42,6 +43,8 @@ class OwnerDashboardTexts {
       'employee_section_title': 'Add Employee',
       'employee_section_subtitle': "Connect your employee's phone number",
       'employee_hint': "Employee's phone number",
+      'employee_empty_hint':
+          '💡 Send a request by entering your employee\'s phone number',
       'send_request': 'Send Request',
       'pending_status': 'Pending',
       'pending_desc':

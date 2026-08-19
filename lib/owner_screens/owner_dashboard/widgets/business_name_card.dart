@@ -21,21 +21,39 @@ class BusinessNameCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '🏢 $title',
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: AppColors.black,
-            ),
+          // ✅ Header with icon
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.business,
+                  size: 20,
+                  color: AppColors.blue,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.black,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
+          // ✅ TextField with improved styling
           TextField(
             controller: controller,
             style: const TextStyle(
-              color: AppColors.greyDark,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1.5,
+              color: AppColors.black,
+              fontWeight: FontWeight.w600,
               fontSize: 16,
             ),
             decoration: InputDecoration(
@@ -46,10 +64,18 @@ class BusinessNameCard extends StatelessWidget {
                 fontSize: 14,
               ),
               filled: true,
-              fillColor: AppColors.greyBackground,
+              fillColor: AppColors.white,
               contentPadding: const EdgeInsets.symmetric(
                 vertical: 14,
                 horizontal: 14,
+              ),
+              prefixIcon: const Padding(
+                padding: EdgeInsets.only(left: 12, right: 8),
+                child: Icon(
+                  Icons.store_outlined,
+                  color: AppColors.greyDark,
+                  size: 22,
+                ),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),

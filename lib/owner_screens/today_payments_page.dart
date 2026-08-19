@@ -176,24 +176,25 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage> {
         children: [
           // ***** ቋሚ ክፍል (Fixed - scroll አይደረግበትም) *****
           Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [AppColors.blue, Color(0xFF0D47A1)],
+                colors: [AppColors.blue, Color(0xFF0D47A1), Color(0xFF1565C0)],
+                stops: [0.0, 0.5, 1.0],
               ),
               // ✅ Rounded bottom corners for smooth transition
-              borderRadius: BorderRadius.only(
-                bottomLeft: Radius.circular(28),
-                bottomRight: Radius.circular(28),
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(32),
+                bottomRight: Radius.circular(32),
               ),
-              // ✅ Shadow for depth
+              // ✅ Enhanced shadow for more depth
               boxShadow: [
                 BoxShadow(
-                  color: Color(0x20000000),
-                  blurRadius: 12,
-                  offset: Offset(0, 4),
-                  spreadRadius: -2,
+                  color: AppColors.blue.withValues(alpha: 0.25),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                  spreadRadius: 0,
                 ),
               ],
             ),

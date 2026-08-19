@@ -16,15 +16,36 @@ class OwnerDashboardHeaderBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    return Container(
       padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       child: Row(
         children: [
-          IconButton(
-            icon: const Icon(Icons.arrow_back, color: AppColors.blue),
-            onPressed: onBack,
+          // ✅ Back button with better styling
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.blue.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: IconButton(
+              icon: const Icon(
+                Icons.arrow_back,
+                color: AppColors.blue,
+                size: 22,
+              ),
+              onPressed: onBack,
+            ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 10),
           Image.asset(
             'assets/logo.png',
             width: 32,
@@ -58,19 +79,28 @@ class _SkipButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: AppColors.blue,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(22),
+      elevation: 2,
+      shadowColor: AppColors.blue.withValues(alpha: 0.3),
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          child: Text(
-            label,
-            style: const TextStyle(
-              color: AppColors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 12.5,
-            ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  color: AppColors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.arrow_forward, color: AppColors.white, size: 16),
+            ],
           ),
         ),
       ),
