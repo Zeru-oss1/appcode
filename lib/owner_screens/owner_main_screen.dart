@@ -256,17 +256,38 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
 
   Widget _navIcon(IconData icon, int index) {
     bool isSelected = _selectedIndex == index;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? primaryColor.withValues(alpha: 0.12)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Icon(icon, size: isSelected ? 25 : 23),
+    return TweenAnimationBuilder<double>(
+      duration: const Duration(milliseconds: 300),
+      tween: Tween(begin: 0.0, end: isSelected ? 1.0 : 0.0),
+      builder: (context, value, child) {
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.symmetric(
+            horizontal: 12 + (6 * value),
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            gradient: isSelected
+                ? LinearGradient(
+                    colors: [
+                      primaryColor.withValues(alpha: 0.15),
+                      primaryColor.withValues(alpha: 0.08),
+                    ],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Transform.scale(
+            scale: 0.95 + (0.05 * value),
+            child: Icon(
+              icon,
+              size: 23 + (2 * value),
+              color: isSelected ? primaryColor : AppColors.greyMedium,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -464,9 +485,16 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
                 color: AppColors.white,
                 boxShadow: [
                   BoxShadow(
-                    color: AppColors.black.withValues(alpha: 0.04),
-                    blurRadius: 12,
+                    color: AppColors.blue.withValues(alpha: 0.06),
+                    blurRadius: 16,
+                    offset: const Offset(0, -4),
+                    spreadRadius: 0,
+                  ),
+                  BoxShadow(
+                    color: AppColors.black.withValues(alpha: 0.03),
+                    blurRadius: 8,
                     offset: const Offset(0, -2),
+                    spreadRadius: 0,
                   ),
                 ],
               ),

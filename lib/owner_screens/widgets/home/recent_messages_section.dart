@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 import '../../widgets/messages/message_card.dart';
+import '../../widgets/messages/message_detail_sheet.dart';
 
 class RecentMessagesSection extends StatelessWidget {
   final bool isAmharic;
@@ -14,12 +15,22 @@ class RecentMessagesSection extends StatelessWidget {
     this.onViewAll,
   });
 
+  void _openDetail(BuildContext context, Map<String, dynamic> message) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.white,
+      builder: (_) =>
+          MessageDetailSheet(message: message, isAmharic: isAmharic),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // ── section header ──────────────────────────────────────────────────────
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // ── Section header ─────────────────────────────────────────────────
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -56,18 +67,18 @@ class RecentMessagesSection extends StatelessWidget {
         ),
         const SizedBox(height: 10),
 
-        // ── list or empty state ─────────────────────────────────────────────
+        // ── List or empty state ────────────────────────────────────────────
         if (messages.isEmpty)
           _emptyState()
         else
-          // show max 3 messages using the real MessageCard
           ...messages
               .take(3)
               .map(
                 (m) => MessageCard(
                   message: m,
                   isAmharic: isAmharic,
-                  onTap: () => onViewAll?.call(),
+                  // ✅ tap → detail sheet (same as Messages tab)
+                  onTap: () => _openDetail(context, m),
                   onForward: () {},
                   onIgnore: () {},
                 ),

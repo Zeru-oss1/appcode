@@ -83,57 +83,102 @@ class EmployeeStatusSection extends StatelessWidget {
   Widget _emptyState(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+      padding: const EdgeInsets.all(32),
       decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.greyLight),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.white, AppColors.blue.withValues(alpha: 0.02)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppColors.blue.withValues(alpha: 0.1),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.blue.withValues(alpha: 0.05),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: AppColors.blue.withValues(alpha: 0.07),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.people_outline_rounded,
-              size: 26,
-              color: AppColors.blue,
-            ),
+          // ✅ Animated icon container
+          TweenAnimationBuilder<double>(
+            duration: const Duration(milliseconds: 800),
+            tween: Tween(begin: 0.0, end: 1.0),
+            builder: (context, value, child) {
+              return Transform.scale(
+                scale: 0.8 + (0.2 * value),
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        AppColors.blue.withValues(alpha: 0.15),
+                        AppColors.blue.withValues(alpha: 0.08),
+                      ],
+                    ),
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.blue.withValues(alpha: 0.2),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.people_outline_rounded,
+                    size: 32,
+                    color: AppColors.blue,
+                  ),
+                ),
+              );
+            },
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
           Text(
             isAmharic ? 'ምንም ሰራተኛ የለም' : 'No employees yet',
             style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
               color: AppColors.black,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
             isAmharic
-                ? 'ሰራተኛ ጨምረው ክፍያ ለማጋራት ያስችሉዎታል'
-                : 'Add employees to share payment messages',
-            style: const TextStyle(fontSize: 12, color: AppColors.greyDark),
+                ? 'ሰራተኞችን ጨምረው የክፍያ መልዕክቶች እንዲያጋሩ ያስችሉዎታል'
+                : 'Add employees to share payment messages and boost efficiency',
+            style: TextStyle(
+              fontSize: 12.5,
+              color: AppColors.greyDark.withValues(alpha: 0.8),
+              height: 1.4,
+            ),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 18),
+          // ✅ Animated button
           GestureDetector(
             onTap: onAddEmployee ?? onViewAll,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               decoration: BoxDecoration(
-                color: AppColors.blue,
-                borderRadius: BorderRadius.circular(12),
+                gradient: const LinearGradient(
+                  colors: [AppColors.blue, Color(0xFF0D47A1)],
+                ),
+                borderRadius: BorderRadius.circular(14),
                 boxShadow: [
                   BoxShadow(
-                    color: AppColors.blue.withValues(alpha: 0.25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
+                    color: AppColors.blue.withValues(alpha: 0.3),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
                   ),
                 ],
               ),
@@ -142,14 +187,14 @@ class EmployeeStatusSection extends StatelessWidget {
                 children: [
                   const Icon(
                     Icons.person_add_rounded,
-                    size: 16,
+                    size: 18,
                     color: AppColors.white,
                   ),
-                  const SizedBox(width: 7),
+                  const SizedBox(width: 8),
                   Text(
                     isAmharic ? 'ሰራተኛ ይመዝግቡ' : 'Add Employee',
                     style: const TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.bold,
                       color: AppColors.white,
                     ),
