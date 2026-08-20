@@ -184,6 +184,121 @@ service cloud.firestore {
       allow delete: if isOwner(resource.data.ownerUid) &&
                        resource.data.status in ['accepted', 'rejected', 'cancelled'];
     }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // PAYMENT REQUESTS (Phase 3: Employee creates expected payment)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /paymentRequests/{requestId} {
+      // Allow read: Owner or employee involved
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.ownerUid ||
+                      request.auth.uid == resource.data.employeeUid);
+      
+      // Allow create: Only employees
+      allow create: if hasRole('employee') &&
+                       request.auth.uid == request.resource.data.employeeUid &&
+                       isValidAmount(request.resource.data.amountCents / 100) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.keys().hasAll([
+                         'employeeUid', 'employeeName', 'ownerUid', 'businessName',
+                         'amountCents', 'senderName', 'status', 'createdAt', 'expiresAt'
+                       ]);
+      
+      // Allow update: Status changes (matched, confirmed, rejected, cancelled)
+      allow update: if isSignedIn() &&
+                       (
+                         // Employee canceling own request
+                         (request.auth.uid == resource.data.employeeUid &&
+                          request.resource.data.status == 'cancelled' &&
+                          resource.data.status == 'pending') ||
+                         
+                         // System updating to matched (when claim created)
+                         (request.auth.uid == resource.data.employeeUid &&
+                          request.resource.data.status == 'matched' &&
+                          resource.data.status == 'pending') ||
+                         
+                         // Owner confirming/rejecting
+                         (request.auth.uid == resource.data.ownerUid &&
+                          request.resource.data.status in ['confirmed', 'rejected'] &&
+                          resource.data.status in ['pending', 'matched'])
+                       );
+      
+      // Allow delete: Never (keep for audit)
+      allow delete: if false;
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // PAYMENT EVENTS (Phase 3: SMS parser creates from owner's SMS)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /paymentEvents/{eventId} {
+      // Allow read: Owner or any connected employee
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.ownerUid ||
+                      hasRole('employee'));
+      
+      // Allow create: Only owner (from SMS listener service)
+      allow create: if hasRole('owner') &&
+                       request.auth.uid == request.resource.data.ownerUid &&
+                       isValidAmount(request.resource.data.amountCents / 100) &&
+                       request.resource.data.keys().hasAll([
+                         'ownerUid', 'businessName', 'bank', 'amountCents',
+                         'senderName', 'referenceId', 'sourceEventTime',
+                         'createdAt', 'isClaimed'
+                       ]);
+      
+      // Allow update: Mark as claimed (by employee) or unclaim (by owner rejection)
+      allow update: if isSignedIn() &&
+                       (
+                         // Employee claiming
+                         (hasRole('employee') &&
+                          request.resource.data.isClaimed == true &&
+                          resource.data.isClaimed == false) ||
+                         
+                         // Owner un-claiming (when rejecting claim)
+                         (request.auth.uid == resource.data.ownerUid &&
+                          request.resource.data.isClaimed == false)
+                       );
+      
+      // Allow delete: Never (keep for audit)
+      allow delete: if false;
+    }
+    
+    // ═══════════════════════════════════════════════════════════════════════
+    // CLAIMS (Phase 3: Employee claims PaymentEvent)
+    // ═══════════════════════════════════════════════════════════════════════
+    
+    match /claims/{claimId} {
+      // Allow read: Owner or employee involved
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.ownerUid ||
+                      request.auth.uid == resource.data.employeeUid);
+      
+      // Allow create: Only employees
+      allow create: if hasRole('employee') &&
+                       request.auth.uid == request.resource.data.employeeUid &&
+                       isValidAmount(request.resource.data.amountCents / 100) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.keys().hasAll([
+                         'requestId', 'eventId', 'employeeUid', 'employeeName',
+                         'ownerUid', 'amountCents', 'expectedSenderName',
+                         'actualSenderName', 'bank', 'status', 'createdAt'
+                       ]);
+      
+      // Allow update: Owner approving/rejecting
+      allow update: if request.auth.uid == resource.data.ownerUid &&
+                       request.resource.data.status in ['approved', 'rejected'] &&
+                       resource.data.status == 'pending' &&
+                       // Cannot change core data
+                       request.resource.data.diff(resource.data).unchangedKeys().hasAll([
+                         'requestId', 'eventId', 'employeeUid', 'ownerUid',
+                         'amountCents', 'expectedSenderName', 'actualSenderName'
+                       ]);
+      
+      // Allow delete: Never (keep for audit)
+      allow delete: if false;
+    }
     
     // ═══════════════════════════════════════════════════════════════════════
     // APP VERSION COLLECTION (For force update feature)
