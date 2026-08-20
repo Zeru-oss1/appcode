@@ -4,47 +4,24 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'bank_filter_service.dart';
 
 /// ─────────────────────────────────────────────────────────────────
-/// PaymentLimitService
+/// PaymentLimitService - Per-Day Payment Limits
 /// ─────────────────────────────────────────────────────────────────
 ///
+/// ✅ PHASE 3 UPDATE: Daily limits instead of monthly
+///
 /// ዋና ሃላፊነቶቹ:
-///   1. ባለቤቱ ፕሪሚየም ነው ወይ — Firestore ከ users/{uid} ያነብባል
-///   2. ክፍያ ቆጠራ — payments/{uid}/records ሰብ-ኮሌክሽን ያነብባል
-///   3. Limit ደርሷል ወይ — Free: 25, Premium: 60
-///   4. አሮጌ ክፍያዎች ማጽዳት — Free: 7 ቀን፣ Premium: 14 ቀን
-///      (Client-side batch delete — Firebase Functions ሳያስፈልግ)
-///   5. Streams — UI Reactive update ለማድረግ
-///
-/// ─── Firestore Structure ────────────────────────────────────────
-///
-///  users/                          ← Collection
-///    {uid}/                        ← Document (ባለቤቱ UID)
-///      isPremium: bool             ← ፕሪሚየም ነው ወይ
-///      premiumPlan: String         ← "monthly" | "quarterly" | "yearly"
-///      premiumStartDate: Timestamp
-///      premiumExpiresAt: Timestamp ← ያለቀ ቀን (null = ያለቀ ጊዜ የለም)
-///      businessName: String
-///      ownerName: String
-///      phone: String
-///
-///      payments/                   ← Sub-Collection
-///        {paymentId}/              ← Document (auto-id)
-///          amount: double
-///          senderName: String
-///          bankTag: String         ← "ቴሌብር" | "CBE" | "Awash" ...
-///          refNumber: String
-///          cashierId: String       ← ሰራተኛ UID ወይም phone
-///          cashierName: String
-///          status: String          ← "success" | "pending" | "expired"
-///          createdAt: Timestamp    ← ለ cleanup ዋና key
-///          shopId: String          ← = owner UID (query ለማቀላጠፍ)
+///   1. የዛሬውን ክፍያዎች ብቻ ይቆጥራል (not all-time)
+///   2. በየቀኑ በ midnight ራሱን ያስጀምራል (auto-reset)
+///   3. Free: 20 ክፍያዎች በቀን
+///   4. Premium: 50 ክፍያዎች በቀን
+///   5. Old data cleanup: 7 days (free), 14 days (premium)
 ///
 /// ─── Limit Rules ────────────────────────────────────────────────
 ///
-///  | Plan     | Max Payments | Retention |
-///  |----------|-------------|-----------|
-///  | Free     | 25          | 7 days    |
-///  | Premium  | 60          | 14 days   |
+///  | Plan     | Max Payments/Day | Retention |
+///  |----------|------------------|-----------|
+///  | Free     | 20               | 7 days    |
+///  | Premium  | 50               | 14 days   |
 ///
 /// ─────────────────────────────────────────────────────────────────
 
@@ -54,9 +31,9 @@ class PaymentLimitService {
   factory PaymentLimitService() => _instance;
   PaymentLimitService._internal();
 
-  // ── Constants ──────────────────────────────────────────────────
-  static const int kFreeLimit = 25;
-  static const int kPremiumLimit = 60;
+  // ── Constants (✅ CHANGED: Per-day limits) ─────────────────────
+  static const int kFreeLimitPerDay = 20; // Free: 20 payments/day
+  static const int kPremiumLimitPerDay = 50; // Premium: 50 payments/day
   static const int kFreeRetentionDays = 7;
   static const int kPremiumRetentionDays = 14;
 
@@ -64,11 +41,11 @@ class PaymentLimitService {
   final _db = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
 
-  // ── Internal state ─────────────────────────────────────────────
+  // ── Internal state (✅ CHANGED: Today's count) ────────────────
   bool _isPremium = false;
-  int _activeCount = 0;
+  int _todayCount = 0; // Only today's payments
 
-  // Stream controllers — UI ዝመና
+  // Stream controllers — UI updates
   final _premiumController = StreamController<bool>.broadcast();
   final _countController = StreamController<int>.broadcast();
 
@@ -76,18 +53,17 @@ class PaymentLimitService {
   Stream<int> get paymentCountStream => _countController.stream;
 
   bool get isPremium => _isPremium;
-  int get activeCount => _activeCount;
-  int get currentLimit => _isPremium ? kPremiumLimit : kFreeLimit;
-  bool get isLimitReached => _activeCount >= currentLimit;
-  int get remainingSlots =>
-      (currentLimit - _activeCount).clamp(0, currentLimit);
+  int get todayCount => _todayCount;
+  int get currentLimit => _isPremium ? kPremiumLimitPerDay : kFreeLimitPerDay;
+  bool get isLimitReached => _todayCount >= currentLimit;
+  int get remainingSlots => (currentLimit - _todayCount).clamp(0, currentLimit);
 
   StreamSubscription<DocumentSnapshot>? _userSub;
   StreamSubscription<QuerySnapshot>? _paymentSub;
 
   // ─────────────────────────────────────────────────────────────
-  /// App ሲጀምር ወይም ባለቤቱ Login ሲያደርግ ጥራ።
-  /// Firestore streams ያስጀምራል — real-time updates ይሰጣል።
+  /// Initialize payment limit tracking
+  /// ✅ CHANGED: Tracks only TODAY's payments
   // ─────────────────────────────────────────────────────────────
   Future<void> initialize({required String ownerUid}) async {
     await _userSub?.cancel();
@@ -101,7 +77,7 @@ class PaymentLimitService {
       _isPremium = _checkPremiumValid(data);
       _premiumController.add(_isPremium);
 
-      // ── Bank filter sync — premium state ሲቀየር ──
+      // Bank filter sync
       if (wasPremium != _isPremium) {
         final bankService = BankFilterService();
         if (_isPremium) {
@@ -111,31 +87,32 @@ class PaymentLimitService {
         }
       }
 
-      // Limit ቀንሷል ሊሆን ስለሚችል count ን ዳግም ምዝነው
-      _countController.add(_activeCount);
+      _countController.add(_todayCount);
     });
 
-    // 2. Payment count listener (active = non-expired records only)
-    final retentionCutoff = _retentionCutoff(_isPremium);
+    // 2. ✅ CHANGED: Count only TODAY's payments
+    final todayStart = _getTodayStart();
     _paymentSub = _db
         .collection('users')
         .doc(ownerUid)
         .collection('payments')
-        .where('createdAt', isGreaterThan: Timestamp.fromDate(retentionCutoff))
+        .where(
+          'createdAt',
+          isGreaterThanOrEqualTo: Timestamp.fromDate(todayStart),
+        )
         .where('status', isEqualTo: 'success')
         .snapshots()
         .listen((snap) {
-          _activeCount = snap.docs.length;
-          _countController.add(_activeCount);
+          _todayCount = snap.docs.length;
+          _countController.add(_todayCount);
         });
 
-    // 3. አሮጌ ክፍያዎች አጽዳ (background — UI አይጠብቅም)
+    // 3. Clean old payments
     _cleanOldPayments(ownerUid);
   }
 
   // ─────────────────────────────────────────────────────────────
-  /// ክፍያ ሲረጋገጥ Firestore ላይ ጻፍ።
-  /// Returns: PaymentAddResult
+  /// Add payment to Firestore
   // ─────────────────────────────────────────────────────────────
   Future<PaymentAddResult> addPayment({
     required String ownerUid,
@@ -170,9 +147,7 @@ class PaymentLimitService {
   }
 
   // ─────────────────────────────────────────────────────────────
-  /// Client-side cleanup — Retention period ያለፋቸውን ሰርዝ።
-  /// Firebase Functions ሳያስፈልግ — App ሲጀምር ይሰራል።
-  /// Batch write ስለሚጠቀም Firestore write cost ዝቅተኛ ነው።
+  /// Clean old payments (retention period)
   // ─────────────────────────────────────────────────────────────
   Future<void> _cleanOldPayments(String ownerUid) async {
     try {
@@ -187,7 +162,7 @@ class PaymentLimitService {
 
       if (oldDocs.docs.isEmpty) return;
 
-      // Batch delete — max 500 per batch (Firestore limit)
+      // Batch delete
       const batchSize = 400;
       final batches = <WriteBatch>[];
       WriteBatch batch = _db.batch();
@@ -207,19 +182,19 @@ class PaymentLimitService {
         await b.commit();
       }
     } catch (_) {
-      // Cleanup fail ቢሆን App ላይ ምንም ተጽዕኖ የለውም
+      // Cleanup failure doesn't affect app
     }
   }
 
   // ─────────────────────────────────────────────────────────────
-  /// isPremium field ትክክለኛ ነው ወይ — expire date ያረጋግጣል
+  /// Check if premium is valid (not expired)
   // ─────────────────────────────────────────────────────────────
   bool _checkPremiumValid(Map<String, dynamic> data) {
     final rawIsPremium = data['isPremium'];
     if (rawIsPremium != true) return false;
 
     final expireTs = data['premiumExpiresAt'];
-    if (expireTs == null) return true; // expire date ከሌለ ዘለዓለም premium
+    if (expireTs == null) return true; // No expiry = lifetime premium
 
     final expireDate = (expireTs as Timestamp).toDate();
     return DateTime.now().isBefore(expireDate);
@@ -231,14 +206,17 @@ class PaymentLimitService {
     return DateTime.now().subtract(Duration(days: days));
   }
 
-  // ─────────────────────────────────────────────────────────────
-  /// ፕሪሚየም ሲረጋገጥ (Admin ከ Console) ይህ automatically trigger ይሆናል
-  /// ምክንያቱም _userSub Firestore real-time stream ነው።
-  /// ተጨማሪ call አያስፈልግም።
-  // ─────────────────────────────────────────────────────────────
+  // ✅ NEW: Get today's start (midnight) in Ethiopian timezone
+  DateTime _getTodayStart() {
+    final now = DateTime.now().toUtc().add(
+      const Duration(hours: 3),
+    ); // ET = UTC+3
+    final todayStart = DateTime(now.year, now.month, now.day);
+    return todayStart.subtract(const Duration(hours: 3)); // Back to UTC
+  }
 
   // ─────────────────────────────────────────────────────────────
-  /// Resources ሲፈታ — dispose
+  /// Dispose resources
   // ─────────────────────────────────────────────────────────────
   Future<void> dispose() async {
     await _userSub?.cancel();
@@ -248,12 +226,11 @@ class PaymentLimitService {
   }
 
   // ─────────────────────────────────────────────────────────────
-  /// ለ Demo / Testing — Firebase ሳያስፈልግ local limit test
-  /// ※ Production ላይ ይህን ዘዴ አትጠቀም
+  /// Debug/Testing helpers
   // ─────────────────────────────────────────────────────────────
   void debugSetCount(int count) {
-    _activeCount = count;
-    _countController.add(_activeCount);
+    _todayCount = count;
+    _countController.add(_todayCount);
   }
 
   void debugSetPremium(bool value) {
@@ -261,7 +238,7 @@ class PaymentLimitService {
     _isPremium = value;
     _premiumController.add(_isPremium);
 
-    // ── Bank filter sync for debug/testing ──
+    // Bank filter sync
     if (wasPremium != _isPremium) {
       final bankService = BankFilterService();
       if (_isPremium) {
@@ -272,15 +249,10 @@ class PaymentLimitService {
     }
   }
 
-  /// ወቅታዊ UID ያወጣል — null ከሆነ ተጠቃሚው Login አላደረገም
   String? get currentUid => _auth.currentUser?.uid;
 }
 
 // ─────────────────────────────────────────────────────────────────
-/// addPayment() ውጤት
+/// addPayment() result
 // ─────────────────────────────────────────────────────────────────
-enum PaymentAddResult {
-  success, // ተሳክቷል
-  limitReached, // Limit ደርሷል
-  error, // Firebase ስህተት
-}
+enum PaymentAddResult { success, limitReached, error }
