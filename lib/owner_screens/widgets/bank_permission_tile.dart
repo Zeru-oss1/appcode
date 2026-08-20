@@ -89,24 +89,44 @@ class BankPermissionTile extends StatelessWidget {
               ],
             ),
           ),
-          // ✨ Toggle is always visible, but locked banks open premium page
-          GestureDetector(
-            onTap: _isLocked ? onLockedTap : null,
-            child: Switch(
-              value: _isLocked ? false : isEnabled,
-              activeColor: AppColors.blue,
-              inactiveThumbColor: _isLocked
-                  ? AppColors.greyMedium
-                  : AppColors.greyLight,
-              inactiveTrackColor: _isLocked
-                  ? AppColors.greyLight
-                  : AppColors.greyLight.withValues(alpha: 0.50),
-              onChanged: _isLocked
-                  ? (_) {
-                      // When locked, tapping toggle opens premium page
-                      if (onLockedTap != null) onLockedTap!();
-                    }
-                  : onChanged,
+          // ✨ Toggle with lock icon for premium banks
+          SizedBox(
+            width: 52,
+            height: 32,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Switch(
+                  value: _isLocked ? false : isEnabled,
+                  activeColor: AppColors.blue,
+                  inactiveThumbColor: _isLocked
+                      ? AppColors.greyMedium
+                      : AppColors.greyLight,
+                  inactiveTrackColor: _isLocked
+                      ? AppColors.greyLight
+                      : AppColors.greyLight.withValues(alpha: 0.50),
+                  onChanged: _isLocked
+                      ? (_) {
+                          // When locked, tapping toggle opens premium bottom sheet
+                          if (onLockedTap != null) onLockedTap!();
+                        }
+                      : onChanged,
+                ),
+                // Lock icon overlay for premium banks - centered on thumb
+                if (_isLocked)
+                  Positioned.fill(
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: IgnorePointer(
+                        child: Icon(
+                          Icons.lock_rounded,
+                          size: 14,
+                          color: AppColors.greyDark,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

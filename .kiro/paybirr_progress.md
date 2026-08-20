@@ -239,6 +239,7 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 ### **Phase 5: Payment History & Reports**
 - Step 5.1: Transaction Storage (Firestore)
 - Step 5.2: Reports & Analytics
+- Step 5.3: Ethiopian Date Localization — `DateFormatService` (ሁሉም screens ላይ Gregorian → Ethiopian conversion, ተጠቃሚው ቋንቋ/ቀን አቆጣጠር ምርጫ)
 
 ### **Phase 6: Premium Features**
 - Step 6.1: Subscription System (Chapa/Telebirr)
@@ -262,6 +263,10 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 3. **Database:** Firestore (production mode) - ✅
 4. **Architecture:** Step-by-step, no breaking changes - ✅
 5. **Approach:** One file at a time, incremental - ✅
+6. **Ethiopian Calendar:** Manual JDN algorithm (no external package) - ✅
+   - Home card already shows Ethiopian date
+   - Full date localization planned for Phase 5 (DateFormatService)
+   - All raw data stored as Gregorian/UTC; UI converts on display only
 
 ---
 

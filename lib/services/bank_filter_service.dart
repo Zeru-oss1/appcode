@@ -35,7 +35,13 @@ class BankFilterService {
       'free': true,
       'enabled': true,
     },
-    {'key': 'CBE', 'am': 'ሲቢኢ ቢሮ', 'en': 'CBE', 'free': true, 'enabled': true},
+    {
+      'key': 'CBE',
+      'am': 'ሲቢኢ (ንግድ ባንክ)',
+      'en': 'CBE',
+      'free': true,
+      'enabled': true,
+    },
     {
       'key': 'Awash',
       'am': 'አዋሽ ባንክ',

@@ -261,14 +261,14 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 decoration: BoxDecoration(
                   color: AppColors.white,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.blue, width: 1.5),
+                  border: Border.all(color: AppColors.premium, width: 1.5),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(
-                      Icons.diamond_outlined,
-                      color: AppColors.blue,
+                      Icons.star_rounded,
+                      color: AppColors.premium,
                       size: 14,
                     ),
                     const SizedBox(width: 5),
@@ -277,7 +277,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.blue,
+                        color: AppColors.premium,
                       ),
                     ),
                   ],

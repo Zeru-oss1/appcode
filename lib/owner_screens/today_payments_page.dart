@@ -4,6 +4,7 @@ import '../core/core/app_colors.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
+import 'widgets/premium/upgrade_bottom_sheet.dart';
 import 'widgets/home/status_indicators/system_health_card.dart';
 import 'widgets/home/status_indicators/internet_status_pill.dart';
 import 'widgets/home/quick_actions_row.dart';
@@ -542,7 +543,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       child: BankChipsSection(
                         isAmharic: isAmharic,
                         isPremium: _limitService.isPremium,
-                        onPremiumTap: widget.onGoToPremium,
+                        onPremiumTap: () {
+                          // Show bottom sheet instead of going to full page
+                          showUpgradeBottomSheet(
+                            context: context,
+                            isAmharic: isAmharic,
+                            onSeePlans: () {
+                              if (widget.onGoToPremium != null) {
+                                widget.onGoToPremium!();
+                              }
+                            },
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -567,19 +579,19 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // ── Row 1: date badge + title badge (both same style) ──
+        // ── Row 1: Date badge only (larger, more prominent) ──
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // ✅ Calendar pill (date badge)
+            // ✅ Calendar pill (date badge) - Enhanced styling
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: AppColors.white.withValues(alpha: 0.18),
+                color: AppColors.white.withValues(alpha: 0.20),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: AppColors.white.withValues(alpha: 0.25),
-                  width: 1,
+                  color: AppColors.white.withValues(alpha: 0.30),
+                  width: 1.5,
                 ),
               ),
               child: Row(
@@ -587,42 +599,20 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                 children: [
                   Icon(
                     Icons.calendar_today_rounded,
-                    size: 11,
+                    size: 14,
                     color: AppColors.white,
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 6),
                   Text(
                     _getFormattedDate(),
                     style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
                       color: AppColors.white,
-                      letterSpacing: 0.2,
+                      letterSpacing: 0.3,
                     ),
                   ),
                 ],
-              ),
-            ),
-            const Spacer(),
-            // ✅ Title badge (matching style with date)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: AppColors.white.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: AppColors.white.withValues(alpha: 0.25),
-                  width: 1,
-                ),
-              ),
-              child: Text(
-                isAmharic ? 'የዛሬ እንቅስቃሴ' : "Today's Activity",
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.white,
-                  letterSpacing: 0.2,
-                ),
               ),
             ),
           ],

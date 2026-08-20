@@ -137,14 +137,14 @@ class PremiumStatusCard extends StatelessWidget {
                 color: AppColors.white,
               ),
               label: Text(
-                isAmharic ? 'ይክፈሉ — ሁሉም ባንኮች' : 'Upgrade — All Banks',
+                isAmharic ? 'ያሳድጉ ' : 'Upgrade ',
                 style: const TextStyle(
                   color: AppColors.white,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.blue,
+                backgroundColor: AppColors.premium,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),

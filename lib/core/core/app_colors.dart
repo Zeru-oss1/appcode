@@ -21,8 +21,8 @@ class AppColors {
   // NEUTRAL COLORS
   // ============================================================
 
-  /// App background.
-  static const Color greyBackground = Color(0xFFF5F6F8);
+  /// App background - Soft off-white for eye comfort.
+  static const Color greyBackground = Color(0xFFF7F9FC);
 
   /// Borders and dividers.
   static const Color greyLight = Color(0xFFE5E7EB);
@@ -46,9 +46,10 @@ class AppColors {
   /// Pending or waiting status.
   static const Color pending = Color(0xFFD97706);
 
-  /// Premium badge color (rich gold/amber) - distinct from warning.
-  static const Color premium = Color(0xFFF59E0B); // Brighter gold
+  /// Premium badge color - Balanced vibrant gold for premium features.
+  /// Used across: home tiles, badges, buttons, upgrade prompts.
+  static const Color premium = Color(0xFFF59E0B); // Balanced vibrant gold
 
-  /// Premium light background.
+  /// Premium light background - soft gold tint.
   static const Color premiumLight = Color(0xFFFEF3C7); // Soft gold tint
 }

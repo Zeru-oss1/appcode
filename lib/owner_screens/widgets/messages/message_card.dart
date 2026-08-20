@@ -304,7 +304,7 @@ class _StatusChip extends StatelessWidget {
     } else if (isPending) {
       bg = AppColors.pending.withValues(alpha: 0.12);
       fg = AppColors.pending;
-      label = isAmharic ? 'ይጠባበቃል' : 'Pending';
+      label = isAmharic ? 'በመጠባበቅ ላይ' : 'Pending';
       icon = Icons.hourglass_top_rounded;
     } else if (isIgnored) {
       bg = AppColors.greyLight;
@@ -359,8 +359,8 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isForwarded = status == 'forwarded';
-    final bool isIgnored   = status == 'ignored';
-    final bool isExpired   = status == 'expired';
+    final bool isIgnored = status == 'ignored';
+    final bool isExpired = status == 'expired';
 
     final Color bg = isForwarded
         ? AppColors.blue.withValues(alpha: 0.1)
