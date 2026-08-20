@@ -4,6 +4,7 @@ import '../core/core/app_colors.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
+import 'widgets/home/status_indicators/system_health_card.dart';
 import 'widgets/home/status_indicators/internet_status_pill.dart';
 import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
@@ -21,9 +22,9 @@ class TodayPaymentsPage extends StatefulWidget {
   final String ownerName;
   final bool isPremium;
   final int announcementCount;
-  final VoidCallback onShowAnnouncements;
-  final VoidCallback onShowUpgradeTeaser;
-  final VoidCallback onOpenDrawer;
+  final VoidCallback? onShowAnnouncements;
+  final VoidCallback? onShowUpgradeTeaser;
+  final VoidCallback? onOpenDrawer;
 
   const TodayPaymentsPage({
     super.key,
@@ -36,56 +37,13 @@ class TodayPaymentsPage extends StatefulWidget {
     required this.ownerName,
     required this.isPremium,
     required this.announcementCount,
-    required this.onShowAnnouncements,
-    required this.onShowUpgradeTeaser,
-    required this.onOpenDrawer,
+    this.onShowAnnouncements,
+    this.onShowUpgradeTeaser,
+    this.onOpenDrawer,
   });
 
   @override
   State<TodayPaymentsPage> createState() => _TodayPaymentsPageState();
-}
-
-class _StatusPillBase extends StatelessWidget {
-  final bool isAmharic;
-  final String text;
-  final IconData icon;
-
-  const _StatusPillBase({
-    required this.isAmharic,
-    required this.text,
-    required this.icon,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppColors.error.withValues(alpha: 0.30),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: AppColors.error.withValues(alpha: 0.65),
-          width: 0.5,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 10, color: AppColors.white),
-          const SizedBox(width: 4),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 10,
-              color: AppColors.white,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.1,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _TodayPaymentsPageState extends State<TodayPaymentsPage>
@@ -318,56 +276,30 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                           ),
                         ),
                         const SizedBox(width: 12),
-                        // Shop name + status pills
+                        // Shop name + internet pill in one row
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
+                          child: Row(
                             children: [
-                              Text(
-                                widget.businessName,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.white,
-                                  fontSize: 15,
-                                  letterSpacing: 0.3,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (!_internetConnected ||
-                                  !_backgroundRunning ||
-                                  !_notificationEnabled ||
-                                  (_internetConnected && _showSuccessBanner))
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 4),
-                                  child: Wrap(
-                                    spacing: 4,
-                                    runSpacing: 4,
-                                    children: [
-                                      // Internet
-                                      InternetStatusPill(
-                                        status: _internetConnected,
-                                        showConnected: _showSuccessBanner,
-                                        connectedAnimation: _successBannerController,
-                                        isAmharic: isAmharic,
-                                      ),
-                                      // Background (only shows if false)
-                                      if (!_backgroundRunning)
-                                        _StatusPillBase(
-                                          isAmharic: isAmharic,
-                                          text: isAmharic ? 'Background ቆሟል' : 'Bg Stopped',
-                                          icon: Icons.sync_problem_rounded,
-                                        ),
-                                      // Notifications (only shows if false)
-                                      if (!_notificationEnabled)
-                                        _StatusPillBase(
-                                          isAmharic: isAmharic,
-                                          text: isAmharic ? 'Notification ጠፍቷል' : 'Notif Off',
-                                          icon: Icons.notifications_off_rounded,
-                                        ),
-                                    ],
+                              Flexible(
+                                child: Text(
+                                  widget.businessName,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.white,
+                                    fontSize: 15,
+                                    letterSpacing: 0.3,
                                   ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
+                              ),
+                              const SizedBox(width: 8),
+                              // ✅ Internet status pill - inside header
+                              InternetStatusPill(
+                                status: _internetConnected,
+                                showConnected: _showSuccessBanner,
+                                connectedAnimation: _successBannerController,
+                                isAmharic: isAmharic,
+                              ),
                             ],
                           ),
                         ),
@@ -512,6 +444,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // ***** 1. System Status Banner (notification + background only) *****
+                    SystemStatusBanner(
+                      notificationEnabled: _notificationEnabled,
+                      backgroundRunning: _backgroundRunning,
+                      isAmharic: isAmharic,
+                      onFixPressed: _onFixSystemHealthPressed,
+                    ),
                     const SizedBox(height: 12),
 
                     // ***** 2. Business Insight Card (Card B only - the chart card) *****

@@ -46,6 +46,9 @@ class AppColors {
   /// Pending or waiting status.
   static const Color pending = Color(0xFFD97706);
 
-  /// Premium badge color (gold/amber).
-  static const Color premium = Color(0xFFD97706);
+  /// Premium badge color (rich gold/amber) - distinct from warning.
+  static const Color premium = Color(0xFFF59E0B); // Brighter gold
+
+  /// Premium light background.
+  static const Color premiumLight = Color(0xFFFEF3C7); // Soft gold tint
 }

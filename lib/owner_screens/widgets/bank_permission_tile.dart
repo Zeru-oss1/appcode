@@ -40,7 +40,11 @@ class BankPermissionTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: _isLocked ? AppColors.greyBackground : AppColors.white,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.greyLight),
+        border: Border.all(
+          color: _isLocked
+              ? AppColors.greyMedium.withValues(alpha: 0.30)
+              : AppColors.greyLight,
+        ),
       ),
       child: Row(
         children: [
@@ -65,13 +69,17 @@ class BankPermissionTile extends StatelessWidget {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: AppColors.blue.withValues(alpha: 0.10),
+                      color: AppColors.greyMedium.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: AppColors.greyMedium.withValues(alpha: 0.25),
+                        width: 1,
+                      ),
                     ),
                     child: Text(
-                      isAmharic ? 'ፕሪሚየም' : 'Premium',
-                      style: const TextStyle(
-                        color: AppColors.blue,
+                      isAmharic ? 'በክፍያ' : 'Paid',
+                      style: TextStyle(
+                        color: AppColors.greyDark,
                         fontWeight: FontWeight.bold,
                         fontSize: 10,
                       ),
@@ -81,25 +89,26 @@ class BankPermissionTile extends StatelessWidget {
               ],
             ),
           ),
-          // Locked → lock icon, Unlocked → switch
-          if (_isLocked)
-            GestureDetector(
-              onTap: onLockedTap,
-              child: const Padding(
-                padding: EdgeInsets.all(8.0),
-                child: Icon(
-                  Icons.lock_rounded,
-                  color: AppColors.greyMedium,
-                  size: 20,
-                ),
-              ),
-            )
-          else
-            Switch(
-              value: isEnabled,
+          // ✨ Toggle is always visible, but locked banks open premium page
+          GestureDetector(
+            onTap: _isLocked ? onLockedTap : null,
+            child: Switch(
+              value: _isLocked ? false : isEnabled,
               activeColor: AppColors.blue,
-              onChanged: onChanged,
+              inactiveThumbColor: _isLocked
+                  ? AppColors.greyMedium
+                  : AppColors.greyLight,
+              inactiveTrackColor: _isLocked
+                  ? AppColors.greyLight
+                  : AppColors.greyLight.withValues(alpha: 0.50),
+              onChanged: _isLocked
+                  ? (_) {
+                      // When locked, tapping toggle opens premium page
+                      if (onLockedTap != null) onLockedTap!();
+                    }
+                  : onChanged,
             ),
+          ),
         ],
       ),
     );

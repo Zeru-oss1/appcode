@@ -94,14 +94,14 @@ class _HealthCardState extends State<_HealthCard>
             color: AppColors.white,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: const Color(0xFFFFA726).withValues(alpha: 0.50),
-              width: 1.2,
+              color: AppColors.greyLight,
+              width: 1.0,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFFFA726).withValues(alpha: 0.14),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
+                color: AppColors.black.withValues(alpha: 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
@@ -111,8 +111,8 @@ class _HealthCardState extends State<_HealthCard>
               if (!widget.notificationEnabled)
                 _IssueRow(
                   icon: Icons.notifications_off_rounded,
-                  iconColor: const Color(0xFFF57C00),
-                  iconBg: const Color(0xFFFFF3E0),
+                  iconColor: AppColors.greyDark,
+                  iconBg: AppColors.greyBackground,
                   label: widget.isAmharic
                       ? 'Notification ጠፍቷል — PayBirr ክፍያ ሲደርስ ላያሳውቅ ይችላል'
                       : 'Notifications off — PayBirr may miss incoming payments',
@@ -124,8 +124,8 @@ class _HealthCardState extends State<_HealthCard>
               if (!widget.backgroundRunning)
                 _IssueRow(
                   icon: Icons.pause_circle_outline_rounded,
-                  iconColor: const Color(0xFFD32F2F),
-                  iconBg: const Color(0xFFFFEBEE),
+                  iconColor: AppColors.greyDark,
+                  iconBg: AppColors.greyBackground,
                   label: widget.isAmharic
                       ? 'Background Service ቆሟል — ክፍያ ማስተላለፍ ሊቋረጥ ይችላል'
                       : 'Background service stopped — payment forwarding may fail',
@@ -198,13 +198,13 @@ class _IssueRow extends StatelessWidget {
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: iconColor,
-                  borderRadius: BorderRadius.circular(22),
+                  color: AppColors.blue,
+                  borderRadius: BorderRadius.circular(20),
                   boxShadow: [
                     BoxShadow(
-                      color: iconColor.withValues(alpha: 0.30),
-                      blurRadius: 8,
-                      offset: const Offset(0, 3),
+                      color: AppColors.blue.withValues(alpha: 0.18),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
                     ),
                   ],
                 ),
@@ -212,7 +212,7 @@ class _IssueRow extends StatelessWidget {
                   buttonLabel,
                   style: const TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w600,
                     color: AppColors.white,
                     letterSpacing: 0.2,
                   ),
@@ -223,11 +223,11 @@ class _IssueRow extends StatelessWidget {
         ),
         // Divider between two issues
         if (showDivider)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 10),
             child: Divider(
               height: 1,
-              color: const Color(0xFFFFA726).withValues(alpha: 0.25),
+              color: AppColors.greyLight,
             ),
           ),
       ],

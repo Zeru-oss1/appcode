@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/core/app_colors.dart';
 
 class SystemHealthCard extends StatelessWidget {
   final bool isAmharic;
@@ -22,8 +23,8 @@ class SystemHealthCard extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            ok ? Icons.check_circle : Icons.error_outline,
-            color: ok ? const Color(0xFF16A34A) : const Color(0xFFF59E0B),
+            ok ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+            color: ok ? AppColors.black : AppColors.greyDark,
             size: 18,
           ),
           const SizedBox(width: 10),
@@ -33,6 +34,7 @@ class SystemHealthCard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
+                color: AppColors.black,
               ),
             ),
           ),
@@ -41,8 +43,8 @@ class SystemHealthCard extends StatelessWidget {
               isAmharic ? 'ችግር አለ' : 'Issue',
               style: const TextStyle(
                 fontSize: 11.5,
-                color: Color(0xFFF59E0B),
-                fontWeight: FontWeight.bold,
+                color: AppColors.greyDark,
+                fontWeight: FontWeight.w600,
               ),
             ),
         ],
@@ -57,13 +59,17 @@ class SystemHealthCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.white,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.greyLight,
+          width: 1,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
+            color: AppColors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -75,10 +81,8 @@ class SystemHealthCard extends StatelessWidget {
               Icon(
                 allOk
                     ? Icons.verified_user_outlined
-                    : Icons.warning_amber_rounded,
-                color: allOk
-                    ? const Color(0xFF16A34A)
-                    : const Color(0xFFF59E0B),
+                    : Icons.info_outline_rounded,
+                color: AppColors.black,
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -87,11 +91,12 @@ class SystemHealthCard extends StatelessWidget {
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 14.5,
+                  color: AppColors.black,
                 ),
               ),
             ],
           ),
-          const Divider(height: 20),
+          const Divider(height: 20, color: AppColors.greyLight),
           _statusRow(
             isAmharic ? 'የማሳወቂያ አድማጭ' : 'Notification Listener',
             notificationListenerOk,
@@ -111,10 +116,15 @@ class SystemHealthCard extends StatelessWidget {
               height: 42,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF0052CC), Color(0xFF009B8C)],
-                  ),
+                  color: AppColors.blue,
                   borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppColors.blue.withValues(alpha: 0.18),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Material(
                   color: Colors.transparent,
@@ -125,8 +135,8 @@ class SystemHealthCard extends StatelessWidget {
                       child: Text(
                         isAmharic ? 'አስተካክል' : 'Fix Now',
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
+                          color: AppColors.white,
+                          fontWeight: FontWeight.w600,
                           fontSize: 14,
                         ),
                       ),

@@ -33,7 +33,6 @@ Widget buildOwnerDrawer({
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
-
               // ── Upgrade row (not premium only) ──────────────────────
               if (!isPremium) ...[
                 _PremiumUpgradeTile(isAmharic: isAmharic),
@@ -116,9 +115,7 @@ void _showLogoutDialog(
         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
       ),
       content: Text(
-        isAmharic
-            ? 'ከአካውንትዎ መውጣት ይፈልጋሉ?'
-            : 'Are you sure you want to logout?',
+        isAmharic ? 'ከአካውንትዎ መውጣት ይፈልጋሉ?' : 'Are you sure you want to logout?',
         style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
       ),
       actions: [
@@ -178,31 +175,88 @@ class _PremiumUpgradeTile extends StatelessWidget {
           ),
         );
       },
-      borderRadius: BorderRadius.circular(14),
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppColors.premiumLight,
+          // ✨ Premium gradient background
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.premiumLight,
+              AppColors.premiumLight.withValues(alpha: 0.85),
+            ],
+          ),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: AppColors.premium.withValues(alpha: 0.55),
-            width: 1.2,
+            color: AppColors.premium.withValues(alpha: 0.40),
+            width: 1.5,
           ),
+          // ✨ Subtle shadow for depth
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.premium.withValues(alpha: 0.15),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
         ),
         child: Row(
           children: [
-            const Icon(Icons.star_rounded, color: AppColors.premium, size: 22),
-            const SizedBox(width: 12),
-            Text(
-              isAmharic ? 'ያሳድጉ' : 'Upgrade',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: AppColors.premium,
+            // ✨ Icon circle - similar to other drawer tiles
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    AppColors.premium,
+                    AppColors.premium.withValues(alpha: 0.85),
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.premium.withValues(alpha: 0.30),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.workspace_premium_rounded,
+                color: AppColors.white,
+                size: 20,
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 16),
+            // Title + subtitle
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isAmharic ? 'ወደ ፕሪሚየም ያሳድጉ' : 'Upgrade to Premium',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.premium,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    isAmharic ? 'የላቁ ባህሪያትን ክፈት' : 'Unlock advanced features',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.premium.withValues(alpha: 0.75),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const Icon(
               Icons.chevron_right_rounded,
               color: AppColors.premium,
@@ -384,8 +438,9 @@ class _DrawerHeaderState extends State<_DrawerHeader> {
                       ),
                       child: CircleAvatar(
                         radius: 32,
-                        backgroundColor:
-                            AppColors.white.withValues(alpha: 0.18),
+                        backgroundColor: AppColors.white.withValues(
+                          alpha: 0.18,
+                        ),
                         child: Text(
                           widget.ownerName.isNotEmpty
                               ? widget.ownerName[0].toUpperCase()
@@ -473,19 +528,53 @@ class _DrawerHeaderState extends State<_DrawerHeader> {
                 if (widget.isPremium) ...[
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: AppColors.premiumLight.withValues(alpha: 0.25),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: AppColors.premium,
-                        width: 1.2,
-                      ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
                     ),
-                    child: const Icon(
-                      Icons.star_rounded,
-                      color: AppColors.premium,
-                      size: 14,
+                    decoration: BoxDecoration(
+                      // ✨ Elegant gold gradient
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          AppColors.premiumLight,
+                          AppColors.premiumLight.withValues(alpha: 0.90),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.premium.withValues(alpha: 0.50),
+                        width: 1.5,
+                      ),
+                      // ✨ Subtle glow effect
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppColors.premium.withValues(alpha: 0.25),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(
+                          Icons.star_rounded,
+                          color: AppColors.premium,
+                          size: 14,
+                        ),
+                        SizedBox(width: 3),
+                        Text(
+                          'PRO',
+                          style: TextStyle(
+                            color: AppColors.premium,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],

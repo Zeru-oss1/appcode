@@ -94,10 +94,10 @@ class _WarningCardState extends State<_WarningCard>
           margin: const EdgeInsets.fromLTRB(16, 0, 16, 0),
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: AppColors.pending.withValues(alpha: 0.08),
+            color: AppColors.white,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(
-              color: AppColors.pending.withValues(alpha: 0.30),
+              color: AppColors.greyLight,
               width: 1,
             ),
             boxShadow: [
@@ -115,8 +115,8 @@ class _WarningCardState extends State<_WarningCard>
               Row(
                 children: [
                   const Icon(
-                    Icons.warning_amber_rounded,
-                    color: AppColors.pending,
+                    Icons.info_outline_rounded,
+                    color: AppColors.greyDark,
                     size: 18,
                   ),
                   const SizedBox(width: 6),
@@ -178,7 +178,7 @@ class _IssueRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(
         children: [
-          const Icon(Icons.cancel_outlined, size: 14, color: AppColors.error),
+          const Icon(Icons.error_outline_rounded, size: 15, color: AppColors.greyDark),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -186,23 +186,30 @@ class _IssueRow extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: AppColors.greyDark,
+                color: AppColors.black,
               ),
             ),
           ),
           GestureDetector(
             onTap: onTap,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
               decoration: BoxDecoration(
-                color: AppColors.pending,
-                borderRadius: BorderRadius.circular(8),
+                color: AppColors.blue,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.blue.withValues(alpha: 0.18),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
               child: Text(
                 buttonLabel,
                 style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
                   color: AppColors.white,
                 ),
               ),
