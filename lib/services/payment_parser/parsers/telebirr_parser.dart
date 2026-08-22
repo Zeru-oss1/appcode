@@ -1,211 +1,37 @@
-/// Payment Notification Parser Service
-///
-/// Purpose: Parse bank app notifications (Telebirr, CBE) and extract payment data
-///
-/// Task: Phase 3 - Task 1.1 (Data Models)
-///
-/// Rules Applied:
-/// - Rule 1: Integer money (amountMinor in cents, not double)
-/// - Rule 2: Fail closed (explicit ParseStatus, not null)
-/// - Rule 4: Explicit status over null
-/// - Rule 6: Dual timestamps (sourceEventTime + createdAt)
-/// - Rule 7: Unicode support (Amharic + English)
-/// - Rule 9: Privacy (localRawPayload not sent to Firestore)
-/// - Rule 10: Extensible architecture (easy to add new banks)
-library;
-
-// ============================================================================
-// PARSE STATUS ENUM
-// ============================================================================
-
-/// Parse status for payment notification parsing
-///
-/// Rule 4: Explicit status instead of returning null
-enum ParseStatus {
-  /// Successfully parsed all required fields
-  parsed,
-
-  /// Provider ID not supported (e.g., "boabank", "awashbank")
-  unsupportedProvider,
-
-  /// Amount could not be extracted or is invalid
-  invalidAmount,
-
-  /// Reference ID missing (weak composite fallback used)
-  missingReference,
-
-  /// General parsing failure (malformed text, unexpected format)
-  parsingFailed,
-}
-
-// ============================================================================
-// PARSED PAYMENT NOTIFICATION MODEL
-// ============================================================================
-
-/// Result of parsing a bank notification
-///
-/// Rule 1: Money as int (amountMinor in cents)
-/// Rule 6: Dual timestamps (source + created)
-/// Rule 9: localRawPayload for debugging only (NOT sent to Firestore)
-class ParsedPaymentNotification {
-  /// Parse status (success or specific error)
-  final ParseStatus status;
-
-  /// Provider ID ("telebirr", "cbe", etc.)
-  final String providerId;
-
-  /// Amount in minor units (cents)
-  /// Example: 500.00 ETB = 50000 cents
-  ///
-  /// Rule 1: NEVER use double for money!
-  final int? amountMinor;
-
-  /// Sender name extracted from notification
-  /// Can be Amharic or English: "አበበ ከበደ" or "ABEBE KEBEDE"
-  final String? senderName;
-
-  /// Transaction reference ID
-  ///
-  /// Priority:
-  /// 1. Bank reference (e.g., "TXN123456") - STRONG
-  /// 2. CBE v2 receipt hash (e.g., "v2-abc123") - STRONG
-  /// 3. Composite fallback (e.g., "COMPOSITE_telebirr_50000_...") - WEAK
-  ///
-  /// Rule 5: Reference ID is primary key for deduplication
-  final String? referenceId;
-
-  /// Bank's timestamp from notification
-  ///
-  /// Rule 6: Source event time (when payment actually happened)
-  final DateTime? sourceEventTime;
-
-  /// Parser execution timestamp
-  ///
-  /// Rule 6: Processing time (when we parsed the notification)
-  final DateTime createdAt;
-
-  /// Raw notification text (LOCAL DEBUG ONLY)
-  ///
-  /// ⚠️ Rule 9: NEVER send this to Firestore!
-  /// Privacy violation - may contain sensitive info
-  final String? localRawPayload;
-
-  /// Constructor
-  const ParsedPaymentNotification({
-    required this.status,
-    required this.providerId,
-    required this.createdAt,
-    this.amountMinor,
-    this.senderName,
-    this.referenceId,
-    this.sourceEventTime,
-    this.localRawPayload,
-  });
-
-  /// Success check
-  ///
-  /// A notification is successfully parsed if:
-  /// - status == parsed
-  /// - referenceId exists (even if composite)
-  bool get isSuccess => status == ParseStatus.parsed && referenceId != null;
-
-  /// Display amount in birr (for UI only)
-  ///
-  /// Rule 1: Convert int to double ONLY for display
-  double? get displayAmount {
-    if (amountMinor == null) return null;
-    return amountMinor! / 100.0;
-  }
-
-  /// Check if reference is weak (composite fallback)
-  bool get isWeakReference {
-    return referenceId != null && referenceId!.startsWith('COMPOSITE_');
-  }
-
-  @override
-  String toString() {
-    return 'ParsedPaymentNotification('
-        'status: $status, '
-        'provider: $providerId, '
-        'amount: ${displayAmount?.toStringAsFixed(2)} ETB, '
-        'sender: $senderName, '
-        'ref: $referenceId, '
-        'sourceTime: $sourceEventTime, '
-        'createdAt: $createdAt'
-        ')';
-  }
-
-  /// Copy with (for testing and modifications)
-  ParsedPaymentNotification copyWith({
-    ParseStatus? status,
-    String? providerId,
-    int? amountMinor,
-    String? senderName,
-    String? referenceId,
-    DateTime? sourceEventTime,
-    DateTime? createdAt,
-    String? localRawPayload,
-  }) {
-    return ParsedPaymentNotification(
-      status: status ?? this.status,
-      providerId: providerId ?? this.providerId,
-      amountMinor: amountMinor ?? this.amountMinor,
-      senderName: senderName ?? this.senderName,
-      referenceId: referenceId ?? this.referenceId,
-      sourceEventTime: sourceEventTime ?? this.sourceEventTime,
-      createdAt: createdAt ?? this.createdAt,
-      localRawPayload: localRawPayload ?? this.localRawPayload,
-    );
-  }
-}
-
-// ============================================================================
-// BANK NOTIFICATION PARSER INTERFACE
-// ============================================================================
-
-/// Abstract interface for bank-specific parsers
-///
-/// Rule 10: Extensible architecture (easy to add new banks)
-///
-/// Usage:
-/// ```dart
-/// class TelebirrParser implements BankNotificationParser {
-///   @override
-///   ParsedPaymentNotification parse(String text) {
-///     // Telebirr-specific parsing logic
-///   }
-/// }
-/// ```
-abstract class BankNotificationParser {
-  /// Parse notification text and extract payment data
-  ///
-  /// Parameters:
-  /// - [notificationText]: Raw notification text from bank app
-  ///
-  /// Returns:
-  /// - ParsedPaymentNotification with status and extracted data
-  ///
-  /// Rule 2: Fail closed - return explicit status, not null
-  ParsedPaymentNotification parse(String notificationText);
-}
-
-// ============================================================================
-// TELEBIRR PARSER (Task 1.2)
-// ============================================================================
+import '../models/parse_status.dart';
+import '../models/parsed_payment_notification.dart';
+import '../models/reference_type.dart';
+import 'bank_notification_parser.dart';
 
 /// Telebirr notification parser
 ///
+/// ⚠️ WARNING: NOTIFICATION PATTERNS NOT VERIFIED WITH ACTUAL SAMPLES
+///
+/// Status: PROTOTYPE - Based on documentation and assumed formats
+///
+/// Real Telebirr notification samples were NOT found in the project.
+/// The patterns below are educated guesses based on:
+/// - Documentation references in PHASE3_COMPLETE_FLOW.md
+/// - Common Ethiopian bank notification formats
+/// - Similar mobile money notification structures
+///
+/// ⚠️ PRODUCTION DEPLOYMENT REQUIREMENTS:
+/// 1. Obtain actual Telebirr notification samples
+/// 2. Verify regex patterns against real data
+/// 3. Update patterns via Remote Config (Task 9)
+/// 4. Test with production notifications before deployment
+///
 /// Trusted Package: com.ethiotelecom.telebirr
 ///
-/// Sample Notification Formats:
+/// Assumed Notification Formats (UNVERIFIED):
 ///
-/// English:
+/// English (assumed):
 /// "You received 500.00 Birr from ABEBE KEBEDE.
 ///  Ref: TXN123456789
 ///  Balance: 12,500.00 Birr
 ///  Date: 20/08/2026 14:30"
 ///
-/// Amharic:
+/// Amharic (assumed):
 /// "500.00 ብር ተቀበሉ ከ አበበ ከበደ
 ///  ማጣቀሻ: TXN123456789
 ///  ቀሪ ሂሳብ: 12,500.00 ብር
@@ -235,6 +61,7 @@ class TelebirrParser implements BankNotificationParser {
         return ParsedPaymentNotification(
           status: ParseStatus.invalidAmount,
           providerId: providerId,
+          referenceType: ReferenceType.missing,
           createdAt: now,
           localRawPayload: notificationText,
         );
@@ -243,21 +70,11 @@ class TelebirrParser implements BankNotificationParser {
       // Extract sender name
       final senderName = _extractSenderName(normalized);
 
-      // Extract reference ID
-      final referenceId = _extractReferenceId(normalized, amountMinor, now);
-      if (referenceId == null) {
-        return ParsedPaymentNotification(
-          status: ParseStatus.missingReference,
-          providerId: providerId,
-          createdAt: now,
-          amountMinor: amountMinor,
-          senderName: senderName,
-          localRawPayload: notificationText,
-        );
-      }
+      // Extract reference ID and type
+      final refResult = _extractReferenceId(normalized, amountMinor);
 
-      // Extract source event time
-      final sourceEventTime = _extractDateTime(normalized) ?? now;
+      // Extract source event time (may be null if not in notification)
+      final sourceEventTime = _extractDateTime(normalized);
 
       // SUCCESS
       return ParsedPaymentNotification(
@@ -265,8 +82,9 @@ class TelebirrParser implements BankNotificationParser {
         providerId: providerId,
         amountMinor: amountMinor,
         senderName: senderName,
-        referenceId: referenceId,
-        sourceEventTime: sourceEventTime,
+        referenceId: refResult.referenceId,
+        referenceType: refResult.type,
+        sourceEventTime: sourceEventTime, // Can be null!
         createdAt: now,
         localRawPayload: notificationText,
       );
@@ -275,6 +93,7 @@ class TelebirrParser implements BankNotificationParser {
       return ParsedPaymentNotification(
         status: ParseStatus.parsingFailed,
         providerId: providerId,
+        referenceType: ReferenceType.missing,
         createdAt: now,
         localRawPayload: notificationText,
       );
@@ -426,19 +245,20 @@ class TelebirrParser implements BankNotificationParser {
     return null;
   }
 
-  /// Extract reference ID
+  /// Extract reference ID and determine type
   ///
   /// Priority:
-  /// 1. Bank reference (e.g., "Ref: TXN123456") - STRONG
-  /// 2. Composite fallback - WEAK
+  /// 1. Strong: Bank reference (e.g., "Ref: TXN123456")
+  /// 2. Fallback: Deterministic fingerprint from notification fields
   ///
+  /// CRITICAL: Fallback identity does NOT use timestamp!
+  /// Rule: Same notification → same fingerprint (deterministic)
   /// Rule 5: Reference ID as primary key
-  String? _extractReferenceId(
+  ({String? referenceId, ReferenceType type}) _extractReferenceId(
     String text,
     int amountMinor,
-    DateTime timestamp,
   ) {
-    // Try to extract bank reference
+    // Try to extract bank reference (STRONG)
     final refPatterns = [
       RegExp(r'Ref:\s*([A-Z0-9]+)', caseSensitive: false),
       RegExp(r'Reference:\s*([A-Z0-9]+)', caseSensitive: false),
@@ -451,17 +271,27 @@ class TelebirrParser implements BankNotificationParser {
       if (match != null) {
         final ref = match.group(1);
         if (ref != null && ref.isNotEmpty) {
-          return ref; // STRONG reference
+          return (referenceId: ref, type: ReferenceType.strong);
         }
       }
     }
 
-    // Fallback: Generate composite fingerprint
-    // Rule: Bank + Amount + Balance + Timestamp
+    // Fallback: Generate deterministic fingerprint
+    // Rule: Bank + Amount + Sender + Balance
+    // CRITICAL: NO TIMESTAMP (same notification → same ID)
+    final senderName = _extractSenderName(text) ?? 'UNKNOWN';
     final balanceMinor = _extractBalance(text) ?? 0;
-    final timestampMs = timestamp.millisecondsSinceEpoch;
 
-    return 'COMPOSITE_${providerId}_${amountMinor}_${balanceMinor}_$timestampMs';
+    // Clean sender name for fingerprint (remove spaces, normalize)
+    final cleanSender = senderName
+        .replaceAll(RegExp(r'\s+'), '_')
+        .toUpperCase();
+
+    // Generate deterministic fallback identity
+    final fallbackId =
+        'FALLBACK_${providerId}_${amountMinor}_${cleanSender}_$balanceMinor';
+
+    return (referenceId: fallbackId, type: ReferenceType.fallback);
   }
 
   /// Extract balance for composite fingerprint
@@ -521,10 +351,3 @@ class TelebirrParser implements BankNotificationParser {
     return null;
   }
 }
-
-// ============================================================================
-// PLACEHOLDER: Remaining parsers will be implemented in future sub-tasks
-// ============================================================================
-
-// TODO: Task 1.3 - Implement CbeParser
-// TODO: Task 1.4 - Implement PaymentNotificationParser (main service)

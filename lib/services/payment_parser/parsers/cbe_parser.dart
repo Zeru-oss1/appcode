@@ -1,0 +1,335 @@
+import '../models/parse_status.dart';
+import '../models/parsed_payment_notification.dart';
+import '../models/reference_type.dart';
+import 'bank_notification_parser.dart';
+
+/// CBE (Commercial Bank of Ethiopia) notification parser
+///
+/// ⚠️ WARNING: BASED ON LIMITED REAL SAMPLES
+///
+/// Status: PROTOTYPE - Based on provided English sample
+///
+/// Real CBE notification sample (English):
+/// "Dear Abebaw Abebe Mekonnen You have received ETB 150.00 from account
+///  1********0862 (Yeabsira Mesfin Liben) to your account 1********5758.
+///  Your current balance is ETB206.33. Thanks for Banking with CBE.
+///  https://mbreciept.cbe.com.et/v2-hfHCxzXA0hJeH7VIQTog"
+///
+/// ⚠️ AMHARIC FORMAT: Architecture prepared but patterns NOT verified
+///
+/// ⚠️ PRODUCTION DEPLOYMENT REQUIREMENTS:
+/// 1. Obtain Amharic CBE notification samples
+/// 2. Verify all regex patterns against diverse real data
+/// 3. Update patterns via Remote Config (Task 9)
+/// 4. Test with production notifications before deployment
+///
+/// Trusted Package: com.cbe.mobile (assumed - verify in production!)
+///
+/// Rules Applied:
+/// - Rule 1: Integer money (amountMinor in cents)
+/// - Rule 2: Fail closed (explicit ParseStatus)
+/// - Rule 3: Deterministic (same input → same output)
+/// - Rule 7: Unicode support (Amharic-ready)
+/// - Rule 13: Parsing only (NO matching/claiming)
+class CbeParser implements BankNotificationParser {
+  static const String providerId = 'cbe';
+  static const String packageName = 'com.cbe.mobile';
+
+  @override
+  ParsedPaymentNotification parse(String notificationText) {
+    final now = DateTime.now();
+
+    try {
+      // Normalize text (whitespace, newlines)
+      final normalized = _normalizeText(notificationText);
+
+      // Extract amount
+      final amountMinor = _extractAmount(normalized);
+      if (amountMinor == null) {
+        return ParsedPaymentNotification(
+          status: ParseStatus.invalidAmount,
+          providerId: providerId,
+          referenceType: ReferenceType.missing,
+          createdAt: now,
+          localRawPayload: notificationText,
+        );
+      }
+
+      // Extract sender name
+      final senderName = _extractSenderName(normalized);
+
+      // Extract reference ID and type
+      final refResult = _extractReferenceId(normalized, amountMinor);
+
+      // Extract source event time (CBE doesn't include timestamp typically)
+      final sourceEventTime = _extractDateTime(normalized);
+
+      // SUCCESS
+      return ParsedPaymentNotification(
+        status: ParseStatus.parsed,
+        providerId: providerId,
+        amountMinor: amountMinor,
+        senderName: senderName,
+        referenceId: refResult.referenceId,
+        referenceType: refResult.type,
+        sourceEventTime: sourceEventTime, // Likely null for CBE
+        createdAt: now,
+        localRawPayload: notificationText,
+      );
+    } catch (e) {
+      // Rule 2: Fail closed on any error
+      return ParsedPaymentNotification(
+        status: ParseStatus.parsingFailed,
+        providerId: providerId,
+        referenceType: ReferenceType.missing,
+        createdAt: now,
+        localRawPayload: notificationText,
+      );
+    }
+  }
+
+  /// Normalize notification text
+  /// - Trim whitespace
+  /// - Normalize line breaks
+  /// - Preserve Unicode (Amharic)
+  String _normalizeText(String text) {
+    return text
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+  }
+
+  /// Extract amount and convert to minor units (cents)
+  ///
+  /// CBE Patterns:
+  /// - "ETB 150.00" → 15000
+  /// - "ETB 206.33" → 20633
+  /// - "ETB1,234.56" → 123456
+  ///
+  /// Amharic (prepared but UNVERIFIED):
+  /// - "ብር 150.00" → 15000
+  ///
+  /// Rule 1: NEVER use double for money calculations
+  int? _extractAmount(String text) {
+    // Rule 2: Explicitly check for negative sign first
+    if (text.contains(
+      RegExp(r'-\s*\d+\.?\d*\s*(?:ETB|etb|ብር)', caseSensitive: false),
+    )) {
+      return null; // Reject negative amounts
+    }
+
+    // English patterns (CBE uses "ETB" prefix)
+    final englishPatterns = [
+      // "received ETB 150.00"
+      RegExp(r'received\s+ETB\s*(\d[\d,]*\.?\d*)', caseSensitive: false),
+      // "ETB 150.00" or "ETB150.00"
+      RegExp(r'ETB\s*(\d[\d,]*\.?\d*)', caseSensitive: false),
+    ];
+
+    // Amharic patterns (prepared but UNVERIFIED)
+    final amharicPatterns = [
+      // "ተቀበሉ ብር 150.00"
+      RegExp(r'ተቀበሉ\s+ብር\s*(\d[\d,]*\.?\d*)'),
+      // "ብር 150.00"
+      RegExp(r'ብር\s*(\d[\d,]*\.?\d*)'),
+    ];
+
+    // Try all patterns
+    for (final pattern in [...englishPatterns, ...amharicPatterns]) {
+      final match = pattern.firstMatch(text);
+      if (match != null) {
+        final amountStr = match.group(1);
+        if (amountStr != null) {
+          return _parseAmountToMinor(amountStr);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// Parse amount string to minor units (int cents)
+  ///
+  /// Examples:
+  /// - "150.00" → 15000
+  /// - "206.33" → 20633
+  /// - "1,234.56" → 123456
+  ///
+  /// Rule 1: Integer arithmetic only
+  int? _parseAmountToMinor(String amountStr) {
+    try {
+      // Remove commas and separators
+      var cleaned = amountStr.replaceAll(',', '').replaceAll('፣', '');
+
+      // Rule 2: Reject negative amounts explicitly
+      if (cleaned.contains('-')) return null;
+
+      // Parse as double (only for conversion, not calculation)
+      final amount = double.tryParse(cleaned);
+      if (amount == null || amount <= 0) return null;
+
+      // Validate reasonable range
+      if (amount > 10000000) return null; // Max 10M ETB
+
+      // Convert to minor units (cents)
+      // Rule 1: Multiply by 100 and convert to int
+      final amountMinor = (amount * 100).round();
+
+      return amountMinor;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// Extract sender name from notification
+  ///
+  /// CBE Pattern:
+  /// - "from account 1********0862 (Yeabsira Mesfin Liben)"
+  ///
+  /// Amharic (prepared but UNVERIFIED):
+  /// - "ከሂሳብ 1********0862 (የአብስራ መስፍን ሊበን)"
+  ///
+  /// Rule 7: Unicode-safe (Amharic support)
+  String? _extractSenderName(String text) {
+    // English pattern: "from account ... (NAME)"
+    final englishPattern = RegExp(
+      r'from account\s+[\d\*]+\s*\(([^)]+)\)',
+      caseSensitive: false,
+    );
+
+    final englishMatch = englishPattern.firstMatch(text);
+    if (englishMatch != null) {
+      return englishMatch.group(1)?.trim();
+    }
+
+    // Amharic pattern: "ከሂሳብ ... (NAME)" (UNVERIFIED)
+    final amharicPattern = RegExp(
+      r'ከሂሳብ\s+[\d\*]+\s*\(([^)]+)\)',
+    );
+
+    final amharicMatch = amharicPattern.firstMatch(text);
+    if (amharicMatch != null) {
+      return amharicMatch.group(1)?.trim();
+    }
+
+    // Fallback: Try to extract any name in parentheses
+    final fallbackPattern = RegExp(r'\(([A-Za-z\u1200-\u137F\s]+)\)');
+    final fallbackMatch = fallbackPattern.firstMatch(text);
+    if (fallbackMatch != null) {
+      return fallbackMatch.group(1)?.trim();
+    }
+
+    return null;
+  }
+
+  /// Extract reference ID and determine type
+  ///
+  /// Priority:
+  /// 1. Strong: v2 receipt hash (e.g., "v2-hfHCxzXA0hJeH7VIQTog")
+  /// 2. Fallback: Deterministic fingerprint
+  ///
+  /// CRITICAL: v2 hash is STRONG reference (verified pattern)
+  /// Rule: Same notification → same fingerprint (deterministic)
+  /// Rule 5: Reference ID as primary key
+  ({String? referenceId, ReferenceType type}) _extractReferenceId(
+    String text,
+    int amountMinor,
+  ) {
+    // Try to extract v2 receipt hash (STRONG)
+    // Pattern: https://mbreciept.cbe.com.et/v2-{hash}
+    final v2Pattern = RegExp(
+      r'mbreciept\.cbe\.com\.et/(v2-[A-Za-z0-9_-]+)',
+      caseSensitive: false,
+    );
+
+    final v2Match = v2Pattern.firstMatch(text);
+    if (v2Match != null) {
+      final hash = v2Match.group(1);
+      if (hash != null && hash.isNotEmpty && hash.startsWith('v2-')) {
+        return (referenceId: hash, type: ReferenceType.strong);
+      }
+    }
+
+    // Fallback: Generate deterministic fingerprint
+    // Rule: Bank + Amount + Sender + Balance
+    // CRITICAL: NO TIMESTAMP (same notification → same ID)
+    final senderName = _extractSenderName(text) ?? 'UNKNOWN';
+    final balanceMinor = _extractBalance(text) ?? 0;
+
+    // Clean sender name for fingerprint (remove spaces, normalize)
+    final cleanSender =
+        senderName.replaceAll(RegExp(r'\s+'), '_').toUpperCase();
+
+    // Generate deterministic fallback identity
+    final fallbackId =
+        'FALLBACK_${providerId}_${amountMinor}_${cleanSender}_$balanceMinor';
+
+    return (referenceId: fallbackId, type: ReferenceType.fallback);
+  }
+
+  /// Extract current balance
+  ///
+  /// CBE Pattern:
+  /// - "Your current balance is ETB206.33"
+  ///
+  /// Amharic (prepared but UNVERIFIED):
+  /// - "የእርስዎ ቀሪ ሂሳብ ብር206.33"
+  int? _extractBalance(String text) {
+    final patterns = [
+      // English: "current balance is ETB206.33"
+      RegExp(r'current balance is ETB\s*([\d,]+\.?\d*)', caseSensitive: false),
+      RegExp(r'balance[:\s]+ETB\s*([\d,]+\.?\d*)', caseSensitive: false),
+      // Amharic: "ቀሪ ሂሳብ ብር..." (UNVERIFIED)
+      RegExp(r'ቀሪ\s*ሂሳብ\s*ብር\s*([\d,]+\.?\d*)'),
+    ];
+
+    for (final pattern in patterns) {
+      final match = pattern.firstMatch(text);
+      if (match != null) {
+        final balanceStr = match.group(1);
+        if (balanceStr != null) {
+          return _parseAmountToMinor(balanceStr);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /// Extract source event timestamp
+  ///
+  /// CBE typically does NOT include timestamp in notifications
+  ///
+  /// Returns:
+  /// - DateTime if found (rare)
+  /// - null if no date (typical for CBE)
+  ///
+  /// CRITICAL: sourceEventTime vs createdAt distinction
+  /// - sourceEventTime: When payment actually happened (from bank)
+  /// - createdAt: When parser processed notification (DateTime.now())
+  DateTime? _extractDateTime(String text) {
+    // CBE notifications don't typically include timestamps
+    // If pattern found in future, implement here
+    
+    // English date pattern (if ever present)
+    final datePattern = RegExp(
+      r'(\d{1,2})[/-](\d{1,2})[/-](\d{4})',
+    );
+
+    final match = datePattern.firstMatch(text);
+    if (match != null) {
+      try {
+        final day = int.parse(match.group(1)!);
+        final month = int.parse(match.group(2)!);
+        final year = int.parse(match.group(3)!);
+
+        return DateTime(year, month, day);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    // No timestamp found - return null
+    return null;
+  }
+}

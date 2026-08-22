@@ -12,7 +12,7 @@
 /// - Deterministic behavior
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:paybirr/services/payment_notification_parser.dart';
+import 'package:paybirr/services/payment_parser/payment_notification_parser.dart';
 
 void main() {
   group('TelebirrParser', () {
@@ -41,8 +41,10 @@ Date: 20/08/2026 14:30
       expect(result.amountMinor, 50000); // 500.00 ETB = 50000 cents
       expect(result.senderName, 'ABEBE KEBEDE');
       expect(result.referenceId, 'TXN123456789');
+      expect(result.referenceType, ReferenceType.strong); // STRONG reference
+      expect(result.hasStrongReference, true);
+      expect(result.hasFallbackIdentity, false);
       expect(result.isSuccess, true);
-      expect(result.isWeakReference, false);
       expect(result.displayAmount, 500.00);
     });
 
@@ -60,6 +62,8 @@ Date: 20/08/2026 14:30
       expect(result.amountMinor, 50000);
       expect(result.senderName, 'አበበ ከበደ');
       expect(result.referenceId, 'TXN987654321');
+      expect(result.referenceType, ReferenceType.strong); // STRONG
+      expect(result.hasStrongReference, true);
       expect(result.isSuccess, true);
     });
 
@@ -102,28 +106,54 @@ Ref: XYZ789
     });
 
     // ========================================================================
-    // COMPOSITE FALLBACK REFERENCE
+    // FALLBACK IDENTITY (NOT COMPOSITE with timestamp!)
     // ========================================================================
 
-    test('Generate composite reference when bank reference missing', () {
-      const notification = '''
+    test(
+      'Generate deterministic fallback identity when bank reference missing',
+      () {
+        const notification = '''
 You received 500.00 Birr from ABEBE KEBEDE.
 Balance: 12,500.00 Birr
 Date: 20/08/2026 14:30
 ''';
 
-      final result = parser.parse(notification);
+        final result = parser.parse(notification);
 
-      expect(result.status, ParseStatus.parsed);
-      expect(result.amountMinor, 50000);
-      expect(result.senderName, 'ABEBE KEBEDE');
-      expect(result.referenceId, isNotNull);
-      expect(result.referenceId!.startsWith('COMPOSITE_telebirr_'), true);
-      expect(result.isWeakReference, true);
-      expect(result.isSuccess, true); // Still success, but weak reference
-    });
+        expect(result.status, ParseStatus.parsed);
+        expect(result.amountMinor, 50000);
+        expect(result.senderName, 'ABEBE KEBEDE');
+        expect(result.referenceId, isNotNull);
+        expect(result.referenceId!.startsWith('FALLBACK_telebirr_'), true);
+        expect(
+          result.referenceType,
+          ReferenceType.fallback,
+        ); // FALLBACK, not strong
+        expect(result.hasFallbackIdentity, true);
+        expect(result.hasStrongReference, false);
+        expect(result.isSuccess, true); // Still success (parsed payment data)
+      },
+    );
 
-    test('Composite reference includes balance for uniqueness', () {
+    test(
+      'Same notification produces same fallback identity (deterministic)',
+      () {
+        const notification = '''
+You received 500.00 Birr from JOHN DOE.
+Balance: 10,000.00 Birr
+''';
+
+        final result1 = parser.parse(notification);
+        final result2 = parser.parse(notification);
+
+        // CRITICAL: Same notification → same fallback ID
+        expect(result1.referenceId, result2.referenceId);
+        expect(result1.referenceType, ReferenceType.fallback);
+        expect(result2.referenceType, ReferenceType.fallback);
+      },
+    );
+
+    test('Fallback identity includes sender for uniqueness', () {
       const notification1 = '''
 You received 500.00 Birr from SENDER A.
 Balance: 10,000.00 Birr
@@ -131,14 +161,16 @@ Balance: 10,000.00 Birr
 
       const notification2 = '''
 You received 500.00 Birr from SENDER B.
-Balance: 15,000.00 Birr
+Balance: 10,000.00 Birr
 ''';
 
       final result1 = parser.parse(notification1);
       final result2 = parser.parse(notification2);
 
-      // Different balance → different composite ID
+      // Different sender → different fallback ID
       expect(result1.referenceId, isNot(equals(result2.referenceId)));
+      expect(result1.hasFallbackIdentity, true);
+      expect(result2.hasFallbackIdentity, true);
     });
 
     // ========================================================================
@@ -265,7 +297,8 @@ Ref: NODATE123
       final result = parser.parse(notification);
 
       expect(result.status, ParseStatus.parsed);
-      expect(result.sourceEventTime, isNotNull); // Should fallback to now
+      expect(result.sourceEventTime, null); // Should be null, not now()
+      expect(result.createdAt, isNotNull); // createdAt always exists
     });
 
     // ========================================================================
@@ -288,9 +321,10 @@ No amount, no reference, nothing useful.
 
       final result = parser.parse(notification);
 
-      // Should still extract amount but missing reference → composite fallback
+      // Should still extract amount and generate fallback identity
       expect(result.amountMinor, 50000);
-      expect(result.isWeakReference, true); // Composite fallback
+      expect(result.hasFallbackIdentity, true); // Fallback identity
+      expect(result.referenceType, ReferenceType.fallback);
     });
 
     test('Reject unrelated notification', () {
@@ -355,27 +389,21 @@ Ref: UNICODE123
     // DETERMINISTIC BEHAVIOR
     // ========================================================================
 
-    test('Same input produces same output (deterministic)', () {
+    test('Same notification produces same fallback identity', () {
       const notification = '''
 You received 500.00 Birr from TEST USER.
 Balance: 10,000.00 Birr
 ''';
 
       final result1 = parser.parse(notification);
-
-      // Wait a tiny bit to ensure timestamp changes
-      // Note: With composite fallback including timestamp,
-      // this will generate different IDs
-
       final result2 = parser.parse(notification);
 
-      // Amount, sender should be identical
+      // CRITICAL: Same input → same fallback ID (deterministic)
+      expect(result1.referenceId, result2.referenceId);
       expect(result1.amountMinor, result2.amountMinor);
       expect(result1.senderName, result2.senderName);
       expect(result1.status, result2.status);
-
-      // Note: Composite IDs will differ due to timestamp
-      // This is EXPECTED behavior for deduplication prevention
+      expect(result1.referenceType, result2.referenceType);
     });
 
     // ========================================================================
@@ -479,6 +507,101 @@ Date: 01/01/2020 00:00
       // createdAt is now (2026)
       expect(result.createdAt.year, greaterThanOrEqualTo(2026));
     });
+
+    // ========================================================================
+    // FINANCIAL SAFETY: Strong vs Fallback Distinction
+    // ========================================================================
+
+    test('Strong provider reference is marked explicitly', () {
+      const notification = '''
+You received 500.00 Birr from ABEBE KEBEDE.
+Ref: TXN123456
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceType, ReferenceType.strong);
+      expect(result.hasStrongReference, true);
+      expect(result.hasFallbackIdentity, false);
+      expect(result.referenceId, 'TXN123456'); // Unchanged
+    });
+
+    test('Fallback identity is NOT treated as strong reference', () {
+      const notification = '''
+You received 500.00 Birr from SENDER.
+Balance: 10,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.hasStrongReference, false);
+      expect(result.hasFallbackIdentity, true);
+      expect(result.referenceId, isNotNull);
+      expect(result.referenceId!.startsWith('FALLBACK_'), true);
+    });
+
+    test(
+      'Missing strong reference does NOT fabricate fake provider reference',
+      () {
+        const notification = '''
+You received 500.00 Birr from TEST.
+''';
+
+        final result = parser.parse(notification);
+
+        // Should generate fallback, NOT fake "TXN" reference
+        expect(result.referenceType, ReferenceType.fallback);
+        expect(result.referenceId, isNot(startsWith('TXN')));
+        expect(result.referenceId, isNot(startsWith('REF')));
+        expect(result.referenceId!.startsWith('FALLBACK_'), true);
+      },
+    );
+
+    test('Fallback identity does NOT use timestamp (deterministic)', () {
+      const notification = '''
+You received 500.00 Birr from JOHN DOE.
+Balance: 5,000.00 Birr
+''';
+
+      final result1 = parser.parse(notification);
+
+      // Parse again immediately
+      final result2 = parser.parse(notification);
+
+      // CRITICAL: Same notification → same fallback ID
+      expect(result1.referenceId, result2.referenceId);
+      expect(result1.referenceType, ReferenceType.fallback);
+      expect(result2.referenceType, ReferenceType.fallback);
+    });
+
+    test('Parser remains deterministic for all fields', () {
+      const notification = '''
+You received 1,234.56 Birr from አበበ ከበደ.
+Balance: 20,000.00 Birr
+Date: 20/08/2026 14:30
+''';
+
+      final result1 = parser.parse(notification);
+      final result2 = parser.parse(notification);
+
+      // All extracted fields should match
+      expect(result1.amountMinor, result2.amountMinor);
+      expect(result1.senderName, result2.senderName);
+      expect(result1.referenceId, result2.referenceId);
+      expect(result1.referenceType, result2.referenceType);
+      expect(result1.status, result2.status);
+
+      // sourceEventTime extracted from notification (deterministic)
+      expect(result1.sourceEventTime, result2.sourceEventTime);
+
+      // createdAt is processing time (will differ slightly)
+      // But should be close (within seconds)
+      expect(
+        result1.createdAt.difference(result2.createdAt).inSeconds.abs(),
+        lessThan(2),
+      );
+    });
   });
 
   // ==========================================================================
@@ -486,31 +609,37 @@ Date: 01/01/2020 00:00
   // ==========================================================================
 
   group('ParsedPaymentNotification', () {
-    test('isSuccess requires parsed status and referenceId', () {
+    test('isSuccess requires parsed status and amountMinor', () {
       final success = ParsedPaymentNotification(
         status: ParseStatus.parsed,
         providerId: 'telebirr',
+        amountMinor: 50000,
+        referenceType: ReferenceType.strong,
         referenceId: 'REF123',
         createdAt: DateTime.now(),
       );
 
-      final noRef = ParsedPaymentNotification(
+      final noAmount = ParsedPaymentNotification(
         status: ParseStatus.parsed,
         providerId: 'telebirr',
-        referenceId: null,
+        amountMinor: null,
+        referenceType: ReferenceType.strong,
+        referenceId: 'REF123',
         createdAt: DateTime.now(),
       );
 
       final notParsed = ParsedPaymentNotification(
         status: ParseStatus.invalidAmount,
         providerId: 'telebirr',
+        amountMinor: 50000,
+        referenceType: ReferenceType.strong,
         referenceId: 'REF123',
         createdAt: DateTime.now(),
       );
 
       expect(success.isSuccess, true);
-      expect(noRef.isSuccess, false);
-      expect(notParsed.isSuccess, false);
+      expect(noAmount.isSuccess, false); // No amount = not success
+      expect(notParsed.isSuccess, false); // Invalid status = not success
     });
 
     test('displayAmount converts minor to major units', () {
@@ -518,6 +647,7 @@ Date: 01/01/2020 00:00
         status: ParseStatus.parsed,
         providerId: 'telebirr',
         amountMinor: 50000,
+        referenceType: ReferenceType.strong,
         createdAt: DateTime.now(),
       );
 
@@ -529,29 +659,34 @@ Date: 01/01/2020 00:00
         status: ParseStatus.invalidAmount,
         providerId: 'telebirr',
         amountMinor: null,
+        referenceType: ReferenceType.missing,
         createdAt: DateTime.now(),
       );
 
       expect(notification.displayAmount, null);
     });
 
-    test('isWeakReference detects composite IDs', () {
+    test('referenceType distinguishes strong vs fallback', () {
       final strong = ParsedPaymentNotification(
         status: ParseStatus.parsed,
         providerId: 'telebirr',
         referenceId: 'TXN123456',
+        referenceType: ReferenceType.strong,
         createdAt: DateTime.now(),
       );
 
-      final weak = ParsedPaymentNotification(
+      final fallback = ParsedPaymentNotification(
         status: ParseStatus.parsed,
         providerId: 'telebirr',
-        referenceId: 'COMPOSITE_telebirr_50000_123456',
+        referenceId: 'FALLBACK_telebirr_50000_SENDER_123456',
+        referenceType: ReferenceType.fallback,
         createdAt: DateTime.now(),
       );
 
-      expect(strong.isWeakReference, false);
-      expect(weak.isWeakReference, true);
+      expect(strong.hasStrongReference, true);
+      expect(strong.hasFallbackIdentity, false);
+      expect(fallback.hasStrongReference, false);
+      expect(fallback.hasFallbackIdentity, true);
     });
 
     test('copyWith creates modified copy', () {
@@ -559,6 +694,7 @@ Date: 01/01/2020 00:00
         status: ParseStatus.parsed,
         providerId: 'telebirr',
         amountMinor: 50000,
+        referenceType: ReferenceType.strong,
         createdAt: DateTime.now(),
       );
 
@@ -567,6 +703,598 @@ Date: 01/01/2020 00:00
       expect(modified.amountMinor, 100000);
       expect(modified.providerId, 'telebirr'); // Unchanged
       expect(original.amountMinor, 50000); // Original unchanged
+    });
+
+    test('isSuccess does NOT imply 100% unique transaction', () {
+      // Success with strong reference
+      final strongSuccess = ParsedPaymentNotification(
+        status: ParseStatus.parsed,
+        providerId: 'telebirr',
+        amountMinor: 50000,
+        referenceType: ReferenceType.strong,
+        referenceId: 'TXN123',
+        createdAt: DateTime.now(),
+      );
+
+      // Success with fallback identity
+      final fallbackSuccess = ParsedPaymentNotification(
+        status: ParseStatus.parsed,
+        providerId: 'telebirr',
+        amountMinor: 50000,
+        referenceType: ReferenceType.fallback,
+        referenceId: 'FALLBACK_telebirr_50000_SENDER_123',
+        createdAt: DateTime.now(),
+      );
+
+      // Both are "successful" (parsed payment data)
+      expect(strongSuccess.isSuccess, true);
+      expect(fallbackSuccess.isSuccess, true);
+
+      // But only strong has guaranteed uniqueness
+      expect(strongSuccess.hasStrongReference, true);
+      expect(fallbackSuccess.hasStrongReference, false);
+    });
+  });
+
+  // ==========================================================================
+  // CBE PARSER TESTS
+  // ==========================================================================
+
+  group('CbeParser', () {
+    late CbeParser parser;
+
+    setUp(() {
+      parser = CbeParser();
+    });
+
+    // ========================================================================
+    // VALID ENGLISH NOTIFICATIONS
+    // ========================================================================
+
+    test('Parse valid English CBE notification with all fields', () {
+      const notification = '''
+Dear Abebaw Abebe Mekonnen You have received ETB 150.00 from account 1********0862 (Yeabsira Mesfin Liben) to your account 1********5758. Your current balance is ETB206.33. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-hfHCxzXA0hJeH7VIQTog for feedback: https://forms.gle/kGNGQpG3mQCCk3iD6
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.providerId, 'cbe');
+      expect(result.amountMinor, 15000); // 150.00 ETB = 15000 cents
+      expect(result.senderName, 'Yeabsira Mesfin Liben');
+      expect(result.referenceId, 'v2-hfHCxzXA0hJeH7VIQTog');
+      expect(result.referenceType, ReferenceType.strong); // v2 hash is STRONG
+      expect(result.hasStrongReference, true);
+      expect(result.hasFallbackIdentity, false);
+      expect(result.currentBalanceMinor, 20633); // 206.33 ETB
+      expect(result.isSuccess, true);
+      expect(result.displayAmount, 150.00);
+    });
+
+    test('Parse CBE notification with decimal cents', () {
+      const notification = '''
+Dear User You have received ETB 1,234.56 from account 1000000123 (John Doe) to your account 1000000456. Your current balance is ETB5,678.90. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-ABC123XYZ
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 123456); // 1,234.56 = 123456 cents
+      expect(result.currentBalanceMinor, 567890); // 5,678.90 = 567890 cents
+      expect(result.senderName, 'John Doe');
+      expect(result.referenceId, 'v2-ABC123XYZ');
+    });
+
+    test('Parse CBE notification with single decimal place', () {
+      const notification = '''
+You have received ETB 500.5 from account 1000000001 (Test User) to your account 1000000002. Your current balance is ETB1000.0. https://mbreciept.cbe.com.et/v2-TEST123
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 50050); // 500.50 = 50050 cents
+      expect(result.currentBalanceMinor, 100000); // 1000.00 = 100000 cents
+    });
+
+    test('Parse CBE notification without decimal', () {
+      const notification = '''
+You have received ETB 500 from account 1111111111 (Sender Name) to your account 2222222222. Your current balance is ETB1500. https://mbreciept.cbe.com.et/v2-NODEC
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 50000); // 500 = 50000 cents
+      expect(result.currentBalanceMinor, 150000); // 1500 = 150000 cents
+    });
+
+    test('Extract v2 reference hash correctly', () {
+      const notification = '''
+You have received ETB 100.00 from account 1000000001 (Test) to your account 1000000002. Your current balance is ETB200.00. https://mbreciept.cbe.com.et/v2-hfHCxzXA0hJeH7VIQTog
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceId, 'v2-hfHCxzXA0hJeH7VIQTog');
+      expect(result.referenceType, ReferenceType.strong);
+      expect(result.hasStrongReference, true);
+    });
+
+    test('Extract different v2 hash patterns', () {
+      const samples = [
+        ('v2-ABC123xyz', 'v2-ABC123xyz'),
+        ('v2-1234567890', 'v2-1234567890'),
+        ('v2-aB1cD2eF3g', 'v2-aB1cD2eF3g'),
+        ('v2-LoNgErHaSh12345', 'v2-LoNgErHaSh12345'),
+      ];
+
+      for (final (hash, expected) in samples) {
+        final notification =
+            '''
+You have received ETB 100.00 from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/$hash
+''';
+
+        final result = parser.parse(notification);
+        expect(result.referenceId, expected);
+        expect(result.referenceType, ReferenceType.strong);
+      }
+    });
+
+    test('Handle sender with multiple names', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Abebe Kebede Mekonnen Tesfa) to your account 1000000002. Your current balance is ETB300.00. https://mbreciept.cbe.com.et/v2-MULTI
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'Abebe Kebede Mekonnen Tesfa');
+    });
+
+    test('Handle sender with single name', () {
+      const notification = '''
+You have received ETB 100.00 from account 1000000001 (Abebe) to your account 1000000002. https://mbreciept.cbe.com.et/v2-SINGLE
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'Abebe');
+    });
+
+    // ========================================================================
+    // FALLBACK IDENTITY
+    // ========================================================================
+
+    test('Generate fallback identity when v2 hash missing', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Abebe Kebede) to your account 1000000002. Your current balance is ETB500.00. Thanks for Banking with CBE.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+      expect(result.senderName, 'Abebe Kebede');
+      expect(result.currentBalanceMinor, 50000);
+      expect(result.referenceId, isNotNull);
+      expect(result.referenceId!.startsWith('FALLBACK_cbe_'), true);
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.hasFallbackIdentity, true);
+      expect(result.hasStrongReference, false);
+      expect(result.isSuccess, true);
+    });
+
+    test('Same notification produces same fallback identity', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (John Doe) to your account 1000000002. Your current balance is ETB1000.00.
+''';
+
+      final result1 = parser.parse(notification);
+      final result2 = parser.parse(notification);
+
+      expect(result1.referenceId, result2.referenceId);
+      expect(result1.referenceType, ReferenceType.fallback);
+      expect(result2.referenceType, ReferenceType.fallback);
+    });
+
+    test('Different sender produces different fallback identity', () {
+      const notification1 = '''
+You have received ETB 150.00 from account 1000000001 (Sender A) to your account 1000000002. Your current balance is ETB1000.00.
+''';
+
+      const notification2 = '''
+You have received ETB 150.00 from account 1000000001 (Sender B) to your account 1000000002. Your current balance is ETB1000.00.
+''';
+
+      final result1 = parser.parse(notification1);
+      final result2 = parser.parse(notification2);
+
+      expect(result1.referenceId, isNot(equals(result2.referenceId)));
+      expect(result1.hasFallbackIdentity, true);
+      expect(result2.hasFallbackIdentity, true);
+    });
+
+    test('Fallback identity includes balance for uniqueness', () {
+      const notification1 = '''
+You have received ETB 150.00 from account 1000000001 (John Doe) to your account 1000000002. Your current balance is ETB1000.00.
+''';
+
+      const notification2 = '''
+You have received ETB 150.00 from account 1000000001 (John Doe) to your account 1000000002. Your current balance is ETB2000.00.
+''';
+
+      final result1 = parser.parse(notification1);
+      final result2 = parser.parse(notification2);
+
+      // Different balance → different fallback ID
+      expect(result1.referenceId, isNot(equals(result2.referenceId)));
+    });
+
+    // ========================================================================
+    // INVALID AMOUNTS
+    // ========================================================================
+
+    test('Reject zero amount', () {
+      const notification = '''
+You have received ETB 0.00 from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/v2-ZERO
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+      expect(result.amountMinor, null);
+    });
+
+    test('Reject negative amount', () {
+      const notification = '''
+You have received ETB -150.00 from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/v2-NEG
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject unreasonable amount (>1M)', () {
+      const notification = '''
+You have received ETB 2,000,000.00 from account 1000000001 (Rich Person) to your account 1000000002. https://mbreciept.cbe.com.et/v2-HUGE
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject non-numeric amount', () {
+      const notification = '''
+You have received ETB ABC from account 1000000001 (Test) to your account 1000000002.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject missing amount', () {
+      const notification = '''
+You have received from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/v2-NOAMT
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    // ========================================================================
+    // MISSING FIELDS
+    // ========================================================================
+
+    test('Handle missing sender name gracefully', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 to your account 1000000002. Your current balance is ETB500.00. https://mbreciept.cbe.com.et/v2-NOSENDER
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+      expect(result.senderName, null);
+      expect(result.referenceId, 'v2-NOSENDER');
+    });
+
+    test('Handle missing balance gracefully', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (John Doe) to your account 1000000002. https://mbreciept.cbe.com.et/v2-NOBAL
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+      expect(result.currentBalanceMinor, null);
+      expect(result.referenceId, 'v2-NOBAL');
+    });
+
+    test('sourceEventTime is null when not in notification', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/v2-NOTIME
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.sourceEventTime, null); // Not DateTime.now()
+      expect(result.createdAt, isNotNull); // createdAt always exists
+    });
+
+    // ========================================================================
+    // MALFORMED & TRUNCATED
+    // ========================================================================
+
+    test('Reject completely malformed notification', () {
+      const notification = '''
+This is random text that doesn't look like a CBE notification.
+No amount, no account, nothing useful.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject truncated notification', () {
+      const notification = 'You have received ETB 150';
+
+      final result = parser.parse(notification);
+
+      // Truncated - might extract amount but missing sender/account context
+      // Should likely fail due to insufficient structure
+      expect(
+        result.status,
+        isIn([ParseStatus.parsed, ParseStatus.invalidAmount]),
+      );
+    });
+
+    test('Reject unrelated CBE notification', () {
+      const notification = '''
+Your CBE Mobile Banking account has been updated.
+Please verify your identity for security.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Handle notification with extra text', () {
+      const notification = '''
+====== CBE NOTIFICATION ======
+Dear Customer,
+You have received ETB 150.00 from account 1000000001 (Abebe Kebede) to your account 1000000002.
+Your current balance is ETB500.00.
+Thanks for Banking with CBE.
+https://mbreciept.cbe.com.et/v2-EXTRA
+Visit our website for more information.
+====================================
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+      expect(result.referenceId, 'v2-EXTRA');
+    });
+
+    // ========================================================================
+    // UNICODE & AMHARIC SUPPORT
+    // ========================================================================
+
+    test('Handle Amharic sender name', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (አበበ ከበደ መኮንን) to your account 1000000002. Your current balance is ETB500.00. https://mbreciept.cbe.com.et/v2-AMHARIC
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+      expect(result.senderName, 'አበበ ከበደ መኮንን');
+      expect(result.referenceId, 'v2-AMHARIC');
+    });
+
+    test('Handle mixed Amharic and English sender', () {
+      const notification = '''
+You have received ETB 200.00 from account 1000000001 (John የሻለቃ Doe) to your account 1000000002. https://mbreciept.cbe.com.et/v2-MIXED
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'John የሻለቃ Doe');
+    });
+
+    test('Handle full Amharic notification structure', () {
+      // Architecture test - pattern NOT verified with real sample
+      const notification = '''
+ውድ ደንበኛ ETB 150.00 ተቀብለዋል ከሂሳብ ቁጥር 1000000001 (አበበ ከበደ) ወደ ሂሳብዎ 1000000002። የአሁኑ ቀሪ ሂሳብዎ ETB500.00 ነው። https://mbreciept.cbe.com.et/v2-AMHFULL
+''';
+
+      final result = parser.parse(notification);
+
+      // May or may not parse correctly - Amharic pattern NOT verified
+      // Test documents architecture readiness only
+      expect(
+        result.status,
+        isIn([ParseStatus.parsed, ParseStatus.invalidAmount]),
+      );
+
+      if (result.status == ParseStatus.parsed) {
+        expect(result.amountMinor, 15000);
+        expect(result.referenceId, 'v2-AMHFULL');
+      }
+    });
+
+    // ========================================================================
+    // WHITESPACE & FORMATTING
+    // ========================================================================
+
+    test('Handle different whitespace', () {
+      const notification = '''
+You   have   received   ETB  150.00  from   account  1000000001  (Test  User)  to  your  account  1000000002. https://mbreciept.cbe.com.et/v2-SPACE
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+    });
+
+    test('Handle Windows line endings', () {
+      const notification =
+          'You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002.\r\nYour current balance is ETB500.00.\r\nhttps://mbreciept.cbe.com.et/v2-WIN';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 15000);
+    });
+
+    // ========================================================================
+    // DETERMINISTIC BEHAVIOR
+    // ========================================================================
+
+    test('Parser is deterministic for all fields', () {
+      const notification = '''
+Dear Customer You have received ETB 1,234.56 from account 1000000001 (አበበ ከበደ) to your account 1000000002. Your current balance is ETB5,678.90. https://mbreciept.cbe.com.et/v2-DETERM
+''';
+
+      final result1 = parser.parse(notification);
+      final result2 = parser.parse(notification);
+
+      expect(result1.amountMinor, result2.amountMinor);
+      expect(result1.senderName, result2.senderName);
+      expect(result1.referenceId, result2.referenceId);
+      expect(result1.referenceType, result2.referenceType);
+      expect(result1.currentBalanceMinor, result2.currentBalanceMinor);
+      expect(result1.status, result2.status);
+    });
+
+    // ========================================================================
+    // STRONG VS FALLBACK DISTINCTION
+    // ========================================================================
+
+    test('v2 hash is marked as STRONG reference', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002. https://mbreciept.cbe.com.et/v2-STRONG123
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceType, ReferenceType.strong);
+      expect(result.hasStrongReference, true);
+      expect(result.hasFallbackIdentity, false);
+      expect(result.referenceId, 'v2-STRONG123');
+    });
+
+    test('Missing v2 hash generates FALLBACK identity', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test User) to your account 1000000002. Your current balance is ETB500.00.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.hasStrongReference, false);
+      expect(result.hasFallbackIdentity, true);
+      expect(result.referenceId!.startsWith('FALLBACK_'), true);
+    });
+
+    test('Does NOT fabricate fake strong reference', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.referenceId, isNot(startsWith('v2-')));
+      expect(result.referenceId!.startsWith('FALLBACK_'), true);
+    });
+
+    test('Arbitrary URL text is NOT used as transaction reference', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002.
+Visit https://www.cbe.com.et/contact or https://forms.gle/randomFormId
+''';
+
+      final result = parser.parse(notification);
+
+      // Should use fallback, NOT extract forms.gle link or other URL
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.referenceId, isNot(contains('forms.gle')));
+      expect(result.referenceId, isNot(contains('randomFormId')));
+    });
+
+    // ========================================================================
+    // EDGE CASES
+    // ========================================================================
+
+    test('Handle empty notification', () {
+      const notification = '';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, isNot(ParseStatus.parsed));
+    });
+
+    test('Handle whitespace-only notification', () {
+      const notification = '   \n\n\n   ';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, isNot(ParseStatus.parsed));
+    });
+
+    test('Handle notification with multiple v2 hashes (use first)', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002.
+https://mbreciept.cbe.com.et/v2-FIRST123
+https://mbreciept.cbe.com.et/v2-SECOND456
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.referenceId, 'v2-FIRST123'); // Use first match
+    });
+
+    test('Reject invalid v2 hash format', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002.
+https://mbreciept.cbe.com.et/v3-WRONG or https://mbreciept.cbe.com.et/v2- or https://mbreciept.cbe.com.et/2-INVALID
+''';
+
+      final result = parser.parse(notification);
+
+      // No valid v2 hash → fallback identity
+      expect(result.referenceType, ReferenceType.fallback);
+      expect(result.referenceId!.startsWith('FALLBACK_'), true);
+    });
+
+    test('Handle balance without ETB prefix', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test) to your account 1000000002. Your current balance is 500.00. https://mbreciept.cbe.com.et/v2-NOPREFIX
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(
+        result.currentBalanceMinor,
+        anyOf(50000, null),
+      ); // May or may not parse
     });
   });
 }

@@ -90,10 +90,32 @@ abstract class BankNotificationParser {
 
 ---
 
-## ✅ Sub-Task 1.2: TelebirrParser (COMPLETE)
+## ✅ Sub-Task 1.2: TelebirrParser (COMPLETE with WARNINGS)
 
 **File:** `lib/services/payment_notification_parser.dart` (updated)
 **Test File:** `test/payment_notification_parser_test.dart` (new)
+
+### ⚠️ CRITICAL WARNING: NOTIFICATION PATTERNS NOT VERIFIED
+
+**Status:** PROTOTYPE - Not production-ready
+
+**Issue:**
+- Real Telebirr notification samples **NOT found** in project
+- Parser patterns are **educated guesses** based on documentation only
+- Regex patterns **NOT verified** against actual Telebirr notifications
+
+**Source of Patterns:**
+1. Documentation references (PHASE3_COMPLETE_FLOW.md)
+2. Common Ethiopian bank notification formats
+3. Assumed mobile money structures
+
+**Production Deployment Requirements:**
+1. ✅ Obtain actual Telebirr notification samples
+2. ✅ Verify regex patterns against real data
+3. ✅ Update patterns via Remote Config (Task 9)
+4. ✅ Test with production notifications before deployment
+
+---
 
 ### የተፈጠሩ Components:
 
@@ -271,3 +293,54 @@ Waiting for user approval before proceeding.
 
 **Last Updated:** 2026-08-21
 **Status:** Sub-Task 1.2 COMPLETE ✅
+
+
+---
+
+## ⚠️ CRITICAL PRODUCTION WARNING
+
+### **Unverified Notification Patterns**
+
+**Status:** 🔴 PROTOTYPE ONLY - NOT PRODUCTION-READY
+
+**Issue:**
+- Real Telebirr notification samples **NOT found** in project codebase
+- Parser patterns are **educated guesses** based on:
+  - Documentation references (PHASE3_COMPLETE_FLOW.md)
+  - Common Ethiopian bank notification formats  
+  - Assumed mobile money structures
+
+**Risk:**
+- Regex patterns may not match actual Telebirr notification format
+- Parser may return `ParseStatus.invalidAmount` for valid notifications
+- Production deployment would result in zero payments detected
+
+**Required Before Production:**
+1. ✅ Obtain actual Telebirr notification samples from owner devices
+2. ✅ Verify all regex patterns (amount, sender, reference, date) against real data
+3. ✅ Update patterns based on actual format
+4. ✅ Implement Remote Config pattern updates (Task 9)
+5. ✅ Beta test with real Telebirr users
+6. ✅ Log unparsed notifications for pattern analysis
+
+**Verification Needed:**
+- [ ] English notification format
+- [ ] Amharic notification format
+- [ ] Reference ID format ("Ref:" vs "Reference:" vs other)
+- [ ] Amount format (decimal places, separators)
+- [ ] Sender name format
+- [ ] Balance format
+- [ ] Date/time format
+- [ ] Line breaks and whitespace patterns
+
+**Current Code Status:**
+- ✅ Parser architecture correct
+- ✅ Data models correct
+- ✅ Test framework complete
+- ⚠️ Regex patterns UNVERIFIED
+- ⚠️ Production deployment BLOCKED until verification
+
+---
+
+**Last Updated:** 2026-08-21
+**Status:** Task 1.2 technically complete, but requires production verification
