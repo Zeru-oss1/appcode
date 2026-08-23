@@ -21,7 +21,28 @@ class ParsedPaymentNotification {
 
   /// Sender name extracted from notification
   /// Can be Amharic or English: "አበበ ከበደ" or "ABEBE KEBEDE"
+  /// Can be organization: "Commercial Bank of Ethiopia"
   final String? senderName;
+
+  /// Receiver/destination account extracted from notification
+  ///
+  /// This is the owner's account identifier that received the payment.
+  ///
+  /// Examples:
+  /// - CBE: "1000******1234" (masked)
+  /// - Telebirr: "251900277951"
+  /// - May be null if not present in notification
+  ///
+  /// IMPORTANT IDENTITY SEPARATION:
+  /// - receiverAccount = owner's account that received money
+  /// - senderName = payer who sent money
+  /// - These are DIFFERENT entities
+  ///
+  /// PRIVACY RULE:
+  /// - If full account number present, may need masking for employee
+  /// - Employee-facing projection decided separately
+  /// - This field stores what parser extracts
+  final String? receiverAccount;
 
   /// Current balance in minor units (cents)
   /// Example: 206.33 ETB = 20633 cents
@@ -49,14 +70,32 @@ class ParsedPaymentNotification {
   /// - missing: No reference available
   final ReferenceType referenceType;
 
-  /// Bank's timestamp from notification
+  /// Bank's timestamp from notification text
   ///
-  /// Rule 6: Source event time (when payment actually happened)
+  /// ⚠️ CRITICAL: This is the transaction time from the bank notification TEXT
+  /// Example: "Date: 20/08/2026 14:30" → parsed DateTime
+  ///
+  /// If missing in notification → null (NOT DateTime.now())
+  ///
+  /// Rule 6: Source event time (when bank says payment happened)
   final DateTime? sourceEventTime;
+
+  /// Android notification received timestamp
+  ///
+  /// ⚠️ DEVICE TIME: When notification arrived at device
+  /// This comes from Android Notification object, NOT notification text
+  ///
+  /// May be inaccurate if user changed device clock
+  ///
+  /// Rule: Device timestamp for ordering/deduplication hints only
+  final DateTime? notificationReceivedAt;
 
   /// Parser execution timestamp
   ///
-  /// Rule 6: Processing time (when we parsed the notification)
+  /// ⚠️ LOCAL PROCESSING TIME: When PayBirr parsed this notification
+  /// This will be replaced by authoritative server timestamp in Firestore
+  ///
+  /// Rule 6: Processing time (NOT source event time, NOT server timestamp)
   final DateTime createdAt;
 
   /// Raw notification text (LOCAL DEBUG ONLY)
@@ -73,9 +112,11 @@ class ParsedPaymentNotification {
     required this.referenceType,
     this.amountMinor,
     this.senderName,
+    this.receiverAccount,
     this.currentBalanceMinor,
     this.referenceId,
     this.sourceEventTime,
+    this.notificationReceivedAt,
     this.localRawPayload,
   });
 
@@ -102,6 +143,15 @@ class ParsedPaymentNotification {
     return amountMinor! / 100.0;
   }
 
+  /// Display balance in birr (for UI only)
+  ///
+  /// Rule 1: Convert int to double ONLY for display
+  /// WARNING: NEVER use this for financial calculations!
+  double? get displayBalance {
+    if (currentBalanceMinor == null) return null;
+    return currentBalanceMinor! / 100.0;
+  }
+
   /// Check if reference is strong provider reference
   bool get hasStrongReference => referenceType == ReferenceType.strong;
 
@@ -124,6 +174,7 @@ class ParsedPaymentNotification {
         'provider: $providerId, '
         'amount: ${displayAmount?.toStringAsFixed(2)} ETB, '
         'sender: $senderName, '
+        'receiver: $receiverAccount, '
         'ref: $referenceId, '
         'refType: $referenceType, '
         'sourceTime: $sourceEventTime, '
@@ -137,9 +188,12 @@ class ParsedPaymentNotification {
     String? providerId,
     int? amountMinor,
     String? senderName,
+    String? receiverAccount,
+    int? currentBalanceMinor,
     String? referenceId,
     ReferenceType? referenceType,
     DateTime? sourceEventTime,
+    DateTime? notificationReceivedAt,
     DateTime? createdAt,
     String? localRawPayload,
   }) {
@@ -148,9 +202,13 @@ class ParsedPaymentNotification {
       providerId: providerId ?? this.providerId,
       amountMinor: amountMinor ?? this.amountMinor,
       senderName: senderName ?? this.senderName,
+      receiverAccount: receiverAccount ?? this.receiverAccount,
+      currentBalanceMinor: currentBalanceMinor ?? this.currentBalanceMinor,
       referenceId: referenceId ?? this.referenceId,
       referenceType: referenceType ?? this.referenceType,
       sourceEventTime: sourceEventTime ?? this.sourceEventTime,
+      notificationReceivedAt:
+          notificationReceivedAt ?? this.notificationReceivedAt,
       createdAt: createdAt ?? this.createdAt,
       localRawPayload: localRawPayload ?? this.localRawPayload,
     );

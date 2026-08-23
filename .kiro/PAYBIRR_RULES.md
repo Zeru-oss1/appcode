@@ -702,6 +702,18 @@ Two employees claim same payment at same time
 
 ---
 
-**Last Updated:** 2026-08-21
-**Version:** 2.0 (Added Scalability Rules 17-26)
+**Last Updated:** 2026-08-22
+**Version:** 2.1 (Added Payment Parser Requirements Reference)
 **Status:** Active
+
+---
+
+## 🔗 Related Documentation
+
+- **Payment Parser Requirements:** `.kiro/PAYMENT_PARSER_REQUIREMENTS.md`
+  - Real notification samples
+  - Global business rules
+  - Privacy boundary specifications
+  - Premium bank architecture
+  - Remote Config strategy
+  - **🔴 MANDATORY READ before Task 1.4**

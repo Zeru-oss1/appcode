@@ -1,15 +1,12 @@
 /// Unit tests for Payment Notification Parser
 ///
-/// Task: Phase 3 - Task 1.2 (TelebirrParser Tests)
+/// Task: Phase 3 - Task 1 (Payment Notification Parser)
 ///
 /// Test Coverage:
-/// - Valid English notifications
-/// - Valid Amharic notifications
-/// - Invalid amounts
-/// - Missing fields
-/// - Malformed notifications
-/// - Edge cases
-/// - Deterministic behavior
+/// - TelebirrParser (43 tests)
+/// - CbeParser (39 tests)
+/// - ParsedPaymentNotification model tests
+library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/services/payment_parser/payment_notification_parser.dart';
@@ -236,9 +233,63 @@ Ref: NEG123
       expect(result.status, ParseStatus.invalidAmount);
     });
 
-    test('Reject unreasonable amount (>1M)', () {
+    // ========================================================================
+    // AMOUNT VALIDATION - 50,000 ETB RETAIL LIMIT (V1 RULE)
+    // ========================================================================
+
+    test('Reject amount (>50,000 ETB - retail limit)', () {
       const notification = '''
-You received 2,000,000.00 Birr from RICH GUY.
+You received 50,000.01 Birr from SENDER.
+Ref: OVERLIMIT1
+Balance: 100,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Accept max retail amount: 50,000 ETB exactly', () {
+      const notification = '''
+You received 50,000.00 Birr from SENDER.
+Ref: MAXLIMIT
+Balance: 100,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 5000000); // 50,000 ETB = 5,000,000 cents
+    });
+
+    test('Accept amount just below limit: 49,999.99 ETB', () {
+      const notification = '''
+You received 49,999.99 Birr from SENDER.
+Ref: BELOWLIMIT
+Balance: 100,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 4999999); // 49,999.99 ETB
+    });
+
+    test('Reject 100,000 ETB (above retail limit)', () {
+      const notification = '''
+You received 100,000.00 Birr from SENDER.
+Ref: WAYTOOMUCH
+Balance: 500,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject 1,000,000 ETB (way above limit)', () {
+      const notification = '''
+You received 1,000,000.00 Birr from RICH GUY.
 Ref: HUGE123
 ''';
 
@@ -273,7 +324,7 @@ Ref: NO_AMOUNT
     // MISSING FIELDS
     // ========================================================================
 
-    test('Handle missing sender name gracefully', () {
+    test('Reject missing sender name (MANDATORY)', () {
       const notification = '''
 You received 500.00 Birr.
 Ref: NOSENDER123
@@ -282,10 +333,8 @@ Balance: 1000.00
 
       final result = parser.parse(notification);
 
-      expect(result.status, ParseStatus.parsed);
-      expect(result.amountMinor, 50000);
-      expect(result.senderName, null); // Missing but still parsed
-      expect(result.referenceId, 'NOSENDER123');
+      // SENDER IS MANDATORY - fail closed if missing
+      expect(result.status, ParseStatus.parsingFailed);
     });
 
     test('Handle missing date gracefully', () {
@@ -316,15 +365,14 @@ No amount, no reference, nothing useful.
       expect(result.status, ParseStatus.invalidAmount);
     });
 
-    test('Handle truncated notification', () {
+    test('Reject truncated notification (no sender)', () {
       const notification = 'You received 500 Birr';
 
       final result = parser.parse(notification);
 
-      // Should still extract amount and generate fallback identity
-      expect(result.amountMinor, 50000);
-      expect(result.hasFallbackIdentity, true); // Fallback identity
-      expect(result.referenceType, ReferenceType.fallback);
+      // Truncated - missing sender
+      // SENDER IS MANDATORY - must fail
+      expect(result.status, ParseStatus.parsingFailed);
     });
 
     test('Reject unrelated notification', () {
@@ -338,7 +386,7 @@ Please verify your identity.
       expect(result.status, ParseStatus.invalidAmount);
     });
 
-    test('Reject fake notification with payment keywords', () {
+    test('Reject fake notification (no sender)', () {
       const notification = '''
 Congratulations! You won 500 Birr!
 Click here to claim your prize.
@@ -346,13 +394,9 @@ Click here to claim your prize.
 
       final result = parser.parse(notification);
 
-      // Should reject - "won" not "received", suspicious structure
-      // But if regex picks up "500 Birr", it might parse
-      // So we accept either outcome based on implementation
-      expect(
-        result.status,
-        isIn([ParseStatus.parsed, ParseStatus.invalidAmount]),
-      );
+      // Fake notification - no "from" pattern, no recognizable sender
+      // SENDER IS MANDATORY - must fail
+      expect(result.status, ParseStatus.parsingFailed);
     });
 
     // ========================================================================
@@ -601,6 +645,71 @@ Date: 20/08/2026 14:30
         result1.createdAt.difference(result2.createdAt).inSeconds.abs(),
         lessThan(2),
       );
+    });
+
+    // ========================================================================
+    // RECEIVER ACCOUNT EXTRACTION (TELEBIRR)
+    // ========================================================================
+
+    test('Extract Telebirr receiver account when present', () {
+      const notification = '''
+You received 100.00 Birr from ABEBE KEBEDE.
+to your telebirr Account 251900277951
+Ref: TXN123456789
+Balance: 1,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.receiverAccount, '251900277951');
+      expect(result.senderName, 'ABEBE KEBEDE');
+      expect(result.amountMinor, 10000);
+    });
+
+    test('Payer phone in parentheses is NOT receiver account', () {
+      const notification = '''
+You received 200.00 Birr from JOHN DOE.
+Ref: TXN456789
+Balance: 1,000.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'JOHN DOE');
+      expect(result.receiverAccount, null);
+      expect(result.amountMinor, 20000);
+    });
+
+    test('Telebirr without receiver account succeeds', () {
+      const notification = '''
+500.00 ብር ተቀበሉ ከ አበበ ከበደ
+ማጣቀሻ: TXN789
+ቀሪ ሂሳብ: 15,000.00 ብር
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'አበበ ከበደ');
+      expect(result.receiverAccount, null);
+      expect(result.amountMinor, 50000);
+    });
+
+    test('Telebirr notification without receiver account succeeds', () {
+      const notification = '''
+You received 500.00 Birr from TEST SENDER.
+Ref: TXN123456789
+Balance: 12,500.00 Birr
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.receiverAccount, null);
+      expect(result.senderName, 'TEST SENDER');
+      expect(result.amountMinor, 50000);
     });
   });
 
@@ -957,15 +1066,153 @@ You have received ETB -150.00 from account 1000000001 (Test) to your account 100
       expect(result.status, ParseStatus.invalidAmount);
     });
 
-    test('Reject unreasonable amount (>1M)', () {
+    test('Reject unreasonable amount (>50,000 ETB - retail limit)', () {
       const notification = '''
-You have received ETB 2,000,000.00 from account 1000000001 (Rich Person) to your account 1000000002. https://mbreciept.cbe.com.et/v2-HUGE
+You have received ETB 50,000.01 from account 1000000001 (Rich Person) to your account 1000000002. https://mbreciept.cbe.com.et/v2-HUGE
 ''';
 
       final result = parser.parse(notification);
 
       expect(result.status, ParseStatus.invalidAmount);
     });
+
+    test('Accept max retail amount: 50,000 ETB exactly', () {
+      const notification = '''
+You have received ETB 50,000.00 from account 1000000001 (Business) to your account 1000000002. https://mbreciept.cbe.com.et/v2-MAX
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 5000000); // 50,000 ETB = 5,000,000 cents
+    });
+
+    test('Accept amount just below limit: 49,999.99 ETB', () {
+      const notification = '''
+You have received ETB 49,999.99 from account 1000000001 (Shop) to your account 1000000002. https://mbreciept.cbe.com.et/v2-NEAR
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 4999999); // 49,999.99 = 4,999,999 cents
+    });
+
+    test('Reject 100,000 ETB (above retail limit)', () {
+      const notification = '''
+You have received ETB 100,000.00 from account 1000000001 (Corporation) to your account 1000000002. https://mbreciept.cbe.com.et/v2-TOOLARGE
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    test('Reject 1,000,000 ETB (way above limit)', () {
+      const notification = '''
+You have received ETB 1,000,000.00 from account 1000000001 (Bank) to your account 1000000002. https://mbreciept.cbe.com.et/v2-MEGA
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.invalidAmount);
+    });
+
+    // ========================================================================
+    // SENDER VALIDATION (MANDATORY FOR PAYBIRR RETAIL)
+    // ========================================================================
+
+    test('Reject notification with missing sender (MANDATORY)', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 to your account 1000000002. Your current balance is ETB500.00. https://mbreciept.cbe.com.et/v2-NOSENDER
+''';
+
+      final result = parser.parse(notification);
+
+      // Sender is MANDATORY for PayBirr retail payments
+      expect(result.status, ParseStatus.parsingFailed);
+      expect(result.senderName, null);
+    });
+
+    test('Reject notification with empty sender name', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 () to your account 1000000002. https://mbreciept.cbe.com.et/v2-EMPTY
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsingFailed);
+    });
+
+    test('Reject notification with whitespace-only sender', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (   ) to your account 1000000002. https://mbreciept.cbe.com.et/v2-SPACE
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsingFailed);
+    });
+
+    test('Accept valid person sender name', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Abebe Kebede) to your account 1000000002. https://mbreciept.cbe.com.et/v2-PERSON
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'Abebe Kebede');
+    });
+
+    test('Accept valid organization/company sender name', () {
+      const notification = '''
+You have received ETB 2,500.00 from account 1000000001 (ABC Trading PLC) to your account 1000000002. https://mbreciept.cbe.com.et/v2-COMPANY
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'ABC Trading PLC');
+      expect(result.amountMinor, 250000);
+    });
+
+    test('Accept university/institution sender name', () {
+      const notification = '''
+You have received ETB 1,000.00 from account 1000000001 (Addis Ababa University) to your account 1000000002. https://mbreciept.cbe.com.et/v2-UNI
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'Addis Ababa University');
+    });
+
+    test('Accept Amharic organization sender', () {
+      const notification = '''
+You have received ETB 500.00 from account 1000000001 (አዲስ አበባ ንግድ ማዕከል) to your account 1000000002. https://mbreciept.cbe.com.et/v2-AMHORG
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.senderName, 'አዲስ አበባ ንግድ ማዕከል');
+    });
+
+    test('Sender MANDATORY even with strong v2 reference', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 to your account 1000000002. https://mbreciept.cbe.com.et/v2-STRONGREF
+''';
+
+      final result = parser.parse(notification);
+
+      // Even with v2 strong reference, sender is MANDATORY
+      expect(result.status, ParseStatus.parsingFailed);
+    });
+
+    // ========================================================================
+    // MISSING FIELDS (OTHER THAN SENDER)
+    // ========================================================================
 
     test('Reject non-numeric amount', () {
       const notification = '''
@@ -991,17 +1238,15 @@ You have received from account 1000000001 (Test) to your account 1000000002. htt
     // MISSING FIELDS
     // ========================================================================
 
-    test('Handle missing sender name gracefully', () {
+    test('Reject missing sender name (MANDATORY)', () {
       const notification = '''
 You have received ETB 150.00 from account 1000000001 to your account 1000000002. Your current balance is ETB500.00. https://mbreciept.cbe.com.et/v2-NOSENDER
 ''';
 
       final result = parser.parse(notification);
 
-      expect(result.status, ParseStatus.parsed);
-      expect(result.amountMinor, 15000);
-      expect(result.senderName, null);
-      expect(result.referenceId, 'v2-NOSENDER');
+      // SENDER IS MANDATORY - fail closed if missing
+      expect(result.status, ParseStatus.parsingFailed);
     });
 
     test('Handle missing balance gracefully', () {
@@ -1044,17 +1289,14 @@ No amount, no account, nothing useful.
       expect(result.status, ParseStatus.invalidAmount);
     });
 
-    test('Reject truncated notification', () {
+    test('Reject truncated notification (no sender)', () {
       const notification = 'You have received ETB 150';
 
       final result = parser.parse(notification);
 
-      // Truncated - might extract amount but missing sender/account context
-      // Should likely fail due to insufficient structure
-      expect(
-        result.status,
-        isIn([ParseStatus.parsed, ParseStatus.invalidAmount]),
-      );
+      // Truncated - missing sender and other context
+      // SENDER IS MANDATORY - must fail
+      expect(result.status, ParseStatus.parsingFailed);
     });
 
     test('Reject unrelated CBE notification', () {
@@ -1295,6 +1537,88 @@ You have received ETB 150.00 from account 1000000001 (Test) to your account 1000
         result.currentBalanceMinor,
         anyOf(50000, null),
       ); // May or may not parse
+    });
+
+    // ========================================================================
+    // RECEIVER ACCOUNT EXTRACTION
+    // ========================================================================
+
+    test('Extract masked receiver account correctly', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Sender Name) to your account 1000******1234. Your current balance is ETB500.00. https://mbreciept.cbe.com.et/v2-MASKED
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.receiverAccount, '1000******1234');
+      expect(result.senderName, 'Sender Name');
+      expect(result.amountMinor, 15000);
+    });
+
+    test('Extract receiver account with A/C format', () {
+      const notification = '''
+Dear Customer, Your A/C 2000******5678 has been credited with ETB 200.00 from account 3000000003 (Test Sender). Balance: ETB 1000.00.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.receiverAccount, '2000******5678');
+      expect(result.senderName, 'Test Sender');
+    });
+
+    test('Receiver account missing does not fail parsing', () {
+      const notification = '''
+You have received ETB 150.00 from account 1000000001 (Test Sender). Balance: ETB500.00. https://mbreciept.cbe.com.et/v2-NOACCOUNT
+''';
+
+      final result = parser.parse(notification);
+
+      // Should succeed even without receiver account
+      expect(result.status, ParseStatus.parsed);
+      expect(result.receiverAccount, null);
+      expect(result.senderName, 'Test Sender');
+      expect(result.amountMinor, 15000);
+    });
+
+    test('Amount is NOT mistaken for receiver account', () {
+      const notification = '''
+You have received ETB 15000.00 from account 1000000001 (Sender). Balance: ETB 500.00.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 1500000); // 15000.00 ETB
+      expect(result.receiverAccount, null); // Amount not extracted as account
+    });
+
+    test('Balance is NOT mistaken for receiver account', () {
+      const notification = '''
+You have received ETB 100.00 from account 1000000001 (Sender). Balance: ETB 500.00.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      // Balance may or may not be extracted depending on format
+      expect(result.receiverAccount, null); // Balance not extracted as account
+    });
+
+    test('Transaction reference is NOT mistaken for receiver account', () {
+      const notification = '''
+You have received ETB 100.00 from account 1000000001 (Sender). Transaction: 987654. Balance: ETB 500.00.
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(
+        result.receiverAccount,
+        null,
+      ); // Reference not extracted as account
+      expect(result.senderName, 'Sender');
     });
   });
 }

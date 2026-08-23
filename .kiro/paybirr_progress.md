@@ -40,6 +40,95 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 
 ## 🔄 CURRENT WORK
 
+### **Phase 3: Payment Notification Parser (In Progress)**
+
+#### **✅ Sub-Task 1.1: Data Models (COMPLETE)**
+**Status:** ✅ Implemented
+
+**Completed:**
+1. ✅ `ParseStatus` enum (parsed, invalidAmount, parsingFailed, unsupportedProvider)
+2. ✅ `ReferenceType` enum (strong, fallback, missing)
+3. ✅ `ParsedPaymentNotification` model
+   - ✅ Integer money (amountMinor in cents)
+   - ✅ sourceEventTime (from notification text) vs notificationReceivedAt (Android) vs createdAt (parser)
+   - ✅ Strong vs fallback reference distinction
+   - ✅ currentBalanceMinor (CBE)
+   - ✅ Privacy: localRawPayload NOT sent to Firestore
+
+**Files Created:**
+- `lib/services/payment_parser/models/parse_status.dart`
+- `lib/services/payment_parser/models/reference_type.dart`
+- `lib/services/payment_parser/models/parsed_payment_notification.dart`
+
+---
+
+#### **✅ Sub-Task 1.2: TelebirrParser (COMPLETE)**
+**Status:** ✅ Implemented with 43 tests
+
+**Completed:**
+1. ✅ English notification parsing
+2. ✅ Amharic notification parsing (architecture ready)
+3. ✅ Amount extraction (ETB format with commas)
+4. ✅ Sender name extraction (Unicode-safe)
+5. ✅ Strong reference extraction (TXN, REF patterns)
+6. ✅ Fallback identity (deterministic, NO timestamp)
+7. ✅ sourceEventTime extraction
+8. ✅ Fail-closed behavior (reject invalid/zero/negative amounts)
+9. ✅ 43/43 tests passing
+
+**Files Created:**
+- `lib/services/payment_parser/parsers/bank_notification_parser.dart`
+- `lib/services/payment_parser/parsers/telebirr_parser.dart`
+- `test/payment_notification_parser_test.dart`
+
+---
+
+#### **✅ Sub-Task 1.3: CBE Parser + Timestamp Architecture (COMPLETE)**
+**Status:** ✅ Implemented with timestamp corrections
+
+**Completed:**
+1. ✅ Model updated: `notificationReceivedAt` field added
+2. ✅ Timestamp distinction documented:
+   - sourceEventTime: from notification TEXT (null if missing)
+   - notificationReceivedAt: from Android Notification object (device time)
+   - createdAt: parser processing time (will be server timestamp in Firestore)
+3. ✅ CBE English notification parsing (real sample)
+4. ✅ v2 receipt hash extraction (STRONG reference)
+5. ✅ Amount + sender + balance extraction
+6. ✅ Fallback identity (deterministic, NO timestamp)
+7. ✅ Amharic architecture prepared
+8. ✅ Parser interface updated (optional notificationReceivedAt parameter)
+9. ✅ TelebirrParser updated
+10. ✅ CbeParser updated
+11. ✅ 82/82 tests passing
+12. ✅ flutter analyze clean
+13. ✅ Privacy: localRawPayload NOT sent to Firestore
+
+**Financial Safety Rules Applied:**
+- ✅ sourceEventTime = null if missing (NOT DateTime.now())
+- ✅ Integer money (amountMinor in cents)
+- ✅ Strong vs fallback reference distinction
+- ✅ Sender optional if strong reference exists
+- ✅ Organization/company sender supported
+- ✅ Fail-closed behavior (reject invalid amounts)
+
+**Files Modified:**
+- `lib/services/payment_parser/models/parsed_payment_notification.dart` (added notificationReceivedAt)
+- `lib/services/payment_parser/parsers/bank_notification_parser.dart` (interface updated)
+- `lib/services/payment_parser/parsers/telebirr_parser.dart` (signature updated)
+- `lib/services/payment_parser/parsers/cbe_parser.dart` (signature updated)
+- `.kiro/paybirr_progress.md` (progress tracked)
+
+**Waiting For:**
+- Real Telebirr notification samples (user will provide later)
+- Real Amharic CBE samples (for pattern verification)
+- CBE Birr format samples (if different from CBE Mobile)
+
+**Next:**
+- Sub-Task 1.4: Main PaymentNotificationParser Service (when approved)
+
+---
+
 ### **Phase 2: Employee Flow & Connection (In Progress)**
 
 #### **✅ Step 2.1: Owner-Employee Connection (COMPLETE!)**

@@ -10,6 +10,7 @@
 /// final parser = TelebirrParser();
 /// final result = parser.parse(notificationText);
 /// ```
+library;
 
 // Models
 export 'models/parse_status.dart';

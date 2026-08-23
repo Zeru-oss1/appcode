@@ -36,7 +36,10 @@ class CbeParser implements BankNotificationParser {
   static const String packageName = 'com.cbe.mobile';
 
   @override
-  ParsedPaymentNotification parse(String notificationText) {
+  ParsedPaymentNotification parse(
+    String notificationText, {
+    DateTime? notificationReceivedAt,
+  }) {
     final now = DateTime.now();
 
     try {
@@ -51,15 +54,43 @@ class CbeParser implements BankNotificationParser {
           providerId: providerId,
           referenceType: ReferenceType.missing,
           createdAt: now,
+          notificationReceivedAt: notificationReceivedAt,
           localRawPayload: notificationText,
         );
       }
 
-      // Extract sender name
+      // Extract sender name (MANDATORY for PayBirr retail payments)
       final senderName = _extractSenderName(normalized);
 
+      // CRITICAL BUSINESS RULE: Sender is MANDATORY
+      // PayBirr targets retail shops - sender identity must exist
+      // Organization/company names are valid (not just person names)
+      if (senderName == null || senderName.trim().isEmpty) {
+        return ParsedPaymentNotification(
+          status: ParseStatus.parsingFailed,
+          providerId: providerId,
+          referenceType: ReferenceType.missing,
+          createdAt: now,
+          notificationReceivedAt: notificationReceivedAt,
+          localRawPayload: notificationText,
+        );
+      }
+
+      // Extract receiver account (OPTIONAL)
+      // This is the owner's account that received the payment
+      // May be masked (e.g., "1000******1234") or full account number
+      final receiverAccount = _extractReceiverAccount(normalized);
+
+      // Extract current balance
+      final currentBalanceMinor = _extractBalance(normalized);
+
       // Extract reference ID and type
-      final refResult = _extractReferenceId(normalized, amountMinor);
+      final refResult = _extractReferenceId(
+        normalized,
+        amountMinor,
+        senderName,
+        currentBalanceMinor,
+      );
 
       // Extract source event time (CBE doesn't include timestamp typically)
       final sourceEventTime = _extractDateTime(normalized);
@@ -70,9 +101,12 @@ class CbeParser implements BankNotificationParser {
         providerId: providerId,
         amountMinor: amountMinor,
         senderName: senderName,
+        receiverAccount: receiverAccount,
+        currentBalanceMinor: currentBalanceMinor,
         referenceId: refResult.referenceId,
         referenceType: refResult.type,
         sourceEventTime: sourceEventTime, // Likely null for CBE
+        notificationReceivedAt: notificationReceivedAt, // Android timestamp
         createdAt: now,
         localRawPayload: notificationText,
       );
@@ -83,6 +117,7 @@ class CbeParser implements BankNotificationParser {
         providerId: providerId,
         referenceType: ReferenceType.missing,
         createdAt: now,
+        notificationReceivedAt: notificationReceivedAt,
         localRawPayload: notificationText,
       );
     }
@@ -93,10 +128,7 @@ class CbeParser implements BankNotificationParser {
   /// - Normalize line breaks
   /// - Preserve Unicode (Amharic)
   String _normalizeText(String text) {
-    return text
-        .replaceAll('\r\n', '\n')
-        .replaceAll('\r', '\n')
-        .trim();
+    return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
   }
 
   /// Extract amount and convert to minor units (cents)
@@ -168,8 +200,10 @@ class CbeParser implements BankNotificationParser {
       final amount = double.tryParse(cleaned);
       if (amount == null || amount <= 0) return null;
 
-      // Validate reasonable range
-      if (amount > 10000000) return null; // Max 10M ETB
+      // Validate reasonable range for retail business
+      // PayBirr targets small/medium shops, cafes, restaurants
+      // Maximum: 50,000 ETB = 5,000,000 minor units
+      if (amount > 50000) return null;
 
       // Convert to minor units (cents)
       // Rule 1: Multiply by 100 and convert to int
@@ -203,9 +237,7 @@ class CbeParser implements BankNotificationParser {
     }
 
     // Amharic pattern: "ከሂሳብ ... (NAME)" (UNVERIFIED)
-    final amharicPattern = RegExp(
-      r'ከሂሳብ\s+[\d\*]+\s*\(([^)]+)\)',
-    );
+    final amharicPattern = RegExp(r'ከሂሳብ\s+[\d\*]+\s*\(([^)]+)\)');
 
     final amharicMatch = amharicPattern.firstMatch(text);
     if (amharicMatch != null) {
@@ -222,6 +254,57 @@ class CbeParser implements BankNotificationParser {
     return null;
   }
 
+  /// Extract receiver/destination account
+  ///
+  /// This is the owner's account that received the payment
+  ///
+  /// CBE Pattern examples:
+  /// - "to your account 1000******1234"
+  /// - "your A/C 1000******5678 has been credited"
+  ///
+  /// IMPORTANT:
+  /// - May be masked (e.g., "1000******1234")
+  /// - May be absent (returns null)
+  /// - Do NOT confuse with:
+  ///   - amount numbers
+  ///   - transaction reference
+  ///   - payer phone
+  ///   - current balance
+  ///
+  /// Rule 7: Unicode-safe (Amharic support if needed)
+  String? _extractReceiverAccount(String text) {
+    // English pattern: "to your account 1000******1234"
+    // or "your A/C 1000******1234"
+    final accountPatterns = [
+      RegExp(r'to your account\s+(\d+\*+\d+)', caseSensitive: false),
+      RegExp(r'your A/C\s+(\d+\*+\d+)', caseSensitive: false),
+      RegExp(r'your account\s+(\d+\*+\d+)', caseSensitive: false),
+    ];
+
+    for (final pattern in accountPatterns) {
+      final match = pattern.firstMatch(text);
+      if (match != null) {
+        final account = match.group(1)?.trim();
+        if (account != null && account.isNotEmpty) {
+          return account;
+        }
+      }
+    }
+
+    // Amharic pattern (if needed in future)
+    // "የእርስዎ ሂሳብ 1000******1234"
+    final amharicPattern = RegExp(r'የእርስዎ\s*ሂሳብ\s+(\d+\*+\d+)');
+    final amharicMatch = amharicPattern.firstMatch(text);
+    if (amharicMatch != null) {
+      final account = amharicMatch.group(1)?.trim();
+      if (account != null && account.isNotEmpty) {
+        return account;
+      }
+    }
+
+    return null;
+  }
+
   /// Extract reference ID and determine type
   ///
   /// Priority:
@@ -231,9 +314,14 @@ class CbeParser implements BankNotificationParser {
   /// CRITICAL: v2 hash is STRONG reference (verified pattern)
   /// Rule: Same notification → same fingerprint (deterministic)
   /// Rule 5: Reference ID as primary key
+  ///
+  /// IMPORTANT: senderName is guaranteed non-null when this is called
+  /// (validated in parse() method before calling this)
   ({String? referenceId, ReferenceType type}) _extractReferenceId(
     String text,
     int amountMinor,
+    String senderName, // Non-nullable - validated before calling
+    int? currentBalanceMinor,
   ) {
     // Try to extract v2 receipt hash (STRONG)
     // Pattern: https://mbreciept.cbe.com.et/v2-{hash}
@@ -253,12 +341,24 @@ class CbeParser implements BankNotificationParser {
     // Fallback: Generate deterministic fingerprint
     // Rule: Bank + Amount + Sender + Balance
     // CRITICAL: NO TIMESTAMP (same notification → same ID)
-    final senderName = _extractSenderName(text) ?? 'UNKNOWN';
-    final balanceMinor = _extractBalance(text) ?? 0;
-
-    // Clean sender name for fingerprint (remove spaces, normalize)
-    final cleanSender =
-        senderName.replaceAll(RegExp(r'\s+'), '_').toUpperCase();
+    //
+    // ⚠️ COLLISION RISK WARNING:
+    // If balance is missing or same sender makes multiple identical payments,
+    // the fallback identity may collide:
+    //   FALLBACK_cbe_15000_JOHN_DOE_0
+    //   FALLBACK_cbe_15000_JOHN_DOE_0 (same sender, same amount, same day)
+    //
+    // This is INTENTIONAL - fallback identity is deterministic, NOT unique.
+    // Task 2 Matching Logic MUST handle identical fallback candidates safely.
+    //
+    // DO NOT add DateTime.now() or timestamps to solve this - it breaks
+    // deterministic parsing (same input must produce same output).
+    //
+    // Note: senderName is guaranteed non-null here (validated above)
+    final cleanSender = senderName
+        .replaceAll(RegExp(r'\s+'), '_')
+        .toUpperCase();
+    final balanceMinor = currentBalanceMinor ?? 0;
 
     // Generate deterministic fallback identity
     final fallbackId =
@@ -278,6 +378,8 @@ class CbeParser implements BankNotificationParser {
     final patterns = [
       // English: "current balance is ETB206.33"
       RegExp(r'current balance is ETB\s*([\d,]+\.?\d*)', caseSensitive: false),
+      // "balance is 500.00" (without ETB)
+      RegExp(r'balance is\s+([\d,]+\.?\d*)', caseSensitive: false),
       RegExp(r'balance[:\s]+ETB\s*([\d,]+\.?\d*)', caseSensitive: false),
       // Amharic: "ቀሪ ሂሳብ ብር..." (UNVERIFIED)
       RegExp(r'ቀሪ\s*ሂሳብ\s*ብር\s*([\d,]+\.?\d*)'),
@@ -310,11 +412,9 @@ class CbeParser implements BankNotificationParser {
   DateTime? _extractDateTime(String text) {
     // CBE notifications don't typically include timestamps
     // If pattern found in future, implement here
-    
+
     // English date pattern (if ever present)
-    final datePattern = RegExp(
-      r'(\d{1,2})[/-](\d{1,2})[/-](\d{4})',
-    );
+    final datePattern = RegExp(r'(\d{1,2})[/-](\d{1,2})[/-](\d{4})');
 
     final match = datePattern.firstMatch(text);
     if (match != null) {

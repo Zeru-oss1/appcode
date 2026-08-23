@@ -48,7 +48,10 @@ class TelebirrParser implements BankNotificationParser {
   static const String packageName = 'com.ethiotelecom.telebirr';
 
   @override
-  ParsedPaymentNotification parse(String notificationText) {
+  ParsedPaymentNotification parse(
+    String notificationText, {
+    DateTime? notificationReceivedAt,
+  }) {
     final now = DateTime.now();
 
     try {
@@ -63,12 +66,32 @@ class TelebirrParser implements BankNotificationParser {
           providerId: providerId,
           referenceType: ReferenceType.missing,
           createdAt: now,
+          notificationReceivedAt: notificationReceivedAt,
           localRawPayload: notificationText,
         );
       }
 
       // Extract sender name
       final senderName = _extractSenderName(normalized);
+
+      // CRITICAL BUSINESS RULE: SENDER IS MANDATORY
+      // PayBirr retail payment notifications MUST have identifiable sender
+      // If sender missing/empty → fail closed (ParseStatus.parsingFailed)
+      // Organization/company names are valid (not just person names)
+      if (senderName == null || senderName.trim().isEmpty) {
+        return ParsedPaymentNotification(
+          status: ParseStatus.parsingFailed,
+          providerId: providerId,
+          referenceType: ReferenceType.missing,
+          createdAt: now,
+          notificationReceivedAt: notificationReceivedAt,
+          localRawPayload: notificationText,
+        );
+      }
+
+      // Extract receiver account (OPTIONAL)
+      // This is the owner's Telebirr account that received the payment
+      final receiverAccount = _extractReceiverAccount(normalized);
 
       // Extract reference ID and type
       final refResult = _extractReferenceId(normalized, amountMinor);
@@ -82,9 +105,11 @@ class TelebirrParser implements BankNotificationParser {
         providerId: providerId,
         amountMinor: amountMinor,
         senderName: senderName,
+        receiverAccount: receiverAccount,
         referenceId: refResult.referenceId,
         referenceType: refResult.type,
         sourceEventTime: sourceEventTime, // Can be null!
+        notificationReceivedAt: notificationReceivedAt, // Android timestamp
         createdAt: now,
         localRawPayload: notificationText,
       );
@@ -95,6 +120,7 @@ class TelebirrParser implements BankNotificationParser {
         providerId: providerId,
         referenceType: ReferenceType.missing,
         createdAt: now,
+        notificationReceivedAt: notificationReceivedAt,
         localRawPayload: notificationText,
       );
     }
@@ -178,8 +204,10 @@ class TelebirrParser implements BankNotificationParser {
       final amount = double.tryParse(cleaned);
       if (amount == null || amount <= 0) return null;
 
-      // Validate reasonable range
-      if (amount > 1000000) return null; // Max 1M ETB
+      // Validate reasonable range for retail business
+      // PayBirr V1 targets small/medium shops, cafes, restaurants
+      // Maximum: 50,000 ETB = 5,000,000 minor units (consistent across all banks)
+      if (amount > 50000) return null; // Max 50,000 ETB
 
       // Convert to minor units (cents)
       // Rule 1: Multiply by 100 and convert to int
@@ -218,18 +246,24 @@ class TelebirrParser implements BankNotificationParser {
   /// Patterns:
   /// - "from ABEBE KEBEDE" → "ABEBE KEBEDE"
   /// - "ከ አበበ ከበደ" → "አበበ ከበደ"
+  /// - "from የሻለቃ አበበ ከበደ" → "የሻለቃ አበበ ከበደ" (Unicode support)
+  /// - "received from JOHN የሻለቃ" → "JOHN የሻለቃ" (mixed)
   ///
   /// Rule 7: Unicode-safe (Amharic support)
   String? _extractSenderName(String text) {
-    // English pattern: "from NAME"
+    // English pattern with Unicode support: "from NAME" or "received from NAME"
+    // Allow English letters, Amharic Unicode (\u1200-\u137F), spaces
     final englishPattern = RegExp(
-      r'from\s+([A-Z][A-Za-z\s]+?)(?:\.|Ref:|Balance:|Date:|\n|$)',
+      r'(?:received\s+)?from\s+([\u1200-\u137FA-Za-z\s]+?)(?:\.|Ref:|Reference:|Txn:|Balance:|Date:|\n|$)',
       caseSensitive: false,
     );
 
     final englishMatch = englishPattern.firstMatch(text);
     if (englishMatch != null) {
-      return englishMatch.group(1)?.trim();
+      final name = englishMatch.group(1)?.trim();
+      if (name != null && name.isNotEmpty) {
+        return name;
+      }
     }
 
     // Amharic pattern: "ከ NAME"
@@ -239,7 +273,61 @@ class TelebirrParser implements BankNotificationParser {
 
     final amharicMatch = amharicPattern.firstMatch(text);
     if (amharicMatch != null) {
-      return amharicMatch.group(1)?.trim();
+      final name = amharicMatch.group(1)?.trim();
+      if (name != null && name.isNotEmpty) {
+        return name;
+      }
+    }
+
+    return null;
+  }
+
+  /// Extract receiver/destination account
+  ///
+  /// This is the owner's Telebirr account that received the payment
+  ///
+  /// Telebirr Patterns (from real samples):
+  /// - "to your telebirr Account 251900277951 - ABEBAW ABEBE MEKONNEN"
+  /// - May include account name after dash
+  ///
+  /// IMPORTANT IDENTITY SEPARATION:
+  /// - receiverAccount = owner's account (e.g., "251900277951")
+  /// - senderPhone = payer's masked phone (e.g., "2519****8943")
+  /// - These are DIFFERENT and must NOT be confused!
+  ///
+  /// CRITICAL:
+  /// - Payer phone like "2519****8943" is NOT receiverAccount
+  /// - Only extract account if it's clearly destination/receiver context
+  ///
+  /// Rule 7: Unicode-safe (Amharic support)
+  String? _extractReceiverAccount(String text) {
+    // English pattern: "to your telebirr Account {number}"
+    // Must have "to your" or "your telebirr Account" context
+    final accountPatterns = [
+      RegExp(r'to your telebirr Account\s+(\d+)', caseSensitive: false),
+      RegExp(r'your telebirr Account\s+(\d+)', caseSensitive: false),
+    ];
+
+    for (final pattern in accountPatterns) {
+      final match = pattern.firstMatch(text);
+      if (match != null) {
+        final account = match.group(1)?.trim();
+        // Verify it's not a masked phone (has asterisks)
+        if (account != null && account.isNotEmpty && !account.contains('*')) {
+          return account;
+        }
+      }
+    }
+
+    // Amharic pattern (if needed in future)
+    // "ወደ እርስዎ ቴሌብር ሂሳብ 251900277951"
+    final amharicPattern = RegExp(r'ቴሌብር\s*ሂሳብ\s+(\d{12,})');
+    final amharicMatch = amharicPattern.firstMatch(text);
+    if (amharicMatch != null) {
+      final account = amharicMatch.group(1)?.trim();
+      if (account != null && account.isNotEmpty && !account.contains('*')) {
+        return account;
+      }
     }
 
     return null;
