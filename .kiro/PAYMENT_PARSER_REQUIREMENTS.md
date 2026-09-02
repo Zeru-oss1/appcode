@@ -121,6 +121,128 @@ class ParsedPaymentNotification {
 - ✅ Validates identity separation
 - ✅ Validates optional nature
 
+**Employee Display Rules (Added 2026-08-23):**
+
+| Scenario | Parser Extracts | Employee Sees | Reason |
+|----------|----------------|---------------|---------|
+| **Bank-masked** | `1000******5463` | ✅ YES | Bank already masked (safe) |
+| **Full account** | `1000012345463` | ❌ NO (mask first) | Privacy protection |
+| **Not available** | `null` | ❌ NO | Not in notification |
+
+**Why Employee May See Masked Account:**
+- Business may have multiple accounts
+- Employee needs to know which account received payment
+- Bank-provided masked account is already protected
+- Helps employee verify correct business account
+
+**Critical Rules:**
+- ✅ Show bank-masked account to employee (operational need)
+- ❌ NEVER show full unmasked account to employee
+- ❌ NEVER reconstruct or reveal full account
+- ❌ NEVER fabricate account if missing
+
+---
+
+### 🌐 Offline-First Architecture (Added 2026-08-23)
+
+**Critical Requirement:**
+PayBirr CANNOT assume owner phone always has internet.
+
+**Real-World Scenarios:**
+
+**Scenario 1: Employee Online, Owner Offline**
+```
+Employee creates PaymentRequest → Firestore (has internet)
+Owner phone offline → Request persists in Firestore
+Owner reconnects → Request syncs → Matching proceeds
+✅ Request NOT lost due to owner being offline
+```
+
+**Scenario 2: Owner Offline, Bank SMS Arrives**
+```
+Bank SMS arrives → Owner phone offline
+Parse locally (no network) → Store in local database
+Queue for sync → Internet returns
+Sync to Firestore → Employee receives update
+✅ Payment NOT lost due to temporary network failure
+```
+
+**Architecture Layers:**
+
+1. **Local Processing (OFFLINE):**
+   - SMS notification parsing (no network required)
+   - Rule 17: Client-side processing
+   
+2. **Local Persistence:**
+   - SQLite or similar local database
+   - Store parsed PaymentEvents locally
+   - Mark as "pending sync"
+   
+3. **Sync Queue:**
+   - Queue events for Firebase upload
+   - Retry with exponential backoff
+   - Mark as "synced" when successful
+   - Handle conflicts (idempotency)
+   
+4. **Connectivity Monitoring:**
+   - Listen to network status changes
+   - Auto-sync when internet available
+   - Background sync when app closed
+
+**Implementation Phases:**
+
+| Phase | Feature | Status | Task |
+|-------|---------|--------|------|
+| **Local Parsing** | Parse without network | ✅ DONE | Task 1 |
+| **NotificationListener** | Receive SMS | ⏳ TODO | Task 1.4 |
+| **Local Storage** | SQLite persistence | ⏳ TODO | Task 2 |
+| **Sync Queue** | Queue with retry | ⏳ TODO | Task 2 |
+| **Connectivity** | Network monitoring | ⏳ TODO | Task 2 |
+| **Firestore Sync** | Cloud persistence | ⏳ TODO | Task 3 |
+| **Employee Update** | Real-time notifications | ⏳ TODO | Task 8 |
+
+**Data Flow:**
+```
+┌─────────────────────────────────────┐
+│ OWNER PHONE (May be offline)       │
+│  1. SMS Arrives                     │
+│  2. Parse locally ✅                │
+│  3. Store SQLite ✅                 │
+│  4. Queue for sync ✅               │
+│  5. [Wait for internet...]          │
+│  6. Internet available              │
+│  7. Sync to Firestore ✅            │
+└─────────────────────────────────────┘
+          ↓
+┌─────────────────────────────────────┐
+│ FIRESTORE (Cloud)                   │
+│  paymentEvents/{eventId}            │
+└─────────────────────────────────────┘
+          ↓
+┌─────────────────────────────────────┐
+│ EMPLOYEE PHONE (May be offline)     │
+│  1. Real-time listener              │
+│  2. Receives update when online ✅  │
+│  3. Local cache if offline ✅       │
+└─────────────────────────────────────┘
+```
+
+**Critical Rules:**
+- ✅ Parse notifications offline (local processing)
+- ✅ Store locally first (SQLite/similar)
+- ✅ Sync when online (queue with retry)
+- ✅ Firestore as persistent sync layer
+- ❌ NEVER lose payments due to network failure
+- ❌ NEVER lose requests due to network failure
+- ❌ NEVER block parsing if offline
+- ❌ NEVER assume continuous connectivity
+
+**Idempotency (Rule 19):**
+- Same strong reference → same Firestore doc ID → overwrites safely
+- Same fallback reference → check time window before creating duplicate
+- Sync queue retries same event → idempotent writes
+
+
 ### ⏳ Before Task 1.4 (This Document)
 
 **Required Actions:**

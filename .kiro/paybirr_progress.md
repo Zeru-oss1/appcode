@@ -153,12 +153,19 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
    - ✅ Status indicators: input → pending → connected
    - ✅ Error handling for duplicate connections
 
+4. ✅ Payment Request Validation
+   - ✅ Customer name/note is OPTIONAL (not required)
+   - ✅ Amount validation: 1 - 100,000 ETB
+   - ✅ XSS sanitization on note field
+   - ✅ Documentation: `.kiro/EMPLOYEE_PAYMENT_REQUEST_RULES.md`
+
 **Features:**
 - Owner sends request → Firestore document created
 - Employee sees invitation in real-time → Stream listener
 - Employee accepts → Name auto-filled on owner dashboard
 - Duplicate connection prevention (employee can only connect to one owner)
 - Pending invitation conflict detection
+- Employee payment request accepts empty customer name
 
 **Files Modified:**
 - `lib/owner_screens/owner_dashboard/owner_dashboard_page.dart`
@@ -170,6 +177,11 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 - `lib/owner_screens/owner_dashboard/owner_employee/employee_section.dart`
   - Added employeeName parameter to _EmployeeStatusCard
   - Updated UI to show employee name + phone when connected
+
+**Validation Clarification:**
+- ✅ Bank Parser: Sender name MANDATORY (financial verification)
+- ✅ Employee Request: Customer name OPTIONAL (user flexibility)
+- ✅ Both validated independently with different rules
 
 ---
 
@@ -429,3 +441,124 @@ Build complete production-ready PayBirr Flutter app with Firebase backend
 
 **Last Updated:** January 2026
 **Next Session:** Input Validation (Step 1.2)
+
+
+---
+
+## 📋 Task 1.4: Offline-First NotificationListener
+
+**Status:** 🚧 In Progress (1/9 sub-tasks complete)  
+**Started:** 2026-08-29
+
+### Sub-Task 1.4.1: LocalDatabase (SQLite) ✅ COMPLETE
+**Date:** 2026-08-29  
+**Time:** 1.5 hours
+
+**Completed:**
+1. ✅ Added `sqflite ^2.3.0` and `path ^1.9.0` to pubspec.yaml
+2. ✅ Created `lib/services/local_database.dart`
+3. ✅ Implemented SQLite database with `payment_events` table
+4. ✅ Core methods:
+   - `savePaymentEvent()` - Save parsed events locally (idempotent)
+   - `getPendingSync()` - Get events waiting for Firestore sync
+   - `getFailedSync()` - Get events that failed sync (for retry)
+   - `markSynced()` - Mark event as successfully synced
+   - `markSyncFailed()` - Mark event as failed (increment retry counter)
+   - `getPendingCount()` - Count pending events
+   - `rowToEvent()` - Convert SQLite row to ParsedPaymentNotification
+   - `deleteOldSyncedEvents()` - Cleanup old synced events (30 days default)
+
+**Database Schema:**
+```sql
+CREATE TABLE payment_events (
+  id TEXT PRIMARY KEY,
+  parse_status TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  amount_minor INTEGER,
+  sender_name TEXT,
+  receiver_account TEXT,
+  current_balance_minor INTEGER,
+  reference_id TEXT,
+  reference_type TEXT NOT NULL,
+  source_event_time INTEGER,
+  notification_received_at INTEGER,
+  created_at INTEGER NOT NULL,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  sync_attempts INTEGER NOT NULL DEFAULT 0,
+  last_sync_attempt INTEGER,
+  synced_at INTEGER
+)
+```
+
+**Privacy Rules Applied:**
+- ✅ `localRawPayload` NOT stored (Rule 9 - privacy protection)
+- ✅ Only structured payment data persisted
+- ✅ Sync status tracking for offline-first architecture
+
+**Architecture:**
+- Owner phone offline → parse notification → save to SQLite
+- Internet returns → sync to Firestore → mark as synced
+- Idempotent saves (replace on conflict)
+- FIFO processing (oldest first)
+
+**Flutter Analyze:**
+- 12 info warnings (print statements + doc comment formatting)
+- 0 critical issues ✅
+
+**Files Created:**
+- `lib/services/local_database.dart`
+
+**Files Modified:**
+- `pubspec.yaml` (added sqflite + path)
+
+**Next Sub-Task:**
+- 1.4.2: SyncQueue Service (2-3h)
+
+---
+
+### Sub-Task 1.4.2: SyncQueue Service ✅ COMPLETE
+**Date:** 2026-08-29  
+**Time:** 2 hours
+
+**Completed:**
+1. ✅ Created `lib/services/sync_queue_service.dart`
+2. ✅ Auto-sync on network connectivity change
+3. ✅ Exponential backoff retry logic (5s → 300s max)
+4. ✅ Concurrent sync protection (_isSyncing flag)
+5. ✅ Idempotent Firestore writes (referenceId as doc ID)
+6. ✅ FIFO processing (oldest events first)
+7. ✅ Privacy: localRawPayload NOT synced
+8. ✅ Failed sync tracking (max 10 retries)
+
+**Core Methods:**
+- `initialize()` - Start connectivity listener + resume pending syncs
+- `syncPendingEvents()` - Sync all pending → Firestore (thread-safe)
+- `retryFailedSyncs()` - Manual retry trigger
+- `getSyncStatus()` - UI status (pending/failed counts)
+
+**Safety Guarantees:**
+- ✅ No duplicate Firestore docs (idempotent writes)
+- ✅ No concurrent syncs (mutex pattern)
+- ✅ No Firestore hammering (exponential backoff)
+- ✅ No data loss on network failure (local persistence)
+- ✅ Payment data integrity preserved
+- ✅ Existing LocalDatabase API unchanged
+
+**Edge Cases Handled:**
+- Network failure during sync
+- App restart with pending events
+- Duplicate event prevention
+- Retry exhaustion (10 attempts)
+- Concurrent sync attempts
+- Firestore permission errors
+- Offline → online transition
+
+**Flutter Analyze:** 0 issues ✅
+
+**Files Created:**
+- `lib/services/sync_queue_service.dart`
+
+**Next Sub-Task:**
+- 1.4.3: Connectivity Monitoring (1h)
+
+---
