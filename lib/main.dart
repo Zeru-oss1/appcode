@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'services/app_session.dart';
+import 'services/notification_listener_service.dart';
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
 
@@ -24,6 +25,13 @@ void main() async {
   debugPrint('  fullName     : "${AppSession.fullName}"');
   debugPrint('  businessName : "${AppSession.businessName}"');
   debugPrint('──────────────────────────────────');
+
+  // Only the business owner's phone reads SMS/bank notifications.
+  // Employees rely exclusively on Firestore + FCM (see PAYBIRR_RULES.md).
+  if (hasSaved && AppSession.role == 'owner') {
+    await NotificationListenerService.instance.initialize();
+    debugPrint('✅ NotificationListenerService initialized (owner)');
+  }
 
   runApp(const PayBirrApp());
 }

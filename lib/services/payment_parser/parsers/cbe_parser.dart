@@ -5,23 +5,43 @@ import 'bank_notification_parser.dart';
 
 /// CBE (Commercial Bank of Ethiopia) notification parser
 ///
-/// ⚠️ WARNING: BASED ON LIMITED REAL SAMPLES
+/// 🟡 PARTIALLY VERIFIED - the common "received from a person" format is
+/// confirmed against 2 real device samples (2026-09-05). Other CBE credit
+/// formats (Amharic, agent/POS/cash-deposit) remain UNVERIFIED.
 ///
-/// Status: PROTOTYPE - Based on provided English sample
+/// ✅ CONFIRMED REAL FORMAT ("person-to-person transfer", verified against
+/// test/payment_notification_parser_test.dart "REAL DEVICE SAMPLES"):
+/// "Dear Abebaw Abebe Mekonnen You have received ETB 6.00 from account
+///  1**5372 (Eskeziaw Binalf Kumlachew) to your account 1**5758. Your
+///  current balance is ETB135.11. Thanks for Banking with CBE.
+///  https://mbreciept.cbe.com.et/v2-hfHCxGxz8elfE8UXjWxP  for feedback:
+///  https://forms.gle/kGNGQpG3mQCCk3iD6"
+/// (A second real sample with a different amount/sender/hash confirms the
+/// same structure - see test file.)
 ///
-/// Real CBE notification sample (English):
-/// "Dear Abebaw Abebe Mekonnen You have received ETB 150.00 from account
-///  1********0862 (Yeabsira Mesfin Liben) to your account 1********5758.
-///  Your current balance is ETB206.33. Thanks for Banking with CBE.
-///  https://mbreciept.cbe.com.et/v2-hfHCxzXA0hJeH7VIQTog"
+/// ⚠️ UNVERIFIED hypothetical case (kept only as a defensive test - this
+/// exact sample was supplied in error, NOT a confirmed real capture, so do
+/// not treat it as a known real format):
+/// "Dear Mr Abebaw your Account 1********5758 has been credited with ETB 2.
+///  Your Current Balance is ETB 810.33. Thank you for Banking with CBE!
+///  for Reciept https://apps.cbe.com.et:100/BranchReceipt/FT26236X4CQX&67195758"
+/// IF a real CBE credit notification ever has no named payer (e.g. cash
+/// deposit, agent banking), this parser correctly fails CLOSED
+/// (ParseStatus.parsingFailed) instead of fabricating a sender - it does
+/// NOT corrupt data or crash, it just silently drops the notification
+/// (never reaches the employee). This remains an open product question
+/// (see requirement #2 below), not a confirmed real-world occurrence.
 ///
 /// ⚠️ AMHARIC FORMAT: Architecture prepared but patterns NOT verified
 ///
-/// ⚠️ PRODUCTION DEPLOYMENT REQUIREMENTS:
-/// 1. Obtain Amharic CBE notification samples
-/// 2. Verify all regex patterns against diverse real data
-/// 3. Update patterns via Remote Config (Task 9)
-/// 4. Test with production notifications before deployment
+/// ⚠️ REMAINING WORK BEFORE FULL PRODUCTION CONFIDENCE:
+/// 1. Obtain more real CBE notification samples (Amharic, and any
+///    non-P2P credit types) from real merchant devices
+/// 2. Decide product behavior for a "no payer name" credit, if one is
+///    ever actually observed: still drop, or record as "unattributed"
+///    for owner-only view?
+/// 3. Update patterns via Remote Config (Task 9) once built
+/// 4. Keep monitoring real production notifications after launch
 ///
 /// Trusted Package: com.cbe.mobile (assumed - verify in production!)
 ///

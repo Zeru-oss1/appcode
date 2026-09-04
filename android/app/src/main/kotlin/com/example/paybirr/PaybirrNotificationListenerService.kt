@@ -251,7 +251,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         // Try EXTRA_TITLE first
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         if (!title.isNullOrBlank()) {
-            return title.trim()
+            return sanitizeSenderId(title)
         }
 
         // Try EXTRA_PEOPLE (array of URIs like "tel:127")
@@ -262,11 +262,28 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // "tel:127" → "127"
             val phone = firstPerson.removePrefix("tel:").trim()
             if (phone.isNotBlank()) {
-                return phone
+                return sanitizeSenderId(phone)
             }
         }
 
         return ""
+    }
+
+    /**
+     * Strip invisible Unicode formatting/bidi-control characters.
+     *
+     * Samsung Messages (and other OEM messaging apps) wrap sender IDs with
+     * bidirectional isolate marks for RTL-safe rendering, e.g.:
+     * "127" becomes "\u2068127\u2069" (FSI...PDI).
+     *
+     * These are invisible but NOT whitespace, so String.trim() alone doesn't
+     * remove them - causing exact-match sender regex validation to fail even
+     * for legitimate senders like "127".
+     *
+     * \p{Cf} = Unicode "Format" category, covers FSI/PDI/LRM/RLM/ZWJ/BOM etc.
+     */
+    private fun sanitizeSenderId(raw: String): String {
+        return raw.replace(Regex("\\p{Cf}"), "").trim()
     }
 
     /**

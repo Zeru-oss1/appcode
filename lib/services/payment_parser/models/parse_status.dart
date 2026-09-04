@@ -16,4 +16,9 @@ enum ParseStatus {
 
   /// General parsing failure (malformed text, unexpected format)
   parsingFailed,
+
+  /// Notification is a valid transaction message but represents money
+  /// LEAVING the account (e.g. "You have transferred...", "ላከ")
+  /// instead of money RECEIVED. Must NEVER be recorded as revenue.
+  notIncomingPayment,
 }

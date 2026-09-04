@@ -187,6 +187,15 @@ class NotificationListenerService {
           // Debug callback
           onNotificationParsed?.call(parsed);
 
+          // Outgoing transfer (money the owner's phone SENT, not received)
+          // This is a deterministic rejection - retrying will never change
+          // the outcome, so delete immediately instead of wasting retries.
+          if (parsed.status == ParseStatus.notIncomingPayment) {
+            print('➡️ Ignoring outgoing transaction (uuid: $uuid)');
+            processedUuids.add(uuid);
+            continue;
+          }
+
           // STRICT VALIDATION: Check parse status
           if (parsed.status != ParseStatus.parsed) {
             print('⚠️ Parse failed: ${parsed.status.name} (uuid: $uuid)');
@@ -359,16 +368,28 @@ class NotificationListenerService {
   ///
   /// Does NOT block queue processing
   void _triggerSyncQueue() {
-    // Fire-and-forget sync
-    SyncQueueService.instance.syncPendingEvents().catchError((e) {
-      print('⚠️ Sync queue trigger failed: $e');
-      return SyncResult(
-        success: false,
-        message: 'Trigger failed',
-        syncedCount: 0,
-        failedCount: 0,
-      );
-    });
+    // Fire-and-forget sync.
+    //
+    // NOTE: SyncQueueService.instance synchronously touches
+    // FirebaseFirestore.instance on first access, which throws
+    // SYNCHRONOUSLY (before any Future exists) if Firebase hasn't been
+    // initialized yet (e.g. in unit tests, or a rare startup race). A plain
+    // try/catch is required here because .catchError() only guards against
+    // errors happening INSIDE the async syncPendingEvents() call, not this
+    // synchronous getter access.
+    try {
+      SyncQueueService.instance.syncPendingEvents().catchError((e) {
+        print('⚠️ Sync queue trigger failed: $e');
+        return SyncResult(
+          success: false,
+          message: 'Trigger failed',
+          syncedCount: 0,
+          failedCount: 0,
+        );
+      });
+    } catch (e) {
+      print('⚠️ Sync queue trigger failed (service unavailable): $e');
+    }
   }
 
   /// Increment retry count for failed message (Dead-Letter Queue)
@@ -396,7 +417,20 @@ class NotificationListenerService {
   /// Get notification statistics (for debugging)
   Future<NotificationStats> getStats() async {
     final pendingCount = await LocalDatabase.getPendingCount();
-    final syncStatus = await SyncQueueService.instance.getSyncStatus();
+
+    // SyncQueueService.instance touches FirebaseFirestore.instance
+    // synchronously on first access, which throws if Firebase hasn't been
+    // initialized (e.g. unit tests, or a rare startup race). Guard it so
+    // stats can still be reported for the parts that don't need Firebase.
+    int failedCount = 0;
+    bool isSyncing = false;
+    try {
+      final syncStatus = await SyncQueueService.instance.getSyncStatus();
+      failedCount = syncStatus.failedCount;
+      isSyncing = syncStatus.isSyncing;
+    } catch (e) {
+      print('⚠️ getStats: sync status unavailable: $e');
+    }
 
     // Get queue count from Kotlin
     final queued = await getQueuedNotifications();
@@ -404,8 +438,8 @@ class NotificationListenerService {
     return NotificationStats(
       queuedInNative: queued.length,
       pendingSync: pendingCount,
-      failedSync: syncStatus.failedCount,
-      isSyncing: syncStatus.isSyncing,
+      failedSync: failedCount,
+      isSyncing: isSyncing,
     );
   }
 }

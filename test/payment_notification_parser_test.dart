@@ -711,6 +711,51 @@ Balance: 12,500.00 Birr
       expect(result.senderName, 'TEST SENDER');
       expect(result.amountMinor, 50000);
     });
+
+    // ========================================================================
+    // REAL DEVICE SAMPLES (captured 2026-09-04 via real Telebirr transfer)
+    // ========================================================================
+
+    test('Parse real Amharic "received" SMS with Latin sender name', () {
+      // Copied verbatim (byte-for-byte, via sqlite3 export) from a real
+      // Telebirr SMS captured on-device on 2026-09-04.
+      const notification = '''
+ውድ Abebaw 
+ከ Abebaw Abebe(2519****1641) 1.00 ብር በ 04/09/2026 23:56:26 ተቀብለዋል፡፡ የሂሳብ እንቅስቃሴ ቁጥርዎ DI44GAXWVW ነዉ፡፡ አሁን ያለዎት ቀሪ ሂሳብ  10.31 ብር ነዉ፡፡ 
+በቴሌብር ስለተገለገሉ እናመሰግናለን 
+ኢትዮ ቴሌኮም
+''';
+
+      final result = parser.parse(notification);
+
+      expect(result.status, ParseStatus.parsed);
+      expect(result.amountMinor, 100); // 1.00 ETB = 100 minor units
+      expect(result.senderName, 'Abebaw Abebe');
+      expect(result.referenceId, 'DI44GAXWVW');
+      expect(result.referenceType, ReferenceType.strong);
+      expect(result.isSuccess, true);
+    });
+
+    test(
+      'Reject real English "transferred" SMS as outgoing (not revenue)',
+      () {
+        const notification =
+            'Dear Abebaw\n'
+            'You have transferred ETB 1.00 to Abebaw Abebe (2519****7951) on '
+            '04/09/2026 23:56:26. Your transaction number is DI44GAXWVW. The '
+            'service fee is  ETB 0.87 and  15% VAT on the service fee is ETB '
+            '0.13. Your current E-Money Account  balance is ETB 251.40.\n\n'
+            'Thank you for using telebirr\n'
+            'Ethio telecom';
+
+        final result = parser.parse(notification);
+
+        // CRITICAL: Must NEVER be recorded as revenue - it is money the
+        // owner's own phone SENT, not received from a customer.
+        expect(result.status, ParseStatus.notIncomingPayment);
+        expect(result.isSuccess, false);
+      },
+    );
   });
 
   // ==========================================================================
@@ -848,6 +893,91 @@ Balance: 12,500.00 Birr
   // ==========================================================================
   // CBE PARSER TESTS
   // ==========================================================================
+
+  group('CbeParser - REAL DEVICE SAMPLES (2026-09-05, user-provided)', () {
+    late CbeParser parser;
+
+    setUp(() {
+      parser = CbeParser();
+    });
+
+    test(
+      'Real CBE "received from person" SMS #1 parses correctly '
+      '(ETB 6.00)',
+      () {
+        const notification =
+            'Dear Abebaw Abebe Mekonnen You have received ETB 6.00 from '
+            'account 1**5372 (Eskeziaw Binalf Kumlachew) to your account '
+            '1**5758. Your current balance is ETB135.11. Thanks for '
+            'Banking with CBE. '
+            'https://mbreciept.cbe.com.et/v2-hfHCxGxz8elfE8UXjWxP  for '
+            'feedback: https://forms.gle/kGNGQpG3mQCCk3iD6';
+
+        final result = parser.parse(notification);
+
+        expect(result.status, ParseStatus.parsed);
+        expect(result.amountMinor, 600); // 6.00 ETB
+        expect(result.senderName, 'Eskeziaw Binalf Kumlachew');
+        expect(result.receiverAccount, '1**5758');
+        expect(result.currentBalanceMinor, 13511); // 135.11 ETB
+        expect(result.referenceId, 'v2-hfHCxGxz8elfE8UXjWxP');
+        expect(result.referenceType, ReferenceType.strong);
+        expect(result.isSuccess, true);
+      },
+    );
+
+    test(
+      'Real CBE "received from person" SMS #2 parses correctly '
+      '(ETB 500.00)',
+      () {
+        const notification =
+            'Dear Abebaw Abebe Mekonnen You have received ETB 500.00 from '
+            'account 1**6547 (Habtom H/mariam W/tinsae) to your account '
+            '1**5758. Your current balance is ETB503.50. Thanks for '
+            'Banking with CBE. '
+            'https://mbreciept.cbe.com.et/v2-hfHCxGJJ56FW8k1chTMv  for '
+            'feedback: https://forms.gle/kGNGQpG3mQCCk3iD6';
+
+        final result = parser.parse(notification);
+
+        expect(result.status, ParseStatus.parsed);
+        expect(result.amountMinor, 50000); // 500.00 ETB
+        expect(result.senderName, 'Habtom H/mariam W/tinsae');
+        expect(result.receiverAccount, '1**5758');
+        expect(result.currentBalanceMinor, 50350); // 503.50 ETB
+        expect(result.referenceId, 'v2-hfHCxGJJ56FW8k1chTMv');
+        expect(result.referenceType, ReferenceType.strong);
+        expect(result.isSuccess, true);
+      },
+    );
+
+    test(
+      'Hypothetical "generic credit, no payer name" CBE SMS fails safe '
+      '(parsingFailed), does NOT corrupt or crash',
+      () {
+        // NOTE: this specific sample was given to us in error (not a
+        // confirmed real capture) - kept only as a defensive test for the
+        // general case of a credit notification with no payer name, which
+        // CAN legitimately happen for non-P2P credits (e.g. cash deposits,
+        // agent banking). Do not treat this exact text as verified real.
+        const notification =
+            'Dear Mr Abebaw your Account 1********5758 has been credited '
+            'with ETB 2. Your Current Balance is ETB 810.33. Thank you for '
+            'Banking with CBE! for Reciept '
+            'https://apps.cbe.com.et:100/BranchReceipt/FT26236X4CQX&67195758';
+
+        final result = parser.parse(notification);
+
+        // PayBirr's business rule requires a sender identity for every
+        // payment, so this correctly fails CLOSED (Rule 2) instead of
+        // fabricating/guessing a sender. It does NOT corrupt data or crash;
+        // it just silently drops the notification (never reaches the
+        // employee).
+        expect(result.status, ParseStatus.parsingFailed);
+        expect(result.isSuccess, false);
+      },
+    );
+  });
 
   group('CbeParser', () {
     late CbeParser parser;

@@ -58,6 +58,20 @@ class TelebirrParser implements BankNotificationParser {
       // Normalize text (whitespace, newlines)
       final normalized = _normalizeText(notificationText);
 
+      // CRITICAL BUSINESS RULE: Only INCOMING payments are revenue.
+      // Telebirr also sends "You have transferred..." SMS when the owner's
+      // OWN phone sends money out. That must never be recorded as a sale.
+      if (_isOutgoingTransaction(normalized)) {
+        return ParsedPaymentNotification(
+          status: ParseStatus.notIncomingPayment,
+          providerId: providerId,
+          referenceType: ReferenceType.missing,
+          createdAt: now,
+          notificationReceivedAt: notificationReceivedAt,
+          localRawPayload: notificationText,
+        );
+      }
+
       // Extract amount
       final amountMinor = _extractAmount(normalized);
       if (amountMinor == null) {
@@ -134,6 +148,22 @@ class TelebirrParser implements BankNotificationParser {
     return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').trim();
   }
 
+  /// Detect OUTGOING transactions (money the owner's phone SENT, not received)
+  ///
+  /// Verified from real Telebirr SMS sample:
+  /// "Dear Abebaw\nYou have transferred ETB 1.00 to Abebaw Abebe..."
+  ///
+  /// TODO: The Amharic equivalent of an outgoing-transfer SMS has not been
+  /// observed yet - add its keyword(s) here once a real sample is captured.
+  /// These must be rejected, never recorded as revenue.
+  bool _isOutgoingTransaction(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('you have transferred') ||
+        lower.contains('you transferred') ||
+        lower.contains('transferred etb') ||
+        lower.contains('transferred birr');
+  }
+
   /// Extract amount and convert to minor units (cents)
   ///
   /// Patterns:
@@ -152,12 +182,17 @@ class TelebirrParser implements BankNotificationParser {
     }
 
     // English patterns (positive numbers only)
+    //
+    // VERIFIED (real Telebirr sample): amount can appear AFTER the
+    // currency code too, e.g. "transferred ETB 1.00 to..." - so both
+    // "amount birr/etb" and "birr/etb amount" orderings are supported.
     final englishPatterns = [
       RegExp(
-        r'(?:received|deposit|credit)\s+(\d[\d,]*\.?\d*)\s*(?:birr|etb)',
+        r'(?:received|deposit|credit)\s+(?:birr|etb)?\s*(\d[\d,]*\.?\d*)\s*(?:birr|etb)?',
         caseSensitive: false,
       ),
       RegExp(r'(\d[\d,]*\.?\d*)\s*(?:birr|etb)', caseSensitive: false),
+      RegExp(r'(?:birr|etb)\s*(\d[\d,]*\.?\d*)', caseSensitive: false),
     ];
 
     // Amharic patterns
@@ -267,8 +302,14 @@ class TelebirrParser implements BankNotificationParser {
     }
 
     // Amharic pattern: "ከ NAME"
+    //
+    // VERIFIED (real Telebirr sample): sender names may be written in
+    // LATIN script even inside an Amharic-language SMS, e.g.
+    // "ከ Abebaw Abebe(2519****1641) 1.00 ብር..."
+    // so the character class must allow A-Za-z too, and stop right before
+    // the masked-phone parenthesis "(".
     final amharicPattern = RegExp(
-      r'ከ\s+([\u1200-\u137F\s]+?)(?:ማጣቀሻ|ቀሪ|ቀን|\n|$)',
+      r'ከ\s+([\u1200-\u137FA-Za-z\s]+?)(?:\(|መጣቀሻ|ቀሪ|ቀን|\n|$)',
     );
 
     final amharicMatch = amharicPattern.firstMatch(text);
@@ -347,11 +388,17 @@ class TelebirrParser implements BankNotificationParser {
     int amountMinor,
   ) {
     // Try to extract bank reference (STRONG)
+    //
+    // VERIFIED (real Telebirr sample): the actual field label is
+    // "የሕሳብ እንቀስቃሴ ቁጥርዎ" (Amharic) / "transaction number is" (English),
+    // not the assumed "ማጣቀሻ:" / "Ref:" labels.
     final refPatterns = [
       RegExp(r'Ref:\s*([A-Z0-9]+)', caseSensitive: false),
       RegExp(r'Reference:\s*([A-Z0-9]+)', caseSensitive: false),
       RegExp(r'ማጣቀሻ:\s*([A-Z0-9]+)'),
       RegExp(r'Txn:\s*([A-Z0-9]+)', caseSensitive: false),
+      RegExp(r'transaction number is\s+([A-Z0-9]+)', caseSensitive: false),
+      RegExp(r'ቁጥርዎ\s+([A-Z0-9]+)'),
     ];
 
     for (final pattern in refPatterns) {
