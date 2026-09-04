@@ -44,15 +44,114 @@ class MainActivity : FlutterActivity() {
             CHANNEL_NAME
         )
 
-        // Set MethodChannel handler (Flutter side handles the calls)
+        // Set MethodChannel handler for Flutter → Android calls
         notificationChannel?.setMethodCallHandler { call, result ->
-            // Flutter → Android calls (if needed in future)
-            // For now, we only do Android → Flutter (via invokeMethod)
-            result.notImplemented()
+            when (call.method) {
+                "getQueuedNotifications" -> {
+                    handleGetQueuedNotifications(result)
+                }
+                "deleteQueuedNotifications" -> {
+                    val uuids = call.argument<List<String>>("uuids")
+                    handleDeleteQueuedNotifications(uuids, result)
+                }
+                "incrementRetryCount" -> {
+                    val uuid = call.argument<String>("uuid")
+                    handleIncrementRetryCount(uuid, result)
+                }
+                else -> {
+                    result.notImplemented()
+                }
+            }
         }
 
         // Notify NotificationListenerService that channel is ready
         PaybirrNotificationListenerService.getInstance()?.setMethodChannel(notificationChannel!!)
+    }
+
+    /**
+     * Handle getQueuedNotifications call from Flutter
+     *
+     * Returns: List<Map<String, Any>> with queued events
+     */
+    private fun handleGetQueuedNotifications(result: MethodChannel.Result) {
+        try {
+            val service = PaybirrNotificationListenerService.getInstance()
+            val queueHelper = service?.getQueueHelper()
+            
+            if (queueHelper == null) {
+                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
+                return
+            }
+
+            val queued = queueHelper.getAll()
+            val maps = queued.map { it.toMap() }
+            
+            result.success(maps)
+        } catch (e: Exception) {
+            result.error("ERROR", "Failed to get queued notifications: ${e.message}", null)
+        }
+    }
+
+    /**
+     * Handle deleteQueuedNotifications call from Flutter
+     *
+     * FIX #3: Delete by UUID list (safe for concurrent processing)
+     *
+     * @param uuids List of UUIDs to delete
+     */
+    private fun handleDeleteQueuedNotifications(
+        uuids: List<String>?,
+        result: MethodChannel.Result
+    ) {
+        try {
+            if (uuids == null || uuids.isEmpty()) {
+                result.success(0)
+                return
+            }
+
+            val service = PaybirrNotificationListenerService.getInstance()
+            val queueHelper = service?.getQueueHelper()
+            
+            if (queueHelper == null) {
+                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
+                return
+            }
+
+            val deleted = queueHelper.deleteByUuids(uuids)
+            result.success(deleted)
+        } catch (e: Exception) {
+            result.error("ERROR", "Failed to delete notifications: ${e.message}", null)
+        }
+    }
+
+    /**
+     * Handle incrementRetryCount call from Flutter (FIX #2: Dead-Letter Queue)
+     *
+     * @param uuid Event UUID to increment retry count
+     */
+    private fun handleIncrementRetryCount(
+        uuid: String?,
+        result: MethodChannel.Result
+    ) {
+        try {
+            if (uuid == null) {
+                result.error("INVALID_ARGUMENT", "UUID is required", null)
+                return
+            }
+
+            val service = PaybirrNotificationListenerService.getInstance()
+            val queueHelper = service?.getQueueHelper()
+            
+            if (queueHelper == null) {
+                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
+                return
+            }
+
+            val newRetryCount = queueHelper.incrementRetryCount(uuid)
+            result.success(newRetryCount)
+        } catch (e: Exception) {
+            result.error("ERROR", "Failed to increment retry count: ${e.message}", null)
+        }
     }
 
     override fun onDestroy() {
