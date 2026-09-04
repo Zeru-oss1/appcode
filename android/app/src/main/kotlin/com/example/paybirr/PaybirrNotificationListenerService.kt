@@ -398,41 +398,6 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         // - "ብር ወደሃል?" (question - no amount anyway)
         return false
     }
-        // This handles: "Account credited with 5,000" (no ETB/Birr)
-        val hasTransactionVerb = lower.contains("received") || 
-                                lower.contains("ተቀበሉ") ||
-                                lower.contains("credited") ||
-                                lower.contains("deposited")
-        
-        if (hasTransactionVerb) {
-            return true  // Amount + Transaction → accept
-        }
-        
-        // Has balance/account term (banking indicator)
-        val hasBankingTerm = lower.contains("balance") || 
-                            lower.contains("ቀሪ") ||
-                            lower.contains("account") ||
-                            lower.contains("ሂሳብ")
-        
-        if (hasBankingTerm) {
-            return true  // Amount + Banking term → accept
-        }
-        
-        // Has reference (transaction reference)
-        val hasReference = lower.contains("transaction") ||
-                          lower.contains("reference") ||
-                          lower.contains("ref")
-        
-        if (hasReference) {
-            return true  // Amount + Reference → accept
-        }
-        
-        // Has amount but NO currency or transaction indicators → reject
-        // Examples:
-        // - "500 ብር አበድረኝ" → rejected (no transaction verb, parser will reject)
-        // - "Call 127 for support" → rejected (no indicators)
-        return false
-    }
 
     /**
      * FIX #3: UUID-based queueing
@@ -831,75 +796,4 @@ data class QueuedNotification(
             "retry_count" to retryCount
         )
     }
-}
-
-    /**
-     * FIX #3: Delete multiple events by UUID list
-     *
-     * Safe for concurrent processing - only deletes specified UUIDs
-     *
-     * @param uuids List of UUIDs to delete
-     * @return Number of rows deleted
-     */
-    fun deleteByUuids(uuids: List<String>): Int {
-        if (uuids.isEmpty()) return 0
-        
-        val db = writableDatabase
-        val placeholders = uuids.joinToString(",") { "?" }
-        val whereClause = "$COL_UUID IN ($placeholders)"
-        
-        return db.delete(TABLE_NAME, whereClause, uuids.toTypedArray())
-    }
-
-    /**
-     * Clear all queued notifications (use with caution)
-     *
-     * @return Number of rows deleted
-     */
-    fun clear(): Int {
-        val db = writableDatabase
-        return db.delete(TABLE_NAME, null, null)
-    }
-
-    /**
-     * Get queue size
-     *
-     * @return Number of queued notifications
-     */
-    fun getCount(): Int {
-        val db = readableDatabase
-        val cursor = db.rawQuery("SELECT COUNT(*) FROM $TABLE_NAME", null)
-        cursor.use {
-            if (it.moveToFirst()) {
-                return it.getInt(0)
-            }
-        }
-        return 0
-    }
-}
-
-/**
- * FIX #3: UUID-based queued notification
- */
-data class QueuedNotification(
-    val uuid: String,  // FIX #3: UUID instead of Long id
-    val providerHint: String,
-    val packageName: String,
-    val senderId: String?,
-    val text: String,
-    val timestamp: Long,
-    val queuedAt: Long
-) {
-    /**
-     * Convert to Map for MethodChannel
-     */
-    fun toMap(): Map<String, Any?> = mapOf(
-        "uuid" to uuid,
-        "provider_hint" to providerHint,
-        "package_name" to packageName,
-        "sender_id" to senderId,
-        "text" to text,
-        "timestamp" to timestamp,
-        "queued_at" to queuedAt
-    )
 }
