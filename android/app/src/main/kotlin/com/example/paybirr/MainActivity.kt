@@ -1,22 +1,34 @@
 package com.example.paybirr
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.util.Log
 
 /**
  * MainActivity - Entry point for Paybirr Android app
  *
+ * HEADLESS ISOLATE ARCHITECTURE:
+ * This activity now supports background callback registration for headless
+ * Dart isolate execution. When the app is killed, Kotlin can spawn a
+ * background Flutter engine to process queued notifications.
+ *
  * Responsibilities:
  * - Setup MethodChannel for notification communication
+ * - Register background callback handle (for headless isolate)
  * - Bridge between NotificationListenerService and Flutter
  * - Handle app lifecycle
  */
 class MainActivity : FlutterActivity() {
 
     companion object {
-        private const val CHANNEL_NAME = "paybirr/notifications"
+        private const val TAG = "PaybirrMainActivity"
+        private const val CHANNEL_NAME = "com.example.paybirr/notification_listener"
+        private const val PREFS_NAME = "paybirr_background_prefs"
+        private const val CALLBACK_HANDLE_KEY = "paybirr_background_callback_handle"
         
         // Static reference to MethodChannel for NotificationListenerService
         @Volatile
@@ -28,6 +40,17 @@ class MainActivity : FlutterActivity() {
          * Called by PaybirrNotificationListenerService to send notifications
          */
         fun getNotificationChannel(): MethodChannel? = notificationChannel
+        
+        /**
+         * Get stored background callback handle
+         *
+         * @return Callback handle (raw long value) or null if not registered
+         */
+        fun getBackgroundCallbackHandle(context: Context): Long? {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val handle = prefs.getLong(CALLBACK_HANDLE_KEY, -1L)
+            return if (handle == -1L) null else handle
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +81,10 @@ class MainActivity : FlutterActivity() {
                     val uuid = call.argument<String>("uuid")
                     handleIncrementRetryCount(uuid, result)
                 }
+                "registerBackgroundCallback" -> {
+                    val callbackHandle = call.argument<Long>("callbackHandle")
+                    handleRegisterBackgroundCallback(callbackHandle, result)
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -66,6 +93,8 @@ class MainActivity : FlutterActivity() {
 
         // Notify NotificationListenerService that channel is ready
         PaybirrNotificationListenerService.getInstance()?.setMethodChannel(notificationChannel!!)
+        
+        Log.d(TAG, "✅ MethodChannel configured - ready for notification communication")
     }
 
     /**
@@ -151,6 +180,38 @@ class MainActivity : FlutterActivity() {
             result.success(newRetryCount)
         } catch (e: Exception) {
             result.error("ERROR", "Failed to increment retry count: ${e.message}", null)
+        }
+    }
+    
+    /**
+     * Handle registerBackgroundCallback call from Flutter
+     *
+     * HEADLESS ISOLATE REGISTRATION:
+     * Saves the callback handle to SharedPreferences so Kotlin can retrieve
+     * it later to spawn a background Flutter engine when the app is killed.
+     *
+     * @param callbackHandle Raw callback handle from Dart (Long value)
+     */
+    private fun handleRegisterBackgroundCallback(
+        callbackHandle: Long?,
+        result: MethodChannel.Result
+    ) {
+        try {
+            if (callbackHandle == null) {
+                result.error("INVALID_ARGUMENT", "Callback handle is required", null)
+                return
+            }
+            
+            // Save callback handle to SharedPreferences
+            val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit().putLong(CALLBACK_HANDLE_KEY, callbackHandle).apply()
+            
+            Log.d(TAG, "✅ Background callback registered: $callbackHandle")
+            result.success(true)
+            
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to register background callback", e)
+            result.error("ERROR", "Failed to register callback: ${e.message}", null)
         }
     }
 

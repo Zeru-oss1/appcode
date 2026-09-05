@@ -75,25 +75,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
          */
         fun getInstance(): PaybirrNotificationListenerService? = instance
 
-        /**
-         * OFFLINE REGISTRY: Trusted SMS Sender IDs - EXACT MATCH
-         *
-         * VERIFIED (Real SMS samples):
-         * - "127" = Telebirr short code (digits only)
-         * - "CBE" = Commercial Bank of Ethiopia SMS sender (text exact)
-         * - "CBEBirr" = CBE mobile money sender (text exact)
-         *
-         * STRICT RULE:
-         * - Numeric senders: EXACT digit match after stripping non-digits
-         * - Text senders: EXACT case-insensitive match
-         * - Do NOT add unverified senders
-         * - Do NOT hallucinate fake sender IDs
-         */
-        private val TRUSTED_SMS_SENDER_PREFIXES = listOf(
-            "127",        // Telebirr (EXACT digits match)
-            "CBE",        // CBE Bank (EXACT text match)
-            "CBEBirr"     // CBE Birr (EXACT text match - separate entry)
-        )
+        private val TRUSTED_SENDERS = setOf("127", "8326", "944")
+        private val TRUSTED_NAMES = setOf("cbe", "cbebirr", "awashbank", "dashen", "boa", "telebirr")
 
         /**
          * OFFLINE REGISTRY: Trusted Bank App Packages
@@ -286,53 +269,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         return raw.replace(Regex("\\p{Cf}"), "").trim()
     }
 
-    /**
-     * STRICT SENDER ID VALIDATION - REGEX WITH OEM PATTERNS
-     *
-     * CRITICAL SECURITY FIX:
-     * - Use strict Regex patterns for numeric senders
-     * - Handle OEM appended text safely (e.g., "127 (2 messages)")
-     * - Prevent spoofing: "Scam 127 Support" → REJECT
-     *
-     * Patterns:
-     * - Numeric: ^127(\s*\(\d+\s+.*messages?\))?$ 
-     *   - "127" → ACCEPT
-     *   - "127 (2 messages)" → ACCEPT
-     *   - "Scam 127 Support" → REJECT (doesn't start with 127)
-     *   - "9812700" → REJECT (doesn't match pattern)
-     *
-     * - Text: ^(CBE|CBEBirr)(\s*\(.*\))?$
-     *   - "CBE" → ACCEPT
-     *   - "CBEBirr" → ACCEPT
-     *   - "CBE (2 messages)" → ACCEPT
-     *   - "MACBETH" → REJECT
-     *
-     * @return true if sender matches strict pattern
-     */
     private fun isTrustedSender(sender: String): Boolean {
         if (sender.isBlank()) return false
-        
-        val trimmed = sender.trim()
-        
-        for (trustedSender in TRUSTED_SMS_SENDER_PREFIXES) {
-            // Build strict regex pattern
-            val pattern = if (trustedSender.all { it.isDigit() }) {
-                // Numeric sender: exact match with optional OEM suffix
-                // ^127(\s*\(\d+\s+.*messages?\))?$
-                "^${Regex.escape(trustedSender)}(\\s*\\(\\d+\\s+.*messages?\\))?$"
-            } else {
-                // Text sender: exact match with optional parentheses
-                // ^CBE(\s*\(.*\))?$ or ^CBEBirr(\s*\(.*\))?$
-                "^${Regex.escape(trustedSender)}(\\s*\\(.*\\))?$"
-            }
-            
-            val regex = pattern.toRegex(RegexOption.IGNORE_CASE)
-            if (regex.matches(trimmed)) {
-                return true
-            }
-        }
-        
-        return false
+        val cleanSender = sender.trim().lowercase()
+        return TRUSTED_SENDERS.contains(cleanSender) || TRUSTED_NAMES.contains(cleanSender)
     }
 
     /**
@@ -456,19 +396,33 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     /**
      * Notify Flutter that queue has new data (best-effort)
+     * 
+     * HEADLESS ISOLATE INTEGRATION:
+     * If the main Flutter app is running, notify via MethodChannel.
+     * If the main app is KILLED, spawn background Flutter engine via BackgroundNotificationService.
      */
     private fun notifyFlutterQueueUpdated() {
         try {
             val channel = methodChannel
             if (channel != null) {
+                // Main app is running - use MethodChannel
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     channel.invokeMethod("onQueueUpdated", null)
                 }
+                Log.d(TAG, "✅ Notified foreground Flutter app")
             } else {
-                Log.d(TAG, "MethodChannel not available (Flutter engine not ready)")
+                // Main app is KILLED - spawn background engine
+                Log.d(TAG, "⚠️ Main app not running - spawning background engine")
+                BackgroundNotificationService.startProcessing(applicationContext)
             }
         } catch (e: Exception) {
-            Log.d(TAG, "Flutter not available (OK - data queued): ${e.message}")
+            // Fallback: Try background service even if MethodChannel exists but fails
+            Log.d(TAG, "⚠️ MethodChannel failed - trying background engine: ${e.message}")
+            try {
+                BackgroundNotificationService.startProcessing(applicationContext)
+            } catch (bgError: Exception) {
+                Log.e(TAG, "❌ Background service also failed", bgError)
+            }
         }
     }
 

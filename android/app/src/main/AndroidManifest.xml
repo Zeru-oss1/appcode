@@ -1,4 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    
+    <!-- HEADLESS ISOLATE PERMISSIONS -->
+    <!-- WAKE_LOCK: Prevent Doze mode from killing background processing -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    
+    <!-- FOREGROUND_SERVICE: For Android 9+ background execution (optional upgrade from WakeLock) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    
+    <!-- POST_NOTIFICATIONS: Required for Android 13+ (API 33+) foreground service notifications -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    
+    <!-- INTERNET: Required for Firestore sync in background -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    
+    <!-- RECEIVE_BOOT_COMPLETED: Auto-start notification listener after device reboot (optional) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    
     <application
         android:label="paybirr"
         android:name="${applicationName}"
@@ -31,6 +48,8 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- NOTIFICATION LISTENER SERVICE -->
+        <!-- Listens for SMS/app notifications from bank apps (Telebirr, CBE) -->
         <service
             android:name=".PaybirrNotificationListenerService"
             android:exported="true"
@@ -40,6 +59,13 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
+        
+        <!-- BACKGROUND NOTIFICATION SERVICE (HEADLESS ISOLATE) -->
+        <!-- Spawns background Flutter engine to process notifications when app is killed -->
+        <service
+            android:name=".BackgroundNotificationService"
+            android:exported="false"
+            android:enabled="true" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

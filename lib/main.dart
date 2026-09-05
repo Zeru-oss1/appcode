@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'services/app_session.dart';
 import 'services/notification_listener_service.dart';
+import 'services/background_notification_handler.dart';
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
 
@@ -11,6 +12,12 @@ void main() async {
 
   // Firebase initialize with proper configuration
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  // HEADLESS ISOLATE REGISTRATION
+  // Register background callback for headless isolate execution
+  // This allows background processing when app is killed
+  await BackgroundNotificationHandler.registerCallback();
+  debugPrint('✅ Background callback registered for headless isolate');
 
   // TODO: Replace with Firebase Auth / Firestore.
   await AppSession.load();

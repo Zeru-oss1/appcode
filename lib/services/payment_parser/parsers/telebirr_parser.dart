@@ -108,7 +108,13 @@ class TelebirrParser implements BankNotificationParser {
       final receiverAccount = _extractReceiverAccount(normalized);
 
       // Extract reference ID and type
-      final refResult = _extractReferenceId(normalized, amountMinor);
+      // CRITICAL: pass notificationReceivedAt so the fallback fingerprint
+      // can use Android OS timestamp as a collision tiebreaker.
+      final refResult = _extractReferenceId(
+        normalized,
+        amountMinor,
+        notificationReceivedAt: notificationReceivedAt,
+      );
 
       // Extract source event time (may be null if not in notification)
       final sourceEventTime = _extractDateTime(normalized);
@@ -377,20 +383,38 @@ class TelebirrParser implements BankNotificationParser {
   /// Extract reference ID and determine type
   ///
   /// Priority:
-  /// 1. Strong: Bank reference (e.g., "Ref: TXN123456")
+  /// 1. Strong: Bank reference (e.g., "Ref: TXN123456", "ቁጥርዎ DI44GAXWVW")
   /// 2. Fallback: Deterministic fingerprint from notification fields
   ///
-  /// CRITICAL: Fallback identity does NOT use timestamp!
-  /// Rule: Same notification → same fingerprint (deterministic)
-  /// Rule 5: Reference ID as primary key
+  /// FALLBACK FINGERPRINT FORMULA (v2 — collision-resistant):
+  ///   FALLBACK_{provider}_{amountMinor}_{cleanSender}_{senderPhone}_{balance}_{receivedAtMs}
+  ///
+  /// WHY receivedAtMs IS SAFE TO INCLUDE:
+  ///   - The Android `notificationReceivedAt` timestamp is set once by the OS
+  ///     when the notification arrives; it never changes for that notification.
+  ///   - Same notification object → same receivedAtMs → same fingerprint.
+  ///   - Two DIFFERENT real-world payments that happen to share amount+sender
+  ///     will arrive at different milliseconds → different fingerprints.
+  ///   - This directly fixes the "two 1 ETB transfers from same person → same
+  ///     fallback ID → second payment silently dropped" bug (2026-09-05 device
+  ///     testing session).
+  ///
+  /// COLLISION RISK (residual, after this fix):
+  ///   - Two notifications with identical amount + sender + balance + phone
+  ///     that arrive within the SAME millisecond AND have no bank reference.
+  ///   - Real-world probability: effectively zero for retail use.
+  ///
+  /// Rule 5: Reference ID as primary key for deduplication
   ({String? referenceId, ReferenceType type}) _extractReferenceId(
     String text,
-    int amountMinor,
-  ) {
+    int amountMinor, {
+    DateTime? notificationReceivedAt,
+  }) {
     // Try to extract bank reference (STRONG)
     //
-    // VERIFIED (real Telebirr sample): the actual field label is
-    // "የሕሳብ እንቀስቃሴ ቁጥርዎ" (Amharic) / "transaction number is" (English),
+    // VERIFIED (real Telebirr sample 2026-09-05): the actual field label is
+    // "የሂሳብ እንቅስቃሴ ቁጥርዎ DI44GAXWVW" (Amharic) /
+    // "Your transaction number is DI44GAXWVW" (English),
     // not the assumed "ማጣቀሻ:" / "Ref:" labels.
     final refPatterns = [
       RegExp(r'Ref:\s*([A-Z0-9]+)', caseSensitive: false),
@@ -398,6 +422,7 @@ class TelebirrParser implements BankNotificationParser {
       RegExp(r'ማጣቀሻ:\s*([A-Z0-9]+)'),
       RegExp(r'Txn:\s*([A-Z0-9]+)', caseSensitive: false),
       RegExp(r'transaction number is\s+([A-Z0-9]+)', caseSensitive: false),
+      // VERIFIED real label (Amharic): "የሂሳብ እንቅስቃሴ ቁጥርዎ DI44GAXWVW"
       RegExp(r'ቁጥርዎ\s+([A-Z0-9]+)'),
     ];
 
@@ -411,22 +436,50 @@ class TelebirrParser implements BankNotificationParser {
       }
     }
 
-    // Fallback: Generate deterministic fingerprint
-    // Rule: Bank + Amount + Sender + Balance
-    // CRITICAL: NO TIMESTAMP (same notification → same ID)
+    // ── FALLBACK FINGERPRINT (v2) ─────────────────────────────────────────
+    // Build a collision-resistant deterministic ID from every distinguishing
+    // field available in this notification.
+
     final senderName = _extractSenderName(text) ?? 'UNKNOWN';
     final balanceMinor = _extractBalance(text) ?? 0;
 
-    // Clean sender name for fingerprint (remove spaces, normalize)
+    // Extract sender's masked phone (e.g. "2519****1641") from Amharic SMS
+    // format: "ከ Abebaw Abebe(2519****1641) ..."
+    // This provides extra uniqueness when same person sends twice same amount.
+    final senderPhone = _extractSenderPhone(text) ?? 'NOPHONE';
+
+    // Clean sender name: spaces → underscores, uppercase for consistency.
     final cleanSender = senderName
         .replaceAll(RegExp(r'\s+'), '_')
         .toUpperCase();
 
-    // Generate deterministic fallback identity
+    // Android notification received time in milliseconds.
+    // NULL-safe: if not provided (e.g. in unit tests), use 0 — tests supply
+    // the same value both times, so determinism is preserved.
+    final receivedAtMs = notificationReceivedAt?.millisecondsSinceEpoch ?? 0;
+
     final fallbackId =
-        'FALLBACK_${providerId}_${amountMinor}_${cleanSender}_$balanceMinor';
+        'FALLBACK_${providerId}_${amountMinor}_${cleanSender}_${senderPhone}_${balanceMinor}_$receivedAtMs';
 
     return (referenceId: fallbackId, type: ReferenceType.fallback);
+  }
+
+  /// Extract sender's masked phone number from notification text
+  ///
+  /// Real Telebirr Amharic format (VERIFIED 2026-09-05):
+  ///   "ከ Abebaw Abebe(2519****1641) 1.00 ብር ..."
+  ///
+  /// Returns the masked phone string (e.g. "2519****1641") to use as
+  /// an additional tiebreaker in the fallback fingerprint.
+  /// Returns null if not found (English SMS format may omit this).
+  String? _extractSenderPhone(String text) {
+    // Pattern: opening parenthesis, digits + asterisks + digits, closing paren
+    final phonePattern = RegExp(r'\((2519[\d*]{8,12})\)');
+    final match = phonePattern.firstMatch(text);
+    if (match != null) {
+      return match.group(1);
+    }
+    return null;
   }
 
   /// Extract balance for composite fingerprint

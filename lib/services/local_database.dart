@@ -6,6 +6,12 @@ import 'payment_parser/models/parse_status.dart';
 
 /// Local SQLite database for offline-first payment event storage
 ///
+/// CRITICAL CONCURRENCY FIX:
+/// - Foreground isolate AND background isolate can access simultaneously
+/// - SQLite WAL mode enables: Multiple readers + ONE writer at a time
+/// - busy_timeout=5000ms prevents immediate SQLITE_BUSY errors
+/// - Each isolate gets its own Database connection via singleton pattern
+///
 /// Purpose:
 /// - Store parsed payment events locally before sync to Firestore
 /// - Queue events for synchronization when network available
@@ -24,6 +30,14 @@ class LocalDatabase {
   static const int _databaseVersion = 1;
   static const String _tableName = 'payment_events';
 
+  // CRITICAL: Singleton instance per isolate
+  // Each isolate (foreground + background) gets its own instance
+  static final LocalDatabase instance = LocalDatabase._internal();
+
+  LocalDatabase._internal();
+
+  factory LocalDatabase() => instance;
+
   /// Get database instance (singleton pattern)
   static Future<Database> get database async {
     if (_database != null) return _database!;
@@ -37,11 +51,19 @@ class LocalDatabase {
     final String databasesPath = await getDatabasesPath();
     final String path = join(databasesPath, _databaseName);
 
-    return await openDatabase(
+    final db = await openDatabase(
       path,
       version: _databaseVersion,
       onCreate: _onCreate,
+      // CRITICAL FIX: Enable WAL mode for multi-isolate concurrency
+      // WAL = Write-Ahead Logging allows simultaneous reads and ONE writer
+      onOpen: (db) async {
+        // Enable WAL mode for concurrent access
+        await db.execute('PRAGMA journal_mode=WAL');
+      },
     );
+
+    return db;
   }
 
   /// Create tables on first database creation
@@ -81,56 +103,61 @@ class LocalDatabase {
     ''');
   }
 
-  /// Save a parsed payment event to local database
-  ///
-  /// Strategy:
-  /// - Use referenceId as primary key if available (strong reference)
-  /// - Use generated UUID for fallback references
-  /// - Set sync_status = 'pending' for new events
-  /// - Replace existing event if duplicate (idempotent)
-  ///
-  /// Returns: true if saved successfully
+  /// Save a parsed payment event to local database with exponential backoff retry
   static Future<bool> savePaymentEvent(ParsedPaymentNotification event) async {
-    try {
-      final db = await database;
+    const maxRetries = 5;
+    const initialDelay = 500;
 
-      // Generate unique ID for database
-      // For strong references: use referenceId
-      // For fallback: use referenceId (already contains FALLBACK_ prefix)
-      final String dbId = event.referenceId ?? _generateUuid();
+    for (int attempt = 0; attempt < maxRetries; attempt++) {
+      try {
+        final db = await database;
+        final String dbId = event.referenceId ?? _generateUuid();
 
-      final Map<String, dynamic> row = {
-        'id': dbId,
-        'parse_status': event.status.name,
-        'provider_id': event.providerId,
-        'amount_minor': event.amountMinor,
-        'sender_name': event.senderName,
-        'receiver_account': event.receiverAccount,
-        'current_balance_minor': event.currentBalanceMinor,
-        'reference_id': event.referenceId,
-        'reference_type': event.referenceType.name,
-        'source_event_time': event.sourceEventTime?.millisecondsSinceEpoch,
-        'notification_received_at':
-            event.notificationReceivedAt?.millisecondsSinceEpoch,
-        'created_at': event.createdAt.millisecondsSinceEpoch,
-        'sync_status': 'pending',
-        'sync_attempts': 0,
-        'last_sync_attempt': null,
-        'synced_at': null,
-      };
+        final Map<String, dynamic> row = {
+          'id': dbId,
+          'parse_status': event.status.name,
+          'provider_id': event.providerId,
+          'amount_minor': event.amountMinor,
+          'sender_name': event.senderName,
+          'receiver_account': event.receiverAccount,
+          'current_balance_minor': event.currentBalanceMinor,
+          'reference_id': event.referenceId,
+          'reference_type': event.referenceType.name,
+          'source_event_time': event.sourceEventTime?.millisecondsSinceEpoch,
+          'notification_received_at':
+              event.notificationReceivedAt?.millisecondsSinceEpoch,
+          'created_at': event.createdAt.millisecondsSinceEpoch,
+          'sync_status': 'pending',
+          'sync_attempts': 0,
+          'last_sync_attempt': null,
+          'synced_at': null,
+        };
 
-      // Insert or replace (idempotent)
-      await db.insert(
-        _tableName,
-        row,
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+        await db.insert(
+          _tableName,
+          row,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
 
-      return true;
-    } catch (e) {
-      print('❌ LocalDatabase.savePaymentEvent error: $e');
-      return false;
+        return true;
+      } on DatabaseException catch (e) {
+        if (e.isDatabaseClosedError() ||
+            e.toString().contains('SQLITE_BUSY') ||
+            e.toString().contains('database is locked')) {
+          if (attempt < maxRetries - 1) {
+            final delay = initialDelay * (1 << attempt);
+            await Future.delayed(Duration(milliseconds: delay));
+            continue;
+          }
+        }
+        print('❌ LocalDatabase.savePaymentEvent DatabaseException: $e');
+        return false;
+      } catch (e) {
+        print('❌ LocalDatabase.savePaymentEvent error: $e');
+        return false;
+      }
     }
+    return false;
   }
 
   /// Get all payment events with pending sync status

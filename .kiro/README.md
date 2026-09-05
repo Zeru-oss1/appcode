@@ -1,7 +1,7 @@
 # PayBirr Documentation Structure
 
-**የመጨረሻ ማዘመኛ:** 2026-09-03  
-**ሁኔታ:** Task 1.4.5 ተጠናቀቀ
+**የመጨረሻ ማዘመኛ:** 2026-09-05  
+**ሁኔታ:** Task 1.4.8 (Real Device Testing) - foreground flow verified with real money, background/killed-app flow in progress. See `task_1.4/SUB_TASK_1.4.8_SESSION_2026-09-05.md`.
 
 ---
 
@@ -202,9 +202,9 @@
 - Task 1.4.5: Kotlin-Dart Integration ✅
 
 ### ⏳ Pending
-- Task 1.4.6: Testing (unit tests mostly done, need integration tests)
+- Task 1.4.6: Testing (unit tests done - 124 passing; integration tests still pending)
 - Task 1.4.7: Documentation (API docs, usage examples)
-- Task 1.4.8: Real Device Testing 🎯 NEXT
+- Task 1.4.8: Real Device Testing 🎯 IN PROGRESS - see `task_1.4/SUB_TASK_1.4.8_SESSION_2026-09-05.md` for bugs found/fixed and what's verified vs still open
 
 ### 🔮 Future Tasks
 - Task 1.5: Payment Request Model (not started)
