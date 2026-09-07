@@ -237,13 +237,7 @@ class BackgroundNotificationService : Service() {
      */
     private fun handleGetQueuedNotifications(result: MethodChannel.Result) {
         try {
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val queued = queueHelper.getAll()
             val maps = queued.map { it.toMap() }
@@ -269,13 +263,7 @@ class BackgroundNotificationService : Service() {
                 return
             }
 
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val deleted = queueHelper.deleteByUuids(uuids)
             Log.d(TAG, "🗑️ Deleted $deleted processed notifications")
@@ -299,13 +287,7 @@ class BackgroundNotificationService : Service() {
                 return
             }
 
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val newRetryCount = queueHelper.incrementRetryCount(uuid)
             Log.d(TAG, "🔄 Incremented retry count for $uuid: $newRetryCount")

@@ -114,50 +114,12 @@ class SharedTransactionService {
   }
 
   // ─────────────────────────────────────────────────────────────
-  /// Demo seed — App ሲጀምር sample ክፍያዎች ለ UI testing
-  /// ★ Limit count ውስጥ አይካተትም (local only)
+  /// seedDemoData — DISABLED. Dummy data removed.
+  /// Employee UI calls this method; keeping signature to avoid
+  /// compile errors. No data is injected.
   // ─────────────────────────────────────────────────────────────
   void seedDemoData(String employeeName, String employeePhone) {
-    if (_transactions.isNotEmpty) return;
-
-    _transactions.addAll([
-      CompletedTransaction(
-        id: 'demo1',
-        senderName: 'አበበ ከበደ',
-        refNumber:
-            'REF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-        bankTag: 'ቴሌብር',
-        amount: 450.0,
-        time: DateTime.now().subtract(const Duration(minutes: 12)),
-        cashierId: employeePhone,
-        cashierName: employeeName,
-        status: 'success',
-      ),
-      CompletedTransaction(
-        id: 'demo2',
-        senderName: 'ሰላም ተስፋዬ',
-        refNumber:
-            'REF-${(DateTime.now().millisecondsSinceEpoch + 1000).toString().substring(7)}',
-        bankTag: 'CBE',
-        amount: 1200.0,
-        time: DateTime.now().subtract(const Duration(minutes: 40)),
-        cashierId: employeePhone,
-        cashierName: employeeName,
-        status: 'success',
-      ),
-      CompletedTransaction(
-        id: 'demo3',
-        senderName: 'ዳዊት ግርማ',
-        refNumber:
-            'REF-${(DateTime.now().millisecondsSinceEpoch + 2000).toString().substring(7)}',
-        bankTag: 'ቴሌብር',
-        amount: 300.0,
-        time: DateTime.now().subtract(const Duration(hours: 1)),
-        cashierId: employeePhone,
-        cashierName: employeeName,
-        status: 'success',
-      ),
-    ]);
+    // intentionally empty — no dummy data
   }
 
   // ─────────────────────────────────────────────────────────────

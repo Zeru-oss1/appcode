@@ -1,7 +1,16 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
-/// Centralized service for Payment Messages
-/// Shared across the app (Home's Recent Messages and NotificationsLogPage)
+/// PaymentMessagesService — Firestore-backed real payment stream
+///
+/// Architecture:
+///   payment_events (Firestore) → stream → Owner Dashboard UI
+///
+/// Rules:
+///   - NO hardcoded/dummy data
+///   - If Firestore is empty → empty list shown
+///   - Real-time updates via Firestore onSnapshot
+///   - Privacy: rawSms never stored in Firestore (Rule 9), always empty here
 class PaymentMessagesService {
   static final PaymentMessagesService _instance =
       PaymentMessagesService._internal();
@@ -9,143 +18,141 @@ class PaymentMessagesService {
   factory PaymentMessagesService() => _instance;
 
   PaymentMessagesService._internal() {
-    _messages = _buildInitialMessages();
-    _controller.add(_messages);
+    _listenToFirestore();
   }
 
   final StreamController<List<Map<String, dynamic>>> _controller =
       StreamController<List<Map<String, dynamic>>>.broadcast();
 
-  late List<Map<String, dynamic>> _messages;
+  StreamSubscription<QuerySnapshot>? _firestoreSubscription;
+  List<Map<String, dynamic>> _messages = [];
 
-  /// Gets the stream of messages
+  /// Real-time stream of payment messages for UI
   Stream<List<Map<String, dynamic>>> get messagesStream => _controller.stream;
 
-  /// Gets the current list of messages
+  /// Current snapshot (synchronous access)
   List<Map<String, dynamic>> get messages => List.unmodifiable(_messages);
 
-  /// Updates the status of a specific message
+  /// Subscribe to Firestore payment_events collection
+  void _listenToFirestore() {
+    _firestoreSubscription = FirebaseFirestore.instance
+        .collection('payment_events')
+        .orderBy('createdAt', descending: true)
+        .limit(100)
+        .snapshots()
+        .listen(
+          (snapshot) {
+            _messages = snapshot.docs.map((doc) {
+              return _mapToUi(doc.id, doc.data());
+            }).toList();
+            _controller.add(_messages);
+          },
+          onError: (Object e) {
+            // On Firestore error → emit empty (never crash UI)
+            _messages = [];
+            _controller.add(_messages);
+          },
+        );
+  }
+
+  /// Maps a Firestore payment_events document → UI map format
+  Map<String, dynamic> _mapToUi(
+    String docId,
+    Map<String, dynamic> data,
+  ) {
+    // ── Amount: amountMinor (cents) → ETB ──────────────────────
+    final int? amountMinor = data['amountMinor'] as int?;
+    final double amount = (amountMinor != null && amountMinor > 0)
+        ? amountMinor / 100.0
+        : 0.0;
+
+    // ── Timestamp: sourceEventTime preferred, fallback createdAt ─
+    final Timestamp? ts =
+        (data['sourceEventTime'] as Timestamp?) ??
+        (data['createdAt'] as Timestamp?);
+    final DateTime? dateTime = ts?.toDate().toLocal();
+
+    // ── Bank label from providerId ───────────────────────────────
+    final String providerId =
+        (data['providerId'] as String? ?? '').toLowerCase();
+    final String bank = _bankLabel(providerId);
+
+    // ── Date labels (Amharic + English) ─────────────────────────
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+
+    String dateLabelAm = '';
+    String dateLabelEn = '';
+    if (dateTime != null) {
+      final d = DateTime(dateTime.year, dateTime.month, dateTime.day);
+      if (d == today) {
+        dateLabelAm = 'ዛሬ';
+        dateLabelEn = 'Today';
+      } else if (d == yesterday) {
+        dateLabelAm = 'ትናንት';
+        dateLabelEn = 'Yesterday';
+      } else {
+        final label =
+            '${dateTime.day}/${dateTime.month}/${dateTime.year}';
+        dateLabelAm = label;
+        dateLabelEn = label;
+      }
+    }
+
+    return {
+      'id': docId,
+      // senderName = the customer who paid the owner
+      'customerName': data['senderName'] ?? '',
+      'customerPhone': '', // not stored in payment_events
+      'amount': amount,
+      'bank': bank,
+      // All synced payment_events are verified incoming payments
+      'status': 'forwarded',
+      'employeeName': '', // not stored in payment_events
+      'time': dateTime != null ? _formatTime(dateTime) : '',
+      'dateTime': dateTime,
+      'dateLabelAm': dateLabelAm,
+      'dateLabelEn': dateLabelEn,
+      'referenceNumber': data['referenceId'] as String? ?? docId,
+      // rawSms is NEVER stored in Firestore (privacy Rule 9)
+      'rawSms': '',
+    };
+  }
+
+  /// Maps providerId string → human-readable bank name
+  String _bankLabel(String providerId) {
+    if (providerId.contains('telebirr')) return 'Telebirr';
+    if (providerId.contains('cbe')) return 'CBE';
+    return providerId;
+  }
+
+  /// Formats DateTime → Amharic-style time string (e.g. "10:42 ጠዋት")
+  String _formatTime(DateTime dt) {
+    final int h = dt.hour;
+    final String m = dt.minute.toString().padLeft(2, '0');
+    final String ampm = h < 12 ? 'ጠዋት' : 'ከሰዓት';
+    final int hour12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
+    return '$hour12:$m $ampm';
+  }
+
+  /// Update local status (optimistic UI) — does NOT write to Firestore
   void updateStatus(String id, String newStatus) {
-    final index = _messages.indexWhere((m) => m['id'] == id);
+    final int index = _messages.indexWhere((m) => m['id'] == id);
     if (index != -1) {
       _messages[index]['status'] = newStatus;
       _controller.add(_messages);
     }
   }
 
-  /// Adds a new message to the top of the list
+  /// No-op: Firestore stream handles all updates automatically.
+  /// Kept for API compatibility with existing callers.
   void addMessage(Map<String, dynamic> message) {
-    _messages.insert(0, message);
-    _controller.add(_messages);
-  }
-
-  /// Returns dummy initial messages for testing
-  List<Map<String, dynamic>> _buildInitialMessages() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
-
-    return [
-      {
-        'id': '1',
-        'customerName': 'አበበ ከበደ',
-        'customerPhone': '0912 34 56 78',
-        'amount': 450.0,
-        'bank': 'ቴሌብር',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '10:42 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 10, minutes: 42)),
-        'dateLabelAm': 'ዛሬ',
-        'dateLabelEn': 'Today',
-        'referenceNumber': 'TB-994827',
-        'rawSms':
-            'ውድ ደንበኛ፣ ብር 450.00 ከአበበ ከበደ ደርሶዎታል። የአካውንት ቀሪ ሂሳብ ብር 12,450.00። አመሰግናለን።',
-      },
-      {
-        'id': '2',
-        'customerName': 'ሰላም ተስፋዬ',
-        'customerPhone': '0922 11 22 33',
-        'amount': 1200.0,
-        'bank': 'CBE',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '10:15 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 10, minutes: 15)),
-        'dateLabelAm': 'ዛሬ',
-        'dateLabelEn': 'Today',
-        'referenceNumber': 'CBE-118820',
-        'rawSms':
-            'Dear Customer, ETB 1,200.00 has been credited to your account by ሰላም ተስፋዬ. Available balance ETB 34,120.00.',
-      },
-      {
-        'id': '3',
-        'customerName': 'ዳዊት ግርማ',
-        'customerPhone': '0933 44 55 66',
-        'amount': 5300.0,
-        'bank': 'ቴሌብር',
-        'status': 'pending',
-        'employeeName': 'ማርያም ደምሴ',
-        'time': '9:50 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 9, minutes: 50)),
-        'dateLabelAm': 'ዛሬ',
-        'dateLabelEn': 'Today',
-        'referenceNumber': 'TB-994811',
-        'rawSms':
-            'ውድ ደንበኛ፣ ብር 5,300.00 ከዳዊት ግርማ ደርሶዎታል። የአካውንት ቀሪ ሂሳብ ብር 20,750.00። አመሰግናለን።',
-      },
-      {
-        'id': '4',
-        'customerName': 'ሔኖክ ተስፋ',
-        'customerPhone': '0944 22 33 44',
-        'amount': 220.0,
-        'bank': 'CBE',
-        'status': 'ignored',
-        'employeeName': 'ማርያም ደምሴ',
-        'time': '8:05 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 8, minutes: 5)),
-        'dateLabelAm': 'ዛሬ',
-        'dateLabelEn': 'Today',
-        'referenceNumber': 'CBE-118750',
-        'rawSms':
-            'Dear Customer, ETB 220.00 has been credited to your account by ሔኖክ ተስፋ. Available balance ETB 33,100.00.',
-      },
-      {
-        'id': '4b',
-        'customerName': 'ቢኒያም ሃይሌ',
-        'customerPhone': '0966 55 44 33',
-        'amount': 750.0,
-        'bank': 'ቴሌብር',
-        'status': 'expired',
-        'employeeName': '',
-        'time': '7:30 ጠዋት',
-        'dateTime': today.add(const Duration(hours: 7, minutes: 30)),
-        'dateLabelAm': 'ዛሬ',
-        'dateLabelEn': 'Today',
-        'referenceNumber': 'TB-994795',
-        'rawSms':
-            'ውድ ደንበኛ፣ ብር 750.00 ከቢኒያም ሃይሌ ደርሶዎታል። የአካውንት ቀሪ ሂሳብ ብር 18,200.00། አመሰግናለን።',
-      },
-      {
-        'id': '5',
-        'customerName': 'ፍሬሕይወት ታደሰ',
-        'customerPhone': '0955 66 77 88',
-        'amount': 800.0,
-        'bank': 'CBE',
-        'status': 'forwarded',
-        'employeeName': 'ሙሉጌታ አለሙ',
-        'time': '4:10 ከሰዓት',
-        'dateTime': yesterday.add(const Duration(hours: 16, minutes: 10)),
-        'dateLabelAm': 'ትናንት',
-        'dateLabelEn': 'Yesterday',
-        'referenceNumber': 'CBE-118600',
-        'rawSms':
-            'Dear Customer, ETB 800.00 has been credited to your account by ፍሬሕይወት ታደሰ. Available balance ETB 32,300.00.',
-      },
-    ];
+    // intentionally empty — Firestore stream is the single source of truth
   }
 
   void dispose() {
+    _firestoreSubscription?.cancel();
     _controller.close();
   }
 }

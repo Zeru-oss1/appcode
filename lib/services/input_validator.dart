@@ -65,7 +65,7 @@ class InputValidator {
 
   /// Validate full name
   /// - Min 2 characters
-  /// - Max 50 characters
+  /// - Max 15 characters
   /// - Only letters, spaces, and basic punctuation
   static bool isValidName(String name) {
     final trimmed = name.trim();

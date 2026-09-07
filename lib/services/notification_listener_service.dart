@@ -56,7 +56,7 @@ class NotificationListenerService {
   NotificationListenerService._();
 
   // MethodChannel for communication with Android
-  static const MethodChannel _channel = MethodChannel('paybirr/notifications');
+  static const MethodChannel _channel = MethodChannel('com.example.paybirr/notification_listener');
 
   // Parsers (lazy-initialized)
   TelebirrParser? _telebirrParser;

@@ -85,6 +85,12 @@ class MainActivity : FlutterActivity() {
                     val callbackHandle = call.argument<Long>("callbackHandle")
                     handleRegisterBackgroundCallback(callbackHandle, result)
                 }
+                "backgroundProcessingComplete" -> {
+                    // Foreground path: no WakeLock to release, just acknowledge.
+                    // BackgroundNotificationService handles WakeLock on the background path.
+                    Log.d(TAG, "✅ Foreground background-processing signal received")
+                    result.success(true)
+                }
                 else -> {
                     result.notImplemented()
                 }
@@ -104,13 +110,7 @@ class MainActivity : FlutterActivity() {
      */
     private fun handleGetQueuedNotifications(result: MethodChannel.Result) {
         try {
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val queued = queueHelper.getAll()
             val maps = queued.map { it.toMap() }
@@ -138,13 +138,7 @@ class MainActivity : FlutterActivity() {
                 return
             }
 
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val deleted = queueHelper.deleteByUuids(uuids)
             result.success(deleted)
@@ -168,13 +162,7 @@ class MainActivity : FlutterActivity() {
                 return
             }
 
-            val service = PaybirrNotificationListenerService.getInstance()
-            val queueHelper = service?.getQueueHelper()
-            
-            if (queueHelper == null) {
-                result.error("SERVICE_UNAVAILABLE", "NotificationListenerService not available", null)
-                return
-            }
+            val queueHelper = NotificationQueueHelper(applicationContext)
 
             val newRetryCount = queueHelper.incrementRetryCount(uuid)
             result.success(newRetryCount)

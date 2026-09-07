@@ -125,12 +125,13 @@ void backgroundNotificationCallback() async {
           continue;
         }
 
+        // Bug #2 Fix: Use correct parse() signature matching TelebirrParser/CbeParser
+        final DateTime? receivedAt = DateTime.fromMillisecondsSinceEpoch(timestamp);
         final parsedNotification = await notificationService
             .parseNotificationByHint(
               providerHint: providerHint,
               text: text,
-              senderId: senderId,
-              timestamp: timestamp,
+              notificationReceivedAt: receivedAt,
             );
 
         if (parsedNotification == null) {
@@ -189,26 +190,12 @@ void backgroundNotificationCallback() async {
   } catch (e, stackTrace) {
     print('[BackgroundHandler] ❌ Fatal error in background handler: $e');
     print('[BackgroundHandler] Stack trace: $stackTrace');
+    // Signal completion even on error so WakeLock is always released in Kotlin
     await channel.invokeMethod('backgroundProcessingComplete');
   }
 }
 
-/// Initialize Firebase in headless mode
-///
-/// Firebase must be initialized separately in background isolates
-/// because they don't share state with the main app isolate.
-Future<void> _initializeFirebase() async {
-  try {
-    print('[BackgroundHandler] 🔥 Initializing Firebase (headless mode)...');
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    print('[BackgroundHandler] ✅ Firebase initialized');
-  } catch (e) {
-    // Firebase may already be initialized
-    print('[BackgroundHandler] ⚠️ Firebase initialization: $e');
-  }
-}
+
 
 /// Register callback handle for background execution
 ///
@@ -272,23 +259,27 @@ extension NotificationListenerServiceBackground on NotificationListenerService {
   ///
   /// This is a simplified version for background execution that doesn't
   /// depend on UI state or navigation context.
+  // Bug #2 Fix: Updated signature to match TelebirrParser/CbeParser API
   Future<dynamic> parseNotificationByHint({
     required String providerHint,
     required String text,
-    required String? senderId,
-    required int timestamp,
+    required DateTime? notificationReceivedAt,
   }) async {
-    // Import parsers here to avoid circular dependencies
     final parsers = _getBackgroundParsers();
 
-    // Route based on hint
     switch (providerHint) {
       case 'telebirr_127':
       case 'telebirr_app':
-        return parsers['telebirr']?.parse(text, senderId, timestamp);
+        return parsers['telebirr']?.parse(
+          text,
+          notificationReceivedAt: notificationReceivedAt,
+        );
 
       case 'cbe_sms':
-        return parsers['cbe']?.parse(text, senderId, timestamp);
+        return parsers['cbe']?.parse(
+          text,
+          notificationReceivedAt: notificationReceivedAt,
+        );
 
       default:
         print('[BackgroundHandler] ⚠️ Unknown provider hint: $providerHint');
