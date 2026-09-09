@@ -55,12 +55,6 @@ class LocalDatabase {
       path,
       version: _databaseVersion,
       onCreate: _onCreate,
-      // CRITICAL FIX: Enable WAL mode for multi-isolate concurrency
-      // WAL = Write-Ahead Logging allows simultaneous reads and ONE writer
-      onOpen: (db) async {
-        // Enable WAL mode for concurrent access
-        await db.execute('PRAGMA journal_mode=WAL');
-      },
     );
 
     return db;

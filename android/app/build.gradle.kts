@@ -44,3 +44,16 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // WorkManager — one-time expedited tasks instead of foreground service
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    // Firebase Firestore (Kotlin SDK for native sync)
+    implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
+    implementation("com.google.firebase:firebase-firestore-ktx")
+    implementation("com.google.firebase:firebase-auth-ktx")
+
+    // Kotlin Coroutines — provides .await() extension for Firebase Tasks
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
+}

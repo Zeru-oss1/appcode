@@ -1,21 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    
-    <!-- HEADLESS ISOLATE PERMISSIONS -->
-    <!-- WAKE_LOCK: Prevent Doze mode from killing background processing -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    
-    <!-- FOREGROUND_SERVICE: For Android 9+ background execution (optional upgrade from WakeLock) -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    
-    <!-- POST_NOTIFICATIONS: Required for Android 13+ (API 33+) foreground service notifications -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    
-    <!-- INTERNET: Required for Firestore sync in background -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- INTERNET: Required for Firestore sync via WorkManager -->
     <uses-permission android:name="android.permission.INTERNET" />
-    
-    <!-- RECEIVE_BOOT_COMPLETED: Auto-start notification listener after device reboot (optional) -->
+
+    <!-- RECEIVE_BOOT_COMPLETED: WorkManager reschedules pending tasks after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    
+
+    <!-- POST_NOTIFICATIONS: Required for Android 13+ (WorkManager expedited) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:label="paybirr"
         android:name="${applicationName}"
@@ -29,10 +23,6 @@
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
-            <!-- Specifies an Android theme to apply to this Activity as soon as
-                 the Android process has started. This theme is visible to the user
-                 while the Flutter UI initializes. After that, this theme continues
-                 to determine the Window background behind the Flutter UI. -->
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
@@ -42,14 +32,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <!-- Don't delete the meta-data below.
-             This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
 
         <!-- NOTIFICATION LISTENER SERVICE -->
-        <!-- Listens for SMS/app notifications from bank apps (Telebirr, CBE) -->
+        <!-- Listens for payment notifications from bank apps and SMS -->
+        <!-- All parsing happens natively in Kotlin — no Flutter engine needed -->
         <service
             android:name=".PaybirrNotificationListenerService"
             android:exported="true"
@@ -59,19 +49,19 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
-        
-        <!-- BACKGROUND NOTIFICATION SERVICE (HEADLESS ISOLATE) -->
-        <!-- Spawns background Flutter engine to process notifications when app is killed -->
-        <service
-            android:name=".BackgroundNotificationService"
-            android:exported="false"
-            android:enabled="true" />
-    </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
 
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+        <!-- WorkManager initialization provider -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup" />
+        </provider>
+    </application>
+
     <queries>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
