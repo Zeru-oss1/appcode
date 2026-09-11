@@ -18,6 +18,8 @@ class AppSession {
   // PIN removed - now in secure storage (PinService)
   static const keyRole = 'role';
   static const keyBusinessName = 'business_name';
+  static const keyBusinessId =
+      'business_id'; // NEW: For Firebase tenant isolation
   static const keyEmployeeName = 'employee_name';
   static const keyIsPremium = 'is_premium';
 
@@ -28,6 +30,7 @@ class AppSession {
   // PIN removed - use PinService instead
   static String role = '';
   static String businessName = '';
+  static String businessId = ''; // NEW: Cached business_id from Firestore
   static String employeeName = '';
 
   // TODO: Restore to false when Firebase is connected.
@@ -54,6 +57,7 @@ class AppSession {
     // PIN removed - check PinService instead
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
+    businessId = prefs.getString(keyBusinessId) ?? '';
     employeeName = prefs.getString(keyEmployeeName) ?? '';
     isPremium = prefs.getBool(keyIsPremium) ?? isPremium;
 
@@ -67,6 +71,7 @@ class AppSession {
       '  phone : "$phoneNumber"  pin : "${hasPin ? '****' : 'EMPTY'}"',
     );
     debugPrint('  role : "$role"  business : "$businessName"');
+    debugPrint('  businessId : "$businessId"');
     debugPrint('  isPremium : $isPremium');
     debugPrint('─────────────────────────');
   }
@@ -82,6 +87,7 @@ class AppSession {
     // PIN removed - use PinService.savePin() instead
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
+    await prefs.setString(keyBusinessId, businessId);
     await prefs.setString(keyEmployeeName, employeeName);
     await prefs.setBool(keyIsPremium, isPremium);
 
@@ -92,7 +98,7 @@ class AppSession {
     debugPrint(
       '[AppSession.save()] phone="$phoneNumber" '
       'pin="${hasPin ? '****' : 'EMPTY'}" role="$role" '
-      'business="$businessName" isPremium=$isPremium',
+      'business="$businessName" businessId="$businessId" isPremium=$isPremium',
     );
   }
 

@@ -51,9 +51,13 @@ dependencies {
 
     // Firebase Firestore (Kotlin SDK for native sync)
     implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
-    implementation("com.google.firebase:firebase-firestore-ktx")
-    implementation("com.google.firebase:firebase-auth-ktx")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-config")
 
     // Kotlin Coroutines — provides .await() extension for Firebase Tasks
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
+
+    // Security & EncryptedSharedPreferences for persistent Business ID
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }

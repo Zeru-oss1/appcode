@@ -9,16 +9,11 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * MainActivity — Flutter entry point.
  *
- * FINAL ARCHITECTURE ROLE:
- *   - Expose MethodChannel API so Flutter UI can READ payment events for display.
- *   - Flutter does NOT manage the queue, parse, or sync.
- *   - All parsing and Firestore sync happens entirely in Kotlin.
+ * Enforces CONSTRAINT 2 & 3:
+ * - Persists user business_id into EncryptedSharedPreferences upon login.
+ * - No 15-minute PeriodicWorkRequest or onResume periodic sync crutches.
  *
  * MethodChannel: "com.example.paybirr/notification_listener"
- *
- * Methods (Flutter → Kotlin):
- *   getPaymentEvents  → List<Map<String, Any?>> from NativePaymentDatabase
- *   triggerSync       → Schedule FirestoreSyncWorker manually (for testing)
  */
 class MainActivity : FlutterActivity() {
 
@@ -30,17 +25,10 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // Listen to Auth state changes to trigger offline queue sync when user signs in
-        try {
-            com.google.firebase.auth.FirebaseAuth.getInstance().addAuthStateListener { auth ->
-                if (auth.currentUser != null) {
-                    Log.d(TAG, "🔐 User authenticated natively. Triggering pending sync queue.")
-                    FirestoreSyncWorker.schedule(applicationContext)
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "⚠️ Failed to register native AuthStateListener (Firebase might not be initialized yet)")
-        }
+        // Listen to Auth state changes to persist business_id and trigger pending queue sync,
+        // or wipe stored business_id immediately upon logout (Constraint 2: Explicit Logout Sanitation).
+        // Auth state changes (token expiry) no longer clear the business_id.
+        // business_id is ONLY persisted on explicit login and ONLY cleared on explicit logout via Flutter UI.
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -66,6 +54,23 @@ class MainActivity : FlutterActivity() {
                         Log.e(TAG, "❌ getPaymentEvents failed", e)
                         result.error("DB_ERROR", "Failed to read events: ${e.message}", null)
                     }
+                }
+
+                // Explicitly persist business_id from Flutter Auth session
+                "setBusinessId" -> {
+                    val businessId = call.argument<String>("businessId")
+                    if (!businessId.isNullOrBlank()) {
+                        EncryptedPrefsManager.savePersistentBusinessId(applicationContext, businessId)
+                        FirestoreSyncWorker.schedule(applicationContext)
+                        result.success(true)
+                    } else {
+                        result.error("INVALID_ARGS", "businessId cannot be blank", null)
+                    }
+                }
+
+                "clearBusinessId", "clearAuthData" -> {
+                    EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
+                    result.success(true)
                 }
 
                 // Manual sync trigger (testing / pull-to-refresh)

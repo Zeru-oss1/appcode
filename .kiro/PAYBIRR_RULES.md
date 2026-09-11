@@ -717,3 +717,53 @@ Two employees claim same payment at same time
   - Premium bank architecture
   - Remote Config strategy
   - **🔴 MANDATORY READ before Task 1.4**
+
+
+---
+
+## 💵 Rule 25: Payment Amount Limits (V1)
+
+### **Per-transaction amount validation**
+
+**V1 LIMITS (Single Payment):**
+- **Minimum:** 10 ETB (1,000 minor units)
+- **Maximum:** 50,000 ETB (5,000,000 minor units)
+
+**Rationale:** 
+- Retail payment focus for V1
+- Prevents micro-transaction spam (< 10 ETB)
+- Prevents large wholesale transactions (> 50,000 ETB)
+- Reduces fraud risk and compliance complexity
+
+**Applies to:**
+- Employee PaymentRequests (10 - 50,000 ETB)
+- Owner PaymentEvents from SMS (10 - 50,000 ETB)
+- Manual payment entries (10 - 50,000 ETB)
+
+**Implementation:**
+```dart
+// Validation
+const int minAmountMinor = 1000;      // 10 ETB
+const int maxAmountMinor = 5000000;   // 50,000 ETB
+
+if (amountMinor < minAmountMinor || amountMinor > maxAmountMinor) {
+  return ParseStatus.invalidAmount;
+}
+```
+
+**⚠️ IMPORTANT:** This is PER-TRANSACTION limit, NOT daily limit.
+- Daily Limit (Rule 22): 20 events/day (Free) or 50 events/day (Premium)
+- Per-Transaction Limit: 10 - 50,000 ETB per payment
+
+**Firestore Rules Enforcement:**
+```javascript
+// Amount validation in payment_events creation
+allow create: if request.resource.data.amountMinor >= 1000 &&
+                 request.resource.data.amountMinor <= 5000000;
+```
+
+**Future (V2):**
+- Wholesale tier: 50,000 - 500,000 ETB
+- Enterprise tier: > 500,000 ETB with KYC/compliance
+
+---

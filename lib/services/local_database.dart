@@ -6,6 +6,12 @@ import 'payment_parser/models/parse_status.dart';
 
 /// Local SQLite database for offline-first payment event storage
 ///
+/// SECURITY ARCHITECTURE (Rule 2, 18, 22):
+/// - Tenant isolation via business_id column
+/// - Auth verification via auth_uid column
+/// - Role enforcement via user_role column (OWNER only)
+/// - TTL enforcement (7-day expiry per Rule 11)
+///
 /// CRITICAL CONCURRENCY FIX:
 /// - Foreground isolate AND background isolate can access simultaneously
 /// - SQLite WAL mode enables: Multiple readers + ONE writer at a time
@@ -20,6 +26,7 @@ import 'payment_parser/models/parse_status.dart';
 /// Architecture:
 /// - Owner phone has no internet → parse locally → save to SQLite
 /// - Internet returns → sync to Firestore → mark as synced
+/// - FAIL CLOSED: Verify auth + tenant before Firestore upload
 ///
 /// Privacy:
 /// - localRawPayload is NOT stored (Rule 9)
@@ -27,7 +34,7 @@ import 'payment_parser/models/parse_status.dart';
 class LocalDatabase {
   static Database? _database;
   static const String _databaseName = 'paybirr.db';
-  static const int _databaseVersion = 1;
+  static const int _databaseVersion = 2; // UPGRADED for security columns
   static const String _tableName = 'payment_events';
 
   // CRITICAL: Singleton instance per isolate
@@ -55,6 +62,7 @@ class LocalDatabase {
       path,
       version: _databaseVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
 
     return db;
@@ -65,6 +73,9 @@ class LocalDatabase {
     await db.execute('''
       CREATE TABLE $_tableName (
         id TEXT PRIMARY KEY,
+        business_id TEXT NOT NULL,
+        auth_uid TEXT,
+        user_role TEXT,
         parse_status TEXT NOT NULL,
         provider_id TEXT NOT NULL,
         amount_minor INTEGER,
@@ -79,11 +90,21 @@ class LocalDatabase {
         sync_status TEXT NOT NULL DEFAULT 'pending',
         sync_attempts INTEGER NOT NULL DEFAULT 0,
         last_sync_attempt INTEGER,
-        synced_at INTEGER
+        synced_at INTEGER,
+        terminal_failure_reason TEXT,
+        is_expired INTEGER DEFAULT 0
       )
     ''');
 
-    // Index for efficient queries
+    // Indices for security and performance
+    await db.execute('''
+      CREATE INDEX idx_business_id ON $_tableName(business_id)
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_auth_uid ON $_tableName(auth_uid)
+    ''');
+
     await db.execute('''
       CREATE INDEX idx_sync_status ON $_tableName(sync_status)
     ''');
@@ -95,10 +116,55 @@ class LocalDatabase {
     await db.execute('''
       CREATE INDEX idx_created_at ON $_tableName(created_at DESC)
     ''');
+
+    print('✅ LocalDatabase V2 created with security columns');
   }
 
-  /// Save a parsed payment event to local database with exponential backoff retry
-  static Future<bool> savePaymentEvent(ParsedPaymentNotification event) async {
+  /// Handle database upgrades
+  static Future<void> _onUpgrade(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      // Migration: Add security columns
+      print('🔄 Migrating LocalDatabase from V$oldVersion to V$newVersion');
+
+      try {
+        await db.execute('ALTER TABLE $_tableName ADD COLUMN business_id TEXT');
+        await db.execute('ALTER TABLE $_tableName ADD COLUMN auth_uid TEXT');
+        await db.execute('ALTER TABLE $_tableName ADD COLUMN user_role TEXT');
+        await db.execute(
+          'ALTER TABLE $_tableName ADD COLUMN terminal_failure_reason TEXT',
+        );
+        await db.execute(
+          'ALTER TABLE $_tableName ADD COLUMN is_expired INTEGER DEFAULT 0',
+        );
+
+        // Add indices
+        await db.execute(
+          'CREATE INDEX idx_business_id ON $_tableName(business_id)',
+        );
+        await db.execute('CREATE INDEX idx_auth_uid ON $_tableName(auth_uid)');
+
+        print('✅ Migration complete: Security columns added');
+      } catch (e) {
+        print('⚠️ Migration error: $e');
+        // If migration fails, old events remain but won't sync (missing business_id)
+      }
+    }
+  }
+
+  /// Save a parsed payment event to local database with tenant context
+  ///
+  /// SECURITY: Requires business_id, auth_uid, and user_role for tenant isolation
+  /// FAIL CLOSED: Events without security context will NOT sync to Firestore
+  static Future<bool> savePaymentEvent(
+    ParsedPaymentNotification event, {
+    required String? businessId,
+    required String? authUid,
+    required String? userRole,
+  }) async {
     const maxRetries = 5;
     const initialDelay = 500;
 
@@ -109,6 +175,9 @@ class LocalDatabase {
 
         final Map<String, dynamic> row = {
           'id': dbId,
+          'business_id': businessId, // REQUIRED for tenant isolation
+          'auth_uid': authUid, // REQUIRED for auth verification
+          'user_role': userRole, // REQUIRED for role enforcement
           'parse_status': event.status.name,
           'provider_id': event.providerId,
           'amount_minor': event.amountMinor,
@@ -125,12 +194,19 @@ class LocalDatabase {
           'sync_attempts': 0,
           'last_sync_attempt': null,
           'synced_at': null,
+          'terminal_failure_reason': null,
+          'is_expired': 0,
         };
 
         await db.insert(
           _tableName,
           row,
           conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+
+        print(
+          '📥 LocalDatabase: Saved event $dbId '
+          '(business: ${businessId ?? "NULL"}, auth: ${authUid ?? "NULL"})',
         );
 
         return true;
@@ -220,9 +296,28 @@ class LocalDatabase {
   /// Mark a payment event as failed sync (for retry)
   ///
   /// Updates sync_status to 'failed' and increments attempt counter
-  static Future<bool> markSyncFailed(String eventId) async {
+  static Future<bool> markSyncFailed(
+    String eventId, {
+    String? permanentReason,
+  }) async {
     try {
       final db = await database;
+
+      if (permanentReason != null) {
+        // Terminal failure - mark as dead_letter
+        final int count = await db.update(
+          _tableName,
+          {
+            'sync_status': 'dead_letter',
+            'terminal_failure_reason': permanentReason,
+            'last_sync_attempt': DateTime.now().millisecondsSinceEpoch,
+          },
+          where: 'id = ?',
+          whereArgs: [eventId],
+        );
+        print('💀 Marked as dead_letter: $eventId ($permanentReason)');
+        return count > 0;
+      }
 
       final int count = await db.rawUpdate(
         '''
@@ -239,6 +334,94 @@ class LocalDatabase {
     } catch (e) {
       print('❌ LocalDatabase.markSyncFailed error: $e');
       return false;
+    }
+  }
+
+  /// Mark event as expired (TTL exceeded)
+  ///
+  /// Events older than 7 days (Rule 11) are marked as expired
+  /// NOT deleted - owner can still see them locally
+  static Future<bool> markExpired(String eventId) async {
+    try {
+      final db = await database;
+
+      final int count = await db.update(
+        _tableName,
+        {
+          'sync_status': 'expired',
+          'is_expired': 1,
+          'terminal_failure_reason': 'TTL exceeded (7 days)',
+        },
+        where: 'id = ?',
+        whereArgs: [eventId],
+      );
+
+      print('⏰ Marked as expired: $eventId');
+      return count > 0;
+    } catch (e) {
+      print('❌ LocalDatabase.markExpired error: $e');
+      return false;
+    }
+  }
+
+  /// Mark event as limit reached (daily payment quota)
+  ///
+  /// Daily limit failures (Free: 20/day, Premium: 50/day)
+  /// KEEP local record - owner sees it, just not synced to Firestore
+  static Future<bool> markLimitReached(String eventId) async {
+    try {
+      final db = await database;
+
+      final int count = await db.update(
+        _tableName,
+        {
+          'sync_status': 'limit_reached',
+          'terminal_failure_reason': 'Daily payment limit exceeded',
+          'last_sync_attempt': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ?',
+        whereArgs: [eventId],
+      );
+
+      print('🚫 Marked as limit_reached: $eventId');
+      return count > 0;
+    } catch (e) {
+      print('❌ LocalDatabase.markLimitReached error: $e');
+      return false;
+    }
+  }
+
+  /// Get expired events (for owner review)
+  static Future<List<Map<String, dynamic>>> getExpiredEvents() async {
+    try {
+      final db = await database;
+
+      return await db.query(
+        _tableName,
+        where: 'is_expired = ?',
+        whereArgs: [1],
+        orderBy: 'created_at DESC',
+      );
+    } catch (e) {
+      print('❌ LocalDatabase.getExpiredEvents error: $e');
+      return [];
+    }
+  }
+
+  /// Get limit-reached events (for owner review)
+  static Future<List<Map<String, dynamic>>> getLimitReachedEvents() async {
+    try {
+      final db = await database;
+
+      return await db.query(
+        _tableName,
+        where: "sync_status = ?",
+        whereArgs: ['limit_reached'],
+        orderBy: 'created_at DESC',
+      );
+    } catch (e) {
+      print('❌ LocalDatabase.getLimitReachedEvents error: $e');
+      return [];
     }
   }
 

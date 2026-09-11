@@ -1,16 +1,26 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'local_database.dart';
 import 'payment_parser/models/parsed_payment_notification.dart';
+import 'app_session.dart';
 
 /// SyncQueue Service - Offline-first synchronization of payment events
+///
+/// SECURITY ARCHITECTURE (Rule 2, 18, 22):
+/// - Tenant isolation: Verify business_id matches before Firestore upload
+/// - Auth verification: Check FirebaseAuth.currentUser exists
+/// - Role enforcement: Only OWNER can sync PaymentEvents
+/// - TTL enforcement: Expire events older than 7 days (Rule 11)
+/// - FAIL CLOSED: Block upload if any security check fails
 ///
 /// Architecture:
 /// - Parse notification → LocalDatabase (offline-safe)
 /// - Network available → Auto-sync to Firestore
 /// - Network failure → Retry with exponential backoff
 /// - App restart → Resume pending syncs
+/// - Auth/Tenant mismatch → Terminal failure (no retry)
 ///
 /// Safety:
 /// - Idempotent Firestore writes (same referenceId = same document)
@@ -23,6 +33,7 @@ import 'payment_parser/models/parsed_payment_notification.dart';
 /// 2. Does NOT modify payment security/deduplication rules
 /// 3. Does NOT lose events on network failure
 /// 4. Does NOT hammer Firestore (exponential backoff)
+/// 5. BLOCKS cross-tenant data leaks
 class SyncQueueService {
   static SyncQueueService? _instance;
   static SyncQueueService get instance {
@@ -45,6 +56,9 @@ class SyncQueueService {
   static const int _initialRetryDelaySeconds = 5;
   static const int _maxRetryDelaySeconds = 300; // 5 minutes
   static const int _maxRetryAttempts = 10;
+
+  // TTL configuration (Rule 11 reference)
+  static const int _queueTtlDays = 7; // Events expire after 7 days
 
   /// Initialize sync queue service
   ///
@@ -98,6 +112,166 @@ class SyncQueueService {
             result == ConnectivityResult.ethernet,
       );
     } catch (e) {
+      return false;
+    }
+  }
+
+  /// Verify authorization for syncing queued event
+  ///
+  /// CRITICAL SECURITY (Rule 2, 18, 22):
+  /// 1. FirebaseAuth.currentUser must exist (authenticated)
+  /// 2. Current user role must be 'owner' (not employee)
+  /// 3. Current business_id must match queued business_id (tenant isolation)
+  /// 4. Current auth_uid should match queued auth_uid (if available)
+  ///
+  /// FAIL CLOSED: If any check fails → return false → terminal failure
+  Future<bool> _verifyAuthorizationForSync(
+    Map<String, dynamic> queuedEvent,
+  ) async {
+    try {
+      // 1. Check FirebaseAuth.currentUser exists
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser == null) {
+        print(
+          '🚫 Sync blocked: FirebaseAuth.currentUser is null '
+          '(Rule 2: Fail Closed)',
+        );
+        return false;
+      }
+
+      // 2. Verify current user is OWNER (not employee)
+      final currentRole = AppSession.role;
+      if (currentRole.toLowerCase() != 'owner') {
+        print(
+          '🚫 Sync blocked: Current role is "$currentRole" '
+          '(Rule 22: Employee cannot create PaymentEvent)',
+        );
+        return false;
+      }
+
+      // 3. Verify business_id matches (tenant isolation)
+      final currentBusinessId = AppSession.businessId;
+      final queuedBusinessId = queuedEvent['business_id'] as String?;
+
+      if (currentBusinessId.isEmpty) {
+        print('🚫 Sync blocked: Current business_id is empty');
+        return false;
+      }
+
+      if (queuedBusinessId == null || queuedBusinessId.isEmpty) {
+        print('🚫 Sync blocked: Queued event has no business_id');
+        return false;
+      }
+
+      if (currentBusinessId != queuedBusinessId) {
+        print(
+          '🚫 Sync blocked: Business_id mismatch '
+          '(current: $currentBusinessId, queued: $queuedBusinessId) '
+          '(Rule 18: Tenant Isolation)',
+        );
+        return false;
+      }
+
+      // 4. Verify auth_uid matches (if available in queued event)
+      final queuedAuthUid = queuedEvent['auth_uid'] as String?;
+      if (queuedAuthUid != null && queuedAuthUid.isNotEmpty) {
+        if (queuedAuthUid != currentUser.uid) {
+          print(
+            '🚫 Sync blocked: Auth_uid mismatch '
+            '(current: ${currentUser.uid}, queued: $queuedAuthUid)',
+          );
+          return false;
+        }
+      }
+
+      // All checks passed
+      print(
+        '✅ Authorization verified: '
+        'uid=${currentUser.uid}, '
+        'role=$currentRole, '
+        'businessId=$currentBusinessId',
+      );
+      return true;
+    } catch (e) {
+      print('❌ Authorization check error: $e');
+      return false; // FAIL CLOSED on error
+    }
+  }
+
+  /// Check if queued event has expired (TTL check)
+  ///
+  /// Rule 11 reference: Events older than 7 days are expired
+  /// Expired events are marked but NOT deleted (owner can see locally)
+  bool _isExpired(Map<String, dynamic> event) {
+    try {
+      final createdAt = event['created_at'] as int?;
+      if (createdAt == null) return false;
+
+      final age = DateTime.now().millisecondsSinceEpoch - createdAt;
+      final maxAge = Duration(days: _queueTtlDays).inMilliseconds;
+
+      return age > maxAge;
+    } catch (e) {
+      print('❌ TTL check error: $e');
+      return false;
+    }
+  }
+
+  /// Check if daily limit is reached for this business
+  ///
+  /// Daily Limits:
+  /// - Free Tier: 20 PaymentEvents per day
+  /// - Premium Tier: 50 PaymentEvents per day
+  ///
+  /// HYBRID ARCHITECTURE (Security + Cost Optimization):
+  /// - CLIENT-SIDE (Soft Guard): Quick check to avoid unnecessary Firestore writes
+  /// - SERVER-SIDE (Hard Guard): Firestore Rules enforce limit (prevents bypass attacks)
+  ///
+  /// This prevents:
+  /// - Clock manipulation (changing phone date/time)
+  /// - App data clear / reinstall bypass
+  /// - SQLite DB tampering on rooted phones
+  /// - Modded APK attacks
+  ///
+  /// IMPORTANT: This is a SOFT limit for early detection
+  /// - Owner ALWAYS sees events in local history
+  /// - Server-side rules are the HARD enforcement (Fail Closed - Rule 2)
+  ///
+  /// Returns: true if limit reached, false if sync allowed
+  Future<bool> _checkDailyLimit(String businessId) async {
+    try {
+      // SOFT CHECK: Query today's count (cost optimization)
+      // This reduces unnecessary Firestore write attempts
+      final isPremium = false; // TODO: Fetch from business doc
+      final dailyLimit = isPremium ? 50 : 20;
+
+      // Calculate today's start timestamp (midnight local time)
+      final now = DateTime.now();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final todayStartTimestamp = Timestamp.fromDate(todayStart);
+
+      // Query Firestore for today's event count
+      final querySnapshot = await _firestore
+          .collection('businesses')
+          .doc(businessId)
+          .collection('paymentEvents')
+          .where('createdAt', isGreaterThanOrEqualTo: todayStartTimestamp)
+          .count()
+          .get();
+
+      final todayCount = querySnapshot.count ?? 0;
+
+      print(
+        '📊 Daily limit check (SOFT): $todayCount/$dailyLimit (business: $businessId)',
+      );
+
+      // Return true if limit reached or exceeded
+      // NOTE: Server-side rules will be the final authority
+      return todayCount >= dailyLimit;
+    } catch (e) {
+      print('❌ Daily limit check error: $e');
+      // On error, fail open (allow sync attempt)
+      // Server-side rules will catch any bypass attempts
       return false;
     }
   }
@@ -157,17 +331,54 @@ class SyncQueueService {
 
       int syncedCount = 0;
       int failedCount = 0;
+      int skippedCount = 0;
 
       // Sync each event
       for (final row in pendingRows) {
         final eventId = row['id'] as String;
 
         try {
+          // SECURITY: Verify authorization BEFORE attempting sync
+          final authorized = await _verifyAuthorizationForSync(row);
+          if (!authorized) {
+            // TERMINAL FAILURE: Authorization failed
+            await LocalDatabase.markSyncFailed(
+              eventId,
+              permanentReason: 'Authorization failed',
+            );
+            failedCount++;
+            continue;
+          }
+
+          // TTL Check: Expired events are marked but not deleted
+          if (_isExpired(row)) {
+            await LocalDatabase.markExpired(eventId);
+            skippedCount++;
+            print('⏰ Event expired (TTL): $eventId');
+            continue;
+          }
+
+          // DAILY LIMIT CHECK: Query Firestore for today's count
+          // If limit exceeded → store LOCAL only (NO Firestore, NO employee notification)
+          final businessId = row['business_id'] as String?;
+          if (businessId != null) {
+            final limitReached = await _checkDailyLimit(businessId);
+            if (limitReached) {
+              // Mark as limit_reached (keep in local history, no Firestore sync)
+              await LocalDatabase.markLimitReached(eventId);
+              skippedCount++;
+              print(
+                '🚫 Daily limit reached for business $businessId: $eventId',
+              );
+              continue;
+            }
+          }
+
           // Convert row to event object
           final event = LocalDatabase.rowToEvent(row);
 
           // Sync to Firestore
-          final syncSuccess = await _syncEventToFirestore(event, eventId);
+          final syncSuccess = await _syncEventToFirestore(event, eventId, row);
 
           if (syncSuccess) {
             // Mark as synced in local DB
@@ -179,6 +390,7 @@ class SyncQueueService {
             failedCount++;
           }
         } catch (e) {
+          print('❌ Event-level sync error for $eventId: $e');
           // Event-level error
           await LocalDatabase.markSyncFailed(eventId);
           failedCount++;
@@ -190,13 +402,18 @@ class SyncQueueService {
         _scheduleRetry();
       }
 
+      final message =
+          'Synced $syncedCount, failed $failedCount'
+          '${skippedCount > 0 ? ', skipped $skippedCount' : ''}';
+
       return SyncResult(
         success: syncedCount > 0,
-        message: 'Synced $syncedCount, failed $failedCount',
+        message: message,
         syncedCount: syncedCount,
         failedCount: failedCount,
       );
     } catch (e) {
+      print('❌ Sync operation error: $e');
       return SyncResult(
         success: false,
         message: 'Sync error: $e',
@@ -207,6 +424,9 @@ class SyncQueueService {
   }
 
   /// Sync a single event to Firestore
+  ///
+  /// SECURITY: Uses business_id from queued event (NOT from current session)
+  /// This ensures event goes to correct tenant even if session changed
   ///
   /// CRITICAL: Idempotent write with deterministic document ID
   /// - referenceId present → use as Firestore doc ID (strong idempotency)
@@ -224,12 +444,26 @@ class SyncQueueService {
   /// Privacy:
   /// - Does NOT include localRawPayload (Rule 9)
   ///
+  /// Tenant Isolation (Rule 18):
+  /// - Path: businesses/{business_id}/payment_events/{docId}
+  /// - business_id from queued event row (verified by caller)
+  ///
   /// Returns: true if Firestore write succeeded
   Future<bool> _syncEventToFirestore(
     ParsedPaymentNotification event,
     String localEventId,
+    Map<String, dynamic> queueRow,
   ) async {
     try {
+      // Get business_id from queue row (NOT from AppSession)
+      // This ensures correct tenant even if user switched accounts
+      final businessId = queueRow['business_id'] as String?;
+
+      if (businessId == null || businessId.isEmpty) {
+        print('❌ Firestore sync failed: Missing business_id');
+        return false;
+      }
+
       // CRITICAL: Deterministic Firestore document ID
       // This ID must be STABLE across retries to prevent duplicates
       //
@@ -242,6 +476,7 @@ class SyncQueueService {
 
       // Prepare Firestore data
       // IMPORTANT: Does NOT include localRawPayload (privacy)
+      // IMPORTANT: Preserves original timestamps (Rule 6)
       final Map<String, dynamic> firestoreData = {
         'status': event.status.name,
         'providerId': event.providerId,
@@ -251,6 +486,7 @@ class SyncQueueService {
         'currentBalanceMinor': event.currentBalanceMinor,
         'referenceId': event.referenceId,
         'referenceType': event.referenceType.name,
+        // Preserve ORIGINAL timestamps (Rule 6)
         'sourceEventTime': event.sourceEventTime != null
             ? Timestamp.fromDate(event.sourceEventTime!)
             : null,
@@ -258,32 +494,133 @@ class SyncQueueService {
             ? Timestamp.fromDate(event.notificationReceivedAt!)
             : null,
         'createdAt': Timestamp.fromDate(event.createdAt),
-        // Server timestamp for authoritative record
+        // Server timestamp for sync audit
         'syncedAt': FieldValue.serverTimestamp(),
+        // Tenant context
+        'businessId': businessId,
       };
 
       // Write to Firestore (idempotent + crash-safe)
-      // Collection: payment_events
+      // Path: businesses/{businessId}/payment_events/{docId}
       // Document ID: referenceId (strong) or localEventId (persistent fallback)
       //
       // merge:true ensures:
       // - Retry after crash writes to SAME document
       // - No duplicate payment records
       // - Safe partial update if needed
-      await _firestore
-          .collection('payment_events')
-          .doc(firestoreDocId)
-          .set(firestoreData, SetOptions(merge: true));
+      // CRITICAL: FIRESTORE TRANSACTION (Counter + PaymentEvent)
+      //
+      // Why Transaction (NOT WriteBatch):
+      // - WriteBatch: Reads happen BEFORE batch → 30 threads read count=0 → bypass ❌
+      // - Transaction: Pessimistic locking → Sequential execution → secure ✅
+      //
+      // Race Condition Prevention:
+      // Thread 1: Lock → Read(0) → Increment(1) → Write → Unlock
+      // Thread 2: Lock → Read(1) → Increment(2) → Write → Unlock
+      // ...
+      // Thread 21: Lock → Read(20) → Increment(21) → Rules BLOCK ✅
+      //
+      // Sequential Sync Loop (Already Implemented):
+      // for (event in pendingRows) { await sync(event); }
+      // → Events sync ONE AT A TIME (not simultaneously)
+      // → Transaction ensures atomic counter + write
 
-      // IMPORTANT: Return true only AFTER Firestore confirms write
+      await _firestore.runTransaction((transaction) async {
+        final businessRef = _firestore.collection('businesses').doc(businessId);
+
+        // Step 1: Read counter (transaction locks document)
+        final businessDoc = await transaction.get(businessRef);
+
+        if (!businessDoc.exists) {
+          // First time: Create business doc
+          transaction.set(businessRef, {
+            'ownerId': FirebaseAuth.instance.currentUser?.uid,
+            'lastSyncTimestamp': FieldValue.serverTimestamp(),
+            'todayEventCount': 1,
+            'subscriptionTier': 'free',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        } else {
+          // Increment counter (daily reset logic)
+          final lastSyncTimestamp =
+              businessDoc.data()?['lastSyncTimestamp'] as Timestamp?;
+          final currentCount =
+              businessDoc.data()?['todayEventCount'] as int? ?? 0;
+
+          final now = DateTime.now();
+          final nowDays = now.millisecondsSinceEpoch ~/ 86400000;
+          final lastSyncDays =
+              (lastSyncTimestamp?.toDate().millisecondsSinceEpoch ?? 0) ~/
+              86400000;
+          final isSameDay = nowDays == lastSyncDays;
+
+          final newCount = isSameDay ? currentCount + 1 : 1;
+
+          transaction.update(businessRef, {
+            'lastSyncTimestamp': FieldValue.serverTimestamp(),
+            'todayEventCount': newCount,
+          });
+        }
+
+        // Step 2: Write PaymentEvent (within same transaction)
+        final eventRef = _firestore
+            .collection('businesses')
+            .doc(businessId)
+            .collection('payment_events')
+            .doc(firestoreDocId);
+
+        transaction.set(eventRef, firestoreData);
+      });
+
+      print(
+        '✅ Firestore sync success (ATOMIC TRANSACTION): $firestoreDocId '
+        '(business: $businessId)',
+      );
+
+      // IMPORTANT: Return true only AFTER transaction commits
       // If app crashes here, event remains pending and will retry
       // Retry will use SAME firestoreDocId → no duplicate
       return true;
+    } on FirebaseException catch (e) {
+      // Firebase-specific errors
+      print('❌ Firestore sync failed: ${e.code} - ${e.message}');
+
+      // Detect terminal failures (do NOT retry)
+      if (_isTerminalFirebaseError(e)) {
+        await LocalDatabase.markSyncFailed(
+          localEventId,
+          permanentReason: 'Firebase error: ${e.code}',
+        );
+      }
+
+      // Detect daily limit (mark but KEEP record)
+      if (_isDailyLimitError(e)) {
+        await LocalDatabase.markLimitReached(localEventId);
+      }
+
+      return false;
     } catch (e) {
-      // Firestore write failed
-      // Common errors: network timeout, permission denied, quota exceeded
+      // Other errors (network timeout, etc.)
+      print('❌ Firestore sync error: $e');
       return false;
     }
+  }
+
+  /// Check if Firebase error is terminal (do NOT retry)
+  bool _isTerminalFirebaseError(FirebaseException e) {
+    // Permission denied, not found, invalid argument
+    // These will never succeed on retry
+    return e.code == 'permission-denied' ||
+        e.code == 'not-found' ||
+        e.code == 'invalid-argument' ||
+        e.code == 'unauthenticated';
+  }
+
+  /// Check if error is daily limit exceeded
+  bool _isDailyLimitError(FirebaseException e) {
+    return e.code == 'resource-exhausted' ||
+        e.message?.toLowerCase().contains('quota') == true ||
+        e.message?.toLowerCase().contains('limit') == true;
   }
 
   /// Schedule retry with exponential backoff

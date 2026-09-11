@@ -9,6 +9,10 @@
 
     <!-- POST_NOTIFICATIONS: Required for Android 13+ (WorkManager expedited) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    
+    <!-- FOREGROUND_SERVICE: Required for expedited WorkManager jobs -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:label="paybirr"
@@ -38,8 +42,6 @@
             android:value="2" />
 
         <!-- NOTIFICATION LISTENER SERVICE -->
-        <!-- Listens for payment notifications from bank apps and SMS -->
-        <!-- All parsing happens natively in Kotlin — no Flutter engine needed -->
         <service
             android:name=".PaybirrNotificationListenerService"
             android:exported="true"
@@ -50,7 +52,6 @@
             </intent-filter>
         </service>
 
-        <!-- WorkManager initialization provider -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
@@ -60,6 +61,12 @@
                 android:name="androidx.work.WorkManagerInitializer"
                 android:value="androidx.startup" />
         </provider>
+
+        <!-- Required for WorkManager Expedited Jobs (Android 14+) -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
     <queries>

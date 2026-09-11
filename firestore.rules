@@ -1,17 +1,15 @@
-﻿rules_version = '2';
+rules_version = '2';
 
 // PayBirr Firestore Security Rules
-// ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
 // Purpose: Server-side validation and authorization
 // Prevents: Hacker attacks, fake data, unauthorized access
-// ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
 
 service cloud.firestore {
   match /databases/{database}/documents {
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // HELPER FUNCTIONS
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     // Check if user is authenticated
     function isSignedIn() {
@@ -63,9 +61,9 @@ service cloud.firestore {
       return false;
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // USERS COLLECTION
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /users/{userId} {
       // Allow read: Only authenticated users can read their own profile
@@ -88,7 +86,7 @@ service cloud.firestore {
                        // Full name validation (if changed)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fullName']) ||
                         isValidName(request.resource.data.fullName)) &&
-                       // Role can only change: pending ΓåÆ owner/employee
+                       // Role can only change: pending -> owner/employee
                        (resource.data.role == 'pending' || 
                         request.resource.data.role == resource.data.role);
       
@@ -96,9 +94,9 @@ service cloud.firestore {
       allow delete: if false;
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // PAYMENTS COLLECTION
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /payments/{paymentId} {
       // Allow read: Owner or cashier (employee) involved in the payment
@@ -148,9 +146,9 @@ service cloud.firestore {
       allow delete: if false;
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // CONNECTIONS COLLECTION (Owner-Employee pairing)
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /connections/{connectionId} {
       // Allow read: Any authenticated user can read (needed to check if employee is already connected)
@@ -185,9 +183,9 @@ service cloud.firestore {
                        resource.data.status in ['accepted', 'rejected', 'cancelled'];
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // APP VERSION COLLECTION (For force update feature)
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /appVersions/{versionDoc} {
       // Allow read: Everyone (to check for updates)
@@ -197,9 +195,9 @@ service cloud.firestore {
       allow write: if false;
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     // APP CONTENT COLLECTION (For dynamic More page content)
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /appContent/{contentId} {
       // Allow read: Everyone
@@ -209,9 +207,97 @@ service cloud.firestore {
       allow write: if false;
     }
     
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
+    // BUSINESSES COLLECTION - Rule 22: Owner-Only PaymentEvent Writes
+    // Rule 18: Business Isolation (Cross-business writes blocked)
+    // ========================================================================
+    
+    match /businesses/{businessId} {
+      // Helper: Check if authenticated user is the business owner
+      function isBusinessOwner() {
+        return isSignedIn() && 
+               get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
+      }
+      
+      // Helper: Check daily limit (SERVER-SIDE ENFORCEMENT)
+      // This prevents clock manipulation, DB tampering, and modded APKs
+      // Uses lastSyncTimestamp (timestamp) and todayEventCount (number)
+      function isDailyLimitReached() {
+        let businessDoc = get(/databases/$(database)/documents/businesses/$(businessId));
+        let lastSyncTimestamp = businessDoc.data.get('lastSyncTimestamp', request.time);
+        let todayCount = businessDoc.data.get('todayEventCount', 0);
+        let isPremium = businessDoc.data.get('subscriptionTier', 'free') == 'premium';
+        let dailyLimit = isPremium ? 50 : 20;
+        
+        // Calculate if lastSyncTimestamp is today (same UTC day)
+        // 86400000 ms = 1 day
+        let nowDays = int(request.time.toMillis() / 86400000);
+        let lastSyncDays = int(lastSyncTimestamp.toMillis() / 86400000);
+        let isSameDay = nowDays == lastSyncDays;
+        
+        // If same day and limit reached, block
+        return isSameDay && (todayCount >= dailyLimit);
+      }
+      
+      // Allow read: Only business owner
+      allow read: if isBusinessOwner();
+      
+      // Allow create: Owner creating their business profile
+      allow create: if isSignedIn() &&
+                       request.resource.data.ownerId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['ownerId', 'createdAt']) &&
+                       request.resource.data.createdAt == request.time;
+      
+      // Allow update: Only owner can update their business
+      // Special case: Allow updating lastSyncTimestamp and todayEventCount
+      allow update: if isBusinessOwner() &&
+                       request.resource.data.ownerId == resource.data.ownerId;
+      
+      // Allow delete: Never (keep business data for audit)
+      allow delete: if false;
+      
+      // PAYMENT EVENTS SUB-COLLECTION - Rule 22 Implementation
+      
+      match /paymentEvents/{eventId} {
+        // Allow read: Owner and employees of this business
+        allow read: if isBusinessOwner();
+        
+        // Allow create: ONLY business owner (Rule 22)
+        // Employee writes are STRICTLY FORBIDDEN
+        // SERVER-SIDE DAILY LIMIT ENFORCEMENT (Hard Guard)
+        allow create: if isBusinessOwner() &&
+                         // SERVER-SIDE: Check daily limit (prevents bypass attacks)
+                         !isDailyLimitReached() &&
+                         // Verify business isolation (Rule 18)
+                         request.resource.data.businessId == businessId &&
+                         // Required fields validation
+                         request.resource.data.keys().hasAll([
+                           'eventId', 'businessId', 'provider', 'amountMinor', 
+                           'sourceEventTime', 'createdAt'
+                         ]) &&
+                         // Timestamp validation
+                         request.resource.data.createdAt is timestamp &&
+                         request.resource.data.sourceEventTime is timestamp &&
+                         // Amount validation (Rule 25 - V1 Retail Limit)
+                         // Min: 10 ETB (1,000 minor), Max: 50,000 ETB (5,000,000 minor)
+                         request.resource.data.amountMinor >= 1000 &&
+                         request.resource.data.amountMinor <= 5000000 &&
+                         // Provider validation
+                         request.resource.data.provider in ['cbe_birr', 'telebirr', 'awash', 'mpesa', 'manual'] &&
+                         // Deterministic eventId (Rule 19)
+                         eventId == request.resource.data.eventId;
+        
+        // Allow update: Never (PaymentEvents are immutable)
+        allow update: if false;
+        
+        // Allow delete: Never (financial records must be preserved)
+        allow delete: if false;
+      }
+    }
+    
+    // ========================================================================
     // DEFAULT: Deny everything else
-    // ΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉΓòÉ
+    // ========================================================================
     
     match /{document=**} {
       allow read, write: if false;

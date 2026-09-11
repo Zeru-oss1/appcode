@@ -1,73 +1,59 @@
 package com.example.paybirr
 
 import android.util.Log
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 
 /**
- * Native Kotlin Payment Parser
+ * Native Kotlin Payment Parser (Remote Config Enabled)
  *
- * Runs ENTIRELY inside the NotificationListenerService — no Flutter engine needed.
+ * Runs ENTIRELY inside the NotificationProcessor coroutine.
  *
- * VERIFIED patterns based on REAL Telebirr SMS samples:
- *   "Dear Abebaw
- *    You have received ETB 1.00 from Abebaw Abebe(2519****7951)
- *    on 07/09/2026 22:48:15. Your transaction number is DI75JCDKKB.
- *    Your current E-Money Account balance is ETB 7.40.
- *    Thank you for using telebirr
- *    Ethio telecom"
- *
- * CBE parser: DISABLED (experimental, not verified with real samples)
+ * Fetches dynamic Regex patterns from Firebase Remote Config, falling back to
+ * verified hardcoded patterns.
+ * 
+ * 🚨 SECURITY TODO (TASK 9 - RULE 12):
+ * All RemoteConfig Regex strings MUST be cryptographically verified using a Digital Signature
+ * (HMAC or RSA) before being passed to the Kotlin Regex engine. If the signature is invalid
+ * or missing, the parser MUST fallback to the hardcoded secure defaults to prevent catastrophic
+ * backtracking (ReDoS) or arbitrary execution payloads.
  */
 object NativePaymentParser {
 
     private const val TAG = "PaybirrParser"
     private const val MAX_AMOUNT_ETB = 50_000.0 // 50,000 ETB max for retail
 
-    // ─── Telebirr INCOMING patterns (verified from real samples) ─────────────
+    // ─── Telebirr Hardcoded Fallbacks ────────────────────────────────────────
 
-    /** "You have received ETB 1.00 from Abebaw Abebe(...)" */
-    private val TELEBIRR_RECEIVED = Regex(
-        """(?i)you\s+have\s+received\s+ETB\s+([\d,]+\.?\d*)\s+from\s+([^()]+?)(?:\s*\([^)]*\))?""",
-        RegexOption.IGNORE_CASE
-    )
+    private const val FALLBACK_RECEIVED = """(?i)you\s+have\s+received\s+ETB\s+([\d,]+\.?\d*)\s+from\s+([^()]+?)(?:\s*\([^)]*\))?"""
+    private const val FALLBACK_RECEIVED_ALT = """(?i)received\s+ETB\s+([\d,]+\.?\d*)"""
+    private const val FALLBACK_TXN_ID = """(?i)transaction\s+number\s+is\s+([A-Z0-9]{6,20})"""
+    private const val FALLBACK_BALANCE = """(?i)balance\s+is\s+ETB\s+([\d,]+\.?\d*)"""
+    private const val FALLBACK_OUTGOING = """(?i)(you\s+have\s+transferred|transferred\s+ETB|you\s+transferred)"""
 
-    /** Fallback: any "received ETB <amount>" in any order */
-    private val TELEBIRR_RECEIVED_FALLBACK = Regex(
-        """(?i)received\s+ETB\s+([\d,]+\.?\d*)""",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Transaction number: "Your transaction number is DI75JCDKKB" */
-    private val TELEBIRR_TXN_ID = Regex(
-        """(?i)transaction\s+number\s+is\s+([A-Z0-9]{6,20})""",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Current balance: "Your current E-Money Account balance is ETB 7.40" */
-    private val TELEBIRR_BALANCE = Regex(
-        """(?i)balance\s+is\s+ETB\s+([\d,]+\.?\d*)""",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Outgoing transfer detection — must REJECT these */
-    private val TELEBIRR_OUTGOING = Regex(
-        """(?i)(you\s+have\s+transferred|transferred\s+ETB|you\s+transferred)""",
-        RegexOption.IGNORE_CASE
-    )
-
-    /** Telebirr date: "on 07/09/2026 22:48:15" */
-    private val TELEBIRR_DATE = Regex(
-        """on\s+(\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2})""",
-        RegexOption.IGNORE_CASE
-    )
+    // Helper to get Regex from Remote Config or Fallback
+    private fun getRegex(key: String, fallback: String): Regex {
+        return try {
+            val config = FirebaseRemoteConfig.getInstance()
+            val remoteStr = config.getString(key)
+            if (remoteStr.isNotBlank()) {
+                Regex(remoteStr, RegexOption.IGNORE_CASE)
+            } else {
+                Regex(fallback, RegexOption.IGNORE_CASE)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "⚠️ Failed to read RemoteConfig for $key, using fallback", e)
+            Regex(fallback, RegexOption.IGNORE_CASE)
+        }
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
 
     data class ParseResult(
         val status: ParseStatus,
         val providerId: String,
-        val amountMinor: Long?,           // in cents (ETB * 100)
+        val amountMinor: Long?,
         val senderName: String?,
-        val transactionId: String?,       // for deduplication
+        val transactionId: String?,
         val balanceMinor: Long?,
         val rawText: String,
     )
@@ -77,17 +63,11 @@ object NativePaymentParser {
         OUTGOING_REJECTED,
         AMOUNT_MISSING,
         SENDER_MISSING,
+        MISSING_REFERENCE,
         PARSE_FAILED,
         PROVIDER_UNSUPPORTED,
     }
 
-    /**
-     * Parse a notification text.
-     *
-     * @param providerHint Routing hint from notification filter (e.g. "telebirr_127")
-     * @param text         Raw SMS / notification body
-     * @return             ParseResult — always returns, never throws
-     */
     fun parse(providerHint: String, text: String): ParseResult {
         return try {
             when {
@@ -131,8 +111,12 @@ object NativePaymentParser {
     private fun parseTelebirr(text: String): ParseResult {
         val normalized = text.replace("\r\n", "\n").replace("\r", "\n").trim()
 
+        val regexOutgoing = getRegex("regex_telebirr_outgoing", FALLBACK_OUTGOING)
+        val regexTxnId = getRegex("regex_telebirr_txnid", FALLBACK_TXN_ID)
+        val regexBalance = getRegex("regex_telebirr_balance", FALLBACK_BALANCE)
+
         // Reject outgoing transfers
-        if (TELEBIRR_OUTGOING.containsMatchIn(normalized)) {
+        if (regexOutgoing.containsMatchIn(normalized)) {
             Log.d(TAG, "⚠️ Telebirr outgoing transfer — rejected")
             return ParseResult(
                 status = ParseStatus.OUTGOING_REJECTED,
@@ -148,7 +132,7 @@ object NativePaymentParser {
         // Extract amount
         val amountMinor = extractTelebirrAmount(normalized)
         if (amountMinor == null) {
-            Log.w(TAG, "⚠️ Telebirr amount not found in: ${text.take(80)}")
+            Log.w(TAG, "⚠️ Telebirr amount not found")
             return ParseResult(
                 status = ParseStatus.AMOUNT_MISSING,
                 providerId = "telebirr",
@@ -163,7 +147,7 @@ object NativePaymentParser {
         // Extract sender (mandatory)
         val senderName = extractTelebirrSender(normalized)
         if (senderName.isNullOrBlank()) {
-            Log.w(TAG, "⚠️ Telebirr sender not found in: ${text.take(80)}")
+            Log.w(TAG, "⚠️ Telebirr sender not found")
             return ParseResult(
                 status = ParseStatus.SENDER_MISSING,
                 providerId = "telebirr",
@@ -175,11 +159,23 @@ object NativePaymentParser {
             )
         }
 
-        // Extract transaction ID (for deduplication)
-        val txnId = TELEBIRR_TXN_ID.find(normalized)?.groupValues?.get(1)
+        // Extract transaction ID
+        val txnId = regexTxnId.find(normalized)?.groupValues?.get(1)
+        if (txnId.isNullOrBlank()) {
+            Log.w(TAG, "⚠️ Telebirr transaction ID (Reference ID) missing. Rejecting per Rule 2.")
+            return ParseResult(
+                status = ParseStatus.MISSING_REFERENCE,
+                providerId = "telebirr",
+                amountMinor = amountMinor,
+                senderName = senderName.trim(),
+                transactionId = null,
+                balanceMinor = null,
+                rawText = text,
+            )
+        }
 
-        // Extract balance (optional)
-        val balanceMinor = TELEBIRR_BALANCE.find(normalized)?.groupValues?.get(1)
+        // Extract balance
+        val balanceMinor = regexBalance.find(normalized)?.groupValues?.get(1)
             ?.let { parseAmountToMinor(it) }
 
         Log.d(TAG, "✅ Telebirr parsed: ETB ${amountMinor / 100.0} from=$senderName txn=$txnId")
@@ -196,37 +192,33 @@ object NativePaymentParser {
     }
 
     private fun extractTelebirrAmount(text: String): Long? {
-        // Primary: "You have received ETB 1.00 from ..."
-        val primary = TELEBIRR_RECEIVED.find(text)?.groupValues?.get(1)
+        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
+        val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
+        
+        val primary = regexReceived.find(text)?.groupValues?.get(1)
         if (primary != null) return parseAmountToMinor(primary)
 
-        // Fallback: "received ETB X.XX"
-        val fallback = TELEBIRR_RECEIVED_FALLBACK.find(text)?.groupValues?.get(1)
+        val fallback = regexReceivedAlt.find(text)?.groupValues?.get(1)
         if (fallback != null) return parseAmountToMinor(fallback)
 
         return null
     }
 
     private fun extractTelebirrSender(text: String): String? {
-        // Primary: "from Abebaw Abebe(2519****7951)"
-        val match = TELEBIRR_RECEIVED.find(text)
+        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
+        
+        val match = regexReceived.find(text)
         if (match != null) {
             val captured = match.groupValues.getOrNull(2)?.trim()
             if (!captured.isNullOrBlank()) return captured
         }
 
-        // Fallback: "from <Name>" with or without phone
+        // Hardcoded generic fallback: "from <Name>"
         val fallback = Regex("""(?i)from\s+([A-Za-z\u00C0-\u024F\u1200-\u137F\s]+?)(?:\s*\(|\.|\n|$)""")
             .find(text)?.groupValues?.get(1)?.trim()
         return fallback?.takeIf { it.isNotBlank() }
     }
 
-    // ─── Shared utilities ─────────────────────────────────────────────────────
-
-    /**
-     * Parse "1.00", "1,234.56", "500" → Long cents.
-     * Returns null if invalid or exceeds MAX_AMOUNT_ETB.
-     */
     private fun parseAmountToMinor(raw: String): Long? {
         val cleaned = raw.replace(",", "").trim()
         val value = cleaned.toDoubleOrNull() ?: return null
