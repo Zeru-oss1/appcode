@@ -1,4 +1,4 @@
-package com.example.paybirr
+6
 
 import android.os.Bundle
 import android.util.Log
@@ -20,6 +20,11 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "PaybirrMainActivity"
         private const val CHANNEL_NAME = "com.example.paybirr/notification_listener"
+        private const val ENCRYPTED_PREFS_CHANNEL = "com.example.paybirr/encrypted_prefs"
+        private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
+        
+        // Order 5: Standard Firestore auto-ID format (exactly 20 alphanumeric)
+        private val FIRESTORE_AUTO_ID_REGEX = Regex("^[A-Za-z0-9]{20}$")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,10 +39,57 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // Main notification listener channel
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL_NAME,
         )
+
+        // Task 4: Encrypted preferences channel for businessId storage
+        val encryptedPrefsChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ENCRYPTED_PREFS_CHANNEL,
+        )
+
+        // NEW: Sync queue channel for rollback operations
+        val syncQueueChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            SYNC_QUEUE_CHANNEL,
+        )
+
+        // Task 4: Handle encrypted preferences operations
+        encryptedPrefsChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getPersistentBusinessId" -> {
+                    try {
+                        val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
+                        result.success(businessId)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ getPersistentBusinessId failed (Keystore/EncryptedPrefs error)", e)
+                        result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
+                    }
+                }
+
+                "clearPersistentBusinessId" -> {
+                    try {
+                        EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ clearPersistentBusinessId failed (Keystore/EncryptedPrefs error)", e)
+                        result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        // Sync queue channel - REMOVED rollback methods (Rule 26: Don't Overengineer V1)
+        // ONLINE-GATED creation means no rollback needed
+        syncQueueChannel.setMethodCallHandler { call, result ->
+            // All methods removed - no rollback logic in V1
+            result.notImplemented()
+        }
 
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -57,20 +109,46 @@ class MainActivity : FlutterActivity() {
                 }
 
                 // Explicitly persist business_id from Flutter Auth session
+                // ✅ SINGLE SOURCE OF TRUTH: This is the ONLY method that should save businessId
+                // Always schedules FirestoreSyncWorker to maintain sync queue integrity
                 "setBusinessId" -> {
-                    val businessId = call.argument<String>("businessId")
-                    if (!businessId.isNullOrBlank()) {
+                    try {
+                        val businessId = call.argument<String>("businessId")
+                        
+                        if (businessId.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "businessId cannot be blank", null)
+                            return@setMethodCallHandler
+                        }
+                        
+                        // Optional: Validate Firestore auto-ID format (20 alphanumeric)
+                        if (!FIRESTORE_AUTO_ID_REGEX.matches(businessId)) {
+                            Log.w(TAG, "⚠️ businessId format unexpected (not 20 alphanumeric): $businessId")
+                            // Continue anyway - format validation is not critical
+                        }
+                        
+                        // Step 1: Write to EncryptedSharedPreferences
                         EncryptedPrefsManager.savePersistentBusinessId(applicationContext, businessId)
+                        Log.d(TAG, "✅ businessId saved to EncryptedPrefs: $businessId")
+                        
+                        // Step 2: Schedule FirestoreSyncWorker (CRITICAL for Sub-Task 1.4.4 & 1.4.11)
                         FirestoreSyncWorker.schedule(applicationContext)
+                        Log.d(TAG, "📅 FirestoreSyncWorker scheduled (zero-cost check on empty queue)")
+                        
                         result.success(true)
-                    } else {
-                        result.error("INVALID_ARGS", "businessId cannot be blank", null)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ setBusinessId failed (Keystore/EncryptedPrefs error)", e)
+                        result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
                     }
                 }
 
                 "clearBusinessId", "clearAuthData" -> {
-                    EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
-                    result.success(true)
+                    try {
+                        EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ clearBusinessId/clearAuthData failed (Keystore/EncryptedPrefs error)", e)
+                        result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
+                    }
                 }
 
                 // Manual sync trigger (testing / pull-to-refresh)

@@ -66,10 +66,17 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
 
     try {
       // Verify OTP with Firebase
-      await FirebaseService.verifyOTP(
+      final userCredential = await FirebaseService.verifyOTP(
         verificationId: widget.verificationId,
         smsCode: otpCode,
       );
+
+      // ✅ CRITICAL: Capture Firebase user.uid immediately after authentication
+      if (userCredential?.user != null) {
+        final authUid = userCredential!.user!.uid;
+        print('✅ [OTP Verification] Firebase user.uid captured: $authUid');
+        // Note: authUid will be saved in ProfileSetupScreen after profile completion
+      }
 
       if (!mounted) return;
       _showSuccessAndNavigate();

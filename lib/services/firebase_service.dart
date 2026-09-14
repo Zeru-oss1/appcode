@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart'; // For MethodChannel
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
 
 /// Firebase Service - የFirebase operations ሁሉ እዚህ ይገኛሉ
@@ -201,6 +202,227 @@ class FirebaseService {
     } catch (e) {
       print('Error updating user profile: $e');
       return false;
+    }
+  }
+
+  // ============================================
+  // BUSINESS METHODS (DIRECTIVE 1: DECOUPLED BusinessId)
+  // ============================================
+
+  // ============================================
+  // BUSINESS METHODS (OFFLINE-FIRST Architecture)
+  // ============================================
+
+  /// Create owner business document - STRICTLY ONLINE-GATED (Rule 26: Don't Overengineer V1)
+  ///
+  /// SIMPLIFIED Architecture (Server Authority):
+  /// 1. Generate client-side businessId (Firestore auto-ID, 20 chars)
+  /// 2. Write to Firestore and WAIT FOR SERVER CONFIRMATION
+  /// 3. ONLY after server success: Save to EncryptedSharedPreferences
+  /// 4. ONLY after local save: Arm the native SyncQueue
+  ///
+  /// V1 Schema (Flat):
+  /// - businessId: Firestore auto-ID (20 alphanumeric)
+  /// - ownerId: Current owner's auth.uid
+  /// - No ownerUidHistory, no branchCount, no rollback logic
+  ///
+  /// Returns: businessId ONLY after server confirmation (BLOCKS on network)
+  static Future<String> createOwnerBusiness({
+    required String ownerUid,
+    required String businessName,
+    required String ownerPhoneNumber,
+  }) async {
+    try {
+      print('🏢 [ONLINE-GATED] Creating business document...');
+      print('   ownerUid: $ownerUid');
+      print('   businessName: $businessName');
+
+      // Step 1: Generate client-side businessId (standard Firestore 20-char ID)
+      final businessRef = _firestore.collection('businesses').doc();
+      final businessId = businessRef.id; // 20 alphanumeric characters
+      print('   📝 Generated businessId: $businessId');
+
+      // Step 2: V1 FLAT SCHEMA - no ownerUidHistory, no branchCount
+      final businessData = {
+        'businessId': businessId,
+        'ownerId': ownerUid,
+        'ownerPhoneNumber': ownerPhoneNumber,
+        'businessName': businessName,
+        'isPremium': false,
+        'todayEventCount': 0,
+        'todayEventDate': FieldValue.serverTimestamp(),
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+      // Step 3: Write to Firestore and WAIT FOR SERVER CONFIRMATION
+      print('   ⏳ Writing to Firestore (BLOCKING until server confirms)...');
+      await businessRef.set(businessData);
+
+      // Step 4: Verify server write (not from cache)
+      final snapshot = await businessRef.get();
+      if (snapshot.metadata.isFromCache) {
+        throw Exception(
+          'Server confirmation failed - write may be cached/offline',
+        );
+      }
+      print('   ✅ Server confirmed business document created');
+
+      // Step 5: Write pointer document (owners/{ownerUid} → businessId)
+      final pointerRef = _firestore.collection('owners').doc(ownerUid);
+      await pointerRef.set({
+        'businessId': businessId,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      print('   📍 Pointer document confirmed: owners/$ownerUid → $businessId');
+
+      // Step 6: Update user profile (non-critical, best-effort)
+      try {
+        await _firestore.collection('users').doc(ownerUid).update({
+          'primaryBusinessId': businessId,
+          'businessName': businessName,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (e) {
+        print('   ⚠️ User profile update failed (non-critical): $e');
+      }
+
+      // Step 7: ONLY NOW save to EncryptedSharedPreferences + arm SyncQueue
+      print('   💾 Saving to local storage + arming SyncQueue...');
+      const platform = MethodChannel(
+        'com.example.paybirr/notification_listener',
+      );
+      await platform.invokeMethod('setBusinessId', {'businessId': businessId});
+      print('   ✅ Local storage saved + FirestoreSyncWorker scheduled');
+
+      print('   🎉 Business creation complete (ONLINE-GATED)');
+      return businessId;
+    } catch (e) {
+      print('   ❌ Error creating business: $e');
+      rethrow;
+    }
+  }
+
+  /// Get user's businessId - DETERMINISTIC STATE (Rule 2: Fail Closed)
+  ///
+  /// Step 1: Read from EncryptedSharedPreferences (instant, zero network)
+  /// Step 2: If empty, query Firestore: where('ownerId', isEqualTo: ownerUid).limit(1)
+  /// Step 3: If offline and no local data, throw NETWORK_REQUIRED_FOR_RECOVERY
+  ///
+  /// Returns: businessId or null (NEVER generates temporary IDs)
+  static Future<String?> getUserBusinessId(String ownerUid) async {
+    try {
+      // Step 1: LOCAL-FIRST (via MethodChannel)
+      try {
+        const platform = MethodChannel('com.example.paybirr/encrypted_prefs');
+        final localBusinessId = await platform.invokeMethod<String>(
+          'getPersistentBusinessId',
+        );
+
+        if (localBusinessId != null && localBusinessId.isNotEmpty) {
+          print(
+            '✅ [LOCAL-FIRST] businessId from EncryptedPrefs: $localBusinessId',
+          );
+          return localBusinessId;
+        }
+      } catch (e) {
+        print('⚠️ EncryptedPrefs read failed: $e');
+      }
+
+      // Step 2: Simple deterministic Firestore query (NO pointer recovery)
+      // Since creation is ONLINE-GATED, any business in Firestore is valid
+      print('   [QUERY] Querying Firestore: where(ownerId == $ownerUid)...');
+      try {
+        final querySnapshot = await _firestore
+            .collection('businesses')
+            .where('ownerId', isEqualTo: ownerUid)
+            .limit(1)
+            .get();
+
+        if (querySnapshot.docs.isNotEmpty) {
+          final businessId = querySnapshot.docs.first.id;
+          print('   [SUCCESS] Found businessId from Firestore: $businessId');
+
+          // Save to local storage for next time
+          try {
+            const platform = MethodChannel(
+              'com.example.paybirr/notification_listener',
+            );
+            await platform.invokeMethod('setBusinessId', {
+              'businessId': businessId,
+            });
+            print('   [SAVED] To EncryptedPrefs + armed SyncQueue');
+          } catch (e) {
+            print('   [WARNING] Failed to save locally: $e');
+          }
+
+          return businessId;
+        } else {
+          print('   [INFO] No business found for owner (first-time user)');
+          return null;
+        }
+      } on FirebaseException catch (e) {
+        if (e.code == 'unavailable' || e.code == 'deadline-exceeded') {
+          // Step 3: Network unavailable - BLOCK (Rule 2: Fail Closed)
+          print('   [ERROR] Network unavailable - cannot recover businessId');
+          throw Exception('NETWORK_REQUIRED_FOR_RECOVERY');
+        }
+        rethrow;
+      }
+    } catch (e) {
+      print('❌ Error getting businessId: $e');
+      rethrow;
+    }
+  }
+
+  /// Check if business document exists (DEPRECATED - use getUserBusinessId)
+  @Deprecated('Use getUserBusinessId instead for better offline support')
+  static Future<bool> businessExists(String ownerUid) async {
+    try {
+      final doc = await _firestore.collection('businesses').doc(ownerUid).get();
+      return doc.exists;
+    } catch (e) {
+      print('Error checking business existence: $e');
+      return false;
+    }
+  }
+
+  /// NEW: Check if specific businessId document exists (for retry window)
+  /// Used by Kotlin SyncQueue to confirm genuine rejection vs ordering race
+  ///
+  /// Returns:
+  /// - true: Document exists (not an orphan)
+  /// - false: Document doesn't exist OR network error (safe default)
+  static Future<bool> businessIdExists(String businessId) async {
+    try {
+      final doc = await _firestore
+          .collection('businesses')
+          .doc(businessId)
+          .get();
+      final exists = doc.exists;
+      print('📍 businessIdExists($businessId): $exists');
+      return exists;
+    } catch (e) {
+      print('⚠️ Error checking businessId existence: $e (defaulting to false)');
+      return false; // Safe default: treat as orphan on error
+    }
+  }
+
+  /// Get business document
+  static Future<Map<String, dynamic>?> getBusiness(String businessId) async {
+    try {
+      DocumentSnapshot doc = await _firestore
+          .collection('businesses')
+          .doc(businessId)
+          .get();
+      if (doc.exists) {
+        return doc.data() as Map<String, dynamic>?;
+      }
+      return null;
+    } catch (e) {
+      print('Error getting business: $e');
+      return null;
     }
   }
 

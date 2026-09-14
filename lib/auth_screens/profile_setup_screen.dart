@@ -143,13 +143,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       // Save PIN securely (hardware-encrypted)
       await PinService.savePin(pin);
 
+      // ✅ CRITICAL: Save Firebase user.uid to AppSession (primary identifier)
       // Save to AppSession (local storage) - NO PIN!
       AppSession.language = widget.language;
       AppSession.fullName = name;
       AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.authUid =
+          user.uid; // ✅ NEW: Firebase Auth UID (primary identifier)
       // PIN removed from AppSession - now in secure storage
       // role is intentionally NOT set here — RoleSelectionPage sets it.
       await AppSession.save();
+
+      print('✅ [Profile Setup] authUid saved to AppSession: ${user.uid}');
 
       if (!mounted) return;
       setState(() => _isSaving = false);

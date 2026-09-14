@@ -207,6 +207,31 @@ service cloud.firestore {
       allow write: if false;
     }
     
+    
+    // ========================================================================
+    // OWNERS COLLECTION - Pointer Document (Recovery & Immutability)
+    // ========================================================================
+    
+    match /owners/{ownerUid} {
+      // Allow create: Only if document doesn't exist and user is authenticated
+      allow create: if isSignedIn() &&
+                       request.auth.uid == ownerUid &&
+                       !exists(/databases/$(database)/documents/owners/$(ownerUid)) &&
+                       request.resource.data.keys().hasAll(['businessId', 'createdAt']);
+      
+      // Allow update: ONLY if referenced business document doesn't exist (dead pointer)
+      // This allows retry after rollback but prevents changing pointer if business exists
+      allow update: if isSignedIn() &&
+                       request.auth.uid == ownerUid &&
+                       !exists(/databases/$(database)/documents/businesses/$(resource.data.businessId));
+      
+      // Allow read: Owner only
+      allow read: if isSignedIn() && request.auth.uid == ownerUid;
+      
+      // No delete: Pointer must persist for audit trail
+      allow delete: if false;
+    }
+    
     // ========================================================================
     // BUSINESSES COLLECTION - Rule 22: Owner-Only PaymentEvent Writes
     // Rule 18: Business Isolation (Cross-business writes blocked)
@@ -243,15 +268,22 @@ service cloud.firestore {
       allow read: if isBusinessOwner();
       
       // Allow create: Owner creating their business profile
+      // DIRECTIVE 4: STRICT isPremium enforcement (MUST exist AND be false)
+      // V1 FLAT SCHEMA: No ownerUidHistory, no branchCount
       allow create: if isSignedIn() &&
                        request.resource.data.ownerId == request.auth.uid &&
-                       request.resource.data.keys().hasAll(['ownerId', 'createdAt']) &&
-                       request.resource.data.createdAt == request.time;
+                       request.resource.data.keys().hasAll(['ownerId', 'businessId', 'isPremium', 'createdAt']) &&
+                       request.resource.data.createdAt == request.time &&
+                       // DIRECTIVE 4: isPremium MUST exist AND equal false (no bypass)
+                       request.resource.data.isPremium == false;
       
       // Allow update: Only owner can update their business
-      // Special case: Allow updating lastSyncTimestamp and todayEventCount
+      // DIRECTIVE 4: Client CANNOT change isPremium field AT ALL
       allow update: if isBusinessOwner() &&
-                       request.resource.data.ownerId == resource.data.ownerId;
+                       request.resource.data.ownerId == resource.data.ownerId &&
+                       // DIRECTIVE 4: isPremium field CANNOT be modified by client
+                       // Only server/admin can change it (via Cloud Functions or Admin SDK)
+                       request.resource.data.isPremium == resource.data.isPremium;
       
       // Allow delete: Never (keep business data for audit)
       allow delete: if false;

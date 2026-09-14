@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'local_database.dart';
 import 'sync_queue_service.dart';
+import 'app_session.dart';
 import 'payment_parser/parsers/telebirr_parser.dart';
 import 'payment_parser/parsers/cbe_parser.dart';
 import 'payment_parser/models/parsed_payment_notification.dart';
@@ -56,7 +57,9 @@ class NotificationListenerService {
   NotificationListenerService._();
 
   // MethodChannel for communication with Android
-  static const MethodChannel _channel = MethodChannel('com.example.paybirr/notification_listener');
+  static const MethodChannel _channel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
 
   // Parsers (lazy-initialized)
   TelebirrParser? _telebirrParser;
@@ -234,8 +237,33 @@ class NotificationListenerService {
             continue;
           }
 
-          // Save to local database (idempotent by referenceId)
-          final bool saved = await LocalDatabase.savePaymentEvent(parsed);
+          // Save to local database (V2 with security columns)
+          // FOREGROUND handler: Use session data or fail closed
+          final businessId = AppSession.businessId;
+          final authUid =
+              AppSession.authUid; // ✅ Using Firebase UID (primary identifier)
+          final userRole = AppSession.role;
+
+          // SECURITY: If session data missing, reject (fail closed)
+          if (businessId.isEmpty || authUid.isEmpty || userRole.isEmpty) {
+            print('⚠️ Missing session data - rejecting (uuid: $uuid)');
+            await _incrementRetryCount(uuid);
+            continue;
+          }
+
+          // SECURITY: Only OWNER can save PaymentEvents
+          if (userRole != 'owner') {
+            print('⚠️ Not owner role - rejecting (uuid: $uuid)');
+            processedUuids.add(uuid); // Permanent rejection
+            continue;
+          }
+
+          final bool saved = await LocalDatabase.savePaymentEvent(
+            parsed,
+            businessId: businessId,
+            authUid: authUid,
+            userRole: userRole,
+          );
 
           if (saved) {
             print(

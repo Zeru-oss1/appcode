@@ -15,6 +15,8 @@ class AppSession {
   static const keyLanguage = 'language';
   static const keyFullName = 'full_name';
   static const keyPhoneNumber = 'phone_number';
+  static const keyAuthUid =
+      'auth_uid'; // NEW: Firebase Auth UID (primary identifier)
   // PIN removed - now in secure storage (PinService)
   static const keyRole = 'role';
   static const keyBusinessName = 'business_name';
@@ -27,6 +29,7 @@ class AppSession {
   static String language = 'English';
   static String fullName = '';
   static String phoneNumber = '';
+  static String authUid = ''; // NEW: Firebase Auth UID (primary identifier)
   // PIN removed - use PinService instead
   static String role = '';
   static String businessName = '';
@@ -54,6 +57,7 @@ class AppSession {
     language = prefs.getString(keyLanguage) ?? 'English';
     fullName = prefs.getString(keyFullName) ?? '';
     phoneNumber = prefs.getString(keyPhoneNumber) ?? '';
+    authUid = prefs.getString(keyAuthUid) ?? '';
     // PIN removed - check PinService instead
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
@@ -70,6 +74,7 @@ class AppSession {
     debugPrint(
       '  phone : "$phoneNumber"  pin : "${hasPin ? '****' : 'EMPTY'}"',
     );
+    debugPrint('  authUid : "$authUid"');
     debugPrint('  role : "$role"  business : "$businessName"');
     debugPrint('  businessId : "$businessId"');
     debugPrint('  isPremium : $isPremium');
@@ -84,6 +89,7 @@ class AppSession {
     await prefs.setString(keyLanguage, language);
     await prefs.setString(keyFullName, fullName);
     await prefs.setString(keyPhoneNumber, phoneNumber);
+    await prefs.setString(keyAuthUid, authUid);
     // PIN removed - use PinService.savePin() instead
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
@@ -96,7 +102,7 @@ class AppSession {
 
     final hasPin = await PinService.hasPin();
     debugPrint(
-      '[AppSession.save()] phone="$phoneNumber" '
+      '[AppSession.save()] phone="$phoneNumber" authUid="$authUid" '
       'pin="${hasPin ? '****' : 'EMPTY'}" role="$role" '
       'business="$businessName" businessId="$businessId" isPremium=$isPremium',
     );
@@ -123,6 +129,7 @@ class AppSession {
     language = 'English';
     fullName = '';
     phoneNumber = '';
+    authUid = '';
     // PIN removed - handled by PinService
     role = '';
     businessName = '';

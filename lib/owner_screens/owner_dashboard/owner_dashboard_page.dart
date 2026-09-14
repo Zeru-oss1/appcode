@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../owner_main_screen.dart';
 import '../payment_premium_page.dart';
@@ -37,6 +38,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   late final TextEditingController _businessNameController;
   final List<Map<String, dynamic>> _employees = [];
   StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
+
+  // ✅ Rule 24 & UI/UX: In-flight guard to prevent duplicate submissions
+  bool _isSubmitting = false;
 
   String _t(String key) => OwnerDashboardTexts.get(widget.language, key);
 
@@ -301,6 +305,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   }
 
   void _onSkipPressed() {
+    // ✅ Rule 24: Prevent skip action during submission
+    if (_isSubmitting) return;
+
     final bName = _businessNameController.text.trim();
 
     if (bName.isEmpty) {
@@ -327,6 +334,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   }
 
   void _onContinuePressed() {
+    // ✅ Rule 24: Prevent action during submission
+    if (_isSubmitting) return;
+
     final bName = _businessNameController.text.trim();
 
     if (bName.isEmpty) {
@@ -348,23 +358,55 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   }
 
   void _goToMainScreen() async {
+    // ✅ Rule 24 & UI/UX: Guard against duplicate submissions
+    if (_isSubmitting) return;
+
     final bName = _businessNameController.text.trim();
 
     // Sanitize business name before saving
     final sanitizedName = InputValidator.sanitizeBusinessName(bName);
 
+    // Set submitting state before async work
+    setState(() {
+      _isSubmitting = true;
+    });
+
     try {
-      // Update businessName in Firestore
+      // Get current Firebase user
       final user = FirebaseService.currentUser;
-      if (user != null) {
-        await FirebaseService.updateUserProfile(
-          userId: user.uid,
-          updates: {'businessName': sanitizedName},
+      if (user == null) {
+        _showSnack(
+          widget.language == 'አማርኛ' ? 'የተጠቃሚ መረጃ አልተገኘም' : 'User not found',
         );
+        return;
       }
 
-      // Save to AppSession (local storage)
+      // Get owner phone number
+      final ownerPhone =
+          FirebaseService.currentUserPhoneNumber ?? AppSession.phoneNumber;
+      if (ownerPhone.isEmpty) {
+        _showSnack(
+          widget.language == 'አማርኛ'
+              ? 'የስልክ ቁጥር አልተገኘም'
+              : 'Phone number not found',
+        );
+        return;
+      }
+
+      // OFFLINE-FIRST: Create business document (IMMEDIATE, no blocking spinner)
+      // Returns businessId instantly, Firestore queues write if offline
+      print('🏢 Creating business document for owner: ${user.uid}');
+      final businessId = await FirebaseService.createOwnerBusiness(
+        ownerUid: user.uid,
+        businessName: sanitizedName,
+        ownerPhoneNumber: ownerPhone,
+      );
+
+      print('✅ Business created with ID: $businessId (OFFLINE-FIRST)');
+
+      // Save to AppSession (local cache)
       AppSession.businessName = sanitizedName;
+      AppSession.businessId = businessId; // Cache businessId
       await AppSession.save();
 
       if (!mounted) return;
@@ -386,6 +428,13 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
             ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
             : 'Error occurred, please try again!',
       );
+    } finally {
+      // ✅ Always reset submitting state, even on error or early return
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
     }
   }
 
@@ -458,6 +507,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
                 child: ContinueButton(
                   label: _t('ok_continue'),
                   onPressed: _onContinuePressed,
+                  isLoading:
+                      _isSubmitting, // ✅ Disable button during submission
                 ),
               ),
             ],

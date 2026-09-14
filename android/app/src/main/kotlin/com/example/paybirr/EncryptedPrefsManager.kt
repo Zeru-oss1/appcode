@@ -9,10 +9,10 @@ import androidx.security.crypto.MasterKey
 /**
  * EncryptedSharedPreferences helper for secure storage of business_id.
  *
- * Enforces:
- * - Decoupling Token Expiry from Explicit Logout (Rule 2 & 18).
- * - savePersistentBusinessId() is called ONLY on explicit user login.
- * - clearPersistentBusinessId() is called ONLY on explicit user logout.
+ * SIMPLIFIED V1 Architecture (Rule 26: Don't Overengineer):
+ * - savePersistentBusinessId() called ONLY after server confirmation
+ * - clearPersistentBusinessId() called ONLY on explicit user logout
+ * - NO businessIdConfirmed flag (removed with rollback logic)
  */
 object EncryptedPrefsManager {
     private const val TAG = "EncryptedPrefsManager"

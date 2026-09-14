@@ -42,6 +42,10 @@ class FirestoreSyncWorker(
         private const val BATCH_TIMEOUT_MS = 30000L
         private const val MAX_TRANSACTION_CHUNK_SIZE = 100 // 100 reads + 100 writes = 200 ops < 500 Firestore limit
 
+        // NEW: Retry Window Configuration (Phase 2: PaymentEvent Retry Window)
+        private const val MAX_RETRY_ATTEMPTS = 5 // Retry up to 5 times before confirming orphan
+        private const val RETRY_WINDOW_MS = 60000L // 60 seconds total retry window
+
         /**
          * Schedules the Expedited OneTimeWorkRequest.
          */
@@ -133,8 +137,41 @@ class FirestoreSyncWorker(
                     }
 
                 } catch (e: Exception) {
-                    val isPermanent = isPermanentFirebaseError(e)
-                    if (isPermanent) {
+                    // NEW: Distinguish ordering race from genuine rejection
+                    val isPermissionDenied = isPermissionDeniedError(e)
+                    
+                    if (isPermissionDenied) {
+                        Log.w(TAG, "🔒 Permission denied during transaction commit. Checking retry eligibility...")
+                        
+                        // Check if events should be retried or moved to failed
+                        for ((sqliteId, referenceId, _) in validEvents) {
+                            val eventData = sqliteDb.getEventById(sqliteId)
+                            val attemptCount = (eventData?.get("sync_attempts") as? Long)?.toInt() ?: 0
+                            
+                            if (attemptCount < MAX_RETRY_ATTEMPTS) {
+                                // Still within retry window - increment and retry
+                                sqliteDb.incrementSyncAttempt(sqliteId, null)
+                                Log.d(TAG, "🔄 Event $referenceId retry scheduled (attempt ${attemptCount + 1}/$MAX_RETRY_ATTEMPTS)")
+                            } else {
+                                // Retry window exhausted - check if business genuinely doesn't exist
+                                val eventBusinessId = eventData?.get("business_id") as? String
+                                if (eventBusinessId != null) {
+                                    // Mark for confirmation check in next phase
+                                    // For now, move to failed (confirmation will be added)
+                                    sqliteDb.incrementSyncAttempt(
+                                        sqliteId,
+                                        "Permission denied after $MAX_RETRY_ATTEMPTS attempts - business may not exist"
+                                    )
+                                    Log.w(TAG, "⚠️ Event $referenceId moved to failed after retry window (businessId: $eventBusinessId)")
+                                } else {
+                                    // No businessId - permanent failure
+                                    sqliteDb.incrementSyncAttempt(sqliteId, "No businessId set")
+                                }
+                            }
+                        }
+                        hasNetworkFailure = true
+                        
+                    } else if (isPermanentFirebaseError(e)) {
                         Log.e(TAG, "💀 Fatal Firebase Auth Error. Initiating Self-Destruct Sequence.", e)
                         
                         // SELF-DESTRUCT (Rule 2 & 18)
@@ -169,10 +206,21 @@ class FirestoreSyncWorker(
         }
     }
 
+    /**
+     * NEW: Check if error is permission-denied (may be ordering race)
+     */
+    private fun isPermissionDeniedError(e: Exception): Boolean {
+        val msg = e.message?.lowercase() ?: return false
+        return msg.contains("permission") && msg.contains("denied")
+    }
+
+    /**
+     * Check if error is genuinely fatal (unauthenticated, invalid_argument)
+     * Permission-denied is now handled separately (retry window)
+     */
     private fun isPermanentFirebaseError(e: Exception): Boolean {
         val msg = e.message?.lowercase() ?: return false
-        return msg.contains("permission_denied") || 
-               msg.contains("unauthenticated") || 
+        return msg.contains("unauthenticated") || 
                msg.contains("invalid_argument")
     }
 }

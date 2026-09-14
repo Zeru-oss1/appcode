@@ -2,14 +2,13 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'notification_listener_service.dart';
 import 'local_database.dart';
 import 'sync_queue_service.dart';
+import 'app_session.dart';
 import 'payment_parser/parsers/telebirr_parser.dart';
 import 'payment_parser/parsers/cbe_parser.dart';
-import 'payment_parser/parsers/bank_notification_parser.dart';
 import '../firebase_options.dart';
 
 /**
@@ -126,7 +125,9 @@ void backgroundNotificationCallback() async {
         }
 
         // Bug #2 Fix: Use correct parse() signature matching TelebirrParser/CbeParser
-        final DateTime? receivedAt = DateTime.fromMillisecondsSinceEpoch(timestamp);
+        final DateTime? receivedAt = DateTime.fromMillisecondsSinceEpoch(
+          timestamp,
+        );
         final parsedNotification = await notificationService
             .parseNotificationByHint(
               providerHint: providerHint,
@@ -153,7 +154,39 @@ void backgroundNotificationCallback() async {
           continue;
         }
 
-        await LocalDatabase.savePaymentEvent(parsedNotification);
+        // Save to Local SQLite (V2 with security columns)
+        // Background handler: Use cached session data or fail closed
+        final businessId = AppSession.businessId;
+        final authUid =
+            AppSession.authUid; // ✅ Using Firebase UID (primary identifier)
+        final userRole = AppSession.role;
+
+        // SECURITY: If session data missing, reject (fail closed)
+        if (businessId.isEmpty || authUid.isEmpty || userRole.isEmpty) {
+          print(
+            '[BackgroundHandler] ❌ Missing session data - rejecting notification',
+          );
+          await channel.invokeMethod('incrementRetryCount', {'uuid': uuid});
+          continue;
+        }
+
+        // SECURITY: Only OWNER can save PaymentEvents
+        if (userRole != 'owner') {
+          print(
+            '[BackgroundHandler] ❌ Not owner role - rejecting notification',
+          );
+          await channel.invokeMethod('deleteQueuedNotifications', {
+            'uuids': [uuid],
+          });
+          continue;
+        }
+
+        await LocalDatabase.savePaymentEvent(
+          parsedNotification,
+          businessId: businessId,
+          authUid: authUid,
+          userRole: userRole,
+        );
         print(
           '[BackgroundHandler] 💾 Saved to local DB: ${parsedNotification.amountMinor} minor units',
         );
@@ -194,8 +227,6 @@ void backgroundNotificationCallback() async {
     await channel.invokeMethod('backgroundProcessingComplete');
   }
 }
-
-
 
 /// Register callback handle for background execution
 ///

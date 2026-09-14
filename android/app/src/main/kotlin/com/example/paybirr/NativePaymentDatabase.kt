@@ -312,7 +312,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId)")
+            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId, auth_uid: $authUid)")
             id
         } catch (e: SQLiteConstraintException) {
             Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
@@ -469,6 +469,103 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to delete event", e)
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * NEW: Move queued events for a specific businessId to failed_events
+     * Used during rollback when business creation is rejected
+     * 
+     * @param businessId The businessId that was rejected
+     * @param reason The rejection reason
+     * @return Number of events moved
+     */
+    fun moveEventsToFailed(businessId: String, reason: String): Int {
+        val db = writableDatabase
+        db.beginTransaction()
+        var movedCount = 0
+        try {
+            val cv = ContentValues().apply {
+                put(COL_SYNC_STATUS, STATUS_FAILED)
+                put(COL_DEAD_REASON, reason)
+                put(COL_LAST_SYNC, System.currentTimeMillis())
+            }
+            
+            // Update all pending/syncing events for this businessId
+            movedCount = db.update(
+                TABLE_EVENTS,
+                cv,
+                "$COL_BUSINESS_ID = ? AND $COL_SYNC_STATUS IN ('pending', 'syncing')",
+                arrayOf(businessId)
+            )
+            
+            db.setTransactionSuccessful()
+            Log.d(TAG, "✅ Moved $movedCount events to failed (businessId: $businessId, reason: $reason)")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to move events to failed", e)
+        } finally {
+            db.endTransaction()
+        }
+        return movedCount
+    }
+
+    /**
+     * NEW: Get all pending events that have a businessId set
+     * Used for reconciliation check during crash recovery
+     * 
+     * @return List of events with businessId
+     */
+    fun getPendingEventsWithBusinessId(): List<Map<String, Any?>> {
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(COL_ID, COL_BUSINESS_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_TXN_ID, COL_CREATED_AT),
+            "$COL_BUSINESS_ID IS NOT NULL AND $COL_BUSINESS_ID != '' AND $COL_SYNC_STATUS IN ('pending', 'syncing')",
+            null, null, null,
+            "$COL_CREATED_AT DESC"
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * NEW: Get events that need business existence confirmation
+     * Returns events that exhausted retry window but haven't been confirmed as orphans
+     * 
+     * @return List of events needing confirmation
+     */
+    fun getEventsNeedingConfirmation(): List<Map<String, Any?>> {
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(COL_ID, COL_BUSINESS_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_TXN_ID, COL_SYNC_ATTEMPTS, COL_CREATED_AT),
+            "$COL_SYNC_STATUS = 'dead_letter' AND $COL_DEAD_REASON LIKE '%business may not exist%'",
+            null, null, null,
+            "$COL_CREATED_AT DESC"
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * NEW: Confirm event as orphan and mark as permanently failed
+     * Called after Flutter confirms business doesn't exist
+     * 
+     * @param eventId The event ID to mark as confirmed orphan
+     */
+    fun confirmEventAsOrphan(eventId: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put(COL_SYNC_STATUS, STATUS_FAILED)
+                put(COL_DEAD_REASON, "Confirmed: Business document does not exist")
+            }
+            db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(eventId))
+            db.setTransactionSuccessful()
+            Log.d(TAG, "✅ Event $eventId confirmed as orphan")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to confirm orphan", e)
         } finally {
             db.endTransaction()
         }

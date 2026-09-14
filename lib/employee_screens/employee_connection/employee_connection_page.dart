@@ -142,6 +142,7 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
       AppSession.businessName = _currentInvitation!['ownerBusinessName'] ?? '';
       AppSession.employeeName = widget.employeeName;
       AppSession.role = 'employee';
+      // ✅ authUid is already set in ProfileSetupScreen, preserve it here
       await AppSession.save();
 
       setState(() {

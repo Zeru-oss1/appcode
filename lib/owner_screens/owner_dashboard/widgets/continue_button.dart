@@ -5,11 +5,13 @@ import '../../../../core/core/app_colors.dart';
 class ContinueButton extends StatefulWidget {
   final String label;
   final VoidCallback onPressed;
+  final bool isLoading; // ✅ NEW: Loading state for in-flight operations
 
   const ContinueButton({
     super.key,
     required this.label,
     required this.onPressed,
+    this.isLoading = false, // Default: not loading
   });
 
   @override
@@ -55,9 +57,9 @@ class _ContinueButtonState extends State<ContinueButton>
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTapDown: _handleTapDown,
-      onTapUp: _handleTapUp,
-      onTapCancel: _handleTapCancel,
+      onTapDown: widget.isLoading ? null : _handleTapDown,
+      onTapUp: widget.isLoading ? null : _handleTapUp,
+      onTapCancel: widget.isLoading ? null : _handleTapCancel,
       child: AnimatedBuilder(
         animation: _scaleAnimation,
         builder: (context, child) {
@@ -67,45 +69,65 @@ class _ContinueButtonState extends State<ContinueButton>
               width: double.infinity,
               height: 55,
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [AppColors.blue, Color(0xFF0056B3)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+                gradient: widget.isLoading
+                    ? LinearGradient(
+                        colors: [
+                          AppColors.blue.withValues(alpha: 0.5),
+                          const Color(0xFF0056B3).withValues(alpha: 0.5),
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : const LinearGradient(
+                        colors: [AppColors.blue, Color(0xFF0056B3)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
                 borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.blue.withValues(alpha: 0.4),
-                    blurRadius: 16,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
+                boxShadow: widget.isLoading
+                    ? []
+                    : [
+                        BoxShadow(
+                          color: AppColors.blue.withValues(alpha: 0.4),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
               ),
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: widget.onPressed,
+                  onTap: widget.isLoading ? null : widget.onPressed,
                   child: Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.label,
-                          style: const TextStyle(
-                            color: AppColors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+                    child: widget.isLoading
+                        ? const SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              color: AppColors.white,
+                              strokeWidth: 2.5,
+                            ),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                widget.label,
+                                style: const TextStyle(
+                                  color: AppColors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Icon(
+                                Icons.arrow_forward,
+                                color: AppColors.white,
+                                size: 22,
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        const Icon(
-                          Icons.arrow_forward,
-                          color: AppColors.white,
-                          size: 22,
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ),

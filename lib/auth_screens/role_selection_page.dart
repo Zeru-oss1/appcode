@@ -80,6 +80,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       AppSession.fullName = widget.fullName;
       AppSession.phoneNumber = widget.phoneNumber;
       AppSession.language = widget.language;
+      // ✅ authUid is already set in ProfileSetupScreen, preserve it here
       await AppSession.save();
 
       if (!mounted) return;
