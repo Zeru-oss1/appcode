@@ -312,7 +312,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId, auth_uid: $authUid)")
+            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId)")
             id
         } catch (e: SQLiteConstraintException) {
             Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
@@ -582,6 +582,35 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         )
         val list = cursorToMapList(cursor)
         return list.firstOrNull()
+    }
+
+    /**
+     * NEW: Get all failed events (REQUIRES_MANUAL_REVIEW)
+     * Used by Dart UI to display failed events to owner
+     * 
+     * @return List of failed events with full details
+     */
+    fun getFailedEvents(): List<Map<String, Any?>> {
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(
+                COL_ID, 
+                COL_BUSINESS_ID, 
+                COL_PROVIDER, 
+                COL_AMOUNT, 
+                COL_SENDER, 
+                COL_TXN_ID, 
+                COL_CREATED_AT,
+                COL_SYNC_ATTEMPTS,
+                COL_DEAD_REASON
+            ),
+            "$COL_SYNC_STATUS = ?",
+            arrayOf(STATUS_FAILED),
+            null, null,
+            "$COL_CREATED_AT DESC"
+        )
+        return cursorToMapList(cursor)
     }
 
     private fun cursorToMapList(cursor: android.database.Cursor): List<Map<String, Any?>> {

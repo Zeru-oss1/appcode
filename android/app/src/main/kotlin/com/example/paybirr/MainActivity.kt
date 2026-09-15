@@ -1,4 +1,4 @@
-6
+package com.example.paybirr
 
 import android.os.Bundle
 import android.util.Log
@@ -84,11 +84,28 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // Sync queue channel - REMOVED rollback methods (Rule 26: Don't Overengineer V1)
-        // ONLINE-GATED creation means no rollback needed
+        // Sync queue channel - NO DART POLLING (Battery Saver & Background Safety)
+        // Background sync handled entirely by Native Kotlin WorkManager
+        // Dart should ONLY query for UI display (failed_events view)
         syncQueueChannel.setMethodCallHandler { call, result ->
-            // All methods removed - no rollback logic in V1
-            result.notImplemented()
+            when (call.method) {
+                "getFailedEvents" -> {
+                    // Read-only query for UI display
+                    try {
+                        val db = NativePaymentDatabase(applicationContext)
+                        val failed = db.getFailedEvents()
+                        db.close()
+                        
+                        result.success(failed)
+                        Log.d(TAG, "📋 UI query: ${failed.size} failed events")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ getFailedEvents failed", e)
+                        result.error("DB_ERROR", "Failed to query: ${e.message}", null)
+                    }
+                }
+
+                else -> result.notImplemented()
+            }
         }
 
         channel.setMethodCallHandler { call, result ->

@@ -153,16 +153,15 @@ class FirestoreSyncWorker(
                                 sqliteDb.incrementSyncAttempt(sqliteId, null)
                                 Log.d(TAG, "🔄 Event $referenceId retry scheduled (attempt ${attemptCount + 1}/$MAX_RETRY_ATTEMPTS)")
                             } else {
-                                // Retry window exhausted - check if business genuinely doesn't exist
+                                // Retry window exhausted - move to failed_events (Rule 2: Fail Closed)
                                 val eventBusinessId = eventData?.get("business_id") as? String
                                 if (eventBusinessId != null) {
-                                    // Mark for confirmation check in next phase
-                                    // For now, move to failed (confirmation will be added)
-                                    sqliteDb.incrementSyncAttempt(
-                                        sqliteId,
-                                        "Permission denied after $MAX_RETRY_ATTEMPTS attempts - business may not exist"
+                                    // Move to failed status with REQUIRES_MANUAL_REVIEW flag
+                                    sqliteDb.moveEventsToFailed(
+                                        eventBusinessId,
+                                        "Permission denied after $MAX_RETRY_ATTEMPTS attempts - requires manual review"
                                     )
-                                    Log.w(TAG, "⚠️ Event $referenceId moved to failed after retry window (businessId: $eventBusinessId)")
+                                    Log.w(TAG, "⚠️ Event $referenceId moved to failed (REQUIRES_MANUAL_REVIEW) - businessId: $eventBusinessId")
                                 } else {
                                     // No businessId - permanent failure
                                     sqliteDb.incrementSyncAttempt(sqliteId, "No businessId set")

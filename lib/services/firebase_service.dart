@@ -132,6 +132,58 @@ class FirebaseService {
     return user.phoneNumber;
   }
 
+  /// Read-Through Cache for Owner Phone (Rule 24: Firebase Cost Control)
+  ///
+  /// Resilient phone retrieval with fallback hierarchy:
+  /// Step A: currentUserPhoneNumber (test mode cache or Firebase Auth)
+  /// Step B: AppSession.phoneNumber (in-memory cache)
+  /// Step C: Firestore users doc (single read, then cache)
+  ///
+  /// Complies with Phase 1.4.10 (Decoupled Identity): ownerPhone is display-only
+  static Future<String?> getOwnerPhone(String ownerUid) async {
+    print('📞 [getOwnerPhone] Starting read-through cache for: $ownerUid');
+
+    // Step A: Try Firebase currentUserPhoneNumber
+    final fbPhone = currentUserPhoneNumber;
+    if (fbPhone != null && fbPhone.isNotEmpty) {
+      print('   ✅ Step A: Found in currentUserPhoneNumber: $fbPhone');
+      return fbPhone;
+    }
+    print('   ⚠️ Step A: currentUserPhoneNumber empty');
+
+    // Step B: Try AppSession (in-memory cache)
+    final sessionPhone = _getPhoneFromSession();
+    if (sessionPhone != null && sessionPhone.isNotEmpty) {
+      print('   ✅ Step B: Found in AppSession: $sessionPhone');
+      return sessionPhone;
+    }
+    print('   ⚠️ Step B: AppSession.phoneNumber empty');
+
+    // Step C: Fallback to Firestore users doc (SINGLE READ)
+    print('   🌐 Step C: Reading from Firestore users/$ownerUid...');
+    try {
+      final userDoc = await getUserProfile(ownerUid);
+      final firestorePhone = userDoc?['phoneNumber'] as String?;
+
+      if (firestorePhone != null && firestorePhone.isNotEmpty) {
+        print('   ✅ Step C: Found in Firestore: $firestorePhone');
+
+        // CACHE IMMEDIATELY to avoid future Firestore reads
+        AppSession.phoneNumber = firestorePhone;
+        await AppSession.save();
+        print('   💾 Cached to AppSession for future use');
+
+        return firestorePhone;
+      } else {
+        print('   ⚠️ Step C: Firestore phone is null/empty');
+        return null;
+      }
+    } catch (e) {
+      print('   ❌ Step C: Firestore read failed: $e');
+      return null;
+    }
+  }
+
   /// Helper: Get phone from AppSession
   static String? _getPhoneFromSession() {
     final phone = AppSession.phoneNumber;
@@ -185,6 +237,104 @@ class FirebaseService {
     } catch (e) {
       print('Error getting user profile: $e');
       return null;
+    }
+  }
+
+  /// ═══════════════════════════════════════════════════════════════
+  /// SECURITY: Server-Side Validation (CRITICAL - Rule 2: Fail Closed)
+  /// ═══════════════════════════════════════════════════════════════
+
+  /// Validate user is still active and authorized
+  /// Returns: {isValid: bool, reason: string?, profile: Map?}
+  static Future<Map<String, dynamic>> validateUserStatus(String userId) async {
+    try {
+      // STEP 1: Check if user document exists
+      final userDoc = await _firestore.collection('users').doc(userId).get();
+
+      if (!userDoc.exists) {
+        return {'isValid': false, 'reason': 'USER_DELETED', 'profile': null};
+      }
+
+      final userData = userDoc.data()!;
+
+      // STEP 2: Check if user is active (not blocked/deleted)
+      final isActive =
+          userData['isActive'] ?? true; // Default true for backwards compat
+      if (!isActive) {
+        return {
+          'isValid': false,
+          'reason': 'USER_DEACTIVATED',
+          'profile': null,
+        };
+      }
+
+      // STEP 3: For employees, verify business still exists and they're still connected
+      if (userData['role'] == 'employee') {
+        final businessId = userData['businessId'] as String?;
+
+        if (businessId == null || businessId.isEmpty) {
+          return {
+            'isValid': false,
+            'reason': 'NO_BUSINESS_CONNECTION',
+            'profile': userData,
+          };
+        }
+
+        // Check if business still exists
+        final businessDoc = await _firestore
+            .collection('businesses')
+            .doc(businessId)
+            .get();
+
+        if (!businessDoc.exists) {
+          return {
+            'isValid': false,
+            'reason': 'BUSINESS_DELETED',
+            'profile': userData,
+          };
+        }
+
+        // Check if employee is still in business's employee list
+        final businessData = businessDoc.data()!;
+        final employees = (businessData['employees'] as List<dynamic>?) ?? [];
+        final isStillEmployee = employees.any((emp) => emp['userId'] == userId);
+
+        if (!isStillEmployee) {
+          return {
+            'isValid': false,
+            'reason': 'EMPLOYEE_REMOVED',
+            'profile': userData,
+          };
+        }
+      }
+
+      // STEP 4: For owners, verify business still exists
+      if (userData['role'] == 'owner') {
+        final businessId = userData['businessId'] as String?;
+
+        if (businessId != null && businessId.isNotEmpty) {
+          final businessDoc = await _firestore
+              .collection('businesses')
+              .doc(businessId)
+              .get();
+
+          if (!businessDoc.exists) {
+            return {
+              'isValid': false,
+              'reason': 'BUSINESS_DELETED',
+              'profile': userData,
+            };
+          }
+        }
+      }
+
+      // ✅ All checks passed
+      return {'isValid': true, 'reason': null, 'profile': userData};
+    } catch (e) {
+      print('❌ [SECURITY] validateUserStatus error: $e');
+
+      // FAIL CLOSED: On network errors, return invalid
+      return {'isValid': false, 'reason': 'NETWORK_ERROR', 'profile': null};
     }
   }
 
@@ -465,6 +615,7 @@ class FirebaseService {
 
       // ══════════════════════════════════════════════════════════════
       // CRITICAL CHECK #2: Employee has pending invitation from ANY owner?
+      // NOTE: We only check 'pending' status - cancelled/rejected are inactive
       // ══════════════════════════════════════════════════════════════
       print('   Check 2: Pending invitations?');
       final pendingInvitations = await _firestore
@@ -484,7 +635,7 @@ class FirebaseService {
         if (existingFromThisOwner.data()['ownerUid'] == ownerUid) {
           // Same owner resending → Return existing request
           print(
-            '   ✅ Returning existing request from same owner: ${existingFromThisOwner.id}',
+            '   ✅ Returning existing pending request: ${existingFromThisOwner.id}',
           );
           return existingFromThisOwner.id;
         } else {
@@ -495,14 +646,50 @@ class FirebaseService {
       }
 
       // ══════════════════════════════════════════════════════════════
+      // ADDITIONAL CHECK: Reuse cancelled request from SAME owner
+      // Allows owner to "resend" after accidental cancel
+      // ══════════════════════════════════════════════════════════════
+      print('   Check 3: Previous cancelled requests from this owner?');
+      final cancelledFromThisOwner = await _firestore
+          .collection('connections')
+          .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
+          .where('ownerUid', isEqualTo: ownerUid)
+          .where('status', isEqualTo: 'cancelled')
+          .orderBy('requestedAt', descending: true)
+          .limit(1)
+          .get();
+
+      if (cancelledFromThisOwner.docs.isNotEmpty) {
+        // Reactivate the cancelled request instead of creating duplicate
+        final cancelledDoc = cancelledFromThisOwner.docs.first;
+        print(
+          '   ♻️ Found cancelled request: ${cancelledDoc.id}, reactivating...',
+        );
+
+        await _firestore.collection('connections').doc(cancelledDoc.id).update({
+          'status': 'pending',
+          'requestedAt': FieldValue.serverTimestamp(), // Update timestamp
+        });
+
+        print('   ✅ Reactivated cancelled request: ${cancelledDoc.id}');
+        return cancelledDoc.id;
+      }
+
+      // ══════════════════════════════════════════════════════════════
       // All checks passed → Create new request
       // ══════════════════════════════════════════════════════════════
       print('   Creating new connection document...');
+
+      // ✅ PHASE 1.4.10: Decoupled Identity Architecture
+      // Primary Key: ownerUid (Firebase Auth UID)
+      // Display Attributes: ownerPhoneNumber, ownerName (non-authoritative)
+      // Association Key: ownerUid → businessId (via businesses collection)
       final docRef = await _firestore.collection('connections').add({
-        'ownerUid': ownerUid,
-        'ownerName': ownerName,
-        'ownerBusinessName': ownerBusinessName,
-        'ownerPhoneNumber': ownerPhoneNumber,
+        'ownerUid': ownerUid, // ← PRIMARY IDENTIFIER
+        'ownerName': ownerName, // Display only
+        'ownerBusinessName': ownerBusinessName, // Display only
+        'ownerPhoneNumber':
+            ownerPhoneNumber, // Display only (NOT used for auth)
         'employeePhoneNumber': employeePhoneNumber,
         'employeeUid': null,
         'employeeName': null,

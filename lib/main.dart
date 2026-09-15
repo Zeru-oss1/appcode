@@ -8,9 +8,16 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/notification_listener_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
+import 'services/global_error_handler.dart'; // CRITICAL: Global 403 handler
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
+import 'screens/offline_gate_screen.dart'; // CRITICAL: Offline gate
+import 'screens/security_error_screen.dart'; // CRITICAL: Security errors
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
+import 'auth_screens/profile_setup_screen.dart';
+import 'auth_screens/role_selection_page.dart';
+import 'owner_screens/owner_dashboard/owner_dashboard_page.dart';
+import 'employee_screens/employee_connection/employee_connection_page.dart';
 
 // Global recovery state (Phase 3)
 RecoveryState? _recoveryState;
@@ -49,9 +56,8 @@ void main() async {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
 
-    // Phase 2: Start OrphanEventChecker (retry window confirmation)
-    OrphanEventChecker.start();
-    debugPrint('✅ OrphanEventChecker started (retry window)');
+    // Background sync handled entirely by Native Kotlin WorkManager
+    // NO Dart polling - Flutter engine dies when app is backgrounded
   }
 
   runApp(const PayBirrApp());
@@ -137,39 +143,204 @@ class PayBirrApp extends StatelessWidget {
     );
   }
 
-  /// FLOW B — ተመላሽ ተጠቃሚ: PIN + phoneNumber ሁለቱም ካሉ → PinLoginScreen ቀጥታ።
-  /// FLOW A — አዲስ ተጠቃሚ: → LoginPage።
+  /// LOCAL-FIRST STARTUP ROUTING (CRITICAL: 0 Firestore Reads)
+  ///
+  /// Architecture:
+  /// 1. Firebase Auth check
+  /// 2. Local cache complete? → PinLoginScreen (0 Firestore reads!)
+  /// 3. Local cache incomplete? → Firestore sync ONCE
+  /// 4. Route to appropriate screen
+  ///
+  /// Security: Lazy validation via Firestore Rules + Global 403 Handler
   Widget _resolveHome() {
-    // hasSavedUser is now async - use FutureBuilder
-    return FutureBuilder<bool>(
-      future: AppSession.hasSavedUser,
+    return FutureBuilder<Widget>(
+      future: _determineStartupRoute(),
       builder: (context, snapshot) {
-        // Show loading while checking
         if (!snapshot.hasData) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );
         }
+        return snapshot.data!;
+      },
+    );
+  }
 
-        final hasSavedUser = snapshot.data ?? false;
+  /// CRITICAL: Local-First Startup Logic (Rule 24: Minimize Firestore Reads)
+  Future<Widget> _determineStartupRoute() async {
+    // ═══════════════════════════════════════════════════════════════
+    // STEP 1: Firebase Auth Check
+    // ═══════════════════════════════════════════════════════════════
+    final currentUser = FirebaseAuth.instance.currentUser;
 
-        if (hasSavedUser) {
-          debugPrint(
-            '[_resolveHome] hasSavedUser=true → PinLoginScreen (FLOW B)',
-          );
-          return PinLoginScreen(
-            language: AppSession.language,
-            fullName: AppSession.fullName,
-            phoneNumber: AppSession.phoneNumber,
-            // FLOW B: onSuccess ምንም አይሆንም — navigation ሙሉ በሙሉ
-            // PinLoginScreen._navigateAfterLogin() ውስጥ AppSession.role ላይ ተመስርቶ ይሰራል።
-            onSuccess: () {},
+    if (currentUser == null) {
+      debugPrint('[STARTUP] No Firebase Auth → LoginPage (OTP)');
+      return const LoginPage();
+    }
+
+    debugPrint('[STARTUP] Firebase Auth exists: ${currentUser.uid}');
+
+    // ═══════════════════════════════════════════════════════════════
+    // STEP 2: Local Cache Completeness Check (NO FIRESTORE YET!)
+    // ═══════════════════════════════════════════════════════════════
+    final hasCompleteLocalCache =
+        AppSession.authUid == currentUser.uid &&
+        AppSession.fullName.isNotEmpty &&
+        AppSession.role.isNotEmpty;
+
+    if (hasCompleteLocalCache) {
+      debugPrint('[STARTUP] ✅ Local cache complete - 0 Firestore reads');
+      // Skip to Step 4 (onboarding check) - NO FIRESTORE!
+    } else {
+      // ═══════════════════════════════════════════════════════════════
+      // STEP 3: Firestore Sync (ONLY if Local Incomplete)
+      // ═══════════════════════════════════════════════════════════════
+      debugPrint('[STARTUP] ⚠️ Local incomplete - fetching from Firestore...');
+
+      try {
+        final userProfile = await fb.FirebaseService.getUserProfile(
+          currentUser.uid,
+        );
+
+        if (userProfile != null) {
+          // Sync server → local
+          AppSession.authUid = currentUser.uid;
+          AppSession.fullName = userProfile['fullName'] ?? AppSession.fullName;
+          AppSession.role = userProfile['role'] ?? AppSession.role;
+          AppSession.businessName =
+              userProfile['businessName'] ?? AppSession.businessName;
+          AppSession.businessId =
+              userProfile['businessId'] ?? AppSession.businessId;
+          AppSession.phoneNumber =
+              userProfile['phoneNumber'] ??
+              AppSession.phoneNumber ??
+              currentUser.phoneNumber ??
+              '';
+
+          await AppSession.save();
+
+          debugPrint('[STARTUP] ✅ Synced from Firestore');
+          debugPrint('   fullName: ${AppSession.fullName}');
+          debugPrint('   role: ${AppSession.role}');
+        } else {
+          debugPrint('[STARTUP] ⚠️ No Firestore profile - new user');
+        }
+      } catch (e) {
+        debugPrint('[STARTUP] ❌ Firestore sync failed: $e');
+
+        // Critical error if cache is empty
+        final isCritical =
+            AppSession.fullName.isEmpty && AppSession.role.isEmpty;
+
+        if (isCritical) {
+          // 🚫 OFFLINE GATE - Block with retry screen
+          return OfflineGateScreen(
+            language: AppSession.language.isNotEmpty
+                ? AppSession.language
+                : 'English',
+            onRetry: () {},
           );
         }
 
-        debugPrint('[_resolveHome] hasSavedUser=false → LoginPage (FLOW A)');
-        return const LoginPage();
-      },
-    );
+        // Has partial cache - proceed with warning
+        debugPrint('[STARTUP] ⚠️ Offline but has partial cache');
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // STEP 4: Onboarding Completeness Check (LOCAL ONLY)
+    // ═══════════════════════════════════════════════════════════════
+
+    // Sync authUid if needed
+    if (AppSession.authUid != currentUser.uid) {
+      AppSession.authUid = currentUser.uid;
+      await AppSession.save();
+    }
+
+    // Profile incomplete
+    if (AppSession.fullName.isEmpty) {
+      debugPrint('[STARTUP] Profile incomplete → ProfileSetupScreen');
+      return ProfileSetupScreen(
+        language: AppSession.language.isNotEmpty
+            ? AppSession.language
+            : 'English',
+        phoneNumber: AppSession.phoneNumber.isNotEmpty
+            ? AppSession.phoneNumber
+            : (currentUser.phoneNumber ?? ''),
+      );
+    }
+
+    // Role not selected
+    if (AppSession.role.isEmpty) {
+      debugPrint('[STARTUP] Role not selected → RoleSelectionPage');
+      return RoleSelectionPage(
+        language: AppSession.language,
+        fullName: AppSession.fullName,
+        phoneNumber: AppSession.phoneNumber,
+      );
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // STEP 5: Role-Specific Onboarding Check
+    // ═══════════════════════════════════════════════════════════════
+
+    if (AppSession.role == 'owner') {
+      if (AppSession.businessId.isEmpty) {
+        debugPrint('[STARTUP] Owner without businessId → OwnerDashboardPage');
+        return OwnerDashboardPage(
+          language: AppSession.language,
+          ownerName: AppSession.fullName,
+          businessName: AppSession.businessName,
+        );
+      }
+
+      // Notify Native Kotlin for SMS processing
+      await _notifyNativeKotlinBusinessId(AppSession.businessId);
+    } else if (AppSession.role == 'employee') {
+      if (AppSession.businessName.isEmpty) {
+        debugPrint(
+          '[STARTUP] Employee without business → EmployeeConnectionPage',
+        );
+        return EmployeeConnectionPage(
+          language: AppSession.language,
+          employeeName: AppSession.fullName,
+          employeePhone: AppSession.phoneNumber,
+        );
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // STEP 6: Complete Profile → PinLoginScreen (0 Firestore reads!)
+    // ═══════════════════════════════════════════════════════════════
+
+    final hasSavedUser = await AppSession.hasSavedUser;
+
+    if (hasSavedUser) {
+      debugPrint('[STARTUP] ✅ Complete profile → PinLoginScreen (0 reads!)');
+      return PinLoginScreen(
+        language: AppSession.language,
+        fullName: AppSession.fullName,
+        phoneNumber: AppSession.phoneNumber,
+        onSuccess: () {
+          // Silent background sync after PIN login
+          GlobalErrorHandler.silentBackgroundSync(currentUser.uid);
+        },
+      );
+    }
+
+    debugPrint('[STARTUP] FALLBACK → LoginPage');
+    return const LoginPage();
+  }
+
+  /// STEP 1: Notify Native Kotlin about businessId for SMS processing
+  Future<void> _notifyNativeKotlinBusinessId(String businessId) async {
+    try {
+      const platform = MethodChannel('com.example.paybirr/native_payment');
+      await platform.invokeMethod('setBusinessId', {'businessId': businessId});
+      debugPrint('[STARTUP] ✅ Native Kotlin notified: $businessId');
+    } catch (e) {
+      debugPrint('[STARTUP] ⚠️ Failed to notify Native Kotlin: $e');
+      // Non-fatal - SMS won't work until next login
+    }
   }
 }

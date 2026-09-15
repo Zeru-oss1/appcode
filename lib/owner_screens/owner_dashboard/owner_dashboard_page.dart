@@ -164,10 +164,14 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
 
-    // Get owner phone from AppSession or Firebase
-    final ownerPhone =
-        FirebaseService.currentUserPhoneNumber ?? AppSession.phoneNumber;
-    if (ownerPhone.isEmpty) {
+    // ✅ READ-THROUGH CACHE: Resilient phone retrieval (Rule 24: Cost Control)
+    // Step A → B → C fallback hierarchy with automatic caching
+    print(
+      '📞 [OwnerDashboard] Retrieving owner phone via read-through cache...',
+    );
+    final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
+
+    if (ownerPhone == null || ownerPhone.isEmpty) {
       _showSnack(
         widget.language == 'አማርኛ'
             ? 'የስልክ ቁጥር አልተገኘም'
@@ -178,6 +182,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       });
       return;
     }
+    print('   ✅ Owner phone resolved: $ownerPhone');
 
     final requestId = await FirebaseService.createConnectionRequest(
       ownerUid: user.uid,
@@ -255,6 +260,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     if (!mounted) return;
 
     if (success) {
+      _showSnack(
+        widget.language == 'አማርኛ' ? 'ጥያቄው ተሰርዟል' : 'Request cancelled',
+      );
       setState(() {
         _employees[index]['status'] = 'input';
         _employees[index]['requestId'] = null;
@@ -361,6 +369,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     // ✅ Rule 24 & UI/UX: Guard against duplicate submissions
     if (_isSubmitting) return;
 
+    // CONTEXT: This is OwnerDashboardPage
+    // user.uid = Owner's Firebase Auth UID (NOT employee)
+    // getOwnerPhone(user.uid) correctly retrieves OWNER's phone
+
     final bName = _businessNameController.text.trim();
 
     // Sanitize business name before saving
@@ -375,23 +387,31 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       // Get current Firebase user
       final user = FirebaseService.currentUser;
       if (user == null) {
-        _showSnack(
-          widget.language == 'አማርኛ' ? 'የተጠቃሚ መረጃ አልተገኘም' : 'User not found',
-        );
+        if (mounted) {
+          _showSnack(
+            widget.language == 'አማርኛ' ? 'የተጠቃሚ መረጃ አልተገኘም' : 'User not found',
+          );
+        }
         return;
       }
 
-      // Get owner phone number
-      final ownerPhone =
-          FirebaseService.currentUserPhoneNumber ?? AppSession.phoneNumber;
-      if (ownerPhone.isEmpty) {
-        _showSnack(
-          widget.language == 'አማርኛ'
-              ? 'የስልክ ቁጥር አልተገኘም'
-              : 'Phone number not found',
-        );
+      // ✅ READ-THROUGH CACHE: Resilient phone retrieval (Rule 24: Cost Control)
+      print(
+        '📞 [_goToMainScreen] Retrieving owner phone via read-through cache...',
+      );
+      final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
+
+      if (ownerPhone == null || ownerPhone.isEmpty) {
+        if (mounted) {
+          _showSnack(
+            widget.language == 'አማርኛ'
+                ? 'የስልክ ቁጥር አልተገኘም'
+                : 'Phone number not found',
+          );
+        }
         return;
       }
+      print('   ✅ Owner phone resolved: $ownerPhone');
 
       // OFFLINE-FIRST: Create business document (IMMEDIATE, no blocking spinner)
       // Returns businessId instantly, Firestore queues write if offline
@@ -409,6 +429,20 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       AppSession.businessId = businessId; // Cache businessId
       await AppSession.save();
 
+      // ✅ CRITICAL: Send businessId to Native Kotlin (Rule 2 & Sub-Task 1.4.4)
+      // This enables background SMS processing via NotificationListenerService
+      print('📱 Sending businessId to Native Kotlin: $businessId');
+      try {
+        const platform = MethodChannel('com.example.paybirr/native_payment');
+        await platform.invokeMethod('setBusinessId', {
+          'businessId': businessId,
+        });
+        print('   ✅ Native Kotlin businessId set successfully');
+      } catch (e) {
+        print('   ❌ Failed to set native businessId: $e');
+        // Non-fatal - continue to main screen, but SMS won't work
+      }
+
       if (!mounted) return;
 
       Navigator.pushReplacement(
@@ -422,12 +456,14 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         ),
       );
     } catch (e) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
-            : 'Error occurred, please try again!',
-      );
+      print('❌ [_goToMainScreen] Error: $e');
+      if (mounted) {
+        _showSnack(
+          widget.language == 'አማርኛ'
+              ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
+              : 'Error occurred, please try again!',
+        );
+      }
     } finally {
       // ✅ Always reset submitting state, even on error or early return
       if (mounted) {
