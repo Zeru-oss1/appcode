@@ -213,6 +213,7 @@ class FirebaseService {
         'phoneNumber': phoneNumber,
         'role': role,
         'businessName': businessName,
+        'isActive': true,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });

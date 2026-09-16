@@ -322,8 +322,7 @@ class PayBirrApp extends StatelessWidget {
         fullName: AppSession.fullName,
         phoneNumber: AppSession.phoneNumber,
         onSuccess: () {
-          // Silent background sync after PIN login
-          GlobalErrorHandler.silentBackgroundSync(currentUser.uid);
+          // No-op: validation handled inside PinLoginScreen
         },
       );
     }

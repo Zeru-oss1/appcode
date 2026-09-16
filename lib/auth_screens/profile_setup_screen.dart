@@ -5,6 +5,7 @@ import '../services/app_session.dart';
 import '../services/firebase_service.dart';
 import '../services/input_validator.dart';
 import '../services/pin_service.dart';
+import '../services/pin_security_service.dart';
 import 'role_selection_page.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
@@ -133,15 +134,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       final user = FirebaseService.currentUser;
       if (user == null) throw Exception('User not authenticated');
 
+      // Save PIN securely (hardware-encrypted + Firestore verifier)
+      await PinService.savePin(pin);
+
+      // Create Firestore security record (PBKDF2 verifier)
+      await PinSecurityService.createSecurityRecord(pin);
+
       await FirebaseService.createUserProfile(
         userId: user.uid,
         fullName: name,
         phoneNumber: widget.phoneNumber,
         role: 'pending', // Will be updated in RoleSelectionPage
       );
-
-      // Save PIN securely (hardware-encrypted)
-      await PinService.savePin(pin);
 
       // ✅ CRITICAL: Save Firebase user.uid to AppSession (primary identifier)
       // Save to AppSession (local storage) - NO PIN!

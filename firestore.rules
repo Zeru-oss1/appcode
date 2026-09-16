@@ -78,7 +78,7 @@ service cloud.firestore {
       
       // Allow update: Only own profile with valid fields
       allow update: if isOwner(userId) &&
-                       // Cannot change userId
+                       // Cannot change userId or phoneNumber
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll(['phoneNumber', 'createdAt']) &&
                        // Business name validation (if present)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['businessName']) ||
@@ -336,3 +336,50 @@ service cloud.firestore {
     }
   }
 }
+
+    // ========================================================================
+    // PIN_ATTEMPTS COLLECTION (Server-Only - Rate Limiting)
+    // ========================================================================
+    
+    match /pin_attempts/{userId} {
+      // Server-only writes via Admin SDK (Cloud Functions)
+      // Clients cannot read or write (prevents bypass attacks)
+      allow read, write: if false;
+    }
+
+    // ========================================================================
+    // USER SECURITY COLLECTION (PIN Verifier - V1)
+    // ========================================================================
+    
+    match /user_security/{userId} {
+      // Allow read: Only authenticated user can read their own security record
+      allow read: if isOwner(userId);
+      
+      // Allow create: Only during profile setup with valid verifier structure
+      allow create: if isOwner(userId) &&
+                       request.resource.data.keys().hasAll(['verifier', 'salt', 'algorithm', 'iterations']) &&
+                       request.resource.data.algorithm == 'PBKDF2-HMAC-SHA256' &&
+                       request.resource.data.iterations == 10000 &&
+                       request.resource.data.failedAttempts == 0 &&
+                       request.resource.data.lockoutUntil == null &&
+                       request.resource.data.createdAt == request.time;
+      
+      // Allow update: Only for attempt tracking and PIN reset
+      // Prevent arbitrary verifier/salt changes without proper flow
+      allow update: if isOwner(userId) &&
+                       // Attempt tracking updates (increment failedAttempts, set lockoutUntil)
+                       ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                         request.resource.data.failedAttempts >= resource.data.failedAttempts) ||
+                        // Reset after successful verification (clear attempts)
+                        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                         request.resource.data.failedAttempts == 0) ||
+                        // PIN reset (Forgot PIN flow - changes verifier, salt, resets attempts)
+                        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifier', 'salt', 'failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                         request.resource.data.algorithm == resource.data.algorithm &&
+                         request.resource.data.iterations == resource.data.iterations &&
+                         request.resource.data.failedAttempts == 0 &&
+                         request.resource.data.lockoutUntil == null));
+      
+      // Allow delete: Never (keep security audit trail)
+      allow delete: if false;
+    }

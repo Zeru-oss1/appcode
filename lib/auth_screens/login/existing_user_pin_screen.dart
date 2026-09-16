@@ -1,0 +1,462 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/core/app_colors.dart';
+import '../../services/app_session.dart';
+import '../../services/firebase_service.dart';
+import '../../services/pin_service.dart';
+import '../../services/pin_security_service.dart';
+import '../pin_login_screen.dart';
+import '../forgot_pin_screen.dart';
+import '../../owner_screens/owner_main_screen.dart';
+import '../../employee_screens/employee_main_screen.dart';
+
+/// Existing User PIN Verification Screen (V1 with Firestore Verifier)
+///
+/// SCENARIOS:
+/// 1. New Device - User has account but no local PIN
+/// 2. Clear Storage - User cleared app data
+///
+/// FLOW:
+/// Firebase Auth (OTP verified) → Enter OLD PIN → Verify against Firestore
+/// → If correct, save locally → Navigate to existing account
+///
+/// V1 SECURITY:
+/// - Firestore PBKDF2 verifier (per-user salt, 10K iterations)
+/// - Server-side rate limiting (5 attempts, 15min lockout)
+/// - Existing account/business preserved
+///
+/// V1 LIMITATION:
+/// - Client has verifier parameters (offline brute-force theoretically possible)
+/// - Mitigated by PBKDF2 cost + server attempt tracking
+/// - V2 should use Cloud Functions for true server-side verification
+class ExistingUserPinScreen extends StatefulWidget {
+  final String language;
+  final String phoneNumber;
+  final Map<String, dynamic> userProfile;
+
+  const ExistingUserPinScreen({
+    super.key,
+    required this.language,
+    required this.phoneNumber,
+    required this.userProfile,
+  });
+
+  @override
+  State<ExistingUserPinScreen> createState() => _ExistingUserPinScreenState();
+}
+
+class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
+  final List<TextEditingController> _controllers = List.generate(
+    4,
+    (_) => TextEditingController(),
+  );
+  final List<FocusNode> _focusNodes = List.generate(4, (_) => FocusNode());
+
+  bool _hasError = false;
+  bool _isVerifying = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNodes[0].requestFocus();
+  }
+
+  @override
+  void dispose() {
+    for (var controller in _controllers) {
+      controller.dispose();
+    }
+    for (var node in _focusNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onPinChanged(String value, int index) {
+    if (value.length == 1 && index < 3) {
+      _focusNodes[index + 1].requestFocus();
+    }
+
+    // Auto-verify when all 4 digits entered
+    if (index == 3 && value.isNotEmpty) {
+      final pin = _controllers.map((c) => c.text).join();
+      if (pin.length == 4) {
+        _verifyPin(pin);
+      }
+    }
+  }
+
+  void _verifyPin(String pin) async {
+    if (_isVerifying) return;
+
+    setState(() {
+      _isVerifying = true;
+      _hasError = false;
+      _errorMessage = null;
+    });
+
+    try {
+      final isAmharic = widget.language == 'አማርኛ';
+
+      // ════════════════════════════════════════════════════════════
+      // V1: VERIFY AGAINST FIRESTORE VERIFIER
+      // ════════════════════════════════════════════════════════════
+      // User enters OLD PIN (from previous device)
+      // Verify against PBKDF2 verifier in user_security/{uid}
+      // Server-enforced rate limiting (5 attempts, 15min lockout)
+
+      final result = await PinSecurityService.verifyPinAgainstFirestore(pin);
+
+      if (!result['success']) {
+        final reason = result['reason'] as String?;
+
+        if (reason == 'LOCKED_OUT') {
+          final remainingMinutes = result['remainingMinutes'] as int? ?? 15;
+          throw Exception(
+            isAmharic
+                ? 'በጣም ብዙ ጊዜ የተሳሳተ PIN አስገብተዋል። እባክዎ በ$remainingMinutes ደቂቃዎች ይሞክሩ።'
+                : 'Too many incorrect attempts. Please try again in $remainingMinutes minutes.',
+          );
+        } else if (reason == 'INCORRECT_PIN') {
+          final remainingAttempts = result['remainingAttempts'] as int? ?? 0;
+          throw Exception(
+            isAmharic
+                ? 'የተሳሳተ PIN። የቀሩ ሙከራዎች: $remainingAttempts'
+                : 'Incorrect PIN. Remaining attempts: $remainingAttempts',
+          );
+        } else if (reason == 'NO_SECURITY_RECORD') {
+          throw Exception(
+            isAmharic
+                ? 'የደህንነት መዝገብ አልተገኘም። እባክዎ "Forgot PIN" ይጫኑ።'
+                : 'No security record found. Please use "Forgot PIN".',
+          );
+        } else {
+          throw Exception(
+            isAmharic
+                ? 'PIN ማረጋገጥ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                : 'PIN verification failed. Please try again.',
+          );
+        }
+      }
+
+      // ✅ PIN VERIFIED - Save locally and restore account
+      await PinService.savePin(pin);
+
+      // Load existing profile into AppSession
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw Exception('User not authenticated');
+
+      final profile = widget.userProfile;
+
+      AppSession.language = widget.language;
+      AppSession.fullName = profile['fullName'] ?? '';
+      AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.authUid = user.uid;
+      AppSession.role = profile['role'] ?? '';
+      AppSession.businessId = profile['businessId'] ?? '';
+      AppSession.businessName = profile['businessName'] ?? '';
+      AppSession.employeeName = profile['employeeName'] ?? '';
+
+      await AppSession.save();
+
+      debugPrint(
+        '✅ [ExistingUserPin] PIN verified & local credential restored',
+      );
+      debugPrint('   Role: ${AppSession.role}');
+      debugPrint('   BusinessID: ${AppSession.businessId}');
+
+      if (!mounted) return;
+      setState(() => _isVerifying = false);
+
+      // Navigate to Main Screen
+      _navigateToMainScreen();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isVerifying = false;
+        _hasError = true;
+        _errorMessage = e.toString().replaceAll('Exception: ', '');
+      });
+      _clearPinFields();
+    }
+  }
+
+  void _clearPinFields() {
+    for (var controller in _controllers) {
+      controller.clear();
+    }
+    _focusNodes[0].requestFocus();
+  }
+
+  void _navigateToMainScreen() {
+    final role = AppSession.role;
+
+    if (role == 'owner') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => OwnerMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            ownerName: AppSession.fullName,
+          ),
+        ),
+        (route) => false,
+      );
+    } else if (role == 'employee') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => EmployeeMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            employeeName: AppSession.fullName.isNotEmpty
+                ? AppSession.fullName
+                : AppSession.employeeName,
+            employeePhone: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
+    } else {
+      debugPrint('[ExistingUserPin] ERROR: Role not set');
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAmharic = widget.language == 'አማርኛ';
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.black87),
+          onPressed: _isVerifying ? null : () => Navigator.pop(context),
+        ),
+        title: Text(
+          isAmharic ? 'PIN ያስገቡ' : 'Enter Your PIN',
+          style: const TextStyle(
+            color: Colors.black87,
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        centerTitle: true,
+        actions: [
+          TextButton(
+            onPressed: _isVerifying
+                ? null
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ForgotPinScreen(
+                          language: widget.language,
+                          phoneNumber: widget.phoneNumber,
+                          userProfile: widget.userProfile,
+                        ),
+                      ),
+                    );
+                  },
+            child: Text(
+              isAmharic ? 'Forgot PIN' : 'Forgot PIN',
+              style: TextStyle(
+                color: _isVerifying ? Colors.grey : AppColors.primary,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const SizedBox(height: 40),
+
+              // Lock Icon
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.lock_outline,
+                  size: 64,
+                  color: AppColors.blue,
+                ),
+              ),
+
+              const SizedBox(height: 32),
+
+              // Title
+              Text(
+                isAmharic ? 'እንኳን ደህና መጡ!' : 'Welcome Back!',
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Subtitle
+              Text(
+                isAmharic
+                    ? 'የእርስዎን መለያ ለመመለስ የቀድሞ PIN ያስገቡ'
+                    : 'Enter your previous PIN to restore your account',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: AppColors.textSecondary,
+                  height: 1.5,
+                ),
+              ),
+
+              const SizedBox(height: 48),
+
+              // PIN Input Fields
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(4, (index) {
+                  return Container(
+                    width: 60,
+                    height: 60,
+                    margin: const EdgeInsets.symmetric(horizontal: 8),
+                    child: TextField(
+                      controller: _controllers[index],
+                      focusNode: _focusNodes[index],
+                      textAlign: TextAlign.center,
+                      keyboardType: TextInputType.number,
+                      maxLength: 1,
+                      obscureText: true,
+                      enabled: !_isVerifying,
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.blue,
+                      ),
+                      decoration: InputDecoration(
+                        counterText: '',
+                        filled: true,
+                        fillColor: _hasError
+                            ? AppColors.error.withOpacity(0.1)
+                            : AppColors.blue.withOpacity(0.05),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: _hasError
+                                ? AppColors.error
+                                : AppColors.blue.withOpacity(0.3),
+                            width: 2,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(
+                            color: AppColors.blue,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (value) => _onPinChanged(value, index),
+                    ),
+                  );
+                }),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Error Message
+              if (_hasError && _errorMessage != null)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.error.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: AppColors.error,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: const TextStyle(
+                            color: AppColors.error,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+              // Loading Indicator
+              if (_isVerifying)
+                const Padding(
+                  padding: EdgeInsets.all(16.0),
+                  child: CircularProgressIndicator(),
+                ),
+
+              const Spacer(),
+
+              // Info Box
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.blue.withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: AppColors.blue.withOpacity(0.2),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline,
+                      color: AppColors.blue.withOpacity(0.7),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        isAmharic
+                            ? 'ይህ የእርስዎ ቀደም ያለ መለያ ነው። ቀድሞ የነበረውን PIN ያስገቡ።'
+                            : 'This is your existing account. Enter the PIN you created before.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textSecondary,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

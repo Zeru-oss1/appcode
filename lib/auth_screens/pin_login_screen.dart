@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/pin_service.dart';
+import '../services/global_error_handler.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
 import 'forgot_pin_screen.dart';
@@ -74,17 +76,86 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     FocusScope.of(context).unfocus();
 
     // Verify PIN using secure storage
-    final isValid = await PinService.verifyPin(pin);
+    final result = await PinService.verifyPin(pin);
 
-    if (isValid) {
+    if (result.isValid) {
       // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
-      // Always navigate based on AppSession.role — never rely on onSuccess for routing.
+
+      // ════════════════════════════════════════════════════════════
+      // CRITICAL: NAVIGATE IMMEDIATELY (Offline-First!)
+      // ════════════════════════════════════════════════════════════
+      // DO NOT await validation before navigation
+      // User must see main screen instantly (0ms delay)
       _navigateAfterLogin();
+
+      // ════════════════════════════════════════════════════════════
+      // BACKGROUND VALIDATION (Non-Blocking, Fire-and-Forget)
+      // ════════════════════════════════════════════════════════════
+      // This runs AFTER navigation, in the background
+      // If offline → validation fails gracefully (no logout)
+      // If 403/deactivated → show dialog and redirect
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser != null) {
+        // Fire-and-forget (no await)
+        _performBackgroundValidation(currentUser.uid);
+      }
+    } else if (result.isLockedOut) {
+      // Show lockout message
+      final isAmharic = widget.language == 'አማርኛ';
+      final minutes = (result.remainingSeconds! / 60).ceil();
+      _showError(
+        isAmharic
+            ? 'በ $minutes ደቂቃ ውስጥ እንደገና ይሞክሩ'
+            : 'Try again in $minutes minute(s)',
+      );
     } else {
       setState(() => _hasError = true);
       for (final c in _controllers) c.clear();
       _focusNodes[0].requestFocus();
+
+      // Show backoff message if applicable
+      if (result.backoffSeconds != null && result.backoffSeconds! > 0) {
+        final isAmharic = widget.language == 'አማርኛ';
+        _showError(
+          isAmharic
+              ? 'እባክዎ ${result.backoffSeconds} ሰከንድ ይጠብቁ'
+              : 'Please wait ${result.backoffSeconds} seconds',
+        );
+      }
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  /// Background validation (runs after navigation)
+  /// NON-BLOCKING: Allows offline usage, only acts on critical errors
+  void _performBackgroundValidation(String uid) async {
+    try {
+      debugPrint('🔄 [PIN] Background validation started (non-blocking)');
+
+      final validation = await GlobalErrorHandler.mandatorySilentValidation(
+        uid,
+      );
+
+      if (validation.requiresAction && mounted) {
+        // User already on main screen - show dialog before redirecting
+        await GlobalErrorHandler.handleValidationResult(context, validation);
+      } else if (validation.hasChanges) {
+        debugPrint('✅ [PIN] Local cache updated silently');
+      }
+    } catch (e) {
+      // CRITICAL: Don't crash or logout on network errors
+      debugPrint('⚠️ [PIN] Background validation failed (offline?): $e');
+      // User continues using app with local cache (offline-first)
     }
   }
 

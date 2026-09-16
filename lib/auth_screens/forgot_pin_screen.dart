@@ -1,19 +1,41 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
-import '../services/input_validator.dart';
-import 'otp_verification_screen.dart';
+import '../services/pin_service.dart';
+import '../services/pin_security_service.dart';
+import '../services/app_session.dart';
+import '../owner_screens/owner_main_screen.dart';
+import '../employee_screens/employee_main_screen.dart';
 
+/// Forgot PIN Recovery Screen (V1 with Firestore Verifier)
+///
+/// FLOW:
+/// 1. User already authenticated via OTP (Firebase Auth)
+/// 2. User enters NEW PIN (old PIN is lost/forgotten)
+/// 3. Reset Firestore verifier with new PBKDF2 hash
+/// 4. Save new PIN locally
+/// 5. Navigate to existing account (Owner/Employee)
+///
+/// SECURITY:
+/// - Requires Firebase authenticated user (request.auth.uid)
+/// - Existing security record must exist
+/// - Cannot reset another user's PIN
+/// - Resets failedAttempts and lockout
+///
+/// V1 LIMITATION:
+/// - OTP alone proves phone ownership (considered sufficient for V1)
+/// - V2 should add additional verification (email, security questions, etc.)
 class ForgotPinScreen extends StatefulWidget {
   final String language;
-  final VoidCallback onBackToPin;
-  final ValueChanged<String> onSendCode;
+  final String phoneNumber;
+  final Map<String, dynamic> userProfile;
 
   const ForgotPinScreen({
     super.key,
     required this.language,
-    required this.onBackToPin,
-    required this.onSendCode,
+    required this.phoneNumber,
+    required this.userProfile,
   });
 
   @override
@@ -21,222 +43,407 @@ class ForgotPinScreen extends StatefulWidget {
 }
 
 class _ForgotPinScreenState extends State<ForgotPinScreen> {
-  final TextEditingController _phoneController = TextEditingController();
-  bool isLoading = false;
+  final List<TextEditingController> _controllers = List.generate(
+    4,
+    (_) => TextEditingController(),
+  );
+  final List<FocusNode> _focusNodes = List.generate(4, (_) => FocusNode());
+
+  final List<TextEditingController> _confirmControllers = List.generate(
+    4,
+    (_) => TextEditingController(),
+  );
+  final List<FocusNode> _confirmFocusNodes = List.generate(
+    4,
+    (_) => FocusNode(),
+  );
+
+  bool _hasError = false;
+  bool _isResetting = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNodes[0].requestFocus();
+  }
 
   @override
   void dispose() {
-    _phoneController.dispose();
+    for (var controller in _controllers) {
+      controller.dispose();
+    }
+    for (var node in _focusNodes) {
+      node.dispose();
+    }
+    for (var controller in _confirmControllers) {
+      controller.dispose();
+    }
+    for (var node in _confirmFocusNodes) {
+      node.dispose();
+    }
     super.dispose();
   }
 
-  void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: const TextStyle(color: AppColors.white)),
-        backgroundColor: AppColors.error,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  void _onPinChanged(String value, int index, bool isConfirm) {
+    final controllers = isConfirm ? _confirmControllers : _controllers;
+    final focusNodes = isConfirm ? _confirmFocusNodes : _focusNodes;
+
+    if (value.length == 1 && index < 3) {
+      focusNodes[index + 1].requestFocus();
+    }
+
+    // Auto-submit when confirm PIN complete
+    if (isConfirm && index == 3 && value.isNotEmpty) {
+      final confirmPin = _confirmControllers.map((c) => c.text).join();
+      if (confirmPin.length == 4) {
+        _resetPin();
+      }
+    }
   }
 
-  void _onSendPressed() {
-    bool isAmharic = widget.language == 'አማርኛ';
-    String phone = _phoneController.text.trim();
+  void _resetPin() async {
+    if (_isResetting) return;
 
-    // Validate using InputValidator service
-    if (!InputValidator.isValidEthiopianPhone(phone)) {
-      _showError(
-        isAmharic
-            ? 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!'
-            : 'Please enter a valid phone number!',
-      );
+    final isAmharic = widget.language == 'አማርኛ';
+
+    final pin = _controllers.map((c) => c.text).join();
+    final confirmPin = _confirmControllers.map((c) => c.text).join();
+
+    // Validate
+    if (pin.length != 4) {
+      setState(() {
+        _hasError = true;
+        _errorMessage = isAmharic ? '4 አሃዝ PIN ያስገቡ' : 'Enter 4-digit PIN';
+      });
       return;
     }
 
-    // Clean phone for Firebase
-    phone = InputValidator.cleanPhone(phone);
+    if (confirmPin.length != 4) {
+      setState(() {
+        _hasError = true;
+        _errorMessage = isAmharic ? 'PIN ያረጋግጡ' : 'Confirm PIN';
+      });
+      return;
+    }
 
-    FocusScope.of(context).unfocus();
-    setState(() => isLoading = true);
+    if (pin != confirmPin) {
+      setState(() {
+        _hasError = true;
+        _errorMessage = isAmharic ? 'PIN አይገናኝም' : 'PINs do not match';
+      });
+      _clearFields();
+      return;
+    }
 
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => OtpVerificationScreen(
-          language: widget.language,
-          phoneNumber: '+251$phone',
-          onVerified: (code) {},
-          onResend: () {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('ኮድ እንደገና ተልኳል')));
-          },
+    setState(() {
+      _isResetting = true;
+      _hasError = false;
+      _errorMessage = null;
+    });
+
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) {
+        throw Exception(isAmharic ? 'መለያ አልተረጋገጠም' : 'Not authenticated');
+      }
+
+      // Check if security record exists
+      final hasRecord = await PinSecurityService.hasSecurityRecord();
+      if (!hasRecord) {
+        throw Exception(
+          isAmharic
+              ? 'የደህንነት መዝገብ አልተገኘም። እባክዎ ድጋፍ ያግኙ።'
+              : 'No security record found. Please contact support.',
+        );
+      }
+
+      // Reset PIN verifier in Firestore
+      await PinSecurityService.resetPinVerifier(pin);
+
+      // Save new PIN locally
+      await PinService.savePin(pin);
+
+      // Load existing profile into AppSession
+      final profile = widget.userProfile;
+
+      AppSession.language = widget.language;
+      AppSession.fullName = profile['fullName'] ?? '';
+      AppSession.phoneNumber = widget.phoneNumber;
+      AppSession.authUid = user.uid;
+      AppSession.role = profile['role'] ?? '';
+      AppSession.businessId = profile['businessId'] ?? '';
+      AppSession.businessName = profile['businessName'] ?? '';
+      AppSession.employeeName = profile['employeeName'] ?? '';
+
+      await AppSession.save();
+
+      debugPrint('✅ [ForgotPin] PIN reset & account restored');
+      debugPrint('   Role: ${AppSession.role}');
+
+      if (!mounted) return;
+      setState(() => _isResetting = false);
+
+      // Navigate to Main Screen
+      _navigateToMainScreen();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isResetting = false;
+        _hasError = true;
+        _errorMessage = e.toString().replaceAll('Exception: ', '');
+      });
+      _clearFields();
+    }
+  }
+
+  void _clearFields() {
+    for (var controller in _controllers) {
+      controller.clear();
+    }
+    for (var controller in _confirmControllers) {
+      controller.clear();
+    }
+    _focusNodes[0].requestFocus();
+  }
+
+  void _navigateToMainScreen() {
+    final role = AppSession.role;
+
+    if (role == 'owner') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => OwnerMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            ownerName: AppSession.fullName,
+          ),
         ),
-      ),
-    );
+        (route) => false,
+      );
+    } else if (role == 'employee') {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => EmployeeMainScreen(
+            language: AppSession.language,
+            businessName: AppSession.businessName.isNotEmpty
+                ? AppSession.businessName
+                : 'የቢዝነስ አካውንት',
+            employeeName: AppSession.fullName.isNotEmpty
+                ? AppSession.fullName
+                : AppSession.employeeName,
+            employeePhone: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
+    } else {
+      debugPrint('[ForgotPin] ERROR: Role not set');
+      Navigator.of(context).pop();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    bool isAmharic = widget.language == 'አማርኛ';
+    final isAmharic = widget.language == 'አማርኛ';
 
     return Scaffold(
-      backgroundColor: AppColors.white,
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.black87),
+          onPressed: _isResetting ? null : () => Navigator.pop(context),
+        ),
+        title: Text(
+          isAmharic ? 'PIN ይፍጠሩ' : 'Reset PIN',
+          style: const TextStyle(
+            color: Colors.black87,
+            fontSize: 18,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        centerTitle: true,
+      ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 30),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight:
-                  MediaQuery.of(context).size.height -
-                  MediaQuery.of(context).padding.top -
-                  MediaQuery.of(context).padding.bottom,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Image.asset(
-                  'assets/logo.png',
-                  width: 110,
-                  height: 110,
-                  fit: BoxFit.contain,
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            children: [
+              const SizedBox(height: 20),
+              Text(
+                isAmharic
+                    ? 'የመለያዎን ደህንነት ለመጠበቅ አዲስ 4 አሃዝ PIN ያዘጋጁ።'
+                    : 'Create a new 4-digit PIN to secure your account.',
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: Colors.black54,
+                  height: 1.5,
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  isAmharic
-                      ? 'የተመዘገበውን ስልክ ቁጥር ያስገቡ'
-                      : 'Enter your registered phone number',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.blue,
-                  ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 40),
+
+              // New PIN Entry
+              Text(
+                isAmharic ? 'አዲስ PIN' : 'New PIN',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.black87,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  isAmharic
-                      ? 'የማረጋገጫ ኮድ ለመላክ ስልክ ቁጥርዎን ያስፈልገናል'
-                      : 'We need your phone number to send a verification code',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.greyDark,
-                  ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: List.generate(
+                  4,
+                  (index) => _buildPinField(index, false),
                 ),
-                const SizedBox(height: 32),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  maxLength: 10,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1,
-                    color: AppColors.greyDark,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: isAmharic ? 'ስልክ ቁጥር' : 'Phone number',
-                    hintStyle: const TextStyle(
-                      color: AppColors.greyMedium,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                    ),
-                    counterText: '',
-                    filled: true,
-                    fillColor: AppColors.blue.withValues(alpha: 0.04),
-                    contentPadding: const EdgeInsets.symmetric(
-                      vertical: 14,
-                      horizontal: 12,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide(
-                        color: AppColors.blue.withValues(alpha: 0.20),
-                        width: 1.5,
-                      ),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: const BorderSide(
-                        color: AppColors.blue,
-                        width: 2,
-                      ),
-                    ),
-                    prefixIcon: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 14.0),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '+251',
-                            style: TextStyle(
-                              color: AppColors.greyDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+              ),
+
+              const SizedBox(height: 32),
+
+              // Confirm PIN Entry
+              Text(
+                isAmharic ? 'PIN ያረጋግጡ' : 'Confirm PIN',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.black87,
                 ),
-                const SizedBox(height: 28),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: List.generate(
+                  4,
+                  (index) => _buildPinField(index, true),
+                ),
+              ),
+
+              const SizedBox(height: 24),
+
+              // Error Message
+              if (_hasError && _errorMessage != null)
                 Container(
-                  width: double.infinity,
-                  height: 50,
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.blue,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: AppColors.blue.withValues(alpha: 0.25),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline,
+                        color: Colors.red.shade700,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: TextStyle(
+                            color: Colors.red.shade700,
+                            fontSize: 14,
+                          ),
+                        ),
                       ),
                     ],
                   ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
+                ),
+
+              const Spacer(),
+
+              // Reset Button
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: _isResetting ? null : _resetPin,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    disabledBackgroundColor: Colors.grey.shade300,
+                    shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: isLoading ? null : _onSendPressed,
-                      child: Center(
-                        child: isLoading
-                            ? const CircularProgressIndicator(
-                                color: AppColors.white,
-                              )
-                            : Text(
-                                isAmharic
-                                    ? 'ማረጋገጫ ላክ'
-                                    : 'Send Verification Code',
-                                style: const TextStyle(
-                                  color: AppColors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                      ),
                     ),
                   ),
+                  child: _isResetting
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Colors.white,
+                            ),
+                          ),
+                        )
+                      : Text(
+                          isAmharic ? 'PIN ይቀይሩ' : 'Reset PIN',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
-                const SizedBox(height: 20),
-                TextButton(
-                  onPressed: widget.onBackToPin,
-                  child: Text(
-                    isAmharic ? 'ወደ ምስጥር ቁጥር ተመለስ' : 'Back to PIN',
-                    style: const TextStyle(
-                      color: AppColors.blue,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 16),
+            ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPinField(int index, bool isConfirm) {
+    final controllers = isConfirm ? _confirmControllers : _controllers;
+    final focusNodes = isConfirm ? _confirmFocusNodes : _focusNodes;
+
+    return Container(
+      width: 60,
+      height: 60,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _hasError ? Colors.red : Colors.grey.shade300,
+          width: 1.5,
+        ),
+      ),
+      child: TextField(
+        controller: controllers[index],
+        focusNode: focusNodes[index],
+        enabled: !_isResetting,
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.number,
+        maxLength: 1,
+        obscureText: true,
+        obscuringCharacter: '●',
+        style: const TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.bold,
+          color: Colors.black87,
+        ),
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          counterText: '',
+          contentPadding: EdgeInsets.zero,
+        ),
+        onChanged: (value) => _onPinChanged(value, index, isConfirm),
+        onTap: () {
+          if (_hasError) {
+            setState(() {
+              _hasError = false;
+              _errorMessage = null;
+            });
+          }
+        },
       ),
     );
   }

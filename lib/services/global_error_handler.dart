@@ -3,18 +3,22 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'app_session.dart';
 import '../auth_screens/role_selection_page.dart';
+import '../auth_screens/login/login_page.dart';
 
-/// GLOBAL 403 ERROR HANDLER (CRITICAL - Rule 2: Fail Closed)
-/// 
-/// Purpose: Lazy validation via Firestore Security Rules
-/// - Employee fired → 403 on any Firestore read
-/// - Business deleted → 403 on payments collection
-/// - User deactivated → 403 on user document
-/// 
-/// Action:
-/// 1. Clear local cache (security wipe)
-/// 2. Redirect to RoleSelectionPage (Profile + OTP complete, just role invalid)
-/// 3. Show localized error message
+/// SMART 403 ERROR HANDLER (CRITICAL - Rule 2: Fail Closed)
+///
+/// Purpose: Targeted lazy validation via Firestore Security Rules
+///
+/// Strategy:
+/// 1. Analyze 403 context (which collection/document?)
+/// 2. Take targeted action (don't blindly wipe everything)
+/// 3. Mandatory silent validation after PIN (1 read only)
+///
+/// 403 Types:
+/// - businesses/{id}/payments → Employee fired (clear role+business)
+/// - businesses/{id} → Business deleted (clear role+business)
+/// - users/{uid} → User deactivated (full logout)
+/// - Other → Technical error (retry, don't clear)
 class GlobalErrorHandler {
   GlobalErrorHandler._();
 
@@ -28,49 +32,136 @@ class GlobalErrorHandler {
     return false;
   }
 
-  /// Handle 403 error globally (CRITICAL - Security breach detected)
-  /// 
-  /// This means Firestore Rules blocked the user:
-  /// - Employee was removed from business
-  /// - Business was deleted
-  /// - User was deactivated
-  /// 
-  /// Action: Wipe cache + redirect to RoleSelectionPage
+  /// SMART 403 Handler - Analyze context before clearing cache
+  ///
+  /// @param context - BuildContext for navigation
+  /// @param error - The exception thrown
+  /// @param operationPath - Optional: which Firestore path triggered 403
   static Future<void> handle403Error(
     BuildContext context, {
+    dynamic error,
+    String? operationPath,
     String? customMessage,
   }) async {
-    debugPrint('🚨 [SECURITY] 403 Permission Denied - Lazy validation failed');
+    debugPrint('🚨 [SECURITY] 403 Permission Denied');
+    debugPrint('   Operation: ${operationPath ?? "unknown"}');
 
-    final language = AppSession.language.isNotEmpty 
-        ? AppSession.language 
+    final language = AppSession.language.isNotEmpty
+        ? AppSession.language
         : 'English';
     final isAmharic = language == 'አማርኛ';
 
-    // STEP 1: Clear role and business (keep profile + phone for recovery)
-    // User will re-select role or reconnect to business
-    final savedPhone = AppSession.phoneNumber;
-    final savedName = AppSession.fullName;
-    final savedAuthUid = AppSession.authUid;
+    // ════════════════════════════════════════════════════════════
+    // STEP 1: Analyze 403 Type (Targeted Detection)
+    // ════════════════════════════════════════════════════════════
 
-    // Clear business-specific data (security wipe)
-    AppSession.role = '';
-    AppSession.businessId = '';
-    AppSession.businessName = '';
-    AppSession.employeeName = '';
-    await AppSession.save();
+    bool isEmployeeFired = false;
+    bool isBusinessDeleted = false;
+    bool isUserDeactivated = false;
 
-    debugPrint('🧹 [SECURITY] Cleared role + business (kept profile for recovery)');
+    if (operationPath != null) {
+      // Pattern: businesses/{id}/payments → Employee fired
+      if (operationPath.contains('/payments')) {
+        isEmployeeFired = true;
+        debugPrint('   → Detected: Employee removed from business');
+      }
+      // Pattern: businesses/{id} → Business deleted
+      else if (operationPath.contains('businesses/') &&
+          !operationPath.contains('/')) {
+        isBusinessDeleted = true;
+        debugPrint('   → Detected: Business document deleted');
+      }
+      // Pattern: users/{uid} → User deactivated
+      else if (operationPath.contains('users/')) {
+        isUserDeactivated = true;
+        debugPrint('   → Detected: User deactivated');
+      }
+    }
 
-    // STEP 2: Show error dialog
+    // ════════════════════════════════════════════════════════════
+    // STEP 2: Targeted Cache Clearing (Don't blindly wipe!)
+    // ════════════════════════════════════════════════════════════
+
+    if (isUserDeactivated) {
+      // CRITICAL: User account issue → Full logout
+      debugPrint('🧹 [SECURITY] Full logout (user deactivated)');
+      await AppSession.deleteAccount();
+
+      if (!context.mounted) return;
+
+      await _showErrorDialog(
+        context,
+        isAmharic ? 'መለያዎ ተዘግቷል' : 'Account Deactivated',
+        isAmharic
+            ? 'የእርስዎ መለያ ተዘግቷል። ለበለጠ መረጃ ድጋፍን ያነጋግሩ።'
+            : 'Your account has been deactivated. Please contact support.',
+      );
+
+      _navigateToLogin(context);
+      return;
+    }
+
+    if (isEmployeeFired || isBusinessDeleted) {
+      // Targeted: Clear role + business only (keep profile + phone)
+      final savedPhone = AppSession.phoneNumber;
+      final savedName = AppSession.fullName;
+      final savedAuthUid = AppSession.authUid;
+
+      AppSession.role = '';
+      AppSession.businessId = '';
+      AppSession.businessName = '';
+      AppSession.employeeName = '';
+      await AppSession.save();
+
+      debugPrint('🧹 [SECURITY] Cleared role + business (kept profile)');
+
+      if (!context.mounted) return;
+
+      final errorMessage =
+          customMessage ??
+          (isEmployeeFired
+              ? (isAmharic
+                    ? 'ከንግዱ ተወግደዋል። እባክዎ ባለቤቱን ያነጋግሩ።'
+                    : 'You have been removed from the business. Please contact the owner.')
+              : (isAmharic
+                    ? 'ንግዱ ተሰርዟል። እባክዎ ባለቤቱን ያነጋግሩ።'
+                    : 'The business has been deleted. Please contact the owner.'));
+
+      await _showErrorDialog(
+        context,
+        isAmharic ? 'መዳረሻ ተከልክሏል' : 'Access Denied',
+        errorMessage,
+      );
+
+      _navigateToRoleSelection(context, savedName, savedPhone);
+      return;
+    }
+
+    // ════════════════════════════════════════════════════════════
+    // STEP 3: Unknown 403 (Technical Error - Don't Clear!)
+    // ════════════════════════════════════════════════════════════
+
+    debugPrint('⚠️ [SECURITY] Unknown 403 - possible technical error');
+
     if (!context.mounted) return;
 
-    final errorMessage = customMessage ??
-        (isAmharic
-            ? 'የእርስዎ መዳረሻ ተሰርዟል ወይም ንግዱ ተሰርዟል። እባክዎ እንደገና ይምረጡ።'
-            : 'Your access has been revoked or the business was deleted. Please select your role again.');
+    await _showErrorDialog(
+      context,
+      isAmharic ? 'የግንኙነት ስህተት' : 'Connection Error',
+      customMessage ??
+          (isAmharic
+              ? 'የመዳረሻ ችግር አጋጥሟል። እባክዎ እንደገና ይሞክሩ።'
+              : 'An access error occurred. Please try again.'),
+    );
+  }
 
-    await showDialog(
+  /// Show error dialog
+  static Future<void> _showErrorDialog(
+    BuildContext context,
+    String title,
+    String message,
+  ) async {
+    return showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
@@ -78,28 +169,30 @@ class GlobalErrorHandler {
           children: [
             Icon(Icons.warning_amber_rounded, color: Colors.orange.shade700),
             const SizedBox(width: 8),
-            Text(
-              isAmharic ? 'መዳረሻ ተከልክሏል' : 'Access Denied',
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            Flexible(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
         content: Text(
-          errorMessage,
+          message,
           style: const TextStyle(fontSize: 16, height: 1.5),
         ),
         actions: [
           ElevatedButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              _navigateToRoleSelection(context, savedName, savedPhone);
-            },
+            onPressed: () => Navigator.of(context).pop(),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF1565C0),
               foregroundColor: Colors.white,
             ),
             child: Text(
-              isAmharic ? 'እሺ' : 'OK',
+              AppSession.language == 'አማርኛ' ? 'እሺ' : 'OK',
               style: const TextStyle(fontSize: 16),
             ),
           ),
@@ -108,7 +201,7 @@ class GlobalErrorHandler {
     );
   }
 
-  /// Navigate to RoleSelectionPage (Profile + OTP complete, role invalid)
+  /// Navigate to RoleSelectionPage (Profile + OTP complete)
   static void _navigateToRoleSelection(
     BuildContext context,
     String fullName,
@@ -126,126 +219,282 @@ class GlobalErrorHandler {
     );
   }
 
+  /// Navigate to LoginPage (full logout)
+  static void _navigateToLogin(BuildContext context) {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (context) => const LoginPage()),
+      (route) => false,
+    );
+  }
+
   /// Wrap Firestore operations with 403 handling
-  /// 
+  ///
   /// Usage:
   /// ```dart
   /// final result = await GlobalErrorHandler.wrapFirestoreCall(
   ///   context,
   ///   () => FirebaseFirestore.instance.collection('businesses').doc(id).get(),
+  ///   operationPath: 'businesses/$id',
   /// );
   /// ```
   static Future<T?> wrapFirestoreCall<T>(
     BuildContext context,
-    Future<T> Function() operation,
-  ) async {
+    Future<T> Function() operation, {
+    String? operationPath,
+  }) async {
     try {
       return await operation();
     } catch (e) {
       if (isPermissionDenied(e)) {
-        await handle403Error(context);
+        await handle403Error(context, error: e, operationPath: operationPath);
         return null;
       }
       rethrow;
     }
   }
 
-  /// Check if user still has valid access (background validation)
-  /// 
-  /// Called silently after PIN login to verify server state
-  /// Does NOT block UI, just logs and prepares for lazy 403
-  static Future<bool> validateUserAccess(String userId) async {
+  /// ════════════════════════════════════════════════════════════
+  /// MANDATORY: Silent Validation After PIN (1 Read Only!)
+  /// ════════════════════════════════════════════════════════════
+  ///
+  /// Called after successful PIN login
+  /// Verifies user still has valid access
+  /// Updates local cache if server changed
+  ///
+  /// COST: 1 Firestore read (users/{uid} only)
+  static Future<ValidationResult> mandatorySilentValidation(
+    String userId,
+  ) async {
     try {
+      debugPrint('🔄 [MANDATORY] Silent validation started (1 read)');
+
+      // Single Firestore read
       final userDoc = await FirebaseFirestore.instance
           .collection('users')
           .doc(userId)
           .get();
 
       if (!userDoc.exists) {
-        debugPrint('⚠️ [BACKGROUND] User document missing');
-        return false;
-      }
-
-      final userData = userDoc.data()!;
-      final isActive = userData['isActive'] ?? true;
-
-      if (!isActive) {
-        debugPrint('⚠️ [BACKGROUND] User deactivated');
-        return false;
-      }
-
-      debugPrint('✅ [BACKGROUND] User validation passed');
-      return true;
-    } catch (e) {
-      if (isPermissionDenied(e)) {
-        debugPrint('🚨 [BACKGROUND] 403 detected - lazy validation will trigger');
-        return false;
-      }
-
-      // Network error - assume valid (fail open for offline)
-      debugPrint('⚠️ [BACKGROUND] Validation error (offline?): $e');
-      return true;
-    }
-  }
-
-  /// Silent background sync after PIN login
-  /// 
-  /// Reconciles server state with local cache
-  /// Updates UI dynamically if changes detected
-  static Future<void> silentBackgroundSync(String userId) async {
-    try {
-      debugPrint('🔄 [BACKGROUND] Starting silent sync...');
-
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(userId)
-          .get();
-
-      if (!userDoc.exists) {
-        debugPrint('⚠️ [BACKGROUND] User document missing - will trigger 403');
-        return;
+        debugPrint('❌ [MANDATORY] User document deleted');
+        return ValidationResult(
+          isValid: false,
+          reason: 'USER_DELETED',
+          requiresAction: true,
+          affectedUser: 'self', // የራሱ account ተሰረዘ
+        );
       }
 
       final serverData = userDoc.data()!;
+      final localRole = AppSession.role;
 
-      // Compare server vs local
+      // Check isActive flag
+      final isActive = serverData['isActive'] ?? true;
+      if (!isActive) {
+        debugPrint('❌ [MANDATORY] User deactivated (isActive=false)');
+
+        // ════════════════════════════════════════════════════════════
+        // CRITICAL LOGIC: Who was deactivated?
+        // ════════════════════════════════════════════════════════════
+        // 1. ባለቤት account deactivated:
+        //    - ባለቤት → OTP (affectedUser='self')
+        //    - ሰራተኛ → RoleSelection (affectedUser='owner')
+        // 2. ሰራተኛ account deactivated:
+        //    - ሰራተኛ → OTP (affectedUser='self')
+        // ════════════════════════════════════════════════════════════
+
+        if (localRole == 'owner') {
+          // ባለቤት account deactivated → ባለቤት ወደ OTP
+          return ValidationResult(
+            isValid: false,
+            reason: 'OWNER_DEACTIVATED',
+            requiresAction: true,
+            affectedUser: 'self',
+          );
+        } else if (localRole == 'employee') {
+          // ሰራተኛ account deactivated → ሰራተኛ ወደ OTP
+          return ValidationResult(
+            isValid: false,
+            reason: 'EMPLOYEE_DEACTIVATED',
+            requiresAction: true,
+            affectedUser: 'self',
+          );
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // Check if OWNER's account was deleted (affects employees)
+      // ════════════════════════════════════════════════════════════
+
       final serverRole = serverData['role'] ?? '';
+      final businessId = serverData['businessId'] ?? '';
+
+      if (localRole == 'employee' && businessId.isNotEmpty) {
+        // Check if business still exists
+        try {
+          final businessDoc = await FirebaseFirestore.instance
+              .collection('businesses')
+              .doc(businessId)
+              .get();
+
+          if (!businessDoc.exists) {
+            debugPrint(
+              '❌ [MANDATORY] Business deleted (owner account deleted)',
+            );
+            return ValidationResult(
+              isValid: false,
+              reason: 'BUSINESS_DELETED',
+              requiresAction: true,
+              affectedUser: 'owner', // ባለቤት business ሰረዘ
+            );
+          }
+        } catch (e) {
+          debugPrint('⚠️ [MANDATORY] Could not check business: $e');
+        }
+      }
+
+      // ════════════════════════════════════════════════════════════
+      // Compare server vs local (detect changes)
+      // ════════════════════════════════════════════════════════════
+
       final serverBusinessId = serverData['businessId'] ?? '';
       final serverBusinessName = serverData['businessName'] ?? '';
 
       bool hasChanges = false;
+      List<String> changes = [];
 
       if (serverRole != AppSession.role) {
-        debugPrint('🔄 [BACKGROUND] Role changed: ${AppSession.role} → $serverRole');
+        changes.add('role: ${AppSession.role} → $serverRole');
         AppSession.role = serverRole;
         hasChanges = true;
       }
 
       if (serverBusinessId != AppSession.businessId) {
-        debugPrint('🔄 [BACKGROUND] BusinessId changed');
+        changes.add('businessId changed');
         AppSession.businessId = serverBusinessId;
         hasChanges = true;
       }
 
       if (serverBusinessName != AppSession.businessName) {
-        debugPrint('🔄 [BACKGROUND] BusinessName changed');
+        changes.add('businessName changed');
         AppSession.businessName = serverBusinessName;
         hasChanges = true;
       }
 
       if (hasChanges) {
         await AppSession.save();
-        debugPrint('✅ [BACKGROUND] Local cache updated from server');
+        debugPrint('✅ [MANDATORY] Local cache updated');
+        for (var change in changes) {
+          debugPrint('   - $change');
+        }
       } else {
-        debugPrint('✅ [BACKGROUND] Local cache in sync');
+        debugPrint('✅ [MANDATORY] Local cache in sync');
       }
+
+      return ValidationResult(
+        isValid: true,
+        reason: null,
+        requiresAction: false,
+        hasChanges: hasChanges,
+      );
     } catch (e) {
       if (isPermissionDenied(e)) {
-        debugPrint('🚨 [BACKGROUND] 403 detected during sync');
-        // Will be caught by lazy validation on next Firestore operation
-      } else {
-        debugPrint('⚠️ [BACKGROUND] Sync error: $e');
+        debugPrint('❌ [MANDATORY] 403 during validation');
+        return ValidationResult(
+          isValid: false,
+          reason: 'PERMISSION_DENIED',
+          requiresAction: true,
+          affectedUser: 'unknown',
+        );
+      }
+
+      // Network error - fail open (don't block user)
+      debugPrint('⚠️ [MANDATORY] Validation error (offline?): $e');
+      return ValidationResult(
+        isValid: true,
+        reason: 'NETWORK_ERROR',
+        requiresAction: false,
+      );
+    }
+  }
+
+  /// Handle validation result after PIN login
+  /// Shows clear UI explanation before redirecting (Rule 15: Explicit Error States)
+  static Future<void> handleValidationResult(
+    BuildContext context,
+    ValidationResult validation,
+  ) async {
+    if (!validation.isValid && validation.requiresAction) {
+      final isAmharic = AppSession.language == 'አማርኛ';
+
+      // Save profile before clearing
+      final savedPhone = AppSession.phoneNumber;
+      final savedName = AppSession.fullName;
+
+      // ════════════════════════════════════════════════════════════
+      // RULE 15: EXPLICIT ERROR STATES
+      // Show clear explanation BEFORE redirecting
+      // ════════════════════════════════════════════════════════════
+
+      if (validation.affectedUser == 'self') {
+        // የራሱ account ተሰረዘ ወይም deactivated → OTP
+        debugPrint('🧹 [VALIDATION] Self account issue → Full logout');
+
+        if (!context.mounted) return;
+
+        // Show explanation FIRST
+        await _showErrorDialog(
+          context,
+          isAmharic ? 'መለያዎ ተዘግቷል' : 'Account Deactivated',
+          isAmharic
+              ? 'የእርስዎ መለያ ተሰርዟል ወይም ተዘግቷል። እባክዎ እንደገና ይግቡ።'
+              : 'Your account has been deleted or deactivated. Please login again.',
+        );
+
+        // THEN delete account and redirect
+        await AppSession.deleteAccount();
+        if (!context.mounted) return;
+        _navigateToLogin(context);
+      } else if (validation.affectedUser == 'owner') {
+        // ባለቤት account ተሰረዘ (business deleted) → ሰራተኛ ወደ Role
+        debugPrint('🧹 [VALIDATION] Owner deleted business → Clear role');
+
+        if (!context.mounted) return;
+
+        // Show explanation FIRST
+        await _showErrorDialog(
+          context,
+          isAmharic ? 'ንግድ ተሰርዟል' : 'Business Deleted',
+          isAmharic
+              ? 'ባለቤቱ የንግድ መለያውን ሰርዟል። እባክዎ እንደገና role ይምረጡ።'
+              : 'The owner has deleted the business. Please select your role again.',
+        );
+
+        // THEN clear business and redirect
+        AppSession.role = '';
+        AppSession.businessId = '';
+        AppSession.businessName = '';
+        await AppSession.save();
+
+        if (!context.mounted) return;
+        _navigateToRoleSelection(context, savedName, savedPhone);
       }
     }
   }
+}
+
+/// Validation result from mandatory silent check
+class ValidationResult {
+  final bool isValid;
+  final String? reason;
+  final bool requiresAction;
+  final bool hasChanges;
+  final String? affectedUser; // 'self', 'owner', 'unknown'
+
+  ValidationResult({
+    required this.isValid,
+    this.reason,
+    required this.requiresAction,
+    this.hasChanges = false,
+    this.affectedUser,
+  });
 }

@@ -2,20 +2,31 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
 
-/// PIN Service - Secure PIN storage & verification
-/// Uses Flutter Secure Storage (hardware-encrypted)
+/// PIN Service - Secure PIN storage & verification (V1 Free Tier)
+///
+/// SECURITY:
+/// - Local secure storage (hardware-encrypted)
+/// - NO plaintext PIN in Firestore
+/// - NO server-side verification (requires paid Cloud Functions)
+/// - Device-level throttling for brute-force protection
+///
+/// V1 LIMITATIONS:
+/// - PIN verification is local only
+/// - No cross-device attempt tracking
+/// - Attacker with physical device access can attempt PINs
 class PinService {
   static const FlutterSecureStorage _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(
-      encryptedSharedPreferences: true,
-    ),
-    iOptions: IOSOptions(
-      accessibility: KeychainAccessibility.first_unlock,
-    ),
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
 
   static const String _pinKey = 'user_pin_encrypted';
-  static const String _pinHashKey = 'user_pin_hash';
+  static const String _attemptCountKey = 'pin_attempt_count';
+  static const String _lockoutUntilKey = 'pin_lockout_until';
+
+  // Progressive backoff delays (in seconds)
+  static const List<int> _backoffDelays = [0, 1, 2, 5, 10, 30, 60];
+  static const int _maxAttemptsBeforeLockout = 6;
 
   // ============================================
   // LOCAL STORAGE (Secure - Device only)
@@ -26,35 +37,143 @@ class PinService {
     try {
       // Save encrypted on device
       await _storage.write(key: _pinKey, value: pin);
-      
-      // Also save hash for backup verification
-      final hash = _generatePinHash(pin);
-      await _storage.write(key: _pinHashKey, value: hash);
-      
-      print('✅ PIN saved securely');
+
+      // Reset attempt counter
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+
+      debugPrint('✅ PIN saved securely');
     } catch (e) {
-      print('❌ Error saving PIN: $e');
+      debugPrint('❌ Error saving PIN: $e');
       rethrow;
     }
   }
 
-  /// Verify PIN locally
-  static Future<bool> verifyPin(String inputPin) async {
+  /// Verify PIN locally with throttling
+  static Future<PinVerificationResult> verifyPin(String inputPin) async {
     try {
-      final storedPin = await _storage.read(key: _pinKey);
-      
-      if (storedPin == null) {
-        print('⚠️ No PIN found');
-        return false;
+      // Check if device is locked out
+      final lockoutResult = await _checkLockout();
+      if (!lockoutResult.isAllowed) {
+        return PinVerificationResult(
+          isValid: false,
+          isLockedOut: true,
+          remainingSeconds: lockoutResult.remainingSeconds,
+        );
       }
-      
+
+      final storedPin = await _storage.read(key: _pinKey);
+
+      if (storedPin == null) {
+        debugPrint('⚠️ No PIN found');
+        return PinVerificationResult(
+          isValid: false,
+          error: 'No PIN configured',
+        );
+      }
+
       final isValid = storedPin == inputPin;
-      print(isValid ? '✅ PIN verified' : '❌ PIN incorrect');
-      return isValid;
+
+      if (isValid) {
+        // Success: Clear attempt counter
+        await _storage.delete(key: _attemptCountKey);
+        await _storage.delete(key: _lockoutUntilKey);
+        debugPrint('✅ PIN verified');
+
+        return PinVerificationResult(isValid: true);
+      } else {
+        // Failed: Increment attempt counter
+        final attemptCount = await _incrementAttemptCount();
+        debugPrint('❌ PIN incorrect (attempt $attemptCount)');
+
+        // Calculate backoff
+        final backoffSeconds = _getBackoffDelay(attemptCount);
+
+        if (attemptCount >= _maxAttemptsBeforeLockout) {
+          // Lock out device
+          final lockoutUntil = DateTime.now().add(
+            Duration(seconds: backoffSeconds),
+          );
+          await _storage.write(
+            key: _lockoutUntilKey,
+            value: lockoutUntil.millisecondsSinceEpoch.toString(),
+          );
+
+          return PinVerificationResult(
+            isValid: false,
+            isLockedOut: true,
+            remainingSeconds: backoffSeconds,
+            attemptCount: attemptCount,
+          );
+        }
+
+        return PinVerificationResult(
+          isValid: false,
+          attemptCount: attemptCount,
+          backoffSeconds: backoffSeconds,
+        );
+      }
     } catch (e) {
-      print('❌ Error verifying PIN: $e');
-      return false;
+      debugPrint('❌ Error verifying PIN: $e');
+      return PinVerificationResult(isValid: false, error: e.toString());
     }
+  }
+
+  /// Check if device is currently locked out
+  static Future<LockoutCheckResult> _checkLockout() async {
+    try {
+      final lockoutUntilStr = await _storage.read(key: _lockoutUntilKey);
+      if (lockoutUntilStr == null) {
+        return LockoutCheckResult(isAllowed: true);
+      }
+
+      final lockoutUntil = DateTime.fromMillisecondsSinceEpoch(
+        int.parse(lockoutUntilStr),
+      );
+      final now = DateTime.now();
+
+      if (now.isBefore(lockoutUntil)) {
+        final remaining = lockoutUntil.difference(now).inSeconds;
+        return LockoutCheckResult(
+          isAllowed: false,
+          remainingSeconds: remaining,
+        );
+      }
+
+      // Lockout expired, clear it
+      await _storage.delete(key: _lockoutUntilKey);
+      await _storage.delete(key: _attemptCountKey);
+
+      return LockoutCheckResult(isAllowed: true);
+    } catch (e) {
+      debugPrint('❌ Error checking lockout: $e');
+      // Fail open (allow attempt)
+      return LockoutCheckResult(isAllowed: true);
+    }
+  }
+
+  /// Increment attempt counter
+  static Future<int> _incrementAttemptCount() async {
+    try {
+      final countStr = await _storage.read(key: _attemptCountKey);
+      final count = (countStr != null) ? int.parse(countStr) : 0;
+      final newCount = count + 1;
+
+      await _storage.write(key: _attemptCountKey, value: newCount.toString());
+
+      return newCount;
+    } catch (e) {
+      debugPrint('❌ Error incrementing attempt count: $e');
+      return 1;
+    }
+  }
+
+  /// Get backoff delay for attempt count
+  static int _getBackoffDelay(int attemptCount) {
+    if (attemptCount < _backoffDelays.length) {
+      return _backoffDelays[attemptCount];
+    }
+    return _backoffDelays.last;
   }
 
   /// Check if PIN exists
@@ -63,7 +182,7 @@ class PinService {
       final pin = await _storage.read(key: _pinKey);
       return pin != null && pin.isNotEmpty;
     } catch (e) {
-      print('❌ Error checking PIN: $e');
+      debugPrint('❌ Error checking PIN: $e');
       return false;
     }
   }
@@ -72,10 +191,11 @@ class PinService {
   static Future<void> deletePin() async {
     try {
       await _storage.delete(key: _pinKey);
-      await _storage.delete(key: _pinHashKey);
-      print('✅ PIN deleted');
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+      debugPrint('✅ PIN deleted');
     } catch (e) {
-      print('❌ Error deleting PIN: $e');
+      debugPrint('❌ Error deleting PIN: $e');
     }
   }
 
@@ -83,63 +203,46 @@ class PinService {
   static Future<bool> changePin(String oldPin, String newPin) async {
     try {
       // Verify old PIN first
-      final isValid = await verifyPin(oldPin);
-      if (!isValid) {
-        print('❌ Old PIN incorrect');
+      final result = await verifyPin(oldPin);
+      if (!result.isValid) {
+        debugPrint('❌ Old PIN incorrect');
         return false;
       }
-      
+
       // Save new PIN
       await savePin(newPin);
-      print('✅ PIN changed successfully');
+      debugPrint('✅ PIN changed successfully');
       return true;
     } catch (e) {
-      print('❌ Error changing PIN: $e');
+      debugPrint('❌ Error changing PIN: $e');
       return false;
     }
   }
+}
 
-  // ============================================
-  // HASH GENERATION (For Firebase backup)
-  // ============================================
+/// Result of PIN verification
+class PinVerificationResult {
+  final bool isValid;
+  final bool isLockedOut;
+  final int? remainingSeconds;
+  final int? attemptCount;
+  final int? backoffSeconds;
+  final String? error;
 
-  /// Generate SHA-256 hash of PIN
-  static String _generatePinHash(String pin) {
-    // Add salt for extra security
-    final salt = 'paybirr_secure_salt_2026';
-    final combined = '$pin$salt';
-    final bytes = utf8.encode(combined);
-    final hash = sha256.convert(bytes);
-    return hash.toString();
-  }
+  PinVerificationResult({
+    required this.isValid,
+    this.isLockedOut = false,
+    this.remainingSeconds,
+    this.attemptCount,
+    this.backoffSeconds,
+    this.error,
+  });
+}
 
-  /// Get PIN hash (for Firebase storage)
-  static Future<String?> getPinHash() async {
-    try {
-      return await _storage.read(key: _pinHashKey);
-    } catch (e) {
-      print('❌ Error getting PIN hash: $e');
-      return null;
-    }
-  }
+/// Result of lockout check
+class LockoutCheckResult {
+  final bool isAllowed;
+  final int? remainingSeconds;
 
-  /// Verify PIN against hash (for account recovery)
-  static Future<bool> verifyPinHash(String inputPin, String storedHash) async {
-    final inputHash = _generatePinHash(inputPin);
-    return inputHash == storedHash;
-  }
-
-  // ============================================
-  // MIGRATION (Convert old plain-text PINs)
-  // ============================================
-
-  /// Migrate PIN from SharedPreferences to Secure Storage
-  static Future<void> migratePinFromSharedPreferences(String oldPin) async {
-    try {
-      await savePin(oldPin);
-      print('✅ PIN migrated to secure storage');
-    } catch (e) {
-      print('❌ Error migrating PIN: $e');
-    }
-  }
+  LockoutCheckResult({required this.isAllowed, this.remainingSeconds});
 }

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../profile_setup_screen.dart';
+import 'existing_user_pin_screen.dart';
 
 class OTPVerificationScreen extends StatefulWidget {
   final String language;
@@ -147,7 +149,75 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     );
   }
 
-  void _showSuccessAndNavigate() {
+  void _showSuccessAndNavigate() async {
+    final isAmharic = widget.language == 'አማርኛ';
+
+    // ════════════════════════════════════════════════════════════
+    // CRITICAL: Detect New Device / Clear Storage scenario
+    // ════════════════════════════════════════════════════════════
+    
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      _showError(isAmharic ? 'ስህተት አጋጥሟል' : 'Authentication error');
+      return;
+    }
+
+    try {
+      // Check if user profile exists in Firestore
+      final userProfile = await FirebaseService.getUserProfile(user.uid);
+
+      if (userProfile != null && userProfile.isNotEmpty) {
+        // ════════════════════════════════════════════════════════
+        // EXISTING USER (New Device / Clear Storage)
+        // ════════════════════════════════════════════════════════
+        debugPrint('✅ [OTP] Existing user detected - PIN verification required');
+        
+        if (!mounted) return;
+        
+        // Navigate to PIN verification screen
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => ExistingUserPinScreen(
+              language: widget.language,
+              phoneNumber: widget.phoneNumber,
+              userProfile: userProfile,
+            ),
+          ),
+        );
+        return;
+      }
+
+      // ════════════════════════════════════════════════════════
+      // NEW USER - Complete profile setup
+      // ════════════════════════════════════════════════════════
+      debugPrint('✅ [OTP] New user - proceeding to profile setup');
+      
+      if (!mounted) return;
+      
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => ProfileSetupScreen(
+            language: widget.language,
+            phoneNumber: widget.phoneNumber,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('❌ [OTP] Error checking user profile: $e');
+      
+      // Default to profile setup on error (fail open for new users)
+      if (!mounted) return;
+      
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => ProfileSetupScreen(
+            language: widget.language,
+            phoneNumber: widget.phoneNumber,
+          ),
+        ),
+      );
+    }
+  }
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
