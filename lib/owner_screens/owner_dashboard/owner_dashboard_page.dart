@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
 import '../owner_main_screen.dart';
 import '../payment_premium_page.dart';
@@ -17,6 +18,13 @@ import 'widgets/exit_confirm_dialog.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/premium_dialog.dart';
 import 'widgets/skip_warning_dialog.dart';
+
+/// የዳሽቦርዱ ሁለት የተለያዩ actions።
+///
+/// አንድ field ሁለቱንም ጥያቄዎች ይመልሳል፦ "አሁን የሚሰራ action አለ?" እና
+/// "የትኛው ቁልፍ spinner ማሳየት አለበት?" — ስለዚህ Skip እና Continue
+/// የloading state አይጋሩም።
+enum _DashboardAction { skip, continueSetup }
 
 class OwnerDashboardPage extends StatefulWidget {
   final String language;
@@ -39,8 +47,22 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   final List<Map<String, dynamic>> _employees = [];
   StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
 
-  // ✅ Rule 24 & UI/UX: In-flight guard to prevent duplicate submissions
-  bool _isSubmitting = false;
+  // ✅ Rule 24 & UI/UX: In-flight guard to prevent duplicate submissions.
+  // Skip and Continue stay mutually exclusive, but each owns its own spinner
+  // so pressing Skip never puts the Continue button into a loading state.
+  _DashboardAction? _activeAction;
+
+  // Set once navigation has been handed to the Navigator, so a late tap during
+  // the route transition cannot push a second screen.
+  bool _hasNavigated = false;
+
+  bool get _isSkipSubmitting => _activeAction == _DashboardAction.skip;
+  bool get _isContinueSubmitting =>
+      _activeAction == _DashboardAction.continueSetup;
+
+  /// True when no new action may start — one is already running, or we have
+  /// already left this screen.
+  bool get _isLocked => _activeAction != null || _hasNavigated;
 
   String _t(String key) => OwnerDashboardTexts.get(widget.language, key);
 
@@ -155,8 +177,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
 
-    final businessName = _businessNameController.text.trim();
-    if (businessName.isEmpty) {
+    final businessName = InputValidator.sanitizeBusinessName(
+      _businessNameController.text.trim(),
+    );
+    if (!InputValidator.isValidBusinessName(businessName)) {
       _showSnack(_t('error_business_name'));
       setState(() {
         _employees[index]['status'] = 'input';
@@ -183,6 +207,30 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
     print('   ✅ Owner phone resolved: $ownerPhone');
+
+    // A connection must always belong to a registered business. This creates
+    // the business on the first employee request and reuses it thereafter.
+    try {
+      final businessId = await FirebaseService.createOwnerBusiness(
+        ownerUid: user.uid,
+        businessName: businessName,
+        ownerPhoneNumber: ownerPhone,
+      );
+      AppSession.businessName = businessName;
+      AppSession.businessId = businessId;
+      await AppSession.save();
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ንግድዎን መመዝገብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Unable to register your business. Please try again.',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
 
     final requestId = await FirebaseService.createConnectionRequest(
       ownerUid: user.uid,
@@ -312,79 +360,111 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
   }
 
-  void _onSkipPressed() {
-    // ✅ Rule 24: Prevent skip action during submission
-    if (_isSubmitting) return;
+  // ════════════════════════════════════════════════════════════
+  // SKIP ACTION — "ለጊዜው ዝለል"
+  //
+  // Skips the employee setup only. It MUST NOT call _onContinuePressed(),
+  // MUST NOT run the Continue employee gate, and MUST NOT use the Continue
+  // submission state.
+  // ════════════════════════════════════════════════════════════
+  Future<void> _onSkipPressed() async {
+    if (_isLocked) return;
 
-    final bName = _businessNameController.text.trim();
+    final sanitizedName = _validatedBusinessName();
+    if (sanitizedName == null) return;
 
-    if (bName.isEmpty) {
-      _showSnack(_t('error_business_name'));
-      return;
-    }
-
-    // Sanitize business name (XSS prevention)
-    final sanitized = InputValidator.sanitizeBusinessName(bName);
-
-    if (!InputValidator.isValidBusinessName(sanitized)) {
-      _showSnack(_t('error_business_name_short'));
-      return;
-    }
-
-    showSkipWarningDialog(
+    final shouldSkipEmployeeSetup = await showSkipWarningDialog(
       context: context,
       title: _t('skip_title'),
       message: _t('skip_message'),
       backLabel: _t('skip_back'),
       continueLabel: _t('skip_continue'),
-      onContinue: _goToMainScreen,
+    );
+
+    if (!mounted || !shouldSkipEmployeeSetup) return;
+
+    // Skip persists the business and goes straight to the main screen.
+    await _persistBusinessAndOpenMainScreen(
+      action: _DashboardAction.skip,
+      sanitizedName: sanitizedName,
     );
   }
 
-  void _onContinuePressed() {
-    // ✅ Rule 24: Prevent action during submission
-    if (_isSubmitting) return;
+  // ════════════════════════════════════════════════════════════
+  // CONTINUE ACTION — "እሺ ቀጥል"
+  //
+  // Requires a connected employee. It MUST NOT call _onSkipPressed().
+  // ════════════════════════════════════════════════════════════
+  Future<void> _onContinuePressed() async {
+    if (_isLocked) return;
 
-    final bName = _businessNameController.text.trim();
+    final sanitizedName = _validatedBusinessName();
+    if (sanitizedName == null) return;
 
-    if (bName.isEmpty) {
-      _showSnack(_t('error_business_name'));
+    // Continue-only gate: at least one employee must have accepted the
+    // connection request. Skip deliberately has no equivalent check.
+    final hasConnectedEmployee = _employees.any(
+      (employee) => employee['status'] == 'connected',
+    );
+
+    if (!hasConnectedEmployee) {
+      _showSnack(_t('need_employee'));
       return;
+    }
+
+    await _persistBusinessAndOpenMainScreen(
+      action: _DashboardAction.continueSetup,
+      sanitizedName: sanitizedName,
+    );
+  }
+
+  /// Trims, sanitizes and validates the typed business name.
+  ///
+  /// Returns `null` (after showing the matching error) when it is unusable, so
+  /// both actions reject the same bad input in exactly the same way.
+  String? _validatedBusinessName() {
+    final typed = _businessNameController.text.trim();
+
+    if (typed.isEmpty) {
+      _showSnack(_t('error_business_name'));
+      return null;
     }
 
     // Sanitize business name (XSS prevention)
-    final sanitized = InputValidator.sanitizeBusinessName(bName);
+    final sanitized = InputValidator.sanitizeBusinessName(typed);
 
     if (!InputValidator.isValidBusinessName(sanitized)) {
       _showSnack(_t('error_business_name_short'));
-      return;
+      return null;
     }
 
-    // TODO(Firebase): ሰራተኛ pairing ከ Firestore ሲጨመር hasEmployee check ወደዚህ ይመለሳል።
-    // አሁን Firebase ስለሌለ — business name ካለ ቀጥታ ይሄዳል።
-    _goToMainScreen();
+    return sanitized;
   }
 
-  void _goToMainScreen() async {
-    // ✅ Rule 24 & UI/UX: Guard against duplicate submissions
-    if (_isSubmitting) return;
+  // ════════════════════════════════════════════════════════════
+  // SHARED BUSINESS PERSISTENCE
+  //
+  // Called by _onSkipPressed() and _onContinuePressed(). The two action
+  // handlers never call each other — they only share this helper.
+  // ════════════════════════════════════════════════════════════
+  /// Persists the business, mirrors the id to the native layer and opens the
+  /// Owner Main Screen.
+  ///
+  /// [action] decides which button shows the spinner, so the two flows never
+  /// bleed submission state into each other.
+  Future<void> _persistBusinessAndOpenMainScreen({
+    required _DashboardAction action,
+    required String sanitizedName,
+  }) async {
+    if (_isLocked) return;
 
-    // CONTEXT: This is OwnerDashboardPage
-    // user.uid = Owner's Firebase Auth UID (NOT employee)
-    // getOwnerPhone(user.uid) correctly retrieves OWNER's phone
+    final logTag = action == _DashboardAction.skip ? 'Skip' : 'Continue';
 
-    final bName = _businessNameController.text.trim();
-
-    // Sanitize business name before saving
-    final sanitizedName = InputValidator.sanitizeBusinessName(bName);
-
-    // Set submitting state before async work
     setState(() {
-      _isSubmitting = true;
+      _activeAction = action;
     });
 
     try {
-      // Get current Firebase user
       final user = FirebaseService.currentUser;
       if (user == null) {
         if (mounted) {
@@ -395,10 +475,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         return;
       }
 
-      // ✅ READ-THROUGH CACHE: Resilient phone retrieval (Rule 24: Cost Control)
-      print(
-        '📞 [_goToMainScreen] Retrieving owner phone via read-through cache...',
-      );
+      print('📞 [$logTag] Retrieving owner phone...');
       final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
 
       if (ownerPhone == null || ownerPhone.isEmpty) {
@@ -411,39 +488,38 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         }
         return;
       }
-      print('   ✅ Owner phone resolved: $ownerPhone');
+      print('   ✅ Phone: $ownerPhone');
 
-      // OFFLINE-FIRST: Create business document (IMMEDIATE, no blocking spinner)
-      // Returns businessId instantly, Firestore queues write if offline
-      print('🏢 Creating business document for owner: ${user.uid}');
+      print('🏢 [$logTag] Creating business...');
       final businessId = await FirebaseService.createOwnerBusiness(
         ownerUid: user.uid,
         businessName: sanitizedName,
         ownerPhoneNumber: ownerPhone,
       );
 
-      print('✅ Business created with ID: $businessId (OFFLINE-FIRST)');
+      print('✅ [$logTag] Business ID: $businessId');
 
-      // Save to AppSession (local cache)
+      // Keep the typed business name for the next screen and the next launch.
       AppSession.businessName = sanitizedName;
-      AppSession.businessId = businessId; // Cache businessId
+      AppSession.businessId = businessId;
       await AppSession.save();
 
-      // ✅ CRITICAL: Send businessId to Native Kotlin (Rule 2 & Sub-Task 1.4.4)
-      // This enables background SMS processing via NotificationListenerService
-      print('📱 Sending businessId to Native Kotlin: $businessId');
+      // Send to Native Kotlin (non-fatal)
       try {
         const platform = MethodChannel('com.example.paybirr/native_payment');
         await platform.invokeMethod('setBusinessId', {
           'businessId': businessId,
         });
-        print('   ✅ Native Kotlin businessId set successfully');
+        print('   ✅ Native notified');
       } catch (e) {
-        print('   ❌ Failed to set native businessId: $e');
-        // Non-fatal - continue to main screen, but SMS won't work
+        print('   ⚠️ Native notification failed: $e');
       }
 
       if (!mounted) return;
+
+      // Latch before navigating so a tap during the route transition cannot
+      // push a second Owner Main Screen.
+      _hasNavigated = true;
 
       Navigator.pushReplacement(
         context,
@@ -455,55 +531,81 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           ),
         ),
       );
-    } catch (e) {
-      print('❌ [_goToMainScreen] Error: $e');
+    } on FirebaseException catch (e) {
+      print('❌ [$logTag Firebase Error] ${e.code}: ${e.message}');
+      String errorMessage;
+      if (e.code == 'unavailable' || e.code == 'deadline-exceeded') {
+        errorMessage = widget.language == 'አማርኛ'
+            ? 'ኢንተርኔት ግንኙነት የለም። እባክዎ WiFi ወይም ሞባይል ዳታ ያብሩ።'
+            : 'No internet connection. Please enable WiFi or mobile data.';
+      } else if (e.code == 'permission-denied') {
+        errorMessage = widget.language == 'አማርኛ'
+            ? 'የመዳረሻ ችግር። እባክዎ እንደገና ይግቡ።'
+            : 'Permission denied. Please sign in again.';
+      } else {
+        errorMessage = widget.language == 'አማርኛ'
+            ? 'የFirebase ስህተት፡ ${e.code}'
+            : 'Firebase error: ${e.code}';
+      }
+      if (mounted) _showSnack(errorMessage);
+    } on PlatformException catch (e) {
+      print('❌ [$logTag Platform Error] ${e.code}: ${e.message}');
       if (mounted) {
         _showSnack(
           widget.language == 'አማርኛ'
-              ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
-              : 'Error occurred, please try again!',
+              ? 'የስርዓት ችግር። እባክዎ እንደገና ይሞክሩ።'
+              : 'System error. Please try again.',
+        );
+      }
+    } catch (e) {
+      print('❌ [$logTag Unexpected Error] $e');
+      if (mounted) {
+        _showSnack(
+          widget.language == 'አማርኛ'
+              ? 'ስህተት አጋጥሟል። እባክዎ ኢንተርኔት ግንኙነትዎን ያረጋግጡ።'
+              : 'Error occurred. Please check your internet connection.',
         );
       }
     } finally {
-      // ✅ Always reset submitting state, even on error or early return
       if (mounted) {
         setState(() {
-          _isSubmitting = false;
+          _activeAction = null;
         });
       }
     }
   }
 
-  Future<bool> _onWillPop() {
-    return showExitConfirmDialog(
-      context: context,
-      title: _t('exit_title'),
-      yesLabel: _t('yes'),
-      noLabel: _t('no'),
-    );
-  }
-
   // ============================================================
-  // UI
+  // UI / BUILD
   // ============================================================
 
   @override
   Widget build(BuildContext context) {
-    return WillPopScope(
-      onWillPop: _onWillPop,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldExit = await showExitConfirmDialog(
+          context: context,
+          title: _t('exit_title'),
+          yesLabel: _t('exit_confirm'),
+          noLabel: _t('exit_cancel'),
+        );
+        if (shouldExit && context.mounted) {
+          SystemNavigator.pop();
+        }
+      },
       child: Scaffold(
         backgroundColor: AppColors.greyBackground,
         body: SafeArea(
           child: Column(
             children: [
-              OwnerDashboardHeaderBar(
-                onBack: () async {
-                  if (await _onWillPop()) {
-                    if (context.mounted) Navigator.pop(context);
-                  }
-                },
+              HeaderBar(
+                title: _t('header_title'),
                 onSkip: _onSkipPressed,
                 skipLabel: _t('skip'),
+                // ✅ Skip owns this spinner — never the Continue button's.
+                isLoading: _isSkipSubmitting,
               ),
               Expanded(
                 child: SingleChildScrollView(
@@ -543,8 +645,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
                 child: ContinueButton(
                   label: _t('ok_continue'),
                   onPressed: _onContinuePressed,
-                  isLoading:
-                      _isSubmitting, // ✅ Disable button during submission
+                  // ✅ Only the Continue flow drives this spinner.
+                  isLoading: _isContinueSubmitting,
                 ),
               ),
             ],

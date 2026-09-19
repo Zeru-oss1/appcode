@@ -1,0 +1,137 @@
+# ════════════════════════════════════════════════════════════
+# MEGA Ignore File for PayBirr Flutter Project
+# This file tells MEGA which folders/files to SKIP during sync.
+# Only essential source code and config files will be synced.
+# 1. BUILD OUTPUT FOLDERS (Can be regenerated)
+#build/
+#.dart_tool/
+#Flutter/
+# Android build outputs
+#android/.gradle/
+#android/.kotlin/
+#android/app/build/
+#android/build/
+#android/local.properties
+#android/.cxx/
+#android/captures/
+# iOS build outputs  
+#ios/build/
+#ios/.symlinks/
+#ios/Flutter/Flutter.framework/
+#ios/Flutter/Flutter.podspec
+#ios/Pods/
+#ios/.generated/
+#ios/Runner.xcworkspace/
+# Windows build
+#windows/flutter/ephemeral/
+# Web build
+#web/flutter/
+# 2. IDE & EDITOR SETTINGS (Personal/Machine-specific)
+#.idea/
+#.vscode/
+#.fleet/
+#.kilo/
+#.zed/
+#.continue/
+#*.swp
+#*.swo
+#*~
+# 3. PACKAGE MANAGEMENT (Can be reinstalled)
+#node_modules/
+#.pnpm-store/
+#package-lock.json
+#yarn.lock
+# Flutter
+#.flutter-plugins
+#.flutter-plugins-dependencies
+#.packages
+#.pub-cache/
+#.pub/
+# 4. GIT (Version control - optional, backup if needed)
+#.git/
+#.gitattributes
+# 5. TEMPORARY & CACHE FILES
+#*.log
+#*.tmp
+#*.temp
+#*.cache
+#.DS_Store
+#Thumbs.db
+#*.bak
+#*.old
+# Specific logs
+#hs_err_pid*.log
+# 6. GENERATED FILES (Auto-created)
+#.metadata
+#*.iml
+#*.class
+#*.dex
+#*.ap_
+#*.pyc
+#__pycache__/
+# 7. LARGE BINARY FILES (Not code)
+#*.psd
+#*.ai
+#*.sketch
+# 8. TEST/DEBUG FILES (Optional - include if critical)
+#test_composio.py
+#build_fix.ps1
+#TEST_WITHOUT_REBUILD.ps1
+# 9. FUNCTIONS/SCRIPTS (If large and regenerable)
+#functions/node_modules/
+# WHAT WILL BE SYNCED (Allowed):
+# ✅ lib/                  - All Dart source code
+# ✅ android/app/src/      - Kotlin native code
+# ✅ ios/Runner/           - iOS native code (if needed)
+# ✅ assets/               - Images, fonts, resources
+# ✅ pubspec.yaml          - Dependencies
+# ✅ pubspec.lock          - Locked versions
+# ✅ firebase.json         - Firebase config
+# ✅ firestore.rules       - Security rules
+# ✅ firestore.indexes.json
+# ✅ storage.rules
+# ✅ .firebaserc
+# ✅ .gitignore
+# ✅ analysis_options.yaml
+# ✅ *.md files            - Documentation (if moved to proper folders)
+#exclude-larger:1
+-a:build*
+-a:.dart_tool*
+-a:Flutter*
+-a:android/.gradle*
+-a:android/.kotlin*
+-a:android/app/build*
+-a:android/build*
+-a:android/local.properties*
+-a:android/.cxx*
+-a:android/captures*
+-a:ios/build*
+-a:ios/.symlinks*
+-a:ios/Pods*
+-a:ios/.generated*
+-a:windows/flutter/ephemeral*
+-a:web/flutter*
+-a:.idea*
+-a:.vscode*
+-a:.fleet*
+-a:.kilo*
+-a:.zed*
+-a:.continue*
+-a:node_modules*
+-a:.pnpm-store*
+-a:package-lock.json*
+-a:yarn.lock*
+-a:.flutter-plugins*
+-a:.flutter-plugins-dependencies*
+-a:.packages*
+-a:.pub-cache*
+-a:.pub*
+-a:.git*
+-a:.gitattributes*
+-a:.DS_Store*
+-a:Thumbs.db*
+-a:.metadata*
+-a:test_composio.py*
+-a:build_fix.ps1*
+-a:TEST_WITHOUT_REBUILD.ps1*
+-a:__pycache__*

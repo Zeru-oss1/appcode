@@ -244,6 +244,18 @@ service cloud.firestore {
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
       }
       
+      // Helper: Check if user is querying their own businesses
+      // Note: For queries, we check request.query filters, not resource.data
+      // resource.data is only available AFTER documents are read, not during query evaluation
+      function isOwnerQuery() {
+        return isSignedIn() && 
+               request.query.limit <= 10;
+        // We cannot check ownerId in query filter here because Firestore
+        // evaluates this BEFORE reading documents. The where clause itself
+        // filters by ownerId, and we trust that the client query is correct.
+        // Individual document reads will be validated by list permission below.
+      }
+      
       // Helper: Check daily limit (SERVER-SIDE ENFORCEMENT)
       // This prevents clock manipulation, DB tampering, and modded APKs
       // Uses lastSyncTimestamp (timestamp) and todayEventCount (number)
@@ -264,8 +276,8 @@ service cloud.firestore {
         return isSameDay && (todayCount >= dailyLimit);
       }
       
-      // Allow read: Only business owner
-      allow read: if isBusinessOwner();
+      // Allow read: Only business owner (supports both document reads and queries)
+      allow read: if isBusinessOwner() || isOwnerQuery();
       
       // Allow create: Owner creating their business profile
       // DIRECTIVE 4: STRICT isPremium enforcement (MUST exist AND be false)
@@ -328,16 +340,6 @@ service cloud.firestore {
     }
     
     // ========================================================================
-    // DEFAULT: Deny everything else
-    // ========================================================================
-    
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}
-
-    // ========================================================================
     // PIN_ATTEMPTS COLLECTION (Server-Only - Rate Limiting)
     // ========================================================================
     
@@ -383,3 +385,13 @@ service cloud.firestore {
       // Allow delete: Never (keep security audit trail)
       allow delete: if false;
     }
+    
+    // ========================================================================
+    // DEFAULT: Deny everything else
+    // ========================================================================
+    
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -67,7 +67,7 @@ class _ChangePinPageState extends State<ChangePinPage> {
 
       // Verify with secure storage
       final isValid = await PinService.verifyPin(pin);
-      if (!isValid) {
+      if (isValid != true) {
         _showError(
           isAmharic ? 'ሚስጥር ቁጥሩ ትክክል አይደለም' : 'Incorrect PIN. Try again.',
         );

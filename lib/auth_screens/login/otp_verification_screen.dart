@@ -155,7 +155,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     // ════════════════════════════════════════════════════════════
     // CRITICAL: Detect New Device / Clear Storage scenario
     // ════════════════════════════════════════════════════════════
-    
+
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       _showError(isAmharic ? 'ስህተት አጋጥሟል' : 'Authentication error');
@@ -170,10 +170,12 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
         // ════════════════════════════════════════════════════════
         // EXISTING USER (New Device / Clear Storage)
         // ════════════════════════════════════════════════════════
-        debugPrint('✅ [OTP] Existing user detected - PIN verification required');
-        
+        debugPrint(
+          '✅ [OTP] Existing user detected - PIN verification required',
+        );
+
         if (!mounted) return;
-        
+
         // Navigate to PIN verification screen
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
@@ -191,9 +193,9 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       // NEW USER - Complete profile setup
       // ════════════════════════════════════════════════════════
       debugPrint('✅ [OTP] New user - proceeding to profile setup');
-      
+
       if (!mounted) return;
-      
+
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ProfileSetupScreen(
@@ -204,10 +206,10 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       );
     } catch (e) {
       debugPrint('❌ [OTP] Error checking user profile: $e');
-      
+
       // Default to profile setup on error (fail open for new users)
       if (!mounted) return;
-      
+
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ProfileSetupScreen(
@@ -217,16 +219,6 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
         ),
       );
     }
-  }
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => ProfileSetupScreen(
-          language: widget.language,
-          phoneNumber: widget.phoneNumber,
-        ),
-      ),
-    );
   }
 
   @override

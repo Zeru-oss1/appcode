@@ -1,6 +1,5 @@
+import 'package:flutter/foundation.dart'; // for debugPrint
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:crypto/crypto.dart';
-import 'dart:convert';
 
 /// PIN Service - Secure PIN storage & verification (V1 Free Tier)
 ///

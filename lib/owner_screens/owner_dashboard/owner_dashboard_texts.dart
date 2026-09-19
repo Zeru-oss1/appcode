@@ -5,6 +5,7 @@ class OwnerDashboardTexts {
 
   static const Map<String, Map<String, String>> values = {
     'አማርኛ': {
+      'header_title': 'PayBirr',
       'business_name_title': 'የንግድ ስም ያስገቡ',
       'business_name_hint': 'ለምሳሌ አበበ ንግድ',
       'employee_section_title': 'ሰራተኛ ይጨምሩ',
@@ -34,10 +35,13 @@ class OwnerDashboardTexts {
       'error_phone': 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!',
       'need_employee': 'እባክዎ ቢያንስ አንድ ሰራተኛ ያክሉ ወይም "ለጊዜው ዝለል" የሚለውን ይጫኑ።',
       'exit_title': 'መውጣት ይፈልጋሉ?',
+      'exit_confirm': 'አዎ',
+      'exit_cancel': 'አይ',
       'yes': 'አዎ',
       'no': 'አይ',
     },
     'English': {
+      'header_title': 'PayBirr',
       'business_name_title': 'Enter Business Name',
       'business_name_hint': 'e.g. Abebe Business',
       'employee_section_title': 'Add Employee',
@@ -73,6 +77,8 @@ class OwnerDashboardTexts {
       'need_employee':
           'Please add at least one employee, or tap "Skip for now".',
       'exit_title': 'Do you want to exit?',
+      'exit_confirm': 'Yes',
+      'exit_cancel': 'No',
       'yes': 'Yes',
       'no': 'No',
     },

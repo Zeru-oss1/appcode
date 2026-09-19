@@ -1,0 +1,9 @@
+{
+  "kiro.defaultModel": "gemini-1.5-pro",
+  "kiro.models": {
+    "gemini-1.5-pro": {
+      "provider": "google",
+      "apiKey": "${GOOGLE_API_KEY}"
+    }
+  }
+}

@@ -56,3 +56,8 @@ package-lock.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# Environment variables (API Keys - NEVER COMMIT!)
+.env
+.env.local
+.env.*.local

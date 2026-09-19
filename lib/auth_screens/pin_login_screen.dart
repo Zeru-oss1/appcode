@@ -7,7 +7,6 @@ import '../services/pin_service.dart';
 import '../services/global_error_handler.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
-import 'forgot_pin_screen.dart';
 import 'role_selection_page.dart';
 
 /// PinLoginScreen is used in TWO contexts:
@@ -344,20 +343,20 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
               const SizedBox(height: 20),
               // ── Forgot PIN ────────────────────────────────────────────
               TextButton(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ForgotPinScreen(
-                      language: widget.language,
-                      onBackToPin: () => Navigator.pop(context),
-                      onSendCode: (phone) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('$phone ላይ OTP ተልኳል')),
-                        );
-                      },
+                onPressed: () {
+                  // Note: Forgot PIN requires authenticated user + existing profile
+                  // From PIN login screen, user must complete OTP first
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        isAmharic
+                            ? 'እባክዎ መጀመሪያ ስልክ ቁጥርዎን ያስገቡ እና OTP ያረጋግጡ'
+                            : 'Please enter your phone number and verify OTP first',
+                      ),
+                      backgroundColor: AppColors.pending,
                     ),
-                  ),
-                ),
+                  );
+                },
                 child: Text(
                   isAmharic ? 'የሚስጥር ቁጥር ረስተዋል?' : 'Forgot PIN?',
                   style: const TextStyle(

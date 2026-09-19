@@ -3,10 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
-import '../../services/firebase_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
-import '../pin_login_screen.dart';
 import '../forgot_pin_screen.dart';
 import '../../owner_screens/owner_main_screen.dart';
 import '../../employee_screens/employee_main_screen.dart';
@@ -233,7 +231,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
     final isAmharic = widget.language == 'አማርኛ';
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.greyBackground,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -269,7 +267,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
             child: Text(
               isAmharic ? 'Forgot PIN' : 'Forgot PIN',
               style: TextStyle(
-                color: _isVerifying ? Colors.grey : AppColors.primary,
+                color: _isVerifying ? Colors.grey : AppColors.blue,
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
               ),
@@ -307,7 +305,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                 style: const TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
+                  color: AppColors.black,
                 ),
               ),
 
@@ -321,7 +319,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 16,
-                  color: AppColors.textSecondary,
+                  color: AppColors.greyDark,
                   height: 1.5,
                 ),
               ),
@@ -445,7 +443,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                             : 'This is your existing account. Enter the PIN you created before.',
                         style: TextStyle(
                           fontSize: 13,
-                          color: AppColors.textSecondary,
+                          color: AppColors.greyDark,
                           height: 1.4,
                         ),
                       ),

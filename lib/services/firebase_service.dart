@@ -384,6 +384,42 @@ class FirebaseService {
     required String ownerPhoneNumber,
   }) async {
     try {
+      // Registration can be reached from employee setup or either onboarding
+      // action. Reuse an existing business so retries never create duplicates.
+      final existingBusinesses = await _firestore
+          .collection('businesses')
+          .where('ownerId', isEqualTo: ownerUid)
+          .limit(1)
+          .get();
+
+      if (existingBusinesses.docs.isNotEmpty) {
+        final existingBusinessId = existingBusinesses.docs.first.id;
+        final ownerPointer = _firestore.collection('owners').doc(ownerUid);
+        final ownerPointerSnapshot = await ownerPointer.get();
+
+        // Recover the pointer if an earlier registration was interrupted
+        // after the business document was confirmed.
+        if (!ownerPointerSnapshot.exists) {
+          await ownerPointer.set({
+            'businessId': existingBusinessId,
+            'createdAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+
+        // Keep native payment processing in sync when the app recovers an
+        // existing business instead of creating a new one.
+        const platform = MethodChannel(
+          'com.example.paybirr/notification_listener',
+        );
+        await platform.invokeMethod('setBusinessId', {
+          'businessId': existingBusinessId,
+        });
+
+        print('   ✅ Reusing existing business: $existingBusinessId');
+        return existingBusinessId;
+      }
+
       print('🏢 [ONLINE-GATED] Creating business document...');
       print('   ownerUid: $ownerUid');
       print('   businessName: $businessName');

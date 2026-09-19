@@ -250,7 +250,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
     final isAmharic = widget.language == 'አማርኛ';
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.greyBackground,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -365,7 +365,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                 child: ElevatedButton(
                   onPressed: _isResetting ? null : _resetPin,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
+                    backgroundColor: AppColors.blue,
                     disabledBackgroundColor: Colors.grey.shade300,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),

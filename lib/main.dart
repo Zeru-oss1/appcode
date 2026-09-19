@@ -8,10 +8,8 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/notification_listener_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
-import 'services/global_error_handler.dart'; // CRITICAL: Global 403 handler
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
-import 'screens/offline_gate_screen.dart'; // CRITICAL: Offline gate
-import 'screens/security_error_screen.dart'; // CRITICAL: Security errors
+import 'screens/offline_gate_screen.dart'; // Offline gate
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
 import 'auth_screens/profile_setup_screen.dart';
@@ -184,6 +182,7 @@ class PayBirrApp extends StatelessWidget {
     // STEP 2: Local Cache Completeness Check (NO FIRESTORE YET!)
     // ═══════════════════════════════════════════════════════════════
     final hasCompleteLocalCache =
+        currentUser != null &&
         AppSession.authUid == currentUser.uid &&
         AppSession.fullName.isNotEmpty &&
         AppSession.role.isNotEmpty;
@@ -196,6 +195,11 @@ class PayBirrApp extends StatelessWidget {
       // STEP 3: Firestore Sync (ONLY if Local Incomplete)
       // ═══════════════════════════════════════════════════════════════
       debugPrint('[STARTUP] ⚠️ Local incomplete - fetching from Firestore...');
+
+      if (currentUser == null) {
+        debugPrint('[STARTUP] ❌ No currentUser - routing to LoginPage');
+        return const LoginPage();
+      }
 
       try {
         final userProfile = await fb.FirebaseService.getUserProfile(
@@ -252,7 +256,7 @@ class PayBirrApp extends StatelessWidget {
     // ═══════════════════════════════════════════════════════════════
 
     // Sync authUid if needed
-    if (AppSession.authUid != currentUser.uid) {
+    if (currentUser != null && AppSession.authUid != currentUser.uid) {
       AppSession.authUid = currentUser.uid;
       await AppSession.save();
     }
@@ -266,7 +270,7 @@ class PayBirrApp extends StatelessWidget {
             : 'English',
         phoneNumber: AppSession.phoneNumber.isNotEmpty
             ? AppSession.phoneNumber
-            : (currentUser.phoneNumber ?? ''),
+            : (currentUser?.phoneNumber ?? ''),
       );
     }
 
@@ -274,9 +278,11 @@ class PayBirrApp extends StatelessWidget {
     if (AppSession.role.isEmpty) {
       debugPrint('[STARTUP] Role not selected → RoleSelectionPage');
       return RoleSelectionPage(
-        language: AppSession.language,
-        fullName: AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber,
+        language: AppSession.language.isEmpty ? 'English' : AppSession.language,
+        fullName: AppSession.fullName.isEmpty ? '' : AppSession.fullName,
+        phoneNumber: AppSession.phoneNumber.isEmpty
+            ? (currentUser?.phoneNumber ?? '')
+            : AppSession.phoneNumber,
       );
     }
 
@@ -288,9 +294,13 @@ class PayBirrApp extends StatelessWidget {
       if (AppSession.businessId.isEmpty) {
         debugPrint('[STARTUP] Owner without businessId → OwnerDashboardPage');
         return OwnerDashboardPage(
-          language: AppSession.language,
-          ownerName: AppSession.fullName,
-          businessName: AppSession.businessName,
+          language: AppSession.language.isEmpty
+              ? 'English'
+              : AppSession.language,
+          ownerName: AppSession.fullName.isEmpty
+              ? 'Owner'
+              : AppSession.fullName,
+          businessName: AppSession.businessName, // Can be empty initially
         );
       }
 
@@ -302,9 +312,15 @@ class PayBirrApp extends StatelessWidget {
           '[STARTUP] Employee without business → EmployeeConnectionPage',
         );
         return EmployeeConnectionPage(
-          language: AppSession.language,
-          employeeName: AppSession.fullName,
-          employeePhone: AppSession.phoneNumber,
+          language: AppSession.language.isEmpty
+              ? 'English'
+              : AppSession.language,
+          employeeName: AppSession.fullName.isEmpty
+              ? 'Employee'
+              : AppSession.fullName,
+          employeePhone: AppSession.phoneNumber.isEmpty
+              ? (currentUser?.phoneNumber ?? '')
+              : AppSession.phoneNumber,
         );
       }
     }
@@ -318,9 +334,11 @@ class PayBirrApp extends StatelessWidget {
     if (hasSavedUser) {
       debugPrint('[STARTUP] ✅ Complete profile → PinLoginScreen (0 reads!)');
       return PinLoginScreen(
-        language: AppSession.language,
-        fullName: AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber,
+        language: AppSession.language.isEmpty ? 'English' : AppSession.language,
+        fullName: AppSession.fullName.isEmpty ? 'User' : AppSession.fullName,
+        phoneNumber: AppSession.phoneNumber.isEmpty
+            ? (currentUser?.phoneNumber ?? '')
+            : AppSession.phoneNumber,
         onSuccess: () {
           // No-op: validation handled inside PinLoginScreen
         },
