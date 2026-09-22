@@ -147,6 +147,54 @@ class AppSession {
     debugPrint('  hasSavedUser after delete: $hasSaved'); // Should be false
   }
 
+  // ─── clearAccountScopedLocalState ──────────────────────────────────────────
+  /// Account Switching (SAME PHYSICAL DEVICE, DIFFERENT Firebase account).
+  ///
+  /// Called ONLY when a freshly OTP-verified Firebase UID does NOT match
+  /// the UID currently cached in AppSession.authUid - i.e. a different
+  /// person/account just logged in on this device than the one whose
+  /// data is locally cached.
+  ///
+  /// Clears every ACCOUNT-SCOPED local field (identity, PIN, role,
+  /// business, employee state) so the old account's local data can
+  /// never be combined with the new account's session. Global/device
+  /// settings (language) and payment-limit local flags (isPremium) are
+  /// intentionally left untouched here - they are out of scope for this
+  /// change.
+  ///
+  /// This is 100% LOCAL cleanup - no Firestore/Firebase cloud data
+  /// (profile, business, payments, connections) is ever touched here.
+  static Future<void> clearAccountScopedLocalState() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    await prefs.remove(keyFullName);
+    await prefs.remove(keyPhoneNumber);
+    await prefs.remove(keyAuthUid);
+    await prefs.remove(keyRole);
+    await prefs.remove(keyBusinessName);
+    await prefs.remove(keyBusinessId);
+    await prefs.remove(keyEmployeeName);
+
+    // Delete the old account's local secure PIN - it must never be
+    // usable to unlock a different Firebase account.
+    await PinService.deletePin();
+
+    fullName = '';
+    phoneNumber = '';
+    authUid = '';
+    role = '';
+    businessName = '';
+    businessId = '';
+    employeeName = '';
+
+    debugPrint(
+      '[AppSession.clearAccountScopedLocalState()] Different Firebase '
+      'account detected on this device - old account local state '
+      '(PIN, authUid, phone, role, businessId, businessName, '
+      'employeeName) cleared. Cloud/Firestore data untouched.',
+    );
+  }
+
   // ─── clearSession ─────────────────────────────────────────────────────────
   /// Logout — session data ይሰርዛል ነገር ግን pin + phoneNumber + role ይቀራሉ።
   ///

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../employee_main_screen.dart';
 import '../../services/app_session.dart';
 import '../../services/firebase_service.dart';
+import '../../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import 'connection_top_bar.dart';
 import 'waiting_invitation_view.dart';
 import 'invitation_found_view.dart';
@@ -262,6 +264,46 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
   Widget build(BuildContext context) {
     final isAmharic = _currentLanguage == 'አማርኛ';
 
+    // BACK AFTER OTP (employee connection step).
+    // Identity is already established by real Firebase Phone Auth, so the
+    // system back button must never walk into the OTP/login stack. It
+    // mirrors the AppBar arrow below:
+    //   * blocked entirely while connecting/permission/success,
+    //   * otherwise one step back to RoleSelectionPage when this page was
+    //     pushed during onboarding (canPop),
+    //   * otherwise (opened directly as the startup destination) offer to
+    //     leave the app. The next launch goes LoginPage → same phone →
+    //     local PIN → right back here, with no OTP re-sent.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+
+        if (_screenState == _ScreenState.connecting ||
+            _screenState == _ScreenState.permission ||
+            _screenState == _ScreenState.success) {
+          return;
+        }
+
+        final navigator = Navigator.of(context);
+        if (navigator.canPop()) {
+          navigator.pop();
+          return;
+        }
+
+        final shouldExit = await showExitConfirmDialog(
+          context: context,
+          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
+          yesLabel: isAmharic ? 'አዎ' : 'Yes',
+          noLabel: isAmharic ? 'አይ' : 'No',
+        );
+        if (shouldExit) SystemNavigator.pop();
+      },
+      child: _buildScaffold(isAmharic),
+    );
+  }
+
+  Widget _buildScaffold(bool isAmharic) {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: ConnectionTopBar(

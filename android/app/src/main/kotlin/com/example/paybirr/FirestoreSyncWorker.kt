@@ -1,11 +1,17 @@
 package com.example.paybirr
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
@@ -46,6 +52,11 @@ class FirestoreSyncWorker(
         private const val MAX_RETRY_ATTEMPTS = 5 // Retry up to 5 times before confirming orphan
         private const val RETRY_WINDOW_MS = 60000L // 60 seconds total retry window
 
+        // Foreground notification shown while expedited work runs as a foreground
+        // service (required on API < 31, and as WorkManager's general fallback).
+        private const val SYNC_NOTIFICATION_CHANNEL_ID = "paybirr_sync_channel"
+        private const val SYNC_NOTIFICATION_ID = 4711
+
         /**
          * Schedules the Expedited OneTimeWorkRequest.
          */
@@ -72,6 +83,48 @@ class FirestoreSyncWorker(
             )
 
             Log.d(TAG, "📅 Expedited Batch Work scheduled (ExistingWorkPolicy.APPEND, Backoff: 10s EXPONENTIAL)")
+        }
+    }
+
+    /**
+     * Required for expedited work: WorkManager promotes expedited requests to a
+     * foreground service (always below API 31, and as a general fallback) and
+     * calls this to obtain the notification to show while doWork() runs.
+     *
+     * CoroutineWorker's default implementation throws
+     * "IllegalStateException: Not implemented" when this isn't overridden,
+     * which crashed the app as soon as FirestoreSyncWorker.schedule() ran.
+     */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                SYNC_NOTIFICATION_CHANNEL_ID,
+                "Background Sync",
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = "Silently syncs payment data in the background"
+                setShowBadge(false)
+            }
+            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+
+        val notification: Notification =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(applicationContext, SYNC_NOTIFICATION_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(applicationContext)
+            }
+                .setContentTitle("PayBirr")
+                .setSmallIcon(R.mipmap.launcher_icon)
+                .setOngoing(true)
+                .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(SYNC_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(SYNC_NOTIFICATION_ID, notification)
         }
     }
 

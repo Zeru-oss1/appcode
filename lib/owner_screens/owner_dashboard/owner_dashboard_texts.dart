@@ -33,6 +33,7 @@ class OwnerDashboardTexts {
       'error_business_name': 'እባክዎ የንግድዎን ስም ያስገቡ!',
       'error_business_name_short': 'የንግድ ስም ቢያንስ 3 ፊደል መሆን አለበት!',
       'error_phone': 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!',
+      'error_self_connection': 'የራስዎን ስልክ ቁጥር እንደ ሰራተኛ ማከል አይችሉም።',
       'need_employee': 'እባክዎ ቢያንስ አንድ ሰራተኛ ያክሉ ወይም "ለጊዜው ዝለል" የሚለውን ይጫኑ።',
       'exit_title': 'መውጣት ይፈልጋሉ?',
       'exit_confirm': 'አዎ',
@@ -74,6 +75,8 @@ class OwnerDashboardTexts {
       'error_business_name_short':
           'Business name must be at least 3 characters!',
       'error_phone': 'Please enter a valid phone number!',
+      'error_self_connection':
+          'You cannot add your own phone number as an employee.',
       'need_employee':
           'Please add at least one employee, or tap "Skip for now".',
       'exit_title': 'Do you want to exit?',

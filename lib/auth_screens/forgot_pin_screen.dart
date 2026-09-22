@@ -5,6 +5,8 @@ import '../core/core/app_colors.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
+import '../services/input_validator.dart';
+import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
 
@@ -136,6 +138,20 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       return;
     }
 
+    // ════════════════════════════════════════════════════════════
+    // WEAK PIN VALIDATION (same rule as Profile Setup / Create PIN /
+    // Change PIN - Forgot PIN creates a NEW PIN, so it must go through
+    // the exact same weak-PIN check, not just length/confirm matching).
+    // ════════════════════════════════════════════════════════════
+    if (InputValidator.isWeakPIN(pin)) {
+      setState(() {
+        _hasError = true;
+        _errorMessage = InputValidator.weakPinMessage(isAmharic: isAmharic);
+      });
+      _clearFields();
+      return;
+    }
+
     setState(() {
       _isResetting = true;
       _hasError = false;
@@ -162,7 +178,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       await PinSecurityService.resetPinVerifier(pin);
 
       // Save new PIN locally
-      await PinService.savePin(pin);
+      await PinService.savePin(pin, ownerUid: user.uid);
 
       // Load existing profile into AppSession
       final profile = widget.userProfile;
@@ -240,8 +256,20 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         (route) => false,
       );
     } else {
-      debugPrint('[ForgotPin] ERROR: Role not set');
-      Navigator.of(context).pop();
+      // Onboarding was never finished (role still 'pending' / empty).
+      // The account is real and the PIN has just been re-established, so
+      // resume at the step the user stopped at instead of dead-ending.
+      debugPrint('[ForgotPin] Role not set ("$role") → RoleSelectionPage');
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionPage(
+            language: AppSession.language,
+            fullName: AppSession.fullName,
+            phoneNumber: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
     }
   }
 

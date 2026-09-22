@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
-import '../../services/firebase_service.dart';
-import '../../auth_screens/pin_login_screen.dart';
+import '../../auth_screens/login/login_page.dart';
 
 void showAccountPhoneChangeDialog(BuildContext context) {
   showDialog(
@@ -85,16 +84,15 @@ void showLogoutConfirmDialog(
           onPressed: () async {
             Navigator.pop(context); // close dialog
             onConfirmed();
-            // TODO: Replace with Firebase Auth / Firestore.
+            // SAME-DEVICE SESSION LOCK: Firebase Auth stays signed in so a
+            // returning trusted device can skip OTP. Route through
+            // LoginPage (phone number entry) - it detects the same
+            // trusted account/device and skips straight to PinLoginScreen
+            // without sending a real OTP.
             await AppSession.clearSession();
             if (context.mounted) {
               Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(
-                  builder: (_) => PinLoginScreen(
-                    language: AppSession.language,
-                    onSuccess: () {},
-                  ),
-                ),
+                MaterialPageRoute(builder: (_) => const LoginPage()),
                 (route) => false,
               );
             }

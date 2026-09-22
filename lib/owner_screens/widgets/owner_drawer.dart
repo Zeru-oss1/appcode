@@ -4,8 +4,7 @@ import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/owner_screens/widgets/owner_profile_pages.dart';
 import 'package:paybirr/owner_screens/payment_premium_page.dart';
 import 'package:paybirr/services/app_session.dart';
-import 'package:paybirr/services/firebase_service.dart';
-import 'package:paybirr/auth_screens/pin_login_screen.dart';
+import 'package:paybirr/services/account_switch_service.dart';
 import 'package:paybirr/auth_screens/login/login_page.dart';
 
 Widget buildOwnerDrawer({
@@ -49,7 +48,11 @@ Widget buildOwnerDrawer({
                   subtitle: '🧪 Test mode',
                   onTap: () async {
                     Navigator.pop(context);
-                    AppSession.clearSession();
+                    // QA tile: tear down the Firebase Auth session AND this
+                    // account's local state (PIN, authUid, phone, role,
+                    // business) so the next login must go through a real
+                    // OTP as a different account. Firestore data untouched.
+                    await AccountSwitchService.switchAccount();
                     if (context.mounted) {
                       Navigator.of(context).pushAndRemoveUntil(
                         MaterialPageRoute(builder: (_) => const LoginPage()),
@@ -130,16 +133,18 @@ void _showLogoutDialog(
           onPressed: () async {
             Navigator.pop(ctx);
             Navigator.pop(context);
+            // SAME-DEVICE SESSION LOCK (not a full account sign-out):
+            // Firebase Auth is intentionally left signed in so a returning
+            // trusted device can skip OTP. Only the in-app session
+            // (AppSession) is cleared. Route through LoginPage (phone
+            // number entry) - LoginPage itself detects the same trusted
+            // account/device and skips straight to PinLoginScreen without
+            // sending a real OTP. This matches the employee logout flow
+            // (see employee_more_dialogs.dart).
             await AppSession.clearSession();
-            await FirebaseService.signOut();
             if (context.mounted) {
               Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(
-                  builder: (_) => PinLoginScreen(
-                    language: AppSession.language,
-                    onSuccess: () {},
-                  ),
-                ),
+                MaterialPageRoute(builder: (_) => const LoginPage()),
                 (route) => false,
               );
             }

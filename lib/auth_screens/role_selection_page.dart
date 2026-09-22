@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
+import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 
@@ -213,7 +215,31 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
   @override
   Widget build(BuildContext context) {
     final texts = pageTexts[widget.language]!;
+    final isAmharic = widget.language == 'አማርኛ';
 
+    return PopScope(
+      canPop: false,
+      // Role selection is the LAST step that back is allowed to reach
+      // (Owner Dashboard / Employee Connection both come back here).
+      // Going further back would re-enter the already-completed OTP flow,
+      // so offer to leave the app instead. Re-opening the app returns the
+      // user to LoginPage; entering the same number on the same device
+      // asks only for the local PIN and lands right back here.
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldExit = await showExitConfirmDialog(
+          context: context,
+          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
+          yesLabel: isAmharic ? 'አዎ' : 'Yes',
+          noLabel: isAmharic ? 'አይ' : 'No',
+        );
+        if (shouldExit) SystemNavigator.pop();
+      },
+      child: _buildScaffold(texts),
+    );
+  }
+
+  Widget _buildScaffold(Map<String, String> texts) {
     return Scaffold(
       backgroundColor: AppColors.white,
       body: Stack(

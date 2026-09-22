@@ -4,7 +4,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
+import '../../services/pin_service.dart';
+import '../../services/app_session.dart';
 import '../profile_setup_screen.dart';
+import '../pin_login_screen.dart';
 import 'existing_user_pin_screen.dart';
 
 class OTPVerificationScreen extends StatefulWidget {
@@ -162,16 +165,75 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       return;
     }
 
-    try {
-      // Check if user profile exists in Firestore
-      final userProfile = await FirebaseService.getUserProfile(user.uid);
+    // ════════════════════════════════════════════════════════════
+    // ACCOUNT SWITCH DETECTION (Task 4: prevent cross-account mixing)
+    // ════════════════════════════════════════════════════════════
+    // If this DEVICE has cached local state for a DIFFERENT Firebase
+    // account than the one that just completed real OTP verification,
+    // wipe the OLD account's local state (PIN, authUid, phone, role,
+    // businessId, businessName, employeeName) BEFORE doing anything
+    // else. This is 100% local cleanup - Firestore/cloud data for the
+    // old account is never touched.
+    if (AppSession.authUid.isNotEmpty && AppSession.authUid != user.uid) {
+      debugPrint(
+        '🔁 [OTP] Different Firebase account detected on this device '
+        '(cached=${AppSession.authUid}, new=${user.uid}) - clearing old '
+        'account local state',
+      );
+      await AppSession.clearAccountScopedLocalState();
+    }
 
-      if (userProfile != null && userProfile.isNotEmpty) {
+    try {
+      // Check if user profile exists in Firestore.
+      // STRICT lookup: a Firestore error must NOT come back as `null`
+      // (which would read as "no account") - it throws and is handled by
+      // the fail-closed catch block below.
+      final userProfile = await FirebaseService.getUserProfileStrict(user.uid);
+
+      if (FirebaseService.isProfileComplete(userProfile)) {
+        final profile = userProfile!;
         // ════════════════════════════════════════════════════════
-        // EXISTING USER (New Device / Clear Storage)
+        // CRITICAL: SAME TRUSTED DEVICE vs NEW DEVICE / CLEARED STORAGE
         // ════════════════════════════════════════════════════════
+        // A Firestore profile existing only proves this PHONE NUMBER has
+        // an account somewhere - it does NOT mean this DEVICE lost its
+        // local PIN. Only route to the OLD-PIN recovery screen when the
+        // local secure PIN is actually missing (new device / cleared
+        // storage / different account just cleared above). Firebase
+        // identity is already fully established at this point (OTP just
+        // verified), so routing to PinLoginScreen here is NOT a security
+        // bypass - it is a normal PIN-unlock for an already-authenticated
+        // Firebase session, and hasPinForUid() re-confirms the local PIN
+        // truly belongs to THIS uid (defense-in-depth).
+        final hasLocalPin = await PinService.hasPinForUid(user.uid);
+        final isSameLocalAccount =
+            AppSession.phoneNumber.isNotEmpty &&
+            AppSession.phoneNumber == widget.phoneNumber &&
+            AppSession.authUid.isNotEmpty &&
+            AppSession.authUid == user.uid;
+
+        if (hasLocalPin && isSameLocalAccount) {
+          debugPrint(
+            '✅ [OTP] Same trusted device - local PIN unlock (no recovery)',
+          );
+
+          if (!mounted) return;
+
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => PinLoginScreen(
+                language: widget.language,
+                fullName: AppSession.fullName,
+                phoneNumber: widget.phoneNumber,
+                onSuccess: () {},
+              ),
+            ),
+          );
+          return;
+        }
+
         debugPrint(
-          '✅ [OTP] Existing user detected - PIN verification required',
+          '✅ [OTP] Existing user, no local PIN for this account - OLD PIN recovery required',
         );
 
         if (!mounted) return;
@@ -182,7 +244,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
             builder: (_) => ExistingUserPinScreen(
               language: widget.language,
               phoneNumber: widget.phoneNumber,
-              userProfile: userProfile,
+              userProfile: profile,
             ),
           ),
         );
@@ -190,9 +252,22 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       }
 
       // ════════════════════════════════════════════════════════
-      // NEW USER - Complete profile setup
+      // NEW USER, or an INCOMPLETE registration to be RESUMED
       // ════════════════════════════════════════════════════════
-      debugPrint('✅ [OTP] New user - proceeding to profile setup');
+      // `userProfile == null`  → genuinely new user.
+      // `userProfile != null` but incomplete → the user got a real OTP
+      // before but abandoned onboarding before their profile was stored.
+      // Firebase says "verified" yet the account is NOT complete, so they
+      // are sent back through profile setup and the registration continues
+      // from there. ProfileSetupScreen writes through
+      // FirebaseService.createUserProfile(), which UPDATES the existing
+      // `users/{uid}` document instead of creating a second one - so a
+      // resumed registration can never produce duplicate records.
+      debugPrint(
+        userProfile == null
+            ? '✅ [OTP] New user - proceeding to profile setup'
+            : '⚠️ [OTP] Incomplete profile on Firebase - resuming registration',
+      );
 
       if (!mounted) return;
 
@@ -207,16 +282,23 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     } catch (e) {
       debugPrint('❌ [OTP] Error checking user profile: $e');
 
-      // Default to profile setup on error (fail open for new users)
+      // ════════════════════════════════════════════════════════
+      // FAIL CLOSED (Rule 2): an unknown/error state while looking up
+      // the profile must NEVER be classified as "new user". Doing so
+      // could let a returning user's account be silently treated as
+      // brand-new (e.g. temporary network failure). Show an error and
+      // let the user retry instead of guessing.
+      // ════════════════════════════════════════════════════════
       if (!mounted) return;
 
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => ProfileSetupScreen(
-            language: widget.language,
-            phoneNumber: widget.phoneNumber,
-          ),
-        ),
+      setState(() {
+        _isLoading = false;
+      });
+
+      _showError(
+        isAmharic
+            ? 'መለያዎን ማረጋገጥ አልተቻለም። እባክዎ ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።'
+            : 'Could not verify your account. Please check your connection and try again.',
       );
     }
   }

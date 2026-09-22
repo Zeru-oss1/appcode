@@ -229,6 +229,32 @@ class InputValidator {
     return true;
   }
 
+  /// Single source of truth for the "PIN must be exactly 4 digits" message.
+  ///
+  /// Used by Profile Setup, Create New PIN, Change PIN and Forgot/Recovery
+  /// PIN so the format rule reads identically everywhere.
+  static String pinLengthMessage({required bool isAmharic}) => isAmharic
+      ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
+      : 'PIN must be exactly 4 digits!';
+
+  /// Single source of truth for the weak-PIN rejection message.
+  ///
+  /// Every screen that CREATES or CHANGES a PIN (Profile Setup, Create New
+  /// PIN, Change PIN, Forgot/Recovery PIN) must show this exact text, so a
+  /// user never sees a different rule depending on which screen they are on.
+  /// Screens that merely VERIFY an EXISTING PIN never show it — an already
+  /// established PIN is not re-validated against the weak-PIN rules.
+  static String weakPinMessage({required bool isAmharic}) => isAmharic
+      ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (ተራ ቁጥር ተመሳሳይ አይፈቀድም)'
+      : 'Please choose a different PIN! (sequential or repeated digits not allowed)';
+
+  /// Format-only PIN check: exactly 4 characters, digits only.
+  ///
+  /// Deliberately does NOT apply the weak-PIN rules — use this when the PIN
+  /// being checked is an EXISTING one (login / recovery), and [isValidPIN]
+  /// when a NEW PIN is being created.
+  static bool hasValidPinFormat(String pin) => RegExp(r'^\d{4}$').hasMatch(pin);
+
   /// Check if PIN is weak (too simple)
   static bool isWeakPIN(String pin) {
     if (pin.length != 4) return true;

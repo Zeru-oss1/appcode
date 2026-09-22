@@ -20,6 +20,7 @@ class PinService {
   );
 
   static const String _pinKey = 'user_pin_encrypted';
+  static const String _pinOwnerUidKey = 'pin_owner_uid';
   static const String _attemptCountKey = 'pin_attempt_count';
   static const String _lockoutUntilKey = 'pin_lockout_until';
 
@@ -31,11 +32,20 @@ class PinService {
   // LOCAL STORAGE (Secure - Device only)
   // ============================================
 
-  /// Save PIN securely on device
-  static Future<void> savePin(String pin) async {
+  /// Save PIN securely on device.
+  ///
+  /// [ownerUid] - the Firebase Auth UID this PIN belongs to (defense-in-
+  /// depth account binding). Always pass this when the caller knows the
+  /// authenticated UID (profile setup, PIN change, forgot-PIN reset,
+  /// existing-account restore). Optional only for backward compatibility.
+  static Future<void> savePin(String pin, {String? ownerUid}) async {
     try {
       // Save encrypted on device
       await _storage.write(key: _pinKey, value: pin);
+
+      if (ownerUid != null && ownerUid.isNotEmpty) {
+        await _storage.write(key: _pinOwnerUidKey, value: ownerUid);
+      }
 
       // Reset attempt counter
       await _storage.delete(key: _attemptCountKey);
@@ -186,10 +196,42 @@ class PinService {
     }
   }
 
+  /// DEFENSE-IN-DEPTH (Rule 2: Fail Closed): Check if a local PIN exists
+  /// AND that it was saved for this exact Firebase UID.
+  ///
+  /// Protects against a different account's local PIN ever being reused
+  /// after an account switch on the same device, even if some other
+  /// local cache (AppSession) were ever out of sync.
+  ///
+  /// Backward compatible: PINs saved before this ownership binding
+  /// existed have no recorded owner UID - those are still treated as
+  /// valid (not locked out) until the next save/change/restore, which
+  /// will record the owner UID going forward.
+  static Future<bool> hasPinForUid(String uid) async {
+    try {
+      if (uid.isEmpty) return false;
+
+      final pin = await _storage.read(key: _pinKey);
+      if (pin == null || pin.isEmpty) return false;
+
+      final ownerUid = await _storage.read(key: _pinOwnerUidKey);
+      if (ownerUid == null || ownerUid.isEmpty) {
+        // No owner recorded yet (legacy PIN) - fail open for compatibility.
+        return true;
+      }
+
+      return ownerUid == uid;
+    } catch (e) {
+      debugPrint('❌ Error checking PIN ownership: $e');
+      return false;
+    }
+  }
+
   /// Delete PIN (logout/reset)
   static Future<void> deletePin() async {
     try {
       await _storage.delete(key: _pinKey);
+      await _storage.delete(key: _pinOwnerUidKey);
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
       debugPrint('✅ PIN deleted');

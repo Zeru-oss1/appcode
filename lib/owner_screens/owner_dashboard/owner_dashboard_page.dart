@@ -208,6 +208,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
     print('   ✅ Owner phone resolved: $ownerPhone');
 
+    // An owner cannot invite themselves as an employee. Checked here (before
+    // any Firestore writes) so the mistake is caught instantly; the service
+    // layer repeats this check server-side as defense in depth.
+    if (phone == ownerPhone) {
+      if (!mounted) return;
+      _showSnack(_t('error_self_connection'));
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+      return;
+    }
+
     // A connection must always belong to a registered business. This creates
     // the business on the first employee request and reuses it thereafter.
     try {
@@ -274,6 +286,14 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
             ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጥያቄ አለው'
             : 'This employee has a pending request from another owner',
       );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == 'SELF_CONNECTION') {
+      // Defense in depth: the service layer rejected a self-connection that
+      // slipped past the client-side check above (e.g. a stale ownerPhone).
+      if (!mounted) return;
+      _showSnack(_t('error_self_connection'));
       setState(() {
         _employees[index]['status'] = 'input';
       });
@@ -585,6 +605,26 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+
+        // BACK AFTER OTP (business registration step).
+        // Identity is already established by real Firebase Phone Auth, so
+        // back must never walk into the OTP/login stack. Two cases:
+        //
+        //  1. Reached from RoleSelectionPage during onboarding (canPop) →
+        //     go back one step to role selection, which is the only
+        //     backwards move allowed after verification.
+        //  2. Opened directly as the startup destination (main.dart routes
+        //     an owner with no businessId here, nothing below on the
+        //     stack) → offer to leave the app. On the next launch the user
+        //     lands on LoginPage, enters the same number, and — being the
+        //     same trusted device with a local PIN — unlocks with the PIN
+        //     and is returned right here. No OTP is re-sent.
+        final navigator = Navigator.of(context);
+        if (navigator.canPop()) {
+          navigator.pop();
+          return;
+        }
+
         final shouldExit = await showExitConfirmDialog(
           context: context,
           title: _t('exit_title'),

@@ -5,6 +5,7 @@ import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/pin_service.dart';
 import '../services/global_error_handler.dart';
+import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
 import 'role_selection_page.dart';
@@ -73,6 +74,29 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
   void _verifyPin(String pin) async {
     if (pin.length < 4) return;
     FocusScope.of(context).unfocus();
+
+    // ════════════════════════════════════════════════════════════
+    // ACCOUNT BINDING GUARD (Rule 2: Fail Closed)
+    // ════════════════════════════════════════════════════════════
+    // The local PIN may only unlock the Firebase account it was created
+    // for. Callers already clear the old account's PIN on an account
+    // switch; this is the last line of defence in case some local cache
+    // is ever out of sync — account B must never get in with account A's
+    // PIN, role or businessId.
+    final signedInUser = FirebaseAuth.instance.currentUser;
+    final isAmharicMsg = widget.language == 'አማርኛ';
+    if (signedInUser == null ||
+        !await PinService.hasPinForUid(signedInUser.uid) ||
+        (AppSession.authUid.isNotEmpty &&
+            AppSession.authUid != signedInUser.uid)) {
+      if (!mounted) return;
+      _showError(
+        isAmharicMsg
+            ? 'እባክዎ በስልክ ቁጥርዎ እንደገና ይግቡ'
+            : 'Please sign in again with your phone number',
+      );
+      return;
+    }
 
     // Verify PIN using secure storage
     final result = await PinService.verifyPin(pin);
@@ -259,6 +283,29 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
   Widget build(BuildContext context) {
     final isAmharic = widget.language == 'አማርኛ';
 
+    // BACK ON THE PIN UNLOCK SCREEN.
+    // This screen is reached by pushReplacement from LoginPage (same
+    // trusted device, no OTP) or from OTP verification, so there is
+    // normally nothing meaningful below it. Back offers to leave the app
+    // rather than dropping the user onto a half-dismantled stack. Coming
+    // back in lands on LoginPage → same phone → this screen again.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldExit = await showExitConfirmDialog(
+          context: context,
+          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
+          yesLabel: isAmharic ? 'አዎ' : 'Yes',
+          noLabel: isAmharic ? 'አይ' : 'No',
+        );
+        if (shouldExit) SystemNavigator.pop();
+      },
+      child: _buildScaffold(isAmharic),
+    );
+  }
+
+  Widget _buildScaffold(bool isAmharic) {
     return Scaffold(
       backgroundColor: AppColors.white,
       resizeToAvoidBottomInset: false,

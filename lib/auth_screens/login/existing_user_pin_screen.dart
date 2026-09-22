@@ -6,6 +6,7 @@ import '../../services/app_session.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
 import '../forgot_pin_screen.dart';
+import '../role_selection_page.dart';
 import '../../owner_screens/owner_main_screen.dart';
 import '../../employee_screens/employee_main_screen.dart';
 
@@ -140,11 +141,10 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       }
 
       // ✅ PIN VERIFIED - Save locally and restore account
-      await PinService.savePin(pin);
-
-      // Load existing profile into AppSession
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw Exception('User not authenticated');
+
+      await PinService.savePin(pin, ownerUid: user.uid);
 
       final profile = widget.userProfile;
 
@@ -221,8 +221,23 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
         (route) => false,
       );
     } else {
-      debugPrint('[ExistingUserPin] ERROR: Role not set');
-      Navigator.of(context).pop();
+      // Onboarding was never finished on the old device (role is still
+      // 'pending' / empty). The account IS real and the OLD PIN has just
+      // been proven, so drop the user back at the step they stopped at
+      // rather than dead-ending on a pop() to the login stack.
+      debugPrint(
+        '[ExistingUserPin] Role not set ("$role") → RoleSelectionPage (resume)',
+      );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => RoleSelectionPage(
+            language: AppSession.language,
+            fullName: AppSession.fullName,
+            phoneNumber: AppSession.phoneNumber,
+          ),
+        ),
+        (route) => false,
+      );
     }
   }
 
@@ -275,10 +290,25 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
           ),
         ],
       ),
+      // FIX: RenderFlex overflow (◢◤ hazard-stripe artifact) when the
+      // keyboard opens. The Column below uses a Spacer() to push the info
+      // box to the bottom, which needs a bounded height ancestor. Wrapping
+      // it in SingleChildScrollView + ConstrainedBox(minHeight) + 
+      // IntrinsicHeight keeps the original "info box pinned to bottom"
+      // look when there's room, but allows scrolling instead of
+      // overflowing once the keyboard (or an error/loading widget) makes
+      // the content taller than the viewport.
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: constraints.maxHeight - 48,
+                ),
+                child: IntrinsicHeight(
+                  child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const SizedBox(height: 40),
@@ -452,7 +482,11 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                 ),
               ),
             ],
-          ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

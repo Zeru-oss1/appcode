@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/input_validator.dart';
@@ -46,10 +47,8 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
     final confirmPin = _confirmPinController.text.trim();
 
     // Length validation
-    if (newPin.length != 4) {
-      _showError(
-        isAmharic ? 'እባክዎ ባለ 4 አሃዝ ኮድ ያስገቡ!' : 'Please enter a 4-digit PIN!',
-      );
+    if (!InputValidator.hasValidPinFormat(newPin)) {
+      _showError(InputValidator.pinLengthMessage(isAmharic: isAmharic));
       return;
     }
 
@@ -62,11 +61,7 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
 
     // Weak PIN check
     if (InputValidator.isWeakPIN(newPin)) {
-      _showError(
-        isAmharic
-            ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
-            : 'Please choose a different PIN! (1111, 1234 not allowed)',
-      );
+      _showError(InputValidator.weakPinMessage(isAmharic: isAmharic));
       return;
     }
 
@@ -81,8 +76,12 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
     setState(() => isLoading = true);
 
     try {
-      // Save new PIN securely using PinService
-      await PinService.savePin(newPin);
+      // Save new PIN securely using PinService (bound to the current
+      // Firebase account UID — defense-in-depth against account mixing)
+      await PinService.savePin(
+        newPin,
+        ownerUid: FirebaseAuth.instance.currentUser?.uid,
+      );
       await AppSession.save();
 
       if (!mounted) return;

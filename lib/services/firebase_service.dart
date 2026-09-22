@@ -17,29 +17,21 @@ class FirebaseService {
   // AUTHENTICATION METHODS
   // ============================================
 
-  // Test mode configuration
-  static const bool _isTestMode = true; // Set to false for production
-  static const Map<String, String> _testPhoneNumbers = {
-    '+251963971641': '123456', // Employee test number
-    '+251964971641': '123456', // Owner test number
-  };
-
   /// Send OTP to phone number
+  ///
+  /// PRODUCTION: Always uses real Firebase Phone Authentication.
+  /// For testing without consuming real SMS quota, configure a
+  /// "Phone numbers for testing" entry in the Firebase Console
+  /// (Authentication -> Sign-in method -> Phone). Firebase will
+  /// intercept that exact number/code server-side and still return
+  /// a REAL, stable, deterministic UID through this same code path -
+  /// no app-side test/anonymous-auth branching is needed or used.
   static Future<void> sendOTP({
     required String phoneNumber,
     required Function(String verificationId) onCodeSent,
     required Function(String error) onError,
   }) async {
     try {
-      // Test mode: skip real SMS for test numbers
-      if (_isTestMode && _testPhoneNumbers.containsKey(phoneNumber)) {
-        // Fake verificationId for test mode
-        final fakeVerificationId =
-            'test_${DateTime.now().millisecondsSinceEpoch}';
-        onCodeSent(fakeVerificationId);
-        return;
-      }
-
       // Real Firebase OTP
       await _auth.verifyPhoneNumber(
         phoneNumber: phoneNumber,
@@ -61,35 +53,17 @@ class FirebaseService {
   }
 
   /// Verify OTP code
+  ///
+  /// PRODUCTION: Always performs a real Firebase Phone Auth credential
+  /// exchange. This returns the SAME, stable Firebase UID for the same
+  /// phone number every time (server-side, device-independent) - so
+  /// Clear App Data / new device recovery can always find the existing
+  /// `users/{uid}` profile. No anonymous-auth fallback is used here.
   static Future<UserCredential?> verifyOTP({
     required String verificationId,
     required String smsCode,
   }) async {
     try {
-      // Test mode: check test phone numbers
-      if (_isTestMode && verificationId.startsWith('test_')) {
-        // Find the test phone that matches the code
-        for (var entry in _testPhoneNumbers.entries) {
-          if (entry.value == smsCode) {
-            // Test mode: Sign in anonymously to create a Firebase user
-            // This creates a temporary user that can be used for Firestore
-            final userCredential = await _auth.signInAnonymously();
-            print(
-              '✅ Test mode: Signed in anonymously - ${userCredential.user?.uid}',
-            );
-
-            // ✅ CRITICAL FIX: Store test phone number for later use
-            // Anonymous auth doesn't have phoneNumber, so we cache it
-            _testModePhoneNumber = entry.key;
-            print('   Cached test phone: $_testModePhoneNumber');
-
-            return userCredential;
-          }
-        }
-        throw Exception('Invalid test code');
-      }
-
-      // Real Firebase verification
       PhoneAuthCredential credential = PhoneAuthProvider.credential(
         verificationId: verificationId,
         smsCode: smsCode,
@@ -101,34 +75,10 @@ class FirebaseService {
     }
   }
 
-  // ✅ NEW: Store test mode phone number (anonymous auth has no phone)
-  static String? _testModePhoneNumber;
-
-  /// Get current user's phone number (handles test mode)
+  /// Get current user's phone number
   static String? get currentUserPhoneNumber {
     final user = currentUser;
     if (user == null) return null;
-
-    // Test mode: return cached phone (if available)
-    if (_isTestMode && user.phoneNumber == null) {
-      // CRITICAL FIX: If cache is empty, try getting from AppSession
-      if (_testModePhoneNumber == null || _testModePhoneNumber!.isEmpty) {
-        // Import AppSession dynamically to avoid circular dependency
-        try {
-          // Try to get phone from AppSession (saved during login)
-          final sessionPhone = _getPhoneFromSession();
-          if (sessionPhone != null && sessionPhone.isNotEmpty) {
-            _testModePhoneNumber = sessionPhone;
-            print('✅ Retrieved phone from AppSession: $_testModePhoneNumber');
-          }
-        } catch (e) {
-          print('⚠️ Could not retrieve phone from AppSession: $e');
-        }
-      }
-      return _testModePhoneNumber;
-    }
-
-    // Production: return real phone
     return user.phoneNumber;
   }
 
@@ -199,7 +149,19 @@ class FirebaseService {
   // USER PROFILE METHODS
   // ============================================
 
-  /// Create user profile
+  /// Create user profile.
+  ///
+  /// RESUME-SAFE (no duplicates): the document id is always the Firebase
+  /// Auth UID, so a user can never end up with two profile documents. If
+  /// the document already exists (user abandoned onboarding half-way and
+  /// came back, or re-ran profile setup after a back-press), the existing
+  /// document is UPDATED in place instead of being overwritten:
+  ///   * `createdAt` and `phoneNumber` are preserved — `firestore.rules`
+  ///     rejects an update that changes either of them.
+  ///   * `role` is only written while it is still `pending`, so a finished
+  ///     owner/employee is never demoted back to `pending`.
+  ///   * `businessName` is only written when a value is actually supplied,
+  ///     so an existing business name is never nulled out.
   static Future<bool> createUserProfile({
     required String userId,
     required String fullName,
@@ -208,7 +170,32 @@ class FirebaseService {
     String? businessName,
   }) async {
     try {
-      await _firestore.collection('users').doc(userId).set({
+      final docRef = _firestore.collection('users').doc(userId);
+      final existing = await docRef.get();
+
+      if (existing.exists) {
+        final data = existing.data() ?? const <String, dynamic>{};
+        final existingRole = (data['role'] as String?) ?? '';
+
+        final updates = <String, dynamic>{
+          'fullName': fullName,
+          'isActive': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        };
+
+        if (existingRole.isEmpty || existingRole == 'pending') {
+          updates['role'] = role;
+        }
+        if (businessName != null && businessName.isNotEmpty) {
+          updates['businessName'] = businessName;
+        }
+
+        await docRef.update(updates);
+        print('✅ Existing user profile updated (resumed onboarding): $userId');
+        return true;
+      }
+
+      await docRef.set({
         'fullName': fullName,
         'phoneNumber': phoneNumber,
         'role': role,
@@ -239,6 +226,41 @@ class FirebaseService {
       print('Error getting user profile: $e');
       return null;
     }
+  }
+
+  /// Get user profile, FAILING CLOSED on error (Rule 2).
+  ///
+  /// [getUserProfile] swallows every Firestore error and returns `null`,
+  /// which is indistinguishable from "this user has no profile". That is
+  /// fine for callers that only want a best-effort cache refresh, but it is
+  /// dangerous on the login path: a transient network/permission error
+  /// would silently classify a RETURNING user as a brand-new one and send
+  /// them into profile setup.
+  ///
+  /// This variant returns `null` ONLY when the document genuinely does not
+  /// exist, and RETHROWS on any error so the caller can show a retry
+  /// instead of guessing.
+  static Future<Map<String, dynamic>?> getUserProfileStrict(
+    String userId,
+  ) async {
+    final doc = await _firestore.collection('users').doc(userId).get();
+    if (!doc.exists) return null;
+    return doc.data() as Map<String, dynamic>?;
+  }
+
+  /// Whether a Firestore profile represents a COMPLETED registration.
+  ///
+  /// A profile document is created by ProfileSetupScreen with
+  /// `role: 'pending'`, so "the document exists" does NOT mean the user
+  /// finished onboarding. Registration counts as passed only once the
+  /// user's name is stored — that is the step that also creates the local
+  /// PIN and the Firestore PIN verifier. Anything less is treated as an
+  /// INCOMPLETE profile and resumed (never duplicated, never treated as a
+  /// finished account).
+  static bool isProfileComplete(Map<String, dynamic>? profile) {
+    if (profile == null || profile.isEmpty) return false;
+    final fullName = (profile['fullName'] as String?)?.trim() ?? '';
+    return fullName.isNotEmpty;
   }
 
   /// ═══════════════════════════════════════════════════════════════
@@ -632,7 +654,17 @@ class FirebaseService {
       print('   businessName: $ownerBusinessName');
       print('   employeePhone: $employeePhoneNumber');
 
-      // ══════════════════════════════════════════════════════════════
+      // ════════════════════════════════════════════════════
+      // CRITICAL CHECK #0: Owner cannot connect to their own phone number
+      // ════════════════════════════════════════════════════
+      // Server-side guard (defense in depth) — the UI already blocks this,
+      // but this keeps the invariant true even if called from elsewhere.
+      if (employeePhoneNumber == ownerPhoneNumber) {
+        print('   ❌ Owner attempted to connect to their own phone number');
+        return 'SELF_CONNECTION';
+      }
+
+      // ════════════════════════════════════════════════════
       // CRITICAL CHECK #1: Employee already connected to ANY owner?
       // ══════════════════════════════════════════════════════════════
       print('   Check 1: Employee already connected?');

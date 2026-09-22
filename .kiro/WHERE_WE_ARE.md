@@ -1,3 +1,16 @@
+> ## ⚠️ SUPERSEDED — ይህ ሰነድ ጊዜው አልፎበታል
+>
+> **ይህን እንደ አሁናዊ እውነት አትውሰድ።** ሶስት ችግሮች አሉበት፦
+> 1. የሚያከብረው Pointer Document Architecture በ `ONLINE_GATED_ARCHITECTURE.md` **ተትቷል**
+> 2. "2-4 hours until production ready" ትክክል አይደለም — ተጨባጩ **6-8 ሳምንት** ነው
+> 3. የፋይል መንገዶቹ ተሳስተዋል (`reviews/` ይላል፣ በእውነቱ `completed/` ውስጥ ናቸው)
+>
+> 👉 **የአሁኑ መመሪያ፦ [`MASTER_GUIDE.md`](MASTER_GUIDE.md)**
+>
+> ይህ ፋይል የሚቆየው እንደ ታሪካዊ መዝገብ ብቻ ነው።
+
+---
+
 # Where We Are - Quick Status
 **Date:** 2026-09-12  
 **Overall Progress:** 98%

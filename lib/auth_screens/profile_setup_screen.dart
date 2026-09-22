@@ -6,6 +6,7 @@ import '../services/firebase_service.dart';
 import '../services/input_validator.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
+import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import 'role_selection_page.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
@@ -101,22 +102,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
 
     // Validate PIN length and format
-    if (pin.length != 4 || !RegExp(r'^\d{4}$').hasMatch(pin)) {
-      _showError(
-        isAmharic
-            ? 'ሚስጥር ቁጥር 4 አሃዝ መሆን አለበት!'
-            : 'PIN must be exactly 4 digits!',
-      );
+    if (!InputValidator.hasValidPinFormat(pin)) {
+      _showError(InputValidator.pinLengthMessage(isAmharic: isAmharic));
       return;
     }
 
     // Check for weak PIN patterns
     if (InputValidator.isWeakPIN(pin)) {
-      _showError(
-        isAmharic
-            ? 'እባክዎ ሌላ ሚስጥር ይምረጡ! (ተራ ቁጥር ሙሉ ተመሳሳይ አይፈቀድም)'
-            : 'Please choose a different PIN! (easy number not allowed)',
-      );
+      _showError(InputValidator.weakPinMessage(isAmharic: isAmharic));
       return;
     }
 
@@ -135,10 +128,19 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       if (user == null) throw Exception('User not authenticated');
 
       // Save PIN securely (hardware-encrypted + Firestore verifier)
-      await PinService.savePin(pin);
+      await PinService.savePin(pin, ownerUid: user.uid);
 
-      // Create Firestore security record (PBKDF2 verifier)
-      await PinSecurityService.createSecurityRecord(pin);
+      // Create Firestore security record (PBKDF2 verifier).
+      // RESUME-SAFE: if the user already got this far once and came back
+      // (abandoned onboarding, back-press, cleared local data), a record
+      // already exists — `createSecurityRecord` would be rejected by
+      // firestore.rules, so the existing verifier is reset to the PIN
+      // just entered instead of creating a second record.
+      if (await PinSecurityService.hasSecurityRecord()) {
+        await PinSecurityService.resetPinVerifier(pin);
+      } else {
+        await PinSecurityService.createSecurityRecord(pin);
+      }
 
       await FirebaseService.createUserProfile(
         userId: user.uid,
@@ -233,6 +235,30 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     final isAmharic = widget.language == 'አማርኛ';
 
+    return PopScope(
+      canPop: false,
+      // BACK AFTER OTP: the phone number is already verified by real
+      // Firebase Phone Auth by the time this screen is reached, so back
+      // must not walk backwards into the OTP/login stack. Offer to leave
+      // the app instead. On the next launch the user lands on LoginPage,
+      // enters the same number, and — because this profile was never
+      // finished — gets a fresh real OTP and resumes registration here
+      // (the existing users/{uid} document is updated, never duplicated).
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldExit = await showExitConfirmDialog(
+          context: context,
+          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
+          yesLabel: isAmharic ? 'አዎ' : 'Yes',
+          noLabel: isAmharic ? 'አይ' : 'No',
+        );
+        if (shouldExit) SystemNavigator.pop();
+      },
+      child: _buildScaffold(isAmharic),
+    );
+  }
+
+  Widget _buildScaffold(bool isAmharic) {
     return Scaffold(
       backgroundColor: AppColors.white,
       appBar: AppBar(

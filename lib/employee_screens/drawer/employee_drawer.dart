@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
-import '../../services/app_session.dart';
+import '../../services/account_switch_service.dart';
 import '../../auth_screens/login/login_page.dart';
 import 'profile/employee_profile_page.dart';
 import 'employee_drawer_dialogs.dart';
@@ -320,8 +320,12 @@ class EmployeeDrawer extends StatelessWidget {
                       onTap: () async {
                         Navigator.pop(context); // Close drawer
 
-                        // Clear session data
-                        await AppSession.clearSession();
+                        // QA tile: tear down the Firebase Auth session AND
+                        // this account's local state (PIN, authUid, phone,
+                        // role, business) so the next login must go through
+                        // a real OTP as a different account. Firestore data
+                        // is left untouched.
+                        await AccountSwitchService.switchAccount();
 
                         // Navigate directly to login
                         if (context.mounted) {

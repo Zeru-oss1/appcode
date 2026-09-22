@@ -1,3 +1,15 @@
+> ## ⚠️ SUPERSEDED — ይህ ሰነድ ጊዜው አልፎበታል
+>
+> **ይህን እንደ አሁናዊ እውነት አትውሰድ።** የሚገልጸው offline-first / pointer-document አርክቴክቸር
+> ቆይቶ በ `ONLINE_GATED_ARCHITECTURE.md` **ተትቷል**። የ "98% COMPLETE" ብስራትም አሳሳች ነው —
+> ያ 98% infrastructure ነው፤ ዋናው ምርት (Task 2, 4, 6, 7, 8) ገና አልተሰራም።
+>
+> 👉 **የአሁኑ መመሪያ፦ [`MASTER_GUIDE.md`](MASTER_GUIDE.md)**
+>
+> ይህ ፋይል የሚቆየው እንደ ታሪካዊ መዝገብ ብቻ ነው።
+
+---
+
 # PayBirr Project Progress
 
 **የመጨረሻ ማዘመኛ:** 2026-09-12  

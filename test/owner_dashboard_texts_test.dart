@@ -30,6 +30,7 @@ void main() {
     'error_business_name',
     'error_business_name_short',
     'error_phone',
+    'error_self_connection',
     'need_employee',
     'exit_title',
     'exit_confirm',

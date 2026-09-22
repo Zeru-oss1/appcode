@@ -12,8 +12,6 @@ import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
 import 'screens/offline_gate_screen.dart'; // Offline gate
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
-import 'auth_screens/profile_setup_screen.dart';
-import 'auth_screens/role_selection_page.dart';
 import 'owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import 'employee_screens/employee_connection/employee_connection_page.dart';
 
@@ -261,28 +259,33 @@ class PayBirrApp extends StatelessWidget {
       await AppSession.save();
     }
 
-    // Profile incomplete
+    // Profile incomplete → re-verify with a real OTP.
+    //
+    // The user left before Profile Setup stored their name, so no local
+    // PIN and no Firestore PIN verifier exist yet — there is nothing to
+    // unlock with, and an unfinished account must not be treated as an
+    // established one. Sending them to LoginPage means a fresh real OTP
+    // (LoginPage only short-circuits OTP for accounts whose profile IS
+    // complete), after which OTPVerificationScreen resumes registration at
+    // Profile Setup. The existing users/{uid} document is updated there,
+    // never duplicated.
     if (AppSession.fullName.isEmpty) {
-      debugPrint('[STARTUP] Profile incomplete → ProfileSetupScreen');
-      return ProfileSetupScreen(
-        language: AppSession.language.isNotEmpty
-            ? AppSession.language
-            : 'English',
-        phoneNumber: AppSession.phoneNumber.isNotEmpty
-            ? AppSession.phoneNumber
-            : (currentUser?.phoneNumber ?? ''),
-      );
+      debugPrint('[STARTUP] Profile incomplete → LoginPage (fresh OTP)');
+      return const LoginPage();
     }
 
-    // Role not selected
+    // Role not selected — profile IS complete (name + PIN exist), so this
+    // is a trusted resume: PinLoginScreen unlocks locally and its
+    // role-empty safety net lands the user back on RoleSelectionPage.
     if (AppSession.role.isEmpty) {
-      debugPrint('[STARTUP] Role not selected → RoleSelectionPage');
-      return RoleSelectionPage(
+      debugPrint('[STARTUP] Role not selected → PinLoginScreen → role select');
+      return PinLoginScreen(
         language: AppSession.language.isEmpty ? 'English' : AppSession.language,
-        fullName: AppSession.fullName.isEmpty ? '' : AppSession.fullName,
+        fullName: AppSession.fullName,
         phoneNumber: AppSession.phoneNumber.isEmpty
             ? (currentUser?.phoneNumber ?? '')
             : AppSession.phoneNumber,
+        onSuccess: () {},
       );
     }
 

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/core/app_colors.dart';
 import '../../../services/app_session.dart';
 import '../../../services/input_validator.dart';
 import '../../../services/pin_service.dart';
+import '../../../services/pin_security_service.dart';
 
 /// PayBirr - Change PIN / ሚስጥር ቁጥር መቀየሪያ ገጽ
 /// 3 Steps: Verify current PIN → Enter new PIN → Confirm new PIN
@@ -65,9 +67,19 @@ class _ChangePinPageState extends State<ChangePinPage> {
         return;
       }
 
-      // Verify with secure storage
-      final isValid = await PinService.verifyPin(pin);
-      if (isValid != true) {
+      // Verify with secure storage (local, throttled/rate-limited)
+      final result = await PinService.verifyPin(pin);
+      if (result.isLockedOut) {
+        final minutes = ((result.remainingSeconds ?? 0) / 60).ceil();
+        _showError(
+          isAmharic
+              ? 'በጣም ብዙ ጊዜ የተሳሳተ ሚስጥር ቁጥር ገብቷል። በ $minutes ደቂቃ ውስጥ ይሞክሩ።'
+              : 'Too many incorrect attempts. Try again in $minutes minute(s).',
+        );
+        _currentPinCtrl.clear();
+        return;
+      }
+      if (!result.isValid) {
         _showError(
           isAmharic ? 'ሚስጥር ቁጥሩ ትክክል አይደለም' : 'Incorrect PIN. Try again.',
         );
@@ -78,22 +90,14 @@ class _ChangePinPageState extends State<ChangePinPage> {
     } else if (_step == 1) {
       // Enter new PIN
       final pin = _newPinCtrl.text.trim();
-      if (pin.length != 4) {
-        _showError(
-          isAmharic
-              ? 'እባክዎ አዲስ 4 አሃዝ ሚስጥር ቁጥር ያስገቡ'
-              : 'Please enter a new 4-digit PIN',
-        );
+      if (!InputValidator.hasValidPinFormat(pin)) {
+        _showError(InputValidator.pinLengthMessage(isAmharic: isAmharic));
         return;
       }
 
       // Check for weak PIN
       if (InputValidator.isWeakPIN(pin)) {
-        _showError(
-          isAmharic
-              ? 'እባክዎ ሌላ ሚስጥር ቁጥር ይምረጡ! (1111፣ 1234 አይፈቀድም)'
-              : 'Please choose a different PIN! (1111, 1234 not allowed)',
-        );
+        _showError(InputValidator.weakPinMessage(isAmharic: isAmharic));
         return;
       }
 
@@ -130,30 +134,60 @@ class _ChangePinPageState extends State<ChangePinPage> {
 
       setState(() => _isLoading = true);
 
-      // Save new PIN securely
-      await PinService.savePin(newPin);
+      try {
+        // ════════════════════════════════════════════════════════
+        // Keep the local secure PIN and the Firestore PBKDF2 verifier
+        // in sync (same architecture used by ForgotPinScreen). The
+        // remote verifier is updated FIRST so that, if it fails (e.g.
+        // offline), the local PIN is NOT changed - avoiding a local vs.
+        // server mismatch that would break new-device/OLD-PIN recovery.
+        // ════════════════════════════════════════════════════════
+        try {
+          await PinSecurityService.resetPinVerifier(newPin);
+        } catch (e) {
+          // Self-heal legacy accounts that never got a security record
+          // (e.g. created before PinSecurityService existed).
+          if (e.toString().contains('No security record found')) {
+            await PinSecurityService.createSecurityRecord(newPin);
+          } else {
+            rethrow;
+          }
+        }
 
-      // Keep AppSession.save() for other data
-      await AppSession.save();
+        // Save new PIN securely on-device (bound to the current Firebase
+        // account UID - defense-in-depth against account mixing)
+        final currentUid = FirebaseAuth.instance.currentUser?.uid;
+        await PinService.savePin(newPin, ownerUid: currentUid);
 
-      await Future.delayed(const Duration(milliseconds: 800));
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic ? '✅ ሚስጥር ቁጥሩ ተቀይሯል!' : '✅ PIN changed successfully!',
-            style: const TextStyle(color: AppColors.white),
+        // Keep AppSession.save() for other data
+        await AppSession.save();
+
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isAmharic ? '✅ ሚስጥር ቁጥሩ ተቀይሯል!' : '✅ PIN changed successfully!',
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.blue,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.all(16),
           ),
-          backgroundColor: AppColors.blue,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          margin: const EdgeInsets.all(16),
-        ),
-      );
+        );
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        _showError(
+          isAmharic
+              ? 'ሚስጥር ቁጥር ማሻሻል አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+              : 'Failed to change PIN. Please try again.',
+        );
+      }
     }
   }
 

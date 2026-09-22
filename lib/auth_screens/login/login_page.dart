@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
+import '../../services/app_session.dart';
+import '../../services/pin_service.dart';
+import '../pin_login_screen.dart';
 import 'otp_verification_screen.dart';
 import 'contact_support_page.dart';
 
@@ -83,6 +87,60 @@ class _LoginPageState extends State<LoginPage> {
     // "9XXXXXXXX"  (9 digits, starts with 9) → use as-is  → "+2519XXXXXXXX"
     final localPart = raw.startsWith('0') ? raw.substring(1) : raw;
     final fullPhone = '+251$localPart';
+
+    // ════════════════════════════════════════════════════════════
+    // SAME TRUSTED DEVICE CHECK (Rule 2: Fail Closed if uncertain)
+    // ════════════════════════════════════════════════════════════
+    // After a normal logout, Firebase Auth stays signed in on purpose
+    // (see owner_drawer.dart / employee_more_dialogs.dart). This is also
+    // the screen the user lands on after backing out of the app from an
+    // onboarding step. If ALL of the following hold, this is the SAME
+    // trusted device AND the same account, so no OTP is sent - the user
+    // just re-enters their local PIN and is put back exactly where they
+    // left off (PinLoginScreen routes by AppSession.role, falling back to
+    // RoleSelectionPage when onboarding was never finished):
+    //
+    //   1. a live Firebase session exists on this device,
+    //   2. the phone number just typed matches the cached one,
+    //   3. the cached authUid matches that live Firebase session,
+    //   4. a local PIN exists AND is bound to that very same uid
+    //      (hasPinForUid - never another account's PIN), and
+    //   5. the cached profile is complete (a name was stored), i.e. the
+    //      user actually got past Profile Setup. An unfinished profile is
+    //      NOT trusted - it falls through to a real OTP.
+    //
+    // Any mismatch or missing piece falls through to real OTP (fail closed).
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final hasLocalPin = currentUser == null
+        ? false
+        : await PinService.hasPinForUid(currentUser.uid);
+    final isSameTrustedAccount =
+        currentUser != null &&
+        hasLocalPin &&
+        AppSession.fullName.isNotEmpty &&
+        AppSession.phoneNumber.isNotEmpty &&
+        AppSession.phoneNumber == fullPhone &&
+        AppSession.authUid.isNotEmpty &&
+        AppSession.authUid == currentUser.uid;
+
+    if (isSameTrustedAccount) {
+      debugPrint(
+        '[LoginPage] Same trusted device/account detected - skipping OTP',
+      );
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PinLoginScreen(
+            language: selectedLanguage,
+            fullName: AppSession.fullName,
+            phoneNumber: fullPhone,
+            onSuccess: () {},
+          ),
+        ),
+      );
+      return;
+    }
 
     setState(() {
       isLoading = true;
