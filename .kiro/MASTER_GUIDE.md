@@ -23,10 +23,11 @@
 |---|---|---|
 | 1 | **የ codebase እራሱ** (`lib/`, `android/`, `firestore.rules`) | ኮድ አይዋሽም |
 | 2 | **ይህ ሰነድ** (`MASTER_GUIDE.md`) | ግጭቶቹ ተፈተው |
-| 3 | `PAYBIRR_RULES.md` | ህጎቹ — ግን §6.2 ያሉትን ስህተቶች አስተካክል |
-| 4 | `documentation/future_reference/ONLINE_GATED_ARCHITECTURE.md` | የመጨረሻው አርክቴክቸር ውሳኔ |
-| 5 | `task_specs/*` | የ requirements ምንጭ |
-| 6 | ሌሎች ሁሉ | ታሪካዊ ማስረጃ ብቻ |
+| 3 | **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም/entitlements — በየ task ውስጥ የሚሰራ |
+| 4 | `PAYBIRR_RULES.md` | ህጎቹ — ግን §6.2 ያሉትን ስህተቶች አስተካክል |
+| 5 | `documentation/future_reference/ONLINE_GATED_ARCHITECTURE.md` | የመጨረሻው አርክቴክቸር ውሳኔ |
+| 6 | `task_specs/*` | የ requirements ምንጭ |
+| 7 | ሌሎች ሁሉ | ታሪካዊ ማስረጃ ብቻ |
 
 ### 0.3 ⚠️ የማይታመኑ ሰነዶች (Stale / Superseded)
 
@@ -125,6 +126,7 @@ PayBirr ያንን የመገናኛ ችግር ይፈታል፦ የባለቤቱ ስ�
 ### 2.3 🔴 ያልተፈቱ አርክቴክቸር ግጭቶች
 
 > እነዚህ **ከማንኛውም አዲስ ኮድ በፊት** መፈታት አለባቸው። አሁን ሁለት ተቃራኒ አርክቴክቸሮች በአንድ ጊዜ በሰነድ ውስጥ አሉ።
+> 👉 **ውሳኔ ለመስጠት፦ [§5.0 DECISION SHEET](#50--decision-sheet--ሁሉም-ግጭቶች-በአንድ-ቦታ) → D1–D6**
 
 #### 2.3.1 Offline-first vs Online-gated ← **ትልቁ**
 
@@ -283,6 +285,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | **Task 6** | Matching + atomic claims | designed ✅ / implemented ❌ |
 | **Task 7** | Owner verification UI | ባለቤቱ ማጽደቅ አይችልም |
 | **Task 8** | Status updates / notifications | ሰራተኛው ውጤት አያይም |
+| **Task 9** | Remote Config regex | ባንክ ቅርጸት ሲቀይር app update ይጠብቃል → ክፍያ ይጠፋል |
 
 **ያለ እነዚህ ምርቱ አይሰራም።** አሁን ያለው SMS ያነባል እና ያመሳስላል — ግን የ owner↔employee ትብብሩ፣ ማለትም የ PayBirr ምክንያተ-ህልውና፣ የለም።
 
@@ -338,24 +341,101 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > ይህ ቅደም ተከተል ሆን ተብሎ ነው። ደረጃ ሳትዘል ሂድ።
 
+> ### 💎 በሁሉም Step ላይ የሚሰራ ህግ — PREMIUM
+>
+> **ፕሪሚየም ለብቻው የሚሰራ task አይደለም።** በየ task ውስጥ አብሮ ይሰራል። ለብቻው ከተሰራ **አፍርሶ መገንባት** ይሆናል።
+>
+> እያንዳንዱ Step ስር 💎 ምልክት ታያለህ — ያ በዚያ task ውስጥ መሰራት ያለበትን premium ክፍል ያሳያል።
+> **ሙሉ ዝርዝሩ፦ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** — ይህ MASTER_GUIDE ምልክት ብቻ ያደርጋል፣ ዝርዝሩ እዚያ ነው።
+>
+> 🔴 **ማንኛውም task "COMPLETE" የሚባለው [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §8 Definition of Done ካሟላ በኋላ ብቻ ነው።**
+> ቋሚ ቁጥር (`20`, `50`, `7`, `14`, `2`) በቀጥታ መጻፍ **የተከለከለ ነው** — `entitlements` ይነበብ።
+
+### 5.0 📋 DECISION SHEET — ሁሉም ግጭቶች በአንድ ቦታ
+
+> **ይህ ክፍል ከማንኛውም ኮድ በፊት ይሞላ።** በሰነዱ ውስጥ የተበተኑት ግጭቶች ሁሉ እዚህ ተሰብስበዋል።
+> እያንዳንዱን ወስኑ → `ውሳኔ` አምድ ላይ ጻፉ → `☐` ን `☑` አድርጉ → የተነኩትን ፋይሎች አስተካክሉ።
+>
+> 🔧 = technical (ምክሩን ማጽደቅ ብቻ) | 💼 = business (**የእርስዎ ውሳኔ ነው**)
+
+#### 5.0.A አርክቴክቸር (6) — ዝርዝሩ §2.3
+
+| # | | ጉዳይ | አማራጮች | ምክር | ውሳኔ | ☐ |
+|---|---|---|---|---|---|---|
+| D1 | 🔧 | Business creation | offline-first vs **online-gated** | **online-gated** — የመጨረሻው ውሳኔ ነው | | ☐ |
+| D2 | 🔧 | Firestore path | top-level `/payment_events/` vs subcollection | **`businesses/{businessId}/paymentEvents/{refId}`** — Rule 18 | | ☐ |
+| D3 | 🔧 | `employees[]` schema | array በ business doc vs subcollection | **subcollection** — Rule 17 nested arrays ይከለክላል። `isActiveEmployee()` rule ይጻፍ | | ☐ |
+| D4 | 🔧 | Offline startup | ከ cache ሙሉ startup vs `NETWORK_REQUIRED` | **`NETWORK_REQUIRED`** — ከ D1 ይከተላል | | ☐ |
+| D5 | 🔧 | `moveEventsToFailed()` | ይቆይ vs ይሰረዝ | **ይቆይ** — ሲሰረዝ `MissingPluginException` አምጥቷል | | ☐ |
+| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | | ☐ |
+
+#### 5.0.B ቁጥሮች (5) — ዝርዝሩ §6.3 እና §1.4
+
+| # | | ጉዳይ | ተቃራኒ እሴቶች | ምክር | ውሳኔ | ☐ |
+|---|---|---|---|---|---|---|
+| D7 | 🔧 | Max amount/transaction | 50,000 / 100,000 / 1,000,000 ETB | **50,000** — Rule 25፣ retail focus | | ☐ |
+| D8 | 🔧 | Telebirr parser cap | 50,000 vs 1,000,000 | **50,000** — ከ D7 ጋር ይመሳሰል | | ☐ |
+| D9 | 💼 | Free ሰራተኞች | 1 vs 2 | **1** | **1** — ተወስኗል 2026-09-23 | ☑ |
+| D10 | 💼 | Premium ሰራተኞች | 2 / 4 / unlimited | **2** | **2** — ተወስኗል 2026-09-23 | ☑ |
+| D11 | 🔧 | businessId regex | `{20,28}` vs exactly 20 | **`^[A-Za-z0-9]{20}$`** — Firestore auto-ID 20 ነው (28 የ Auth UID ነው፣ አሁን decoupled) | | ☐ |
+| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | | ☐ |
+
+#### 5.0.C የሰነድ ጥገና (4) — ውሳኔ አይፈልጉም፣ ስራ ብቻ። ዝርዝሩ §6.2
+
+| # | ስራ | ፋይል | ☐ |
+|---|---|---|---|
+| D12 | Rule 25 ሁለቴ አለ → ሁለተኛው (መስመር 724) **Rule 27** ይሁን | `PAYBIRR_RULES.md` | ☐ |
+| D13 | Rule 3 ምሳሌ: `timestamp` አውጣ፣ `COMPOSITE_` → `FALLBACK_` | `PAYBIRR_RULES.md` | ☐ |
+| D14 | 3 የተሳሳቱ መንገዶች አስተካክል (`task_specs/`, `reviews/`) | `PAYBIRR_RULES.md` | ☐ |
+| D15 | ያልተጠቀሙ enum (`missingReference`, `unsupportedProvider`) — ተጠቀም ወይም አጥፋ | `parse_status.dart` | ☐ |
+
+#### 5.0.D የኮድ ጥገና (2)
+
+| # | ስራ | ፋይል | ☐ |
+|---|---|---|---|
+| D16 | Rule 18 ጥሰት — path ወደ D2 ውሳኔ ቀይር | `lib/services/payment_messages_service.dart` | ☐ |
+| D17 | Parser imports የሉም → background parse null ይመልሳል | `lib/services/background_notification_handler.dart` | ☐ |
+
+#### 5.0.E 💎 Premium (3) — ዝርዝሩ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)
+
+| # | | ጉዳይ | ተቃራኒ ሁኔታ | ምክር | ውሳኔ | ☐ |
+|---|---|---|---|---|---|---|
+| D18 | 🔧 | **ሁለት limit ስርዓት** | `firestore.rules` 20/50 **በቀን** vs `payment_limit_service` 25/60 **በ window** | **rules ይቆይ**፣ ሁለተኛው ይሰረዝ → SPEC §9 P1–P5 | | ☐ |
+| D19 | 🔧 | **ሶስት premium flag** | `users/{uid}.isPremium` vs `businesses/{id}.subscriptionTier` vs `AppSession` | **`businesses/{businessId}.subscriptionTier` ብቻ** → SPEC §2.2 | | ☐ |
+| D20 | 💼 | V1 premium ባህሪያት | Manual entry / Export / Advanced reports — V1 ወይስ V2? | **ሁሉም ወደ V2** — V1 በ*መጠን* ብቻ ይለያይ → SPEC §5.3 (D21–D23) | **ሁሉም V2 — V1 ላይ አይሰራም**። ተወስኗል 2026-09-23 | ☑ |
+
+> ✅ **የተወሰኑ (2026-09-23):** D9=1 · D10=2 · D20=V2 · D21–D23=V2 · D24=2 · D25=grandfather
+> 🔢 **የጸኑ ቁጥሮች፦** Free **20/ቀን · 7 ቀን · 1 ሰራተኛ · 2 ባንክ** ፣ Premium **50/ቀን · 14 ቀን · 2 ሰራተኛ · 5 ባንክ**
+
+> `PREMIUM_SPEC.md` ተጨማሪ D21–D25 ይዟል — **ሁሉም ተወስነዋል** ☑
+
+#### 5.0.F ከውሳኔ በኋላ የሚደረግ ጽዳት
+
+- [ ] `KOTLIN_SYNC_ARCHITECTURE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md` → `archive/`
+- [ ] `TEST_SCENARIOS.md` — 8ቱ scenarios አሻሽል (3ቱ በ D1 ምክንያት ትርጉም የላቸውም)
+- [ ] `README.md` — FCM ቃል አስተካክል (V1 = Firestore listeners)
+- [ ] `lib/examples/` (ባዶ) ሰርዝ፣ `hs_err_pid*.log` + `firebase-debug.log` → `.gitignore`
+- [ ] `.env` በ git ውስጥ **አለመሆኑን** አረጋግጥ
+
 ### 5.1 Step 0 — ማጽዳት እና መወሰን (½ ቀን)
+
+> 💎 **Premium:** D21–D25 ወስን (V1 vs V2 ክፍፍል፣ expiry ባህሪ) → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §5.3, §6.1
 
 #### 5.1.1 ያልተመዘገበውን ስራ ጨርስ
 19ቱን ፋይል **commit አድርግ ወይም ጣል**። አሁን ባለበት ሁኔታ ማንኛውም ቀጣይ ስራ በማይታወቅ መሰረት ላይ ይቀመጣል።
 
-#### 5.1.2 አንድ አርክቴክቸር ምረጥ
-**Online-gated ን ምረጥ** (የመጨረሻው ውሳኔ ነው)። ከዚያ፦
-- `KOTLIN_SYNC_ARCHITECTURE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md` → `archive/` ውሰድ
-- `TEST_SCENARIOS.md` ውስጥ ያሉትን 8 scenarios አሻሽል — 3ቱ ትርጉም የላቸውም
-- `owners` pointer collection ያስፈልግ አያስፈልግ ወስን
+#### 5.1.2 ውሳኔዎቹን ስጥ
+**§5.0 DECISION SHEET ሙላ** — 17ቱ ውሳኔዎች በሙሉ። ሁለቱ ብቻ (D9, D10) የንግድ ውሳኔ ናቸው፤ የተቀሩት ምክሩን ማጽደቅ ብቻ ነው።
 
-#### 5.1.3 የቁጥር ግጭቶችን ፍታ
-§6.3 ተመልከት — amount limits (50K vs 100K vs 1M)፣ employee counts።
+#### 5.1.3 ጽዳቱን ስራ
+§5.0.C, §5.0.D, §5.0.F ተመልከት — የሰነድ ጥገና፣ የኮድ ጥገና፣ archive።
 
-#### 5.1.4 Rule 18 ጥሰት አስተካክል
-`payment_messages_service.dart` ወደ `businesses/{businessId}/paymentEvents/` ቀይር (ወይም Rule 18 ን በይፋ አሻሽል)።
+#### 5.1.4 Commit
+ውሳኔዎቹን እና ጽዳቱን በአንድ commit ዝጋ። ከዚህ በኋላ ብቻ ወደ Step 1 ሂድ።
 
 ### 5.2 Step 1 — Build & Deploy (½ ቀን)
+
+> 💎 **Premium:** `firestore.rules` የዕለት ገደብ (20/50) **server-side** ያስፈጽም → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §3
 
 1. **Gradle timeout ፍታ** — `gradle.properties` ውስጥ heap ጨምር፣ `hs_err_pid*.log` ተመልከት
 2. `flutter build apk --debug` → APK
@@ -377,6 +457,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 ### 5.4 Step 3 — Parser Truth (½ ቀን)
 
+> 💎 **Premium:** እዚህ የምታገኘው regex ወደ Task 9 (Remote Config) ይሄዳል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6
+
 1. **እውነተኛ Telebirr SMS ናሙናዎች ሰብስብ** (ቢያንስ 5፣ የተለያዩ ቅርጾች፣ አማርኛ + እንግሊዝኛ)
 2. Regex ን በእነሱ ላይ ፈትን
 3. `background_notification_handler.dart` **parser imports አስተካክል** (አሁን null ይመልሳል)
@@ -387,25 +469,49 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 > **ይህ እውነተኛው ቀሪ ስራ ነው።**
 
 #### 5.5.1 Task 2 — Models & persistence
+
+> 💎 **Premium — ፕሪሚየም እዚህ ይወለዳል 🔴** `Entitlements` model + `EntitlementsService` እዚህ ይገንባ። ከዚህ በኋላ ያለው **ሁሉም** task ይህን ያነባል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.1
 `lib/models/` ባዶ ነው። `PaymentRequest`, `PaymentEvent`, `Claim` ፍጠር። Money = `int` minor units። Doc ID = `referenceId` (idempotency)። 30-ደቂቃ TTL።
 
 #### 5.5.2 Task 4 — Employee request form
+
+> 💎 **Premium:** `dailyPaymentLimit` ያንብብ — ቀሪ ቦታ አመልካች + ገደብ ሲደርስ submit መዝጋት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2
 Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ owner-confirm dialog (`EMPLOYEE_VERIFICATION_UX.md`)።
 
 #### 5.5.3 Task 6 — Matching + atomic claims
+
+> 💎 **Premium:** transaction ገደቡን ከ business doc ያንብብ — client limit **=** server rule limit → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.3
 Exact `amountMinor` + fuzzy name + 30-ደቂቃ forward-only window + `pending` status።
 Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 suggest፣ <0.5 manual።
 **Claims በ Firestore transaction ውስጥ** — first claim wins።
 🎯 target: 90%+ auto-match፣ <1% false positive፣ <500ms
 
 #### 5.5.4 Task 7 — Owner verification UI
+
+> 💎 **Premium:** `allowedBanks` ያንብብ — verification queue በተፈቀዱ ባንኮች ይጣራ → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.4
 Pending claims review፣ approve/reject፣ conflict resolution።
 > **"MATCH ≠ PAYMENT CONFIRMED"** — auto-match፣ human verification፣ conflict check፣ status change ሁሉም ያስፈልጋሉ።
 
 #### 5.5.5 Task 8 — Status updates
+
+> 💎 **Premium:** `retentionDays` ያንብብ — የሰራተኛ ታሪክ መስኮት = entitlement → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.5
 V1: Firestore realtime listeners (FCM አይደለም — §2.2)። `README.md` ን አስተካክል።
 
+#### 5.5.6 Task 9 — Remote Config regex 🔴
+
+> 💎 **Premium:** `allowedBanks` ያንብብ — የተፈቀዱ ባንኮች pattern ብቻ ይጫኑ → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6
+
+ባንኮች የ SMS አጻጻፋቸውን ሲቀይሩ — **app update ሳያደርጉ** regex መቀየር መቻል አለብዎት። ያለበለዚያ በየ ቅርጸት ለውጥ Play Store review (2–7 ቀን) ይጠብቃሉ፣ በዚያ ጊዜ ሁሉ **ክፍያዎች ይጠፋሉ**።
+
+Firebase Remote Config → `parser_patterns` JSON → signature verify → version check → ውድቅ ከሆነ hardcoded fallback።
+
+🔒 **Signature verification አማራጭ አይደለም** — የተጠለፈ regex ሐሰተኛ ክፍያ ይፈጥራል። ReDoS cap ደግሞ ያስፈልጋል።
+
+ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1።
+
 ### 5.6 Step 5 — Pre-launch (2–3 ሳምንት)
+
+> 💎 **Premium:** Task 11 = upgrade screen + manual approval **ብቻ**። entitlement logic አስቀድሞ ተሰርቷል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.8
 
 #### 5.6.1 🔴 Critical (ያለ እነሱ መልቀቅ አይቻልም)
 - Onboarding slides (4)
@@ -427,7 +533,7 @@ Notification settings፣ language persistence፣ functional contact support፣ F
 1. Gradle fix → APK → deploy rules  ← ½ ቀን   🚧 አጋጅ
 2. Device verification (8 ፈተናዎች)   ← 1 ቀን
 3. Parser truth (እውነተኛ SMS)        ← ½ ቀን
-4. ዋናው ምርት: Task 2,4,6,7,8        ← 3-4 ሳምንት  🔴 ትልቁ ስራ
+4. ዋናው ምርት: Task 2,4,6,7,8,9      ← 3-4 ሳምንት  🔴 ትልቁ ስራ (💎 premium አብሮ)
 5. Pre-launch: legal, onboarding    ← 2-3 ሳምንት
 ```
 
@@ -454,9 +560,44 @@ Notification settings፣ language persistence፣ functional contact support፣ F
 
 ተጨማሪ ወሳኝ ነጥቦች፦ Sender name **ግዴታ** (anonymous payment የለም)። ሶስት የተለያዩ timestamps (`sourceEventTime`, `notificationReceivedAt`, `createdAt`) — የጎደለውን **አትፍጠር**። Premium = backend entitlement (`allowedBanks`)፣ client flag አይደለም። Anti-spoofing: `com.cbe.mobile` እና `com.ethiotelecom.telebirr` ብቻ።
 
+#### 6.1.1 🔴 ተጨማሪ ሁለት ህጎች — ክራሽ እና ፍጥነት
+
+> እነዚህ ከላይ ካሉት 8ቱ ጋር **እኩል ደረጃ** አላቸው። በየ task ላይ ይረጋገጣሉ።
+
+| # | ህግ | ለምን |
+|---|---|---|
+| **C1** | **ክራሽ አይኖርም** — background callback ሁሉ በ try/catch ይታጠር | አፑ ከጀርባ ይሰራል። `NotificationListenerService` ላይ exception ቢወጣ **Android እንደገና ያስነሳዋል** → እንደገና ይወድቃል → **ክራሽ loop**። ተጠቃሚው clear data ወይም uninstall ካላደረገ አይቆምም። **ይህ አሁን በእውነት እየሆነ ያለ ችግር ነው** |
+| **C2** | **ፍጥነት** — UI thread ላይ ከባድ ስራ የለም፣ query ሁሉ `LIMIT` አለው፣ startup አይዘገይም | ተጠቃሚው ሱቅ ውስጥ ነው። አንድ ሰከንድ መዘግየት = የጠፋ ሽያጭ |
+
+**C1 የት ይተገበራል** (እነዚህ ሁሉ የ crash-loop ምንጮች ናቸው)፦
+
+```
+Kotlin  → NotificationListenerService.onNotificationPosted()  ← ዋናው አደጋ
+Kotlin  → WorkManager doWork()  ← Result.failure() ይመልስ እንጂ አይወድቅ
+Dart    → background isolate entry point
+Dart    → MethodChannel / EventChannel handler
+Dart    → Firestore snapshots() listener  ← onError ግዴታ ነው
+Dart    → StreamController subscription  ← onError ግዴታ ነው
+Dart    → SQLite ስራ ሁሉ
+```
+
+> ⚠️ **ዝም ያለ catch (`catch (_) {}`) ደግሞ አደጋ ነው።** ክራሽ ይከላከላል ግን ችግሩን ይደብቃል። ሁሌም **log አድርግ**፣ ከዚያ fail closed።
+> አሁን [`payment_limit_service.dart:209`](../lib/services/payment_limit_service.dart#L209) ላይ ባዶ `catch (_)` አለ — ይህ ንድፍ ነው መሆን ያለበት፣ ግን log ይጨመርበት።
+
+**C2 የሚለካው በዚህ ነው** (Step 2 device verification ላይ ይረጋገጣል)፦
+
+| መለኪያ | ጣሪያ |
+|---|---|
+| App cold start → የመጀመሪያ ገጽ | < 2 ሰከንድ |
+| SMS መጣ → local SQLite ተጻፈ | < 500ms |
+| የታሪክ ገጽ መከፈት | < 300ms (pagination ስለሆነ) |
+| Background battery (24 ሰዓት idle) | < 2% |
+| APK መጠን | < 40 MB |
+
 ### 6.2 ⚠️ በ `PAYBIRR_RULES.md` ውስጥ ያሉ ስህተቶች
 
 > ይህ ፋይል **ይስተካከል** — አሁን ራሱን ይቃረናል።
+> 👉 **ስራው በ §5.0.C ውስጥ ነው → D12–D15**
 
 #### 6.2.1 Rule 25 ሁለቴ አለ
 - መስመር 661: "Load Testing Required"
@@ -479,6 +620,8 @@ Rule 3 "✅ GOOD" ምሳሌ `timestamp.millisecondsSinceEpoch` በ composite ID 
 
 ### 6.3 🔢 የቁጥር ግጭቶች — መወሰን ያለባቸው
 
+> 👉 **ውሳኔ ለመስጠት፦ §5.0.B → D7–D11**
+
 | ነገር | ተቃራኒ እሴቶች | ምንጮች |
 |---|---|---|
 | **Max amount** | 50,000 / 100,000 / 1,000,000 ETB | Rule 25 / `EMPLOYEE_PAYMENT_REQUEST_RULES` / `PHASE3_COMPLETE_FLOW` |
@@ -497,7 +640,9 @@ Rule 3 "✅ GOOD" ምሳሌ `timestamp.millisecondsSinceEpoch` በ composite ID 
 |---|---|---|
 | **Telebirr regex ያልተረጋገጠ** | 🔴 ወሳኝ | የጠፉ ክፍያዎች ~90% ተጠርጣሪ ምክንያት። ምርቱ በዚህ ላይ ይቆማል |
 | **Killed-app capture ያልተፈተነ** | 🔴 ወሳኝ | የ ~600 መስመር headless ኮድ በፍጹም አልተሄደም |
-| **ዋናው ምርት አልተሰራም** | 🔴 ወሳኝ | Task 2,4,6,7,8 — matching/claim/verify የለም |
+| **ዋናው ምርት አልተሰራም** | 🔴 ወሳኝ | Task 2,4,6,7,8,9 — matching/claim/verify የለም |
+| **ባንክ regex በ APK ውስጥ ተቆልፏል** | 🔴 ወሳኝ | ባንክ ቅርጸት ሲቀይር Play Store review (2–7 ቀን) ይጠበቃል፤ በዚያ ጊዜ ክፍያ ይጠፋል። መፍትሄ፦ Task 9 |
+| **ፕሪሚየም ተበታትኗል** | 🔴 ወሳኝ | ሶስት flag፣ ሁለት limit ስርዓት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §9 |
 | **ሁለት ተቃራኒ አርክቴክቸሮች** | 🔴 ወሳኝ | አዲስ ገንቢ/agent የትኛውን እንደሚከተል አያውቅም |
 | **9 ቀን ያልተመዘገበ ስራ** | 🟠 ከፍተኛ | 609 መስመር auth/PIN ለውጥ፣ ሰነድ የለውም |
 | **Rule 18 ጥሰት በኮድ** | 🟠 ከፍተኛ | top-level `payment_events` collection |
@@ -548,6 +693,135 @@ Rule 3 "✅ GOOD" ምሳሌ `timestamp.millisecondsSinceEpoch` በ composite ID 
 2. **አዲስ ግጭት ስታገኝ** → §2.3 ወይም §6.3 ጨምር
 3. **አዲስ `.md` ፋይል አትፍጠር** — ይህንን አዘምን። 114 ፋይሎች ችግሩ እንዴት እንደተፈጠረ አትርሳ
 4. **"COMPLETE" ስትል** → §3.6 ላይ ✅ ተረጋግጧል ወይስ 📋 ተብሏል ብለህ ጥቀስ
+
+---
+
+## 10. ለሌላ AI / ገንቢ የሚሰጥ መመሪያ
+
+> አዲስ AI session ሲጀምሩ **ይህንን ገልብጠው ይለጥፉ**። `[...]` ያለውን ይሙሉ።
+
+```text
+PayBirr ፕሮጀክት ላይ ትሰራለህ።
+
+━━ መጀመሪያ አንብብ (እነዚህን ሁለቱን ብቻ) ━━
+1. .kiro/MASTER_GUIDE.md   — ሁኔታ፣ ቅደም ተከተል፣ ውሳኔዎች
+2. .kiro/PREMIUM_SPEC.md   — ፕሪሚየም በየ task ውስጥ እንዴት እንደሚሰራ
+
+በ .kiro/ ውስጥ 110+ ሌሎች .md ፋይሎች አሉ። እርስ በርስ ይቃረናሉ፣ ብዙዎቹም
+ጊዜ ያለፈባቸው ናቸው። ከ MASTER_GUIDE §0.2 authority order ውጭ አትመን።
+§0.3 ላይ የማይታመኑ ሰነዶች ተዘርዝረዋል።
+
+━━ ከየት ትጀምራለህ ━━
+MASTER_GUIDE §5 ተከተል፦ Step 0 → 1 → 2 → 3 → 4 → 5። ደረጃ አትዝለል።
+አሁን ያለሁበት፦ [Step ___ / Task ___]
+የዛሬ ስራ፦ [___]
+
+ይህን አንድ task ብቻ ስራ። ቀጣዩን አትጀምር። ካለቀ አቁመህ ሪፖርት አድርግ።
+ከዚህ ውጭ ያለ ችግር ካገኘህ — አታስተካክለው፣ ዝርዝሩን ንገረኝ ብቻ።
+
+━━ የስራ ህጎች ━━
+• ቅድሚያ መርምር፣ ውጤቱን አሳውቀኝ። ሳልፈቅድ ኮድ አትቀይር።
+• flutter test / flutter analyze / flutter build / Gradle አትሂድ።
+  እኔ ራሴ አደርጋለሁ። ያስፈልጋል ካልክ መጀመሪያ ንገረኝ።
+• አዲስ .md ፋይል አትፍጠር። MASTER_GUIDE ወይም PREMIUM_SPEC አዘምን።
+  (114 ፋይል ችግሩ እንዴት እንደተፈጠረ አትርሳ)
+• ✅ የተረጋገጠ (በመሳሪያ ላይ በእውነት ተሂዷል) እና 📋 የተባለ (ኮድ ተጽፏል ብቻ)
+  ለይተህ አሳውቅ። MASTER_GUIDE §3.6 ተመልከት። አታጋንን።
+• ኮድ እና ሰነድ ሲጋጩ — ኮዱን እመን፣ እና ግጭቱን ንገረኝ።
+• አዲስ ሀሳብ፣ አዲስ feature፣ አዲስ library አታምጣ። በ §5 ውስጥ ያለውን ብቻ ስራ።
+
+━━ 🔴 ጥራት — የማይደራደር (ከሁሉም ይቀድማል) ━━
+• ክራሽ ፈጽሞ አይኖርም። አፑ ከጀርባ ይሰራል — background ላይ ክራሽ ካደረገ
+  Android እንደገና ያስነሳዋል → ክራሽ loop → ተጠቃሚው clear data ወይም
+  uninstall ካላደረገ አይቆምም። ይህ አሁን ያለ እውነተኛ ችግር ነው።
+  ስለዚህ፦ NotificationListenerService፣ WorkManager፣ isolate፣ እና
+  ማንኛውም platform-channel callback ውስጥ ያለ ኮድ ሙሉ በሙሉ
+  try/catch ውስጥ ይሁን። exception ከድንበሩ አይውጣ። ሁሌም log አድርግ።
+• null / missing field / የተበላሸ JSON / የጠፋ network / የተከለከለ permission —
+  ሁሉም በግልጽ ይያዙ። fail closed (Rule 2)። ጸጥ ያለ ውድቀት አይኖርም።
+• ደህንነት አይቀንስም። Firestore rules፣ Rule 18 isolation፣ Rule 22
+  owner-only write፣ idempotency (Rule 19) — አንዱም አይላላም።
+• ፍጥነት፦ UI thread ላይ ከባድ ስራ አይሰራም (DB cleanup፣ VACUUM፣ parse፣
+  crypto፣ ትልቅ ዝርዝር)። ሁሉም history query LIMIT + pagination ይኑረው —
+  SELECT * ያለ LIMIT የተከለከለ ነው። startup አያዘገይም።
+• ኮድ ስትጽፍ፦ ይህ በ background ላይ በቀን በመቶዎች ጊዜ ይሰራል ብለህ አስብ።
+
+━━ 💎 የፕሪሚየም ህግ (የማይታለፍ) ━━
+• ፕሪሚየም ለብቻው የሚሰራ task አይደለም — በየ task ውስጥ አብሮ ይሰራል።
+• ቋሚ ቁጥር (20, 50, 7, 14, 1, 2) በቀጥታ አትጻፍ።
+  entitlements አንብብ። PREMIUM_SPEC §1, §3።
+• "COMPLETE" ከማለትህ በፊት PREMIUM_SPEC §8 Definition of Done አሟላ።
+
+━━ ወሰን (Scope Guard) ━━
+• PayBirr wallet / payment gateway / processor አይደለም።
+  ገንዘብ አያስቀምጥም፣ አያስተላልፍም፣ አያሰናዳም።
+• ሰራተኛ SMS አያነብም፣ PaymentEvent አይጽፍም (Rule 22)።
+• Money = integer minor units። Fail closed። Deterministic IDs።
+  MASTER_GUIDE §6.1 ተመልከት።
+```
+
+### 10.1 ለ"መርምር ብቻ" ስራ
+
+ኮድ እንዲቀይር ካልፈለጉ፣ ከላይ ካለው በኋላ ይህን ይጨምሩ፦
+
+```text
+ይህ የምርመራ ስራ ነው። ምንም ፋይል አትቀይር፣ አትፍጠር፣ አትሰርዝ።
+አንብብ → አወዳድር → ግኝቱን በዝርዝር አሳውቀኝ።
+መቀየር ያለበት ነገር ካገኘህ — ምን፣ የት፣ ለምን ብለህ ንገረኝ እንጂ አታድርገው።
+```
+
+### 10.2 🔁 ከየ**ትዕዛዝ** በፊት የሚለጠፍ (አጭሩ)
+
+> §10 ያለው ረጅሙ **session ሲጀመር አንዴ** ነው። ይህ አጭሩ ደግሞ **በየአዲስ ትዕዛዙ** ይለጠፋል።
+> AI ረጅም ውይይት ውስጥ ህጎቹን ይረሳል — ይህ አጭር ማስታወሻ ያንን ይከላከላል።
+
+```text
+━━ ማስታወሻ (በየትዕዛዙ) ━━
+1. ይህን አንድ ስራ ብቻ። ቀጣዩን አትጀምር። ከወሰን አትውጣ። አዲስ ሀሳብ አታምጣ።
+2. ክራሽ አይኖርም — background callback ሁሉ try/catch። fail closed።
+3. ደህንነት እና error handling አይላላም። ፍጥነት አይቀንስም። UI thread ንጹህ ይሁን።
+4. ቋሚ ቁጥር (20/50/7/14/1/2) አትጻፍ — entitlements አንብብ።
+5. flutter test/analyze/build እና Gradle አትሂድ። እኔ አደርጋለሁ።
+6. ስትጨርስ በ §10.3 ቅርጸት ሪፖርት አድርግ።
+```
+
+### 10.3 ✅ ስራ ሲያልቅ የሚሰጥ ሪፖርት (የግዴታ)
+
+> **AI ራሱ እንዳይረሳ፣ እርስዎም ለመገምገም።** ያለ ይህ ሪፖርት አንድም task "አልቋል" አይባልም።
+
+```text
+━━ የተጠናቀቀ ስራ ሪፖርት ━━
+Step / Task:      [ለምሳሌ Step 4 / Task 2]
+ቀን:               [2026-__-__]
+
+1. የተሰራው (በአጭሩ 2–3 መስመር)
+2. የተነኩ ፋይሎች   — ሙሉ path + ምን ተቀየረ (አንድ መስመር በፋይሉ)
+3. ✅ የተረጋገጠ    — በእውነት የተፈተሸ ምንድነው
+   📋 ያልተረጋገጠ   — ኮድ ተጽፏል ግን አልተፈተሸም (እርስዎ የሚሞክሩት)
+4. 💎 Premium     — የትኞቹ entitlements ተነበቡ? ቋሚ ቁጥር የለም? (SPEC §8)
+5. 🔴 ደህንነት/ክራሽ  — አዲስ try/catch የት ተጨመረ? fail-closed ተጠብቋል?
+6. ⚠️ ያልተሰራ/የቀረ  — በግልጽ
+7. 🐛 የተገኘ ችግር   — ግን ያልተነካ (ከወሰን ውጭ ስለሆነ)
+8. ➡️ ቀጣዩ ስራ     — በ §5 መሰረት ምንድነው
+
+ከዚያ .kiro/PROGRESS.md ላይ አንድ ረድፍ ጨምር። (ያ ብቸኛው መዝገብ ነው)
+```
+
+> 📌 **ለምን `PROGRESS.md`፦** ውይይቱ ሲያልቅ ወይም AI ሲቀየር ትዝታው ይጠፋል። `PROGRESS.md` ግን ይቀራል። አዲሱ AI እሱን አንብቦ **የት እንደደረሱ በትክክል ያውቃል** — ወደኋላ መመለስ ወይም መዝለል አይኖርም።
+
+### 10.4 🌐 ገደብ ሲያልቅ — ወደ ውጭ AI ኮፒ-ፔስት
+
+የ Claude ገደብ ሲያልቅ ሌላ AI (web chat) ይጠቀማሉ። ግን ያ AI **ፋይሎችዎን አያይም**። ስለዚህ፦
+
+| ደረጃ | ምን ያድርጉ |
+|---|---|
+| 1 | [`AI_CONTEXT.md`](AI_CONTEXT.md) **በሙሉ** ገልብጠው ይለጥፉ — ያ ራሱን የቻለ ሙሉ ማብራሪያ ነው |
+| 2 | ከ §10.2 ያለውን አጭር ማስታወሻ ይጨምሩ |
+| 3 | የሚሰሩበትን **ፋይል ይዘት** ገልብጠው ይለጥፉ (AI ሊያነበው አይችልም) |
+| 4 | "ሙሉ ፋይሉን መልሰህ ስጠኝ፣ ቁራጭ አይደለም" ይበሉ — ኮፒ-ፔስት ለማድረግ ይቀላል |
+| 5 | ውጤቱን ሲለጥፉ — **ከመለጠፍዎ በፊት** §10.3 ሪፖርት ይጠይቁ |
+
+> ⚠️ **አደጋ፦** የውጭ AI MASTER_GUIDE ን አላነበበም። "ይህን አሻሽልልኝ" ካሉት **አዲስ ሀሳብ ይጨምራል**፣ ቋሚ ቁጥር ይጽፋል፣ ወሰን ያልፋል። ስለዚህ §10.2 ያለውን አጭር ህግ **ሁሌም** አብረው ይለጥፉ።
 
 ---
 

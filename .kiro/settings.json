@@ -1,9 +1,78 @@
 {
-  "kiro.defaultModel": "gemini-1.5-pro",
-  "kiro.models": {
-    "gemini-1.5-pro": {
-      "provider": "google",
-      "apiKey": "${GOOGLE_API_KEY}"
+  "dart.flutterCreatePlatforms": [
+    "android",
+    "ios",
+    "web"
+  ],
+  "editor.formatOnSave": true,
+  "editor.formatOnPaste": true,
+  "editor.defaultFormatter": "Dart-Code.dart-code",
+  "explorer.confirmDragAndDrop": false,
+  "http.proxyStrictSSL": false,
+  "roo-cline.debug": false,
+  "roo-cline.allowedCommands": [
+    "git log",
+    "git diff",
+    "git show"
+  ],
+  "roo-cline.deniedCommands": [],
+  "chat.tips.enabled": false,
+  "github.copilot.chat.agentDebugLog.fileLogging.enabled": true,
+  "supermaven.enableFixWithSupermaven": true,
+  "workbench.editor.empty.hint": "hidden",
+  "amazonQ.suppressPrompts": {
+    "amazonQChatDisclaimer": true,
+    "amazonQChatPairProgramming": true
+  },
+  "kiro.path": "C:/Windows/kiro-cli.exe",
+  "kiro.cliPath": "C:/Windows/kiro-cli.exe",
+  "kiro.executablePath": "C:/Windows/kiro-cli.exe",
+  "kiro.customCliPath": "C:/Windows/kiro-cli.exe",
+  "terminal.integrated.env.windows": {
+    "PATH": "C:\\Windows;${env:PATH}",
+    "NODE_TLS_REJECT_UNAUTHORIZED": "0"
+  },
+  "kiroAgent.enableTabAutocomplete": true,
+  "workbench.preferredDarkColorTheme": "Kiro Light",
+  "diffEditor.maxComputationTime": 0,
+  "codeium.enableConfig": {
+    "*": true,
+    "dart": false
+  },
+  "kiroAgent.trust.defaultScope": "user",
+  "terminal.integrated.commandsToSkipShell": [
+    "kilo-code.new.agentManagerOpen",
+    "kilo-code.new.agentManager.showTerminal",
+    "kilo-code.new.agentManager.previousTerminal",
+    "kilo-code.new.agentManager.nextTerminal"
+  ],
+  "kilo-code.new.showTaskTimeline": true,
+  "kilo-code.new.agentWorkStyle": "skipped",
+  "files.autoSave": "afterDelay",
+  "coderabbit.agentType": "Kilo Code",
+  "kiroAgent.agentAutonomy": "Supervised",
+  "kiroAgent.notifications.agent.failure": true,
+  "kiroAgent.notifications.agent.success": true,
+  "kilo-code.new.autoApprove.enabled": false,
+  "claudeCode.disableLoginPrompt": true,
+  "claudeCode.environmentVariables": [
+    {
+      "name": "ANTHROPIC_AUTH_TOKEN",
+      "value": "sk-gw-2o-tjZYgIt-QNh_Qrwa-5DUC9LQswUaUkt6wiSpSiAk"
+    },
+    {
+      "name": "ANTHROPIC_BASE_URL",
+      "value": "https://selora.lol"
+    },
+    {
+      "name": "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY",
+      "value": "1"
+    },
+    {
+      "name": "ANTHROPIC_MODEL",
+      "value": "claude-sonnet-5"
     }
-  }
+  ],
+  "claudeCode.preferredLocation": "panel",
+  "http.proxy": "http://192.168.42.129:8080"
 }
