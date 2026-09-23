@@ -1,0 +1,16 @@
+{
+  "name": "vercel-ai-gateway",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Vercel AI Gateway integration",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node test-api.js"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^0.0.66",
+    "ai": "^3.0.0",
+    "dotenv": "^16.0.0"
+  }
+}
