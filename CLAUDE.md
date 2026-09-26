@@ -1,0 +1,73 @@
+# PayBirr — ለ AI የሚሰጥ ቋሚ መመሪያ
+
+> ይህ ፋይል **በራሱ** ይነበባል። ባለቤቱ መንገር አያስፈልገውም።
+
+## 🧭 መጀመሪያ ይህን አድርግ (በየ session)
+
+1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻውን ረድፍ** አንብብ። የት እንዳለን ያ ይነግርሃል
+2. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — ሙሉ ማዘዣ (ፕሮጀክቱ፣ ቁጥሮች፣ ህጎች፣ ሪፖርት ቅርጸት)
+3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 — የዚያ Step/Task ክፍል **ብቻ**
+4. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — የዚያ task premium contract
+5. የ task ዝርዝር requirements → [`.kiro/task_specs/`](.kiro/task_specs/)
+6. ስራ ሲያልቅ → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ አዲስ ቃላት ጨምር (ህግ 16)
+
+⚠️ በ `.kiro/` ውስጥ 110+ ሌሎች `.md` አሉ። **ይቃረናሉ። አትመናቸው።** ስልጣኑ MASTER_GUIDE §0.2 ላይ ነው።
+
+---
+
+## 🔴 የማይደራደሩ 17 ህጎች
+
+**ስራ**
+1. **አንድ task ብቻ።** ቀጣዩን አትጀምር። ካለቀ አቁመህ ሪፖርት አድርግ
+2. **አዲስ ሀሳብ/feature/library አታምጣ።** MASTER_GUIDE §5 ውስጥ ያለውን ብቻ። ከወሰን ውጭ ችግር ካገኘህ **ንገር እንጂ አታስተካክል**
+3. **ነባር የሚሰራ ኮድ አትፍርስ።** refactor አትጀምር። ፋይል/function አትሰይም። task የማይፈልገውን ፋይል አትንካ
+4. **ማንኛውም መሰረዝ (ፋይል · collection · field · schema) ከመደረጉ በፊት ይጠየቅ**
+
+**ገንዘብ**
+5. **ገንዘብ = integer minor units** (`amountMinor`)። `double` ለ ማሳያ **ብቻ**። rounding = የተሳሳተ ብር
+6. **ክፍያ አይጠፋ።** parse ከተደረገ በኋላ ጸጥ ብሎ አይጣል። ሁሌም local ይጻፍ፣ ከዚያ sync ይሞከር
+7. **ክፍያ አይደገም።** doc ID = `referenceId` (idempotency)። ተመሳሳይ SMS ሁለቴ = ሁለቴ የተቆጠረ ገንዘብ
+
+**ክራሽ እና ፍጥነት**
+8. **ክራሽ አይኖርም።** `NotificationListenerService` · WorkManager · isolate · MethodChannel · Firestore listener (`onError` ግዴታ) · SQLite — ሁሉም try/catch ውስጥ።
+   🚫 ባዶ `catch (_) {}` **የተከለከለ** — ክራሽ ይደብቃል፣ ክፍያ ያጠፋል። ሁሌም log፣ ከዚያ fail closed
+9. **ፍጥነት፦** UI thread ላይ ከባድ ስራ የለም (parse · DB cleanup · VACUUM · crypto)። query ሁሉ `LIMIT` + pagination። startup < 2 ሰከንድ
+10. **ደካማ መሳሪያ አስብ፦** 2GB RAM Android Go · Tecno/Infinix/Xiaomi (background አጥፊ OEM) · የተቆራረጠ network · battery < 2%/ቀን
+
+**ደህንነት**
+11. **የግል መረጃ አይወጣ።** `localRawPayload` (ጥሬ SMS) መሳሪያውን **በፍጹም አይለቅም**። Firestore/log/crash-report ላይ አይገባም። ⚖️ Play Store `NotificationListenerService` ፖሊሲ — ጥሬ notification ወደ server ከሄደ **አፑ ይታገዳል**
+12. **Firestore rules አይላላም።** Rule 18 business isolation · Rule 22 owner-only PaymentEvent · fail closed። ⚠️ Spark (ነፃ) plan፦ 50k read / 20k write በቀን — listener leak ሁሉንም ሱቆች ያቆማል
+
+**💎 Premium**
+13. ቋሚ ቁጥር (`20` `50` `7` `14` `1` `2`) አትጻፍ → `entitlements` አንብብ። V1 premium በ**መጠን** ብቻ ይለያያል
+
+**⚙️ አካባቢ**
+14. `flutter test` / `analyze` / `build` እና Gradle **አትሂድ**። ባለቤቱ ራሱ ያደርጋል
+15. በ `.kiro/` ስር አዲስ `.md` አትፍጠር — ከ `.kiro/work/STEP_-TASK_.md` እና `.kiro/GLOSSARY.md` (append-only) በስተቀር
+
+**📚 ማስተማር**
+16. **ባለቤቱ የኮድ እውቀት የለውም፣ ግን መማር ይፈልጋል።** ስራ ሲያልቅ በሪፖርቱ መጨረሻ `📚 ትምህርት` ጨምር፦ በዚህ task ውስጥ **በእውነት የተጠቀምከውን** ከ**3 ያልበለጠ** ጽንሰ-ሀሳብ · አንዳንዱን **በ2 መስመር በአማርኛ** · ምሳሌው ከ PayBirr ራሱ ይውጣ።
+    አዲስ ቃል ከተጠቀምክ → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ **አንድ መስመር** ጨምር (ነባሩን አትቀይር)።
+    🚫 ትምህርት ቤት አትክፈት። tutorial · የቤት ስራ · "ይህን አንብብ" አትስጥ። ትምህርቱ ከተሰራው ስራ **ብቻ** ይውጣ
+
+**🔄 ማስረከብ (Handoff)**
+17. ባለቤቱ **"አቁም"** ወይም **"handoff"** ካለ — task ባልጨረስክም፦ (a) የደረስክበትን ቦታ በትክክል ንገር · (b) የተነኩ ፋይሎች ዝርዝር ስጥ · (c) **ቀጣዩ AI የሚጀምረውን አንድ አረፍተ ነገር** ጻፍ · (d) `PROGRESS.md` ላይ ረድፍ ጨምር። **ግማሽ የተሰራ ስራ ሳይመዘገብ አይተው።**
+
+---
+
+## ✅ ስራ ሲያልቅ (የግዴታ 3ቱም)
+
+ባለቤቱ **ኮድ አያውቅም**። ስራውን ውጭ ላለ AI አሳይቶ ያስገመግማል።
+
+1. **ሪፖርት** → `AI_CONTEXT.md` §5 ቅርጸት። የተነኩ ፋይሎች 🆕/✏️/🗑️ ተለይተው + "ለውጭ ግምገማ የሚያስፈልጉ" ዝርዝር
+2. **`.kiro/work/STEP_-TASK_.md`** ይጻፍ (`work/_TEMPLATE.md` ተጠቀም) — **ዝርዝሩ እዚያ ብቻ**
+3. **`MASTER_GUIDE.md` §5** — checkbox `[x]` + **ሊንክ ብቻ**  ·  **`PROGRESS.md`** — አንድ ረድፍ
+
+ሁሌም ✅ **የተረጋገጠ** (በመሳሪያ ተሂዷል) እና 📋 **የተባለ** (ኮድ ተጽፏል ብቻ) ለይ። **አታጋንን።**
+
+---
+
+## 🚫 PayBirr ምን አይደለም
+
+wallet አይደለም · payment gateway አይደለም · processor አይደለም። ገንዘብ አያስቀምጥም፣ አያስተላልፍም። **ያነባል እና ያረጋግጣል ብቻ።**
+ሰራተኛ SMS አያነብም፣ `PaymentEvent` አይጽፍም።

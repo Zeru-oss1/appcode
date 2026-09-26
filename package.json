@@ -1,6 +1,7 @@
 {
   "name": "paybirr-admin",
   "version": "1.0.0",
+  "type": "module",
   "description": "PayBirr Firebase Admin Scripts",
   "scripts": {
     "users:list": "node scripts/manage_users.js list",
@@ -8,9 +9,28 @@
     "users:disconnect": "node scripts/manage_users.js disconnect",
     "users:reconnect": "node scripts/manage_users.js reconnect",
     "users:delete": "node scripts/manage_users.js delete",
-    "users:disconnect-all-employees": "node scripts/manage_users.js disconnect-all-employees"
+    "users:disconnect-all-employees": "node scripts/manage_users.js disconnect-all-employees",
+    "v0:generate": "node index.js"
   },
   "dependencies": {
-    "firebase-admin": "^12.0.0"
-  }
+    "dotenv": "^18.0.3",
+    "firebase-admin": "^12.0.0",
+    "v0-sdk": "^0.16.7"
+  },
+  "main": "index.js",
+  "directories": {
+    "lib": "lib",
+    "test": "test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abbest-max/paybirr.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Abbest-max/paybirr/issues"
+  },
+  "homepage": "https://github.com/Abbest-max/paybirr#readme"
 }

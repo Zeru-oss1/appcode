@@ -1,0 +1,68 @@
+# PayBirr — መዝገበ ቃላት (ለባለቤቱ)
+
+> 📚 **ይህ ፋይል የባለቤቱ የመማሪያ ፋይል ነው።**
+>
+> **ለ AI፦** አዲስ ቃል ሲጠቀሙ **አንድ መስመር** ብቻ ጨምሩ። ነባሩን **አትቀይሩ**። ፍቺው በአማርኛ፣ ምሳሌው ከ PayBirr ራሱ ይውጣ።
+> **ለባለቤቱ፦** ያልገባዎት ቃል ሲያጋጥም "ይህ ምንድነው? በ GLOSSARY ጨምረው" ይበሉ።
+
+---
+
+## 🧱 መሰረታዊ
+
+| ቃል | ምንድነው | በ PayBirr ውስጥ |
+|---|---|---|
+| **Flutter / Dart** | አፑ በሁለቱም (Android/iOS) እንዲሰራ የሚያደርግ መሳሪያ። Dart = የሚጻፍበት ቋንቋ | `lib/` ውስጥ ያለው ሁሉ |
+| **Kotlin** | የ Android ራሱ ቋንቋ። Flutter የማይችለውን ስራ ይሰራል | SMS notification ማንበብ (`android/` ውስጥ) |
+| **function** | አንድ የተወሰነ ስራ የሚሰራ የኮድ ክፍል። ስም አለው፣ ተጠርቶ ይሰራል | `parsePayment()` — SMS ወስዶ ብሩን ያወጣል |
+| **class / model** | አንድ ነገርን የሚወክል ቅርጽ። "ክፍያ = ቀን + መጠን + ቁጥር" | `PaymentEvent` · `Entitlements` |
+| **library / package** | ሌላ ሰው የጻፈውን ኮድ መጠቀም። ራስህ እንዳትጽፍ | `sqflite` (local DB) · `firebase_auth` |
+
+## 🗄️ ውሂብ ማስቀመጥ
+
+| ቃል | ምንድነው | በ PayBirr ውስጥ |
+|---|---|---|
+| **Firestore** | በ internet ላይ ያለ ውሂብ ማስቀመጫ (Google)። ሁሉም ስልክ ያየዋል | ሱቆች · ሰራተኞች · የተረጋገጡ ክፍያዎች |
+| **SQLite (local DB)** | **በስልኩ ውስጥ** ብቻ ያለ ውሂብ ማስቀመጫ። internet አያስፈልገውም | `local_database.dart` — ገደብ ሲያልፍ ክፍያ እዚህ ይቀራል |
+| **collection / doc / field** | Firestore ቅርጽ፦ collection = ማህደር · doc = ፋይል · field = በውስጡ ያለ መረጃ | `businesses` (collection) → `abc123` (doc) → `subscriptionTier` (field) |
+| **query** | "እነዚህን ብቻ አምጣልኝ" ብሎ መጠየቅ | "የዚህ ሱቅ የዛሬ ክፍያዎች" |
+| **LIMIT / pagination** | በአንዴ ስንት ብቻ ይመጣ። 1000 ክፍያ በአንዴ ከመጣ አፑ ይቀዘቅዛል | ታሪክ ገጽ — 20 ብቻ፣ ሲሸብልል ተጨማሪ |
+| **index** | ውሂብ በፍጥነት ለማግኘት የሚሰራ አቋራጭ። ግን ማስቀመጥን ያዘገየዋል | `local_database.dart` ላይ 5 index አሉ |
+| **VACUUM** | የተሰረዘ ውሂብ የያዘውን ቦታ በእውነት ማስለቀቅ | በወር አንዴ · **በፍጹም** ባለቤቱ አፑን ሲጠቀም አይሰራ |
+
+## 🔐 ደህንነት እና ገንዘብ
+
+| ቃል | ምንድነው | በ PayBirr ውስጥ |
+|---|---|---|
+| **minor units** | ገንዘብን በሳንቲም መቁጠር። 19.99 ብር = **1999** | `amountMinor` — 19.99 ብሎ ማስቀመጥ ሳንቲም ያጠፋል |
+| **idempotency** | አንድ ነገር ሁለቴ ቢመጣም አንዴ ብቻ መቆጠር | doc ID = `referenceId` → ተመሳሳይ SMS ሁለቴ ሽያጭ አያስመስልም |
+| **fail closed** | እርግጠኛ ካልሆኑ **ወደ ያነሰው ፈቃድ** መመለስ | Firebase ካልተነበበ "ነፃ" ይባል፣ "ምናልባት ፕሪሚየም" አይባል |
+| **Firestore rules** | በ server ላይ ያለ ጠባቂ። ስልኩ ቢሰበርም ማንም ማለፍ አይችልም | ሰራተኛ ክፍያ አይጽፍም · የሌላ ሱቅ አያይም |
+| **Entitlements** | "ይህ ሱቅ ምን ያህል ይፈቀድለታል" የሚል አንድ ዝርዝር | ሰራተኛ 1/2 · ክፍያ 20/50 · ታሪክ 7/14 |
+
+## ⚙️ ከበስተጀርባ መስራት
+
+| ቃል | ምንድነው | በ PayBirr ውስጥ |
+|---|---|---|
+| **NotificationListenerService** | Android ላይ የሚመጡ notification ማንበብ የሚፈቅድ | የባንክ SMS ማንበቢያው። ⚖️ ጥሬውን ወደ internet ከላከ Google አፑን **ያግዳል** |
+| **WorkManager** | አፑ ተዘግቶም ስራ የሚያሰራ Android መሳሪያ | ያልተላኩ ክፍያዎችን በኋላ መላክ |
+| **background / foreground** | foreground = አፑ ተከፍቶ · background = ተዘግቶ ግን እየሰራ | ክራሹ የሚሆነው **background** ላይ ነው |
+| **UI thread** | ስዕሉን የሚሰራው መስመር። እዚህ ላይ ከባድ ስራ ከተሰራ አፑ **ይቀዘቅዛል** | parse · DB cleanup · VACUUM — ሁሉም ከዚህ ውጭ |
+| **isolate** | ለብቻው የሚሰራ ሁለተኛ መስመር። UI እንዳይቀዘቅዝ | SMS parsing |
+| **listener** | "ይህ ሲቀየር ንገረኝ" ብሎ የሚቀመጥ ጠባቂ | ፕሪሚየም ወደ free ሲቀየር አፑ ራሱ ያውቃል። ⚠️ ስራው ሲያልቅ `dispose` መደረግ አለበት |
+| **try / catch** | "ቢሳሳት አፑ አይውደቅ" ብሎ ኮድ መጠቅለል | ሁሉም background ስራ በዚህ ውስጥ። 🚫 ባዶ `catch (_) {}` **የተከለከለ** |
+| **crash loop** | አፑ ወደቀ → Android እንደገና አስነሳው → እንደገና ወደቀ → ... | አሁን ያለው ችግር። clear data ካልተደረገ አይቆምም |
+| **log** | "ምን ተፈጠረ" ብሎ ኮዱ የሚጽፈው ማስታወሻ። ችግር ለማግኘት | `adb logcat` ብለው ያዩታል |
+| **regex** | ጽሁፍ ውስጥ ቅርጽ የሚፈልግ ቀመር | SMS ውስጥ "1,250.00 ብር" የሚለውን ማግኘት |
+| **Remote Config** | አፕ ሳያዘምኑ ከ Firebase ቅንብር መቀየር | ባንኩ የ SMS ቅርጹን ሲቀይር regex ማዘመን |
+| **quota** | ነፃ plan የሚፈቅደው ጣሪያ | Spark፦ 50,000 read / 20,000 write **በቀን** |
+
+## 🛠️ የስራ ቃላት
+
+| ቃል | ምንድነው | ለምን ያገለግላል |
+|---|---|---|
+| **commit** | የተሰራውን ስራ "አስቀምጥ" ብሎ በ git መዝገብ | ችግር ሲፈጠር ወደኋላ መመለስ ይቻላል |
+| **refactor** | ባህሪውን ሳይቀይሩ ኮዱን ማስተካከል | ⚠️ AI ራሱ ወስኖ **እንዳያደርገው** — የሚሰራውን ይሰብራል |
+| **test (unit test)** | ኮዱ ትክክል መስራቱን የሚፈትን ሌላ ኮድ | "ነፃ ሱቅ 20 ብቻ ይፈቀድለታል" ብሎ ማረጋገጥ |
+| **build / APK** | ኮዱን ወደ ስልክ ሚጫን ፋይል መቀየር | `flutter build apk` |
+| **deploy** | rules/config ወደ Firebase መላክ | `firebase deploy --only firestore:rules` |
+| **commit ሳይደረግ የቀረ (uncommitted)** | የተሰራ ግን ያልተመዘገበ ስራ | አደገኛ — ሊጠፋ ይችላል |

@@ -7,6 +7,18 @@
 
 ---
 
+> ## 📂 የሰነዶች ካርታ — በአጭሩ
+>
+> | ፋይል | ለምን |
+> |---|---|
+> | 🧭 **[`AI_CONTEXT.md`](AI_CONTEXT.md)** | **ለ AI የሚለጠፍ ማዘዣ።** ትዕዛዝ ከመስጠት በፊት ይለጠፋል |
+> | 📍 **[`PROGRESS.md`](PROGRESS.md)** | **የት ደረስን።** የመጨረሻው ረድፍ = አሁን ያለንበት |
+> | 📘 **`MASTER_GUIDE.md`** (ይህ) | ሁኔታ · ቅደም ተከተል · ውሳኔዎች · ህጎች |
+> | 💎 **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም በየ task እንዴት እንደሚሰራ |
+> | 📁 **[`work/`](work/)** | የየ task ዝርዝር ሪፖርት — አንድ task = አንድ ፋይል |
+
+---
+
 ## 0. ይህን ሰነድ እንዴት መጠቀም
 
 ### 0.1 ለምን ተሰራ
@@ -334,6 +346,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 1. **Gradle `assembleDebug` timeout (180s)** → APK የለም → የ headless isolate ኮድ **በፍጹም አልተሄደም**
 2. **`owners` collection Firestore rules አልተዘረጉም** — ግን online-gated pointer docs unused ስላደረገ፣ **ይህ አሁን ላያስፈልግ ይችላል** (ውሳኔ ይፈልጋል)
 3. **`functions/` ባዶ** → FCM push ለሰራተኞች የማይቻል (Blaze plan ደግሞ ያስፈልጋል)
+4. 🔴 **Background ክራሽ loop** — ባለቤቱ እንደዘገበው አፑ ከጀርባ **ደጋግሞ ይወድቃል**፣ እና `clear data` ወይም `uninstall` ካልተደረገ **አይቆምም**። ይህ የ Android ባህሪ ነው፦ `NotificationListenerService` ወድቆ Android እንደገና ያስነሳዋል → እንደገና ይወድቃል → loop። **Step 2 (device verification) ላይ የመጀመሪያው የሚመረመር ነገር ይህ ነው።** ህጉ፦ §6.1.1 C1
 
 ---
 
@@ -446,6 +459,16 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 የ **capture pipeline** ን አረጋግጥ — ይህ ያለ ማረጋገጫ ሁሉም ነገር ግምት ነው፦
 
+> 🔴 **ከሁሉም በፊት፦ የ ክራሽ loop ችግር።** ባለቤቱ እንደዘገበው አፑ ከጀርባ ደጋግሞ ይወድቃል እና clear data/uninstall ካልተደረገ አይቆምም። **ይህ ከማንኛውም ሌላ ፈተና በፊት ይመርመር።**
+>
+> ```
+> adb logcat -b crash          ← የክራሹን stack trace ያሳያል
+> adb logcat | grep -i paybirr
+> ```
+> ተጠርጣሪዎች፦ `NotificationListenerService.onNotificationPosted()` · WorkManager `doWork()` · background isolate entry · Firestore listener ያለ `onError`።
+> ህጉ፦ §6.1.1 **C1** — ሁሉም background callback try/catch ውስጥ፣ ባዶ catch ግን አይሁን።
+
+- [ ] 🔴 **ክራሽ loop ተመርምሮ ተስተካክሏል** (ከሁሉም ይቀድማል)
 - [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
 - [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
 - [ ] Screen off / Doze survival
@@ -692,11 +715,20 @@ Rule 3 "✅ GOOD" ምሳሌ `timestamp.millisecondsSinceEpoch` በ composite ID 
 1. **ስራ ስትጨርስ** → §3 (የተሰራው) እና §4 (የት ነን) አዘምን
 2. **አዲስ ግጭት ስታገኝ** → §2.3 ወይም §6.3 ጨምር
 3. **አዲስ `.md` ፋይል አትፍጠር** — ይህንን አዘምን። 114 ፋይሎች ችግሩ እንዴት እንደተፈጠረ አትርሳ
+   **ብቸኛው ልዩነት፦** `.kiro/work/STEP_-TASK_.md` — አንድ task ሲያልቅ አንድ ፋይል። [`work/_TEMPLATE.md`](work/_TEMPLATE.md) ተጠቀም
 4. **"COMPLETE" ስትል** → §3.6 ላይ ✅ ተረጋግጧል ወይስ 📋 ተብሏል ብለህ ጥቀስ
+5. **አንድ task ሲያልቅ ሶስቱም ይደረጋሉ**፦
+   - `.kiro/work/STEP_-TASK_.md` ይጻፍ (ዝርዝሩ **እዚያ ብቻ**)
+   - ከዚህ ሰነድ §5 ላይ checkbox `[x]` + **ሊንኩ ብቻ** → `→ [ዝርዝር](work/STEP4-TASK2.md)`
+   - [`PROGRESS.md`](PROGRESS.md) ላይ **አንድ ረድፍ** ይጨመር
+   > ⚠️ ዝርዝር እዚህ **አይጻፍም**። ሊንክ ብቻ። አለበለዚያ ይህ ሰነድ ያብጣል
 
 ---
 
 ## 10. ለሌላ AI / ገንቢ የሚሰጥ መመሪያ
+
+> 🧭 **ቀላሉ መንገድ፦ [`AI_CONTEXT.md`](AI_CONTEXT.md) ን ገልብጠው ይለጥፉ።** ያ ራሱን የቻለ፣ አጭር፣ እና ለውጭ AI ጭምር የሚሰራ ነው።
+> ከታች ያለው ረጅሙ ስሪት የበለጠ ዝርዝር ሲፈልጉ ነው።
 
 > አዲስ AI session ሲጀምሩ **ይህንን ገልብጠው ይለጥፉ**። `[...]` ያለውን ይሙሉ።
 
