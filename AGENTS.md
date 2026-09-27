@@ -1,0 +1,127 @@
+# AGENTS.md — PayBirr
+
+> 🇪🇹 **ለባለቤቱ፦** ይህ ፋይል ከ VS Code **ውጭ** ላሉ AI ነው (Codex · Cursor · Copilot · Jules · GitHub-connected chat)።
+> በእንግሊዘኛ የተጻፈው **ሆን ተብሎ ነው** — አብዛኛው AI በእንግሊዘኛ ህግን በተሻለ ይከተላል።
+> ሙሉው መመሪያ በአማርኛ [`CLAUDE.md`](CLAUDE.md) እና [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) ላይ ነው።
+
+---
+
+## 🛑 STOP — read these 3 files BEFORE touching any code
+
+1. **`.kiro/PROGRESS.md`** — read the **last row**. It tells you where the work stands.
+2. **`CLAUDE.md`** — the full, authoritative rulebook (Amharic). **Read it.**
+3. **`.kiro/MASTER_GUIDE.md` §5** — only the section for the Step/Task you were asked to do.
+
+⚠️ There are **110+ other `.md` files** under `.kiro/`. They contradict each other and most are stale. **Do not trust them.** Authority order is in `MASTER_GUIDE.md` §0.2.
+
+---
+
+## What PayBirr is
+
+A payment-verification app for Ethiopian shops. Flutter + Firebase + Android (Kotlin).
+
+A customer pays via Telebirr/CBE. The **owner's** phone receives the bank SMS. The app reads that notification in the background, parses it, and shows the confirmation to the **employee**, who never reads SMS.
+
+🚫 It is **not** a wallet, a payment gateway, or a processor. It never holds or moves money. **It reads and verifies. Nothing else.**
+
+---
+
+## 🔴 Hard rules — non-negotiable
+
+### Scope
+1. **One task only.** Do not start the next one. When it's done, stop and report.
+2. **Never introduce new ideas, features, libraries, or dependencies.** Build only what `MASTER_GUIDE.md` §5 describes. If you find a problem outside your task's scope — **report it, do not fix it**.
+3. **Never refactor, rename, or restructure working code.** Do not touch files your task does not require.
+4. **Never delete anything** (file, collection, field, schema) without asking first.
+
+### Money
+5. Money is **integer minor units** (`amountMinor`). `double` is for display only. A rounding error is wrong birr, which is lost trust.
+6. **Never silently drop a payment.** Once parsed, always write locally first, then attempt sync.
+7. **Never double-count a payment.** Firestore doc ID = `referenceId` (idempotency). The same SMS arriving twice must not become two sales.
+
+### Crashes & performance
+8. **No crashes.** The app runs in the background — when it crashes there, Android restarts it, it crashes again, and the loop only stops on clear-data/uninstall. **There is an active crash loop right now.**
+   Every one of these must be wrapped in try/catch: `NotificationListenerService`, WorkManager `doWork()`, background isolates, MethodChannel handlers, Firestore `snapshots()` (an `onError` is mandatory), all SQLite calls.
+   🚫 An empty `catch (_) {}` is **forbidden** — it hides the crash and loses money. Always log, then fail closed.
+9. **Speed.** No heavy work on the UI thread (parsing, DB cleanup, VACUUM, crypto). Every query needs `LIMIT` + pagination — `SELECT *` without a `LIMIT` is forbidden.
+   Budget: startup < 2s · SMS→SQLite < 500ms · history screen < 300ms · battery < 2%/day.
+10. **Assume a weak device:** 2GB-RAM Android Go, Tecno/Infinix/Xiaomi (aggressive background killers), intermittent network.
+
+### Security
+11. **Private data never leaves the device.** `localRawPayload` (the raw SMS) must never reach Firestore, logs, or crash reports.
+    ⚖️ Google Play's `NotificationListenerService` policy: if raw notification content is sent to a server, **the app gets banned**. This is a launch blocker.
+12. **Never relax `firestore.rules`.** Business isolation (Rule 18) · owner-only `PaymentEvent` writes (Rule 22) · fail closed.
+    ⚠️ Firebase **Spark (free)** plan: 50k reads / 20k writes per day. One leaked listener stalls every shop. Always dispose listeners.
+
+### Premium
+13. **Never hardcode `20` `50` `7` `14` `1` `2`.** Read them from `entitlements`. V1 premium differs in **quantity only**, never behavior.
+
+| | Free | Premium |
+|---|---|---|
+| Employees | 1 | 2 |
+| Payments/day | 20 | 50 |
+| History | 7 days | 14 days |
+| Banks | 2 | 5 |
+
+Manual Entry · Export · Advanced Reports are **V2**. They do not exist in V1.
+
+### Environment
+14. **Never run** `flutter test`, `flutter analyze`, `flutter build`, or any Gradle command. The owner runs these.
+15. **Never create a new `.md`** under `.kiro/` — the only exceptions are `.kiro/work/STEP{n}-TASK{n}.md` and `.kiro/GLOSSARY.md` (append-only).
+
+---
+
+## ✅ When the task is done — all three are mandatory
+
+The owner **does not read code.** They review work by pasting it into another AI. So spell out what you did.
+
+**1. Report**, in this shape:
+
+```
+━━ የተጠናቀቀ ስራ ━━
+Step / Task:   [Step _ / Task _]
+
+1. What was built   — 2–3 lines, plain language, no jargon
+2. Why it was needed
+3. ✅ Verified       — actually tested
+   📋 Claimed        — code written but NOT tested
+   🧪 Owner tests    — numbered steps the owner can run
+4. 💎 Premium        — which entitlements were read? any hardcoded numbers?
+5. 🔴 Crash/security — where was try/catch added? is fail-closed preserved?
+6. ⚠️ Not done
+7. 🐛 Found but left alone (out of scope)
+8. ➡️ Next
+9. 📚 Teaching       — at most 3 concepts actually used, 2 lines each, IN AMHARIC,
+                       with an example drawn from PayBirr itself
+
+━━ የተነኩ ፋይሎች ━━
+🆕 created:  path — one line
+✏️ changed:  path — one line
+🗑️ deleted:  path — one line
+
+📋 Files the owner should copy for external review:
+   1. path
+   2. path
+```
+
+**2. Write `.kiro/work/STEP{n}-TASK{n}.md`** using `.kiro/work/_TEMPLATE.md`. The detail lives **there only**.
+
+**3. Record it in two places:**
+- `MASTER_GUIDE.md` §5 — tick the checkbox `[x]` and add **only a link** to the work doc
+- `.kiro/PROGRESS.md` — append **one row**. Never edit or delete an existing row.
+- `.kiro/GLOSSARY.md` — append one line per new term (never rewrite existing rows)
+
+🚫 **Never write "100% COMPLETE ✅".** Always separate ✅ **verified** (actually run) from 📋 **claimed** (code written only). Do not overstate.
+
+---
+
+## 🔄 Handoff
+
+If the owner says **"አቁም"** or **"handoff"** — even mid-task — you must produce:
+
+1. Exactly where you got to
+2. The touched-file list
+3. **One sentence the next AI starts from**
+4. A row appended to `.kiro/PROGRESS.md`
+
+**Never leave half-finished work unrecorded.**

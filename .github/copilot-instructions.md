@@ -1,0 +1,29 @@
+# PayBirr — Copilot instructions
+
+**Before writing any code, read these three files:**
+
+1. `.kiro/PROGRESS.md` — the **last row** tells you where the work stands
+2. `AGENTS.md` — the full rulebook (English)
+3. `.kiro/MASTER_GUIDE.md` §5 — only the Step/Task you were asked to do
+
+⚠️ `.kiro/` holds 110+ other `.md` files. They contradict each other and most are stale. **Do not trust them.**
+
+## Non-negotiable
+
+- **One task only.** Stop and report when it is done.
+- **No new ideas, features, or libraries.** Out-of-scope problems get reported, never fixed.
+- **Never refactor or rename working code.** Do not touch files the task does not need.
+- **Never delete anything without asking.**
+- Money is **integer minor units** (`amountMinor`). Never drop a payment silently. Doc ID = `referenceId` (idempotency).
+- **No crashes.** Every background callback (`NotificationListenerService`, WorkManager, isolates, MethodChannel, Firestore `snapshots()` with `onError`, SQLite) needs try/catch. An empty `catch (_) {}` is forbidden — log, then fail closed.
+- **No heavy work on the UI thread.** Every query needs `LIMIT` + pagination.
+- Raw SMS (`localRawPayload`) **never leaves the device** — Play Store policy, app-ban risk.
+- Never relax `firestore.rules`. Firebase Spark plan: 50k reads / 20k writes per day.
+- Never hardcode `20` `50` `7` `14` `1` `2` — read `entitlements`.
+- **Never run** `flutter test/analyze/build` or Gradle. The owner runs those.
+
+## When done
+
+Report using the format in `AGENTS.md`, write `.kiro/work/STEP{n}-TASK{n}.md`, append one row to `.kiro/PROGRESS.md`, and add a link in `MASTER_GUIDE.md` §5.
+
+Always separate ✅ **verified** from 📋 **claimed**. Never write "100% COMPLETE".

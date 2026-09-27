@@ -13,6 +13,8 @@
 
 ⚠️ በ `.kiro/` ውስጥ 110+ ሌሎች `.md` አሉ። **ይቃረናሉ። አትመናቸው።** ስልጣኑ MASTER_GUIDE §0.2 ላይ ነው።
 
+🔄 **ይህ ፋይል ሲቀየር** — [`AGENTS.md`](AGENTS.md) እና [`.github/copilot-instructions.md`](.github/copilot-instructions.md) ም **አብረው ይዘመኑ**። ከ VS Code ውጭ ያሉ AI የሚያነቡት እነሱን ነው።
+
 ---
 
 ## 🔴 የማይደራደሩ 17 ህጎች
