@@ -34,7 +34,11 @@ class PaymentMessagesService {
   List<Map<String, dynamic>> get messages => List.unmodifiable(_messages);
 
   /// Subscribe to Firestore payment_events collection
+  /// 🔴 TODO (Step 0 / D16): Change to subcollection path
+  /// Current: /payment_events (violates Rule 18)
+  /// Target:  /businesses/{businessId}/paymentEvents/{refId}
   void _listenToFirestore() {
+    // ⚠️ TEMPORARY: Using top-level path until D16 implementation
     _firestoreSubscription = FirebaseFirestore.instance
         .collection('payment_events')
         .orderBy('createdAt', descending: true)
@@ -56,10 +60,7 @@ class PaymentMessagesService {
   }
 
   /// Maps a Firestore payment_events document → UI map format
-  Map<String, dynamic> _mapToUi(
-    String docId,
-    Map<String, dynamic> data,
-  ) {
+  Map<String, dynamic> _mapToUi(String docId, Map<String, dynamic> data) {
     // ── Amount: amountMinor (cents) → ETB ──────────────────────
     final int? amountMinor = data['amountMinor'] as int?;
     final double amount = (amountMinor != null && amountMinor > 0)
@@ -73,8 +74,8 @@ class PaymentMessagesService {
     final DateTime? dateTime = ts?.toDate().toLocal();
 
     // ── Bank label from providerId ───────────────────────────────
-    final String providerId =
-        (data['providerId'] as String? ?? '').toLowerCase();
+    final String providerId = (data['providerId'] as String? ?? '')
+        .toLowerCase();
     final String bank = _bankLabel(providerId);
 
     // ── Date labels (Amharic + English) ─────────────────────────
@@ -93,8 +94,7 @@ class PaymentMessagesService {
         dateLabelAm = 'ትናንት';
         dateLabelEn = 'Yesterday';
       } else {
-        final label =
-            '${dateTime.day}/${dateTime.month}/${dateTime.year}';
+        final label = '${dateTime.day}/${dateTime.month}/${dateTime.year}';
         dateLabelAm = label;
         dateLabelEn = label;
       }

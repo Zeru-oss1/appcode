@@ -1,6 +1,10 @@
 /// Parse status for payment notification parsing
-/// 
+///
 /// Rule 4: Explicit status instead of returning null
+///
+/// ⚠️ Note: Some enum values are defined but not yet used in V1:
+/// - `unsupportedProvider`: Reserved for future banks (BOA, Awash, Dashen)
+/// - `missingReference`: Reserved for weak fallback ID tracking
 enum ParseStatus {
   /// Successfully parsed all required fields
   parsed,

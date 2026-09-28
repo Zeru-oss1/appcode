@@ -12,6 +12,12 @@
 .swiftpm/
 migrate_working_dir/
 
+# JVM crash dumps
+hs_err_pid*.log
+
+# Firebase debug logs
+firebase-debug.log
+
 # IntelliJ related
 *.iml
 *.ipr

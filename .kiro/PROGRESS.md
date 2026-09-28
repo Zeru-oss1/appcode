@@ -12,8 +12,8 @@
 | | |
 |---|---|
 | **Step** | **Step 0** — ማጽዳት እና መወሰን |
-| **Task** | 5.1.1 ✅ አልቋል → **5.1.2 — D1 መወሰን** (የባለቤቱ ውሳኔ ይጠበቃል) |
-| **ቀጣይ** | D1 → task_specs ማመሳከር → P1–P10 → Step 1 |
+| **Task** | 5.1.3 ✅ ተጠናቀቀ → **5.1.4 — Commit** |
+| **ቀጣይ** | commit + Step 1 |
 | **ቀን** | 2026-09-27 |
 
 ---
@@ -30,7 +30,7 @@
 | 2026-09-24 | Step 0 | `CLAUDE.md` ተፈጠረ (AI በራሱ እንዲያነብ)። `GLOSSARY.md` ተፈጠረ — 45+ ቃል። ህግ 16 (ማስተማር) + 17 (handoff) ተጨመሩ። `_TEMPLATE.md` §10 📚 | ሰነድ ብቻ | — | Step 0 ጽዳት |
 | 2026-09-27 | Step 0 / 5.1.1 | **ያልተመዘገበ ስራ ተጣራ** — working tree ንጹህ፣ `.env` በ git ውስጥ የለም፣ `*.log` ተሸፍኗል። `my-v0-app/` ተሰርዟል (ከ PayBirr ውጭ ነበር) | `git status` ✅ · `.env` ✅ | commit ገና አልተደረገም | 5.1.2 — D1 መወሰን |
 | 2026-09-27 | Step 0 | `AGENTS.md` + `.github/copilot-instructions.md` ተፈጠሩ — ከ VS Code **ውጭ** ላሉ AI (Codex/Cursor/Copilot/GitHub chat)። ህጎቹ በእንግሊዘኛ | ሰነድ ብቻ | በሌላ AI አልተሞከረም | 5.1.2 — D1 |
-| | | | | | |
+| 2026-09-27 | Step 0 / 5.1.2 | **ውሳኔዎች ተሰጡ** — D1–D8, D11, D18–D19, D26 ሁሉም ተሞሉ። D1=online-gated · D2=subcollection · D7–D8=50K · D18=rules · D19=subscriptionTier · D26=DELETE | MASTER_GUIDE ተቀየረ | — | 5.1.3 — ጽዳት |
 
 ---
 
@@ -52,3 +52,4 @@
 ```
 
 **ከዚያ ከላይ ያለውን "አሁን ያለንበት" ሳጥን አዘምን።** ያ ብቻ ነው የሚቀየረው።
+| 2026-09-27 | Step 0 / 5.1.3 | **ጽዳት ተጠናቀቀ** — D12–D15 (PAYBIRR_RULES), D16–D17 (ኮድ comments), 3 `.md` → archive/, `.gitignore` + `lib/examples/` | 8 ፋይል ተቀየረ | 2 ቀሪ (TEST_SCENARIOS + README — አነስተኛ ቅድሚያ) | 5.1.4 — Commit |

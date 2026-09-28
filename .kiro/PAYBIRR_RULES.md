@@ -86,8 +86,8 @@ String generateId() {
 
 **✅ GOOD:**
 ```dart
-String generateCompositeId(String provider, int amount, DateTime timestamp) {
-  return "COMPOSITE_${provider}_${amount}_${timestamp.millisecondsSinceEpoch}";
+String generateFallbackId(String provider, int amountMinor, String sender, int balanceMinor) {
+  return "FALLBACK_${provider}_${amountMinor}_${sender}_${balanceMinor}";
 }
 ```
 
@@ -710,7 +710,7 @@ Two employees claim same payment at same time
 
 ## 🔗 Related Documentation
 
-- **Payment Parser Requirements:** `.kiro/PAYMENT_PARSER_REQUIREMENTS.md`
+- **Payment Parser Requirements:** `.kiro/task_specs/PAYMENT_PARSER_REQUIREMENTS.md`
   - Real notification samples
   - Global business rules
   - Privacy boundary specifications
@@ -721,7 +721,7 @@ Two employees claim same payment at same time
 
 ---
 
-## 💵 Rule 25: Payment Amount Limits (V1)
+## 💵 Rule 27: Payment Amount Limits (V1)
 
 ### **Per-transaction amount validation**
 

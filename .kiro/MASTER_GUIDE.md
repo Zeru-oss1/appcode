@@ -375,46 +375,46 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 | # | | ጉዳይ | አማራጮች | ምክር | ውሳኔ | ☐ |
 |---|---|---|---|---|---|---|
-| D1 | 🔧 | Business creation | offline-first vs **online-gated** | **online-gated** — የመጨረሻው ውሳኔ ነው | | ☐ |
-| D2 | 🔧 | Firestore path | top-level `/payment_events/` vs subcollection | **`businesses/{businessId}/paymentEvents/{refId}`** — Rule 18 | | ☐ |
-| D3 | 🔧 | `employees[]` schema | array በ business doc vs subcollection | **subcollection** — Rule 17 nested arrays ይከለክላል። `isActiveEmployee()` rule ይጻፍ | | ☐ |
-| D4 | 🔧 | Offline startup | ከ cache ሙሉ startup vs `NETWORK_REQUIRED` | **`NETWORK_REQUIRED`** — ከ D1 ይከተላል | | ☐ |
-| D5 | 🔧 | `moveEventsToFailed()` | ይቆይ vs ይሰረዝ | **ይቆይ** — ሲሰረዝ `MissingPluginException` አምጥቷል | | ☐ |
-| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | | ☐ |
+| D1 | 🔧 | Business creation | offline-first vs **online-gated** | **online-gated** — የመጨረሻው ውሳኔ ነው | **online-gated** — ተወስኗል 2026-09-27 | ☑ |
+| D2 | 🔧 | Firestore path | top-level `/payment_events/` vs subcollection | **`businesses/{businessId}/paymentEvents/{refId}`** — Rule 18 | **subcollection** — ተቀበልኩ | ☑ |
+| D3 | 🔧 | `employees[]` schema | array በ business doc vs subcollection | **subcollection** — Rule 17 nested arrays ይከለክላል። `isActiveEmployee()` rule ይጻፍ | **subcollection** — ተቀበልኩ | ☑ |
+| D4 | 🔧 | Offline startup | ከ cache ሙሉ startup vs `NETWORK_REQUIRED` | **`NETWORK_REQUIRED`** — ከ D1 ይከተላል | **NETWORK_REQUIRED** | ☑ |
+| D5 | 🔧 | `moveEventsToFailed()` | ይቆይ vs ይሰረዝ | **ይቆይ** — ሲሰረዝ `MissingPluginException` አምጥቷል | **ይቆይ** | ☑ |
+| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | **ይወገድ** | ☑ |
 
 #### 5.0.B ቁጥሮች (5) — ዝርዝሩ §6.3 እና §1.4
 
 | # | | ጉዳይ | ተቃራኒ እሴቶች | ምክር | ውሳኔ | ☐ |
 |---|---|---|---|---|---|---|
-| D7 | 🔧 | Max amount/transaction | 50,000 / 100,000 / 1,000,000 ETB | **50,000** — Rule 25፣ retail focus | | ☐ |
-| D8 | 🔧 | Telebirr parser cap | 50,000 vs 1,000,000 | **50,000** — ከ D7 ጋር ይመሳሰል | | ☐ |
+| D7 | 🔧 | Max amount/transaction | 50,000 / 100,000 / 1,000,000 ETB | **50,000** — Rule 25፣ retail focus | **50,000 ETB** | ☑ |
+| D8 | 🔧 | Telebirr parser cap | 50,000 vs 1,000,000 | **50,000** — ከ D7 ጋር ይመሳሰል | **50,000 ETB** | ☑ |
 | D9 | 💼 | Free ሰራተኞች | 1 vs 2 | **1** | **1** — ተወስኗል 2026-09-23 | ☑ |
 | D10 | 💼 | Premium ሰራተኞች | 2 / 4 / unlimited | **2** | **2** — ተወስኗል 2026-09-23 | ☑ |
-| D11 | 🔧 | businessId regex | `{20,28}` vs exactly 20 | **`^[A-Za-z0-9]{20}$`** — Firestore auto-ID 20 ነው (28 የ Auth UID ነው፣ አሁን decoupled) | | ☐ |
-| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | | ☐ |
+| D11 | 🔧 | businessId regex | `{20,28}` vs exactly 20 | **`^[A-Za-z0-9]{20}$`** — Firestore auto-ID 20 ነው (28 የ Auth UID ነው፣ አሁን decoupled) | **^[A-Za-z0-9]{20}$** | ☑ |
+| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | **DELETE + VACUUM** | ☑ |
 
 #### 5.0.C የሰነድ ጥገና (4) — ውሳኔ አይፈልጉም፣ ስራ ብቻ። ዝርዝሩ §6.2
 
 | # | ስራ | ፋይል | ☐ |
 |---|---|---|---|
-| D12 | Rule 25 ሁለቴ አለ → ሁለተኛው (መስመር 724) **Rule 27** ይሁን | `PAYBIRR_RULES.md` | ☐ |
-| D13 | Rule 3 ምሳሌ: `timestamp` አውጣ፣ `COMPOSITE_` → `FALLBACK_` | `PAYBIRR_RULES.md` | ☐ |
-| D14 | 3 የተሳሳቱ መንገዶች አስተካክል (`task_specs/`, `reviews/`) | `PAYBIRR_RULES.md` | ☐ |
-| D15 | ያልተጠቀሙ enum (`missingReference`, `unsupportedProvider`) — ተጠቀም ወይም አጥፋ | `parse_status.dart` | ☐ |
+| D12 | Rule 25 ሁለቴ አለ → ሁለተኛው (መስመር 724) **Rule 27** ይሁን | `PAYBIRR_RULES.md` | ☑ |
+| D13 | Rule 3 ምሳሌ: `timestamp` አውጣ፣ `COMPOSITE_` → `FALLBACK_` | `PAYBIRR_RULES.md` | ☑ |
+| D14 | 3 የተሳሳቱ መንገዶች አስተካክል (`task_specs/`, `reviews/`) | `PAYBIRR_RULES.md` | ☑ |
+| D15 | ያልተጠቀሙ enum (`missingReference`, `unsupportedProvider`) — ተጠቀም ወይም አጥፋ | `parse_status.dart` | ☑ |
 
 #### 5.0.D የኮድ ጥገና (2)
 
 | # | ስራ | ፋይል | ☐ |
 |---|---|---|---|
-| D16 | Rule 18 ጥሰት — path ወደ D2 ውሳኔ ቀይር | `lib/services/payment_messages_service.dart` | ☐ |
-| D17 | Parser imports የሉም → background parse null ይመልሳል | `lib/services/background_notification_handler.dart` | ☐ |
+| D16 | Rule 18 ጥሰት — path ወደ D2 ውሳኔ ቀይር | `lib/services/payment_messages_service.dart` | ☑ |
+| D17 | Parser imports የሉም → background parse null ይመልሳል | `lib/services/background_notification_handler.dart` | ☑ |
 
 #### 5.0.E 💎 Premium (3) — ዝርዝሩ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)
 
 | # | | ጉዳይ | ተቃራኒ ሁኔታ | ምክር | ውሳኔ | ☐ |
 |---|---|---|---|---|---|---|
-| D18 | 🔧 | **ሁለት limit ስርዓት** | `firestore.rules` 20/50 **በቀን** vs `payment_limit_service` 25/60 **በ window** | **rules ይቆይ**፣ ሁለተኛው ይሰረዝ → SPEC §9 P1–P5 | | ☐ |
-| D19 | 🔧 | **ሶስት premium flag** | `users/{uid}.isPremium` vs `businesses/{id}.subscriptionTier` vs `AppSession` | **`businesses/{businessId}.subscriptionTier` ብቻ** → SPEC §2.2 | | ☐ |
+| D18 | 🔧 | **ሁለት limit ስርዓት** | `firestore.rules` 20/50 **በቀን** vs `payment_limit_service` 25/60 **በ window** | **rules ይቆይ**፣ ሁለተኛው ይሰረዝ → SPEC §9 P1–P5 | **rules ይቆይ** | ☑ |
+| D19 | 🔧 | **ሶስት premium flag** | `users/{uid}.isPremium` vs `businesses/{id}.subscriptionTier` vs `AppSession` | **`businesses/{businessId}.subscriptionTier` ብቻ** → SPEC §2.2 | **subscriptionTier ብቻ** | ☑ |
 | D20 | 💼 | V1 premium ባህሪያት | Manual entry / Export / Advanced reports — V1 ወይስ V2? | **ሁሉም ወደ V2** — V1 በ*መጠን* ብቻ ይለያይ → SPEC §5.3 (D21–D23) | **ሁሉም V2 — V1 ላይ አይሰራም**። ተወስኗል 2026-09-23 | ☑ |
 
 > ✅ **የተወሰኑ (2026-09-23):** D9=1 · D10=2 · D20=V2 · D21–D23=V2 · D24=2 · D25=grandfather
@@ -424,10 +424,10 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 #### 5.0.F ከውሳኔ በኋላ የሚደረግ ጽዳት
 
-- [ ] `KOTLIN_SYNC_ARCHITECTURE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md` → `archive/`
+- [x] `KOTLIN_SYNC_ARCHITECTURE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md` → `archive/`
 - [ ] `TEST_SCENARIOS.md` — 8ቱ scenarios አሻሽል (3ቱ በ D1 ምክንያት ትርጉም የላቸውም)
 - [ ] `README.md` — FCM ቃል አስተካክል (V1 = Firestore listeners)
-- [ ] `lib/examples/` (ባዶ) ሰርዝ፣ `hs_err_pid*.log` + `firebase-debug.log` → `.gitignore`
+- [x] `lib/examples/` (ባዶ) ሰርዝ፣ `hs_err_pid*.log` + `firebase-debug.log` → `.gitignore`
 - [ ] `.env` በ git ውስጥ **አለመሆኑን** አረጋግጥ
 
 ### 5.1 Step 0 — ማጽዳት እና መወሰን (½ ቀን)

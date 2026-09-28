@@ -7,8 +7,8 @@ import 'notification_listener_service.dart';
 import 'local_database.dart';
 import 'sync_queue_service.dart';
 import 'app_session.dart';
-import 'payment_parser/parsers/telebirr_parser.dart';
-import 'payment_parser/parsers/cbe_parser.dart';
+import 'payment_parser/parsers/telebirr_parser.dart'; // ✅ D17 fixed
+import 'payment_parser/parsers/cbe_parser.dart'; // ✅ D17 fixed
 import '../firebase_options.dart';
 
 /**
