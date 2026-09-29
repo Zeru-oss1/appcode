@@ -99,8 +99,17 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        db.execSQL("PRAGMA journal_mode=WAL")
-        db.execSQL("PRAGMA busy_timeout=5000")
+
+        // These PRAGMAs return result rows on some Android SQLite builds
+        // (including Samsung Android 9), so execSQL() throws before the DB opens.
+        db.rawQuery("PRAGMA journal_mode=WAL", null).use { cursor ->
+            if (cursor.moveToFirst()) {
+                Log.d(TAG, "SQLite journal_mode=${cursor.getString(0)}")
+            }
+        }
+        db.rawQuery("PRAGMA busy_timeout=5000", null).use { cursor ->
+            cursor.moveToFirst()
+        }
         Log.d(TAG, "✅ SQLite WAL and Busy Timeout configured")
     }
 
