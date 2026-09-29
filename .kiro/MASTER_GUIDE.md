@@ -468,7 +468,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 > ተጠርጣሪዎች፦ `NotificationListenerService.onNotificationPosted()` · WorkManager `doWork()` · background isolate entry · Firestore listener ያለ `onError`።
 > ህጉ፦ §6.1.1 **C1** — ሁሉም background callback try/catch ውስጥ፣ ባዶ catch ግን አይሁን።
 
-- [ ] 🔴 **ክራሽ loop ተመርምሮ ተስተካክሏል** (ከሁሉም ይቀድማል)
+- [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል)
 - [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
 - [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
 - [ ] Screen off / Doze survival

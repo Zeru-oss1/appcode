@@ -21,6 +21,16 @@
 - `firestore.rules` line 244 አካባቢ null check
 - 3 ፈተናዎች: Owner allow / Employee deny / Cross-business deny
 
+### 3. Background Crash-Loop — Full Worker Verification
+
+**የት:** MASTER_GUIDE §5.3 — Step 2, የመጀመሪያው checklist  
+**ሁኔታ:** ⏸️ Paused — current build ላይ crash አልተደገመም  
+**የተረጋገጠ:** NotificationListenerService በ13 ደቂቃ logcat window ሲሠራ ታይቷል፤ FATAL EXCEPTION የለም  
+**ያልተረጋገጠ:** FirestoreSyncWorker schedule/getForegroundInfo/doWork path  
+**ምክንያት:** Test account የowner + businessId startup path አልደረሰም፤ worker አልተነሳም  
+**መመለሻ ሁኔታ:** Crash ተመልሶ ከመጣ ወይም valid owner/businessId account ሲኖር worker path ይፈተናል  
+**ማስረጃ:** crash.txt ባዶ፤ full-logcat.txt ውስጥ current-build background FATAL EXCEPTION የለም
+
 ---
 
 ## ማስታወሻ

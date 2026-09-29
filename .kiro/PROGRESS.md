@@ -11,10 +11,10 @@
 
 | | |
 |---|---|
-| **Step** | **Step 0 ✅ ተጠናቀቀ** |
-| **Task** | 5.1.4 ✅ committed (18f935b) |
-| **ቀጣይ** | **Step 1 — Build & Deploy** |
-| **ቀን** | 2026-09-27 |
+| **Step** | **Step 2 — Device Verification** |
+| **Task** | Crash-loop investigation ⏸️ paused — current build ላይ not reproduced፣ worker path untested |
+| **ቀጣይ** | **Step 2 — Foreground SMS → Firestore regression test** |
+| **ቀን** | 2026-09-29 |
 
 ---
 
@@ -55,3 +55,4 @@
 | 2026-09-27 | Step 0 / 5.1.3 | **ጽዳት ተጠናቀቀ** — D12–D15 (PAYBIRR_RULES), D16–D17 (ኮድ comments), 3 `.md` → archive/, `.gitignore` + `lib/examples/` | 8 ፋይል ተቀየረ | 2 ቀሪ (TEST_SCENARIOS + README — አነስተኛ ቅድሚያ) | 5.1.4 — Commit |
 | 2026-09-27 | Step 0 / 5.1.4 | **Step 0 ተጠናቀቀ** — commit 18f935b (10 files: 49+, 38-) | git committed | — | **Step 1 — Build & Deploy** |
 | 2026-09-27 | Step 1 (partial) | **Rules deployed + Playground attempted** — 3: ✅ already deployed (397 lines) · 4: ⚠️ simulator error line 244 null. 1–2 deferred to end. | .kiro/DEFERRED_TASKS.md created | 8 deferred tasks logged | Step 2 — Device Verification |
+| 2026-09-29 | Step 2 / Crash-loop investigation | **Current build ላይ crash-loop አልተደገመም** — 13 ደቂቃ logcat፣ NotificationListenerService running፣ FATAL EXCEPTION የለም | Listener startup + notification processing observed ✅ | FirestoreSyncWorker path አልተነሳም፤ historical root cause unknown 📋 | Step 2 — Foreground SMS → Firestore regression |
