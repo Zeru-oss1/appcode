@@ -136,7 +136,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 return
             }
 
-            val parseResult = NativePaymentParser.parse(sender, extractedText)
+            // SMS sender 127 is Telebirr. Samsung wraps sender titles in invisible
+            // Unicode format marks, so normalize before choosing the parser.
+            val providerHint = when (normalizeSender(sender)) {
+                "127" -> "telebirr"
+                else -> normalizeSender(sender)
+            }
+            val parseResult = NativePaymentParser.parse(providerHint, extractedText)
             
             if (parseResult.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED ||
                 parseResult.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED) {
@@ -175,9 +181,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun normalizeSender(sender: String): String {
+        return sender
+            .filterNot { Character.getType(it) == Character.FORMAT.toInt() }
+            .trim()
+            .lowercase()
+    }
+
     private fun isTrustedSender(sender: String): Boolean {
         if (sender.isBlank()) return false
-        val clean = sender.trim().lowercase()
+        val clean = normalizeSender(sender)
         return TRUSTED_SENDERS.any { clean.contains(it) } ||
                TRUSTED_NAMES.any { clean.contains(it) }
     }
