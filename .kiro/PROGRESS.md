@@ -11,9 +11,9 @@
 
 | | |
 |---|---|
-| **Step** | **Step 0** — ማጽዳት እና መወሰን |
-| **Task** | 5.1.3 ✅ ተጠናቀቀ → **5.1.4 — Commit** |
-| **ቀጣይ** | commit + Step 1 |
+| **Step** | **Step 0 ✅ ተጠናቀቀ** |
+| **Task** | 5.1.4 ✅ committed (18f935b) |
+| **ቀጣይ** | **Step 1 — Build & Deploy** |
 | **ቀን** | 2026-09-27 |
 
 ---
@@ -53,3 +53,5 @@
 
 **ከዚያ ከላይ ያለውን "አሁን ያለንበት" ሳጥን አዘምን።** ያ ብቻ ነው የሚቀየረው።
 | 2026-09-27 | Step 0 / 5.1.3 | **ጽዳት ተጠናቀቀ** — D12–D15 (PAYBIRR_RULES), D16–D17 (ኮድ comments), 3 `.md` → archive/, `.gitignore` + `lib/examples/` | 8 ፋይል ተቀየረ | 2 ቀሪ (TEST_SCENARIOS + README — አነስተኛ ቅድሚያ) | 5.1.4 — Commit |
+| 2026-09-27 | Step 0 / 5.1.4 | **Step 0 ተጠናቀቀ** — commit 18f935b (10 files: 49+, 38-) | git committed | — | **Step 1 — Build & Deploy** |
+| 2026-09-27 | Step 1 (partial) | **Rules deployed + Playground attempted** — 3: ✅ already deployed (397 lines) · 4: ⚠️ simulator error line 244 null. 1–2 deferred to end. | .kiro/DEFERRED_TASKS.md created | 8 deferred tasks logged | Step 2 — Device Verification |

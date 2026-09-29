@@ -450,10 +450,10 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium:** `firestore.rules` የዕለት ገደብ (20/50) **server-side** ያስፈጽም → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §3
 
-1. **Gradle timeout ፍታ** — `gradle.properties` ውስጥ heap ጨምር፣ `hs_err_pid*.log` ተመልከት
-2. `flutter build apk --debug` → APK
-3. `firebase deploy --only firestore:rules`
-4. Rules Playground: owner allow / employee deny / cross-business deny
+- [ ] 1. **Gradle timeout ፍታ** — `gradle.properties` ውስጥ heap ጨምር፣ `hs_err_pid*.log` ተመልከት (⏸️ deferred)
+- [ ] 2. `flutter build apk --debug` → APK (⏸️ deferred)
+- [x] 3. `firebase deploy --only firestore:rules` (✅ already deployed — 397 lines match)
+- [~] 4. Rules Playground: owner allow / employee deny / cross-business deny (⚠️ simulator error line 244)
 
 ### 5.3 Step 2 — Device Verification (1 ቀን)
 
