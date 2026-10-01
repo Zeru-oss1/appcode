@@ -12,6 +12,7 @@ import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
 import '../services/payment_messages_service.dart';
+import '../services/app_session.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -82,6 +83,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
     // ✅ Simulate connection check (replace with actual connectivity check)
     _checkInternetConnection();
+
+    // D16: start Firestore listener on the correct subcollection.
+    // init() is idempotent — safe to call on every page open.
+    // Fail-closed: if businessId is empty, emits [] and does nothing.
+    PaymentMessagesService().init(AppSession.businessId);
   }
 
   @override

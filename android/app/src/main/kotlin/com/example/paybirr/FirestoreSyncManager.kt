@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +14,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import java.util.Date
 
 /**
  * FirestoreSyncManager — Enforces CONSTRAINT 1: Idempotent Firestore Writes.
@@ -31,8 +34,30 @@ import kotlinx.coroutines.withTimeout
  */
 object FirestoreSyncManager {
     private const val TAG = "FirestoreSyncManager"
-    private const val FIRESTORE_COLLECTION = "payment_events"
+
+    // Rule 18 (business isolation): PaymentEvents are a SUBCOLLECTION of the owning
+    // business. This path MUST stay identical to firestore.rules
+    // (`match /businesses/{businessId}/paymentEvents/{eventId}`); a top-level
+    // collection is refused by the catch-all `allow read, write: if false`.
+    private const val BUSINESSES_COLLECTION = "businesses"
+    private const val PAYMENT_EVENTS_SUBCOLLECTION = "paymentEvents"
+
     private const val TIMEOUT_MS = 3000L
+
+    /**
+     * The one place that builds a PaymentEvent document path.
+     * Shared with FirestoreSyncWorker so the immediate-sync and retry paths can
+     * never drift apart.
+     */
+    fun paymentEventDoc(
+        firestoreDb: FirebaseFirestore,
+        businessId: String,
+        referenceId: String,
+    ): DocumentReference =
+        firestoreDb.collection(BUSINESSES_COLLECTION)
+            .document(businessId)
+            .collection(PAYMENT_EVENTS_SUBCOLLECTION)
+            .document(referenceId)
 
     /**
      * Explicit Pre-Flight Network Check using ConnectivityManager.
@@ -81,12 +106,11 @@ object FirestoreSyncManager {
 
                 val firestoreDb = FirebaseFirestore.getInstance()
                 val docData = buildFirestoreDocument(event, businessId)
-                val docRef = firestoreDb.collection(FIRESTORE_COLLECTION).document(referenceId)
+                val docRef = paymentEventDoc(firestoreDb, businessId, referenceId)
 
                 try {
                     withTimeout(TIMEOUT_MS) {
-                        firestoreDb.collection(FIRESTORE_COLLECTION)
-                            .document(referenceId)
+                        docRef
                             .set(docData, SetOptions.merge())
                             .await()
                     }
@@ -109,7 +133,10 @@ object FirestoreSyncManager {
                 Log.e(TAG, "❌ Fatal error in attemptImmediateSync for $eventId", e)
                 try {
                     db.setPending(eventId)
-                } catch (_: Exception) {}
+                } catch (inner: Exception) {
+                    // Rule 8: never swallow silently — log, then fail closed.
+                    Log.e(TAG, "❌ Could not mark $eventId as PENDING after fatal sync error", inner)
+                }
                 FirestoreSyncWorker.schedule(context)
             } finally {
                 db.close()
@@ -119,7 +146,13 @@ object FirestoreSyncManager {
 
     /**
      * Build a Firestore document map from an SQLite row.
-     * EXPLICITLY excludes raw text payload to prevent data leaks.
+     *
+     * The first block is MANDATORY — firestore.rules `allow create` rejects the write
+     * unless every one of these keys is present, correctly named and correctly typed:
+     *   eventId (== document ID) · businessId · provider · amountMinor
+     *   sourceEventTime (timestamp) · createdAt (timestamp)
+     *
+     * EXPLICITLY excludes raw text payload to prevent data leaks (Rule 11).
      */
     fun buildFirestoreDocument(row: Map<String, Any?>, fallbackBusinessId: String? = null): Map<String, Any?> {
         val resolvedBusinessId = row["business_id"] ?: fallbackBusinessId ?: ""
@@ -128,19 +161,50 @@ object FirestoreSyncManager {
             ?: ""
 
         return mapOf(
+            // ── Required by firestore.rules (do not rename or retype) ──
+            "eventId" to referenceId,
+            "businessId" to resolvedBusinessId,
+            "provider" to row["provider_id"],
+            "amountMinor" to row["amount_minor"],
+            "sourceEventTime" to toTimestamp(row["source_event_time"]),
+            "createdAt" to toTimestamp(row["created_at"]),
+
+            // ── Additional fields (rules use hasAll, so extra keys are allowed) ──
             "id" to referenceId,
             "referenceId" to referenceId,
-            "businessId" to resolvedBusinessId,
-            "userUid" to resolvedBusinessId,
             "providerId" to row["provider_id"],
             "parseStatus" to row["parse_status"],
-            "amountMinor" to row["amount_minor"],
             "senderName" to row["sender_name"],
             "transactionId" to row["transaction_id"],
             "balanceMinor" to row["balance_minor"],
-            "sourceEventTime" to row["source_event_time"],
-            "createdAt" to row["created_at"],
+            "userUid" to resolvedBusinessId,
             "syncedAt" to System.currentTimeMillis()
         )
+    }
+
+    /**
+     * firestore.rules requires `createdAt` and `sourceEventTime` to satisfy
+     * `is timestamp`. SQLite stores both as epoch-millis INTEGER, so a raw Long
+     * is rejected and the payment never reaches Firestore.
+     *
+     * A null/invalid column falls back to "now" — logged, never silent — because
+     * denying the write would strand the payment in SQLite over a clock field,
+     * while the amount itself stays exact (Rule 5).
+     */
+    private fun toTimestamp(value: Any?): Timestamp {
+        val millis = when (value) {
+            is Long -> value
+            is Int -> value.toLong()
+            is Double -> value.toLong()
+            is String -> value.toLongOrNull()
+            else -> null
+        }
+
+        if (millis == null || millis <= 0L) {
+            Log.w(TAG, "⚠️ Missing/invalid timestamp value ($value). Falling back to current time so the rules check can pass.")
+            return Timestamp(Date(System.currentTimeMillis()))
+        }
+
+        return Timestamp(Date(millis))
     }
 }

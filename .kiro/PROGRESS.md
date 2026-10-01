@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | **Step 2 — Device Verification** |
-| **Task** | Crash-loop investigation ⏸️ paused — current build ላይ not reproduced፣ worker path untested |
-| **ቀጣይ** | **Step 2 — Foreground SMS → Firestore regression test** |
-| **ቀን** | 2026-09-29 |
+| **Task** | D16 Correction pass — lifecycle/security fixes 📋 ኮድ ተጽፏል — device test pending |
+| **ቀጣይ** | **Foreground SMS → Firestore regression test (ስልክ ላይ)** then stop() wiring to logout callers |
+| **ቀን** | 2026-10-01 |
 
 ---
 
@@ -56,3 +56,6 @@
 | 2026-09-27 | Step 0 / 5.1.4 | **Step 0 ተጠናቀቀ** — commit 18f935b (10 files: 49+, 38-) | git committed | — | **Step 1 — Build & Deploy** |
 | 2026-09-27 | Step 1 (partial) | **Rules deployed + Playground attempted** — 3: ✅ already deployed (397 lines) · 4: ⚠️ simulator error line 244 null. 1–2 deferred to end. | .kiro/DEFERRED_TASKS.md created | 8 deferred tasks logged | Step 2 — Device Verification |
 | 2026-09-29 | Step 2 / Crash-loop investigation | **Current build ላይ crash-loop አልተደገመም** — 13 ደቂቃ logcat፣ NotificationListenerService running፣ FATAL EXCEPTION የለም | Listener startup + notification processing observed ✅ | FirestoreSyncWorker path አልተነሳም፤ historical root cause unknown 📋 | Step 2 — Foreground SMS → Firestore regression |
+| 2026-10-01 | Step 2 / Firestore path fix | **Kotlin sync path → subcollection** — `businesses/{id}/paymentEvents/{ref}` (ከ top-level ተቀየረ) · `eventId`/`provider` field ስሞች · `Timestamp` type · ባዶ catch ተወገደ | ኮድ ተጽፏል 📋 | በስልክ አልተፈተነም · dashboard service ገና የተሳሳተ ቦታ ያነባል | Dashboard service fix ወይም foreground regression test |
+| 2026-10-01 | Step 2 / D16 Dashboard fix | **`payment_messages_service.dart` D16** — subcollection path ተቀየረ (`businesses/{businessId}/paymentEvents`)· `init(businessId)` method ተጨመረ · constructor listener ቆሟል · `today_payments_page` + `notifications_log_page` initState ላይ init() ጥሪ ተጨመረ | ኮድ ተጽፏል 📋 | በስልክ አልተፈተነም | Foreground SMS regression test (ስልክ ላይ) |
+| 2026-10-01 | Step 2 / D16 Correction | **D16 lifecycle+security correction** — `stop()` method ተጨመረ · generation guard (stale callback) · `_emit()` add-after-close guard · fail-closed on mapping error (empty emit, not stale) · sanitized error log (`runtimeType` only) · limit 100→20 · `'ዛረ'`→`'ዛሬ'` typo · business-switch clears before new listener | ኮድ ተጽፏል 📋 | device test pending · `clearSession()` callers don't call `stop()` yet (deferred) | stop() wiring to logout callers then Foreground SMS regression |

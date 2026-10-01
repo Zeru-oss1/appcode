@@ -44,7 +44,6 @@ class FirestoreSyncWorker(
     companion object {
         private const val TAG = "PaybirrFirestoreWorker"
         private const val WORK_NAME = "paybirr_firestore_sync"
-        private const val FIRESTORE_COLLECTION = "payment_events"
         private const val BATCH_TIMEOUT_MS = 30000L
         private const val MAX_TRANSACTION_CHUNK_SIZE = 100 // 100 reads + 100 writes = 200 ops < 500 Firestore limit
 
@@ -177,7 +176,9 @@ class FirestoreSyncWorker(
                     withTimeout(BATCH_TIMEOUT_MS) {
                         val batch = db.batch()
                         for ((sqliteId, referenceId, docData) in validEvents) {
-                            val docRef = db.collection(FIRESTORE_COLLECTION).document(referenceId)
+                            // Rule 18: businesses/{businessId}/paymentEvents/{referenceId}
+                            // Shared with FirestoreSyncManager so both sync paths use one path.
+                            val docRef = FirestoreSyncManager.paymentEventDoc(db, businessId, referenceId)
                             batch.set(docRef, docData, SetOptions.merge())
                         }
                         batch.commit().await()

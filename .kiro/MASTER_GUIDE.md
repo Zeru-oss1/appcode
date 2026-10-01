@@ -406,7 +406,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 | # | ስራ | ፋይል | ☐ |
 |---|---|---|---|
-| D16 | Rule 18 ጥሰት — path ወደ D2 ውሳኔ ቀይር | `lib/services/payment_messages_service.dart` | ☑ |
+| D16 | Rule 18 ጥሰት — path ወደ D2 ውሳኔ ቀይር | `lib/services/payment_messages_service.dart` | ☑ [work/STEP2-TASK_D16.md](work/STEP2-TASK_D16.md) |
 | D17 | Parser imports የሉም → background parse null ይመልሳል | `lib/services/background_notification_handler.dart` | ☑ |
 
 #### 5.0.E 💎 Premium (3) — ዝርዝሩ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)
@@ -469,6 +469,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 > ህጉ፦ §6.1.1 **C1** — ሁሉም background callback try/catch ውስጥ፣ ባዶ catch ግን አይሁን።
 
 - [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል)
+- [ ] **Firestore path fix** — [.kiro/work/STEP2-TASK_FIRESTORE_PATH.md](.kiro/work/STEP2-TASK_FIRESTORE_PATH.md) (📋 ኮድ ተጽፏል፣ በስልክ ገና አልተፈተነም)
 - [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
 - [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
 - [ ] Screen off / Doze survival

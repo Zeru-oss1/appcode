@@ -9,6 +9,7 @@ import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_messages_service.dart';
+import '../services/app_session.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -39,6 +40,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted) setState(() => _isLoading = false);
     });
+
+    // D16: start Firestore listener on the correct subcollection.
+    // init() is idempotent — safe to call on every page open.
+    // Fail-closed: if businessId is empty, emits [] and does nothing.
+    PaymentMessagesService().init(AppSession.businessId);
 
     // Listen to premium upgrades to auto-refresh UI
     _limitService.isPremiumStream.listen((isPremium) {
