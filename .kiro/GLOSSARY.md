@@ -66,3 +66,6 @@
 | **build / APK** | ኮዱን ወደ ስልክ ሚጫን ፋይል መቀየር | `flutter build apk` |
 | **deploy** | rules/config ወደ Firebase መላክ | `firebase deploy --only firestore:rules` |
 | **commit ሳይደረግ የቀረ (uncommitted)** | የተሰራ ግን ያልተመዘገበ ስራ | አደገኛ — ሊጠፋ ይችላል |
+| **local ledger** | የባለቤቱ ገቢ ክፍያ መዝገብ **በስልኩ SQLite** ውስጥ። internet ባይኖርም ይታያል፤ Firestore አያነብም (ወጪ 0) | Home ላይ ያለው ጠቅላላ ብዛት እና ብር ድምር |
+| **source of truth** | ሁለት ቦታ ሲኖር "የቱን ነው የምናምነው" የሚለው አንድ ቦታ | ባለቤቱ ገቢ → ስልክ SQLite · ለሰራተኛ ማረጋገጫ → Firestore |
+| **sync status** | ክፍያው ወደ server ደርሷል ወይስ አልደረሰም የሚል ምልክት | `pending` በስልክ ብቻ · `synced` Firestore ደርሷል · `failed`/`dead_letter` አልተሳካም |

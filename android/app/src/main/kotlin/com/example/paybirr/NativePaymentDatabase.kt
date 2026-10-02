@@ -389,6 +389,12 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * @deprecated Returns ALL rows with no business_id / auth_uid filter and no LIMIT
+     * (violates Rule 18 and Rule 9). Do not add new callers — use [getIncomingForOwner].
+     * Kept (not deleted) per AGENTS.md rule 4; removal needs the owner's approval.
+     */
+    @Deprecated("No business isolation, no LIMIT. Use getIncomingForOwner")
     fun getAllForDisplay(): List<Map<String, Any?>> {
         val db = readableDatabase
         val cursor = db.query(
@@ -398,6 +404,60 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 COL_SYNC_STATUS, COL_SYNCED_AT),
             null, null, null, null,
             "$COL_CREATED_AT DESC",
+        )
+        return cursorToMapList(cursor)
+    }
+
+    // ─── Owner ledger (local-first, zero Firestore cost) ─────────────────────
+
+    /**
+     * SQL fragment: a row counts as owner INCOMING income only when the amount is
+     * positive AND it is not a permanent PARSE failure (unparseable / outgoing "sent" SMS).
+     * A row that parsed fine but was later rejected by sync is still real income, so a
+     * dead_letter caused by sync (different dead_reason) is NOT excluded.
+     */
+    private val incomingOnlyClause: String
+        get() = "$COL_AMOUNT IS NOT NULL AND $COL_AMOUNT > 0 AND " +
+            "NOT ($COL_SYNC_STATUS = '$STATUS_DEAD_LETTER' AND $COL_DEAD_REASON = 'Permanent parse failure')"
+
+    /**
+     * Incoming payments captured on THIS phone for ONE business + ONE auth user (Rule 18).
+     * Bounded by LIMIT (Rule 9). No raw SMS is selected (Rule 11).
+     */
+    fun getIncomingForOwner(businessId: String, authUid: String, limit: Int = 50): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val safeLimit = limit.coerceIn(1, 200)
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(
+                COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_TXN_ID,
+                COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS
+            ),
+            "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
+            arrayOf(businessId, authUid),
+            null, null,
+            "$COL_CREATED_AT DESC",
+            safeLimit.toString()
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * Per-status count and SUM(amount_minor) of incoming payments captured in
+     * [fromMs, toMs). Money stays integer minor units (Rule 5). Max ~6 rows returned.
+     */
+    fun getOwnerTotals(businessId: String, authUid: String, fromMs: Long, toMs: Long): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT $COL_SYNC_STATUS AS sync_status, COUNT(*) AS item_count, " +
+                "COALESCE(SUM($COL_AMOUNT), 0) AS sum_minor " +
+                "FROM $TABLE_EVENTS " +
+                "WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? " +
+                "AND $COL_CREATED_AT >= ? AND $COL_CREATED_AT < ? AND $incomingOnlyClause " +
+                "GROUP BY $COL_SYNC_STATUS",
+            arrayOf(businessId, authUid, fromMs.toString(), toMs.toString())
         )
         return cursorToMapList(cursor)
     }

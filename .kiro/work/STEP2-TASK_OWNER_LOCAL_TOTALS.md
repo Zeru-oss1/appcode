@@ -1,0 +1,111 @@
+# Step 2 / Owner local ledger — ባለቤቱ የገባ ክፍያ ከስልኩ ያያል
+
+| | |
+|---|---|
+| **Step / Task** | Step 2 / Owner local ledger |
+| **ቀን** | 2026-10-01 |
+| **ሁኔታ** | ⚠️ በከፊል — ኮድ ተጽፏል 📋፣ build እና የስልክ ፈተና ይቀራል |
+| **የሰራው** | AI (Notion AI "AB"), branch `feature/owner-local-totals` |
+
+---
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+ባለቤቱ የደረሰው ክፍያ ወደ Firestore ባይሄድም (ኔትዎርክ ሲጠፋ ወይም server ሲከለክል) በስልኩ ላይ ተቀምጧል። አሁን Home ገጹ ያንን ከስልኩ ያነባል፦ ጠቅላላ ብዛት፣ የብር ድምር፣ እና ስንቱ ተላልፏል / ይጠበቃል / አልተላለፈም። ገንዘብ የላክህበት ("ተልኳል") SMS እና ያልተነበበ SMS አይቆጠርም።
+
+## 2. ለምን አስፈለገ
+
+በፊት Home ከFirestore ብቻ ያነብ ነበር። Firestore `PERMISSION_DENIED` ሲመልስ ክፍያው ስልክ ላይ ቢኖርም UI ባዶ ነበር። ከዚያም ድምሩ ከ20 አይበልጥም ነበር (list limit)፣ የብር ድምር የለም ነበር፣ እና Firestore ላይ የደረሰ ሁሉ "ተላልፏል" ይባል ነበር። Firestore ማንበብ ደግሞ ሁልጊዜ ወጪ (reads) አለው፤ ስልክ ማንበብ ወጪ 0 ነው።
+
+## 3. 📁 የተነኩ ፋይሎች
+
+### 🆕 አዲስ
+| ፋይል | ምንድነው |
+|---|---|
+| `lib/services/owner_local_ledger_service.dart` | ከ native SQLite የባለቤቱን ገቢ ዝርዝርና የዛሬ ድምር ያነባል። ስህተት ሲኖር ባዶ ይመልሳል (አይወድቅም) |
+
+### ✏️ ተቀየረ
+| ፋይል | ምን ተቀየረ |
+|---|---|
+| `android/.../NativePaymentDatabase.kt` | አዲስ `getIncomingForOwner` (business+auth ማጣሪያ፣ LIMIT፣ parse-failed ተገልሏል) እና `getOwnerTotals` (COUNT/SUM integer minor)። ነባሩ `getAllForDisplay` `@Deprecated` ተደረገ (አልተሰረዘም) |
+| `android/.../MainActivity.kt` | አዲስ channel methods `getOwnerIncoming`, `getOwnerTotals`። `businessId`/`authUid` ከ Dart አይወሰድም — በ native (FirebaseAuth + EncryptedPrefs) ይፈታል፤ ከሌለ ባዶ (fail closed)። የድሮው `getPaymentEvents` አሁን በዚሁ scoped ጥያቄ ይሰራል (በፊት ያለ ማጣሪያና LIMIT ሁሉን ይመልስ ነበር) |
+| `lib/owner_screens/today_payments_page.dart` | ድምር ከ local ledger። የብር ድምር መስመር ታክሏል። Recent list ከ local። Firestore ዝርዝር ከ local ጋር **አይዋሃድም**። Refresh፦ ገጹ ሲከፈት፣ pull-to-refresh፣ app resume፣ እና Firestore stream ሲንቀሳቀስ |
+| `.kiro/MASTER_GUIDE.md`, `.kiro/PROGRESS.md`, `.kiro/GLOSSARY.md` | ምዝገባ |
+
+### 🗑️ ተሰረዘ
+ምንም።
+
+### 📋 ለውጭ ግምገማ
+1. `android/app/src/main/kotlin/com/example/paybirr/NativePaymentDatabase.kt`
+2. `android/app/src/main/kotlin/com/example/paybirr/MainActivity.kt`
+3. `lib/services/owner_local_ledger_service.dart`
+4. `lib/owner_screens/today_payments_page.dart`
+
+---
+
+## 4. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
+
+| | ምን |
+|---|---|
+| ✅ **በእውነት ተፈትኗል** | ምንም። (Rule 14 — build/test አልተሄደም) |
+| 📋 **ኮድ ተጽፏል ብቻ** | ሁሉም ከላይ ያሉት ለውጦች። የ Kotlin/Dart compile አልተረጋገጠም |
+| 🧪 **ባለቤቱ የሚሞክረው** | 1) `git fetch` + `git checkout feature/owner-local-totals` 2) `flutter run` 3) አፑ ክፍት ሆኖ 10 ብር+ ተቀበል 4) Home ላይ ጠቅላላ=1፣ ብር ድምር=ተቀበልከው፣ ሁኔታ ይታያል 5) ኔትዎርክ አጥፍተህ ሌላ ተቀበል → "ይጠበቃል" ይጨምራል፣ ድምር ይጨምራል 6) "ተልኳል" SMS ቁጥሩን አይጨምርም 7) ተመሳሳይ SMS ሁለቴ ድምሩን አይጨምርም |
+
+---
+
+## 5. 💎 Premium ማረጋገጫ
+
+- [x] ምንም entitlement አያነብም፤ ቋሚ ቁጥር (20/50/7/14/1/2) አልተጻፈም። `limit: 20` ለ list መጠን ብቻ ነው (የ plan ገደብ አይደለም)
+- [ ] የ plan ገደብ ማስፈጸም የለም (የዚህ task ወሰን አይደለም)
+
+## 6. 🔴 ክራሽ እና ደህንነት
+
+- [x] ሁሉም አዲስ MethodChannel handler በ try/catch፤ `finally` ውስጥ `db.close()`፤ ስህተት log ይደረጋል (ባዶ catch የለም)
+- [x] Dart ጎን፦ ማንኛውም ስህተት → ባዶ ውጤት + sanitized log (`runtimeType` ብቻ፣ payment data የለም)
+- [x] Fail closed፦ auth ወይም business_id ከሌለ ባዶ ዝርዝር
+- [x] Rule 18፦ ማጣሪያ በ `business_id` AND `auth_uid`፤ identity ከ Dart አይመጣም
+- [x] Rule 9/11፦ ሁሉም query LIMIT አለው (≤200)፣ ጥሬ SMS አይመረጥም
+- [ ] ⚠️ SQLite ንባብ በ main thread (MethodChannel handler) ይሰራል — ነባሩ ንድፍ ተመሳሳይ ነው፤ ጥያቄው ትንሽና indexed ነው። በስልክ <300ms አልተለካም
+
+---
+
+## 7. ⚠️ ያልተሰራ / የቀረ
+
+- ከሰራተኛ **payment request ጋር የተዛመዱ** ክፍያዎችን መለየት — Task 6 (matching/claims) ገና አልተሰራም (`lib/models/` ባዶ ነው)፤ ስለዚህ አሁን በ UI "ለሰራተኛ ተዛምዷል" ማለት አይቻልም። ሲገነባ በ `sync_status` ጎን ሌላ ስቴት ይታከላል
+- UI ላይ "ተላልፏል" ቃል አሁንም ከ Firestore የደረሰ ማለት ነው (ለሰራተኛ ማረጋገጫ ማለት አይደለም)፤ ቃሉን መቀየር የ UI ቅጂ ውሳኔ ይፈልጋል
+- Messages tab እና `notifications_log_page` አሁንም ከ Firestore ያነባሉ
+- Home አሁንም `PaymentMessagesService().init(...)` (Firestore listener) ይጀምራል፤ የ Home ገጽ በዚህ አይመካም ግን reads ይቀጥላሉ። ባለቤቱ listener እንዲቆም ከፈለገ የተለየ ውሳኔ
+- አዲስ SMS ሲመጣ ገጹ ክፍት ከሆነ ወዲያው አይታደስ ይሆናል (resume / pull / Firestore tick ብቻ)። native→Dart event ወደፊት
+- ባንክ ማጣሪያ (ባለቤቱ ያነቃቸው ባንኮች ብቻ) በ native listener ውስጥ አልታየም — `TRUSTED_SENDERS` ሁሉንም ባንኮች ይቀበላል
+- Firestore rules፣ 10 ብር minimum፣ parser፣ sync ኮድ አልተነኩም
+
+## 8. 🐛 የተገኘ ግን ያልተነካ
+
+| ችግር | የት | ደረጃ |
+|---|---|---|
+| ባንክ ማጣሪያ በ native ደረጃ የለም (Free 2 / Premium 5 ባንክ በ listener አይፈጸምም) | `PaybirrNotificationListenerService.kt` | 🟠 |
+| `getAllForDisplay` አሁንም አለ (deprecated)። መሰረዝ የባለቤቱን ፈቃድ ይፈልጋል | `NativePaymentDatabase.kt` | 🟡 |
+| ሁለት local DB (Dart `paybirr.db` እና Kotlin `paybirr_native.db`) | `local_database.dart` | 🟠 |
+| 1 ብር ክፍያ Firestore rule (min 10 ብር) ስለሚከለክል `PERMISSION_DENIED` → አሁን local ላይ "አልተላለፈም/ይጠበቃል" ሆኖ ይቆያል፤ በ retry ይቀጥላል | `firestore.rules` | 🟡 |
+| `FirestoreSyncManager` retry `PERMISSION_DENIED`ን እስከ 5 ጊዜ ይደግማል (ወጪ) | `FirestoreSyncManager.kt` | 🟠 |
+
+## 9. ➡️ ቀጣዩ ስራ
+
+ባለቤቱ branch ላይ build አድርጎ ይፈትን። ከዚያ `main` ጋር ማዋሃድ። ቀጥሎ Foreground SMS → Firestore regression (10 ብር+)።
+
+## 10. 📚 ትምህርት
+
+| ቃል | ምንድነው | በዚህ task |
+|---|---|---|
+| **source of truth** | ሁለት ቦታ ሲኖር የቱን እናምናለን የሚለው | ባለቤቱ ገቢ = ስልክ SQLite፤ Firestore = ለሰራተኛ ማጋራት |
+| **fail closed** | እርግጠኛ ካልሆነ ባዶ/ውድቅ | auth ከሌለ ዝርዝር ባዶ |
+| **integer minor units** | ብርን በሳንቲም መቁጠር | ድምሩ `SUM(amount_minor)`፣ ማሳያ ላይ ብቻ ወደ ብር |
+
+- [x] አዲስ ቃላት GLOSSARY ላይ ተጨምረዋል
+
+---
+
+**✔️ ከመዝጋት በፊት፦**
+- [x] `MASTER_GUIDE.md` §5.3 — checkbox + ሊንክ (`[ ]` ምክንያቱም አልተፈተነም)
+- [x] `PROGRESS.md` — አንድ ረድፍ
+- [x] `GLOSSARY.md` — ተጨምሯል

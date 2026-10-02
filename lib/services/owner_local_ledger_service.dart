@@ -1,0 +1,202 @@
+import 'package:flutter/services.dart';
+
+/// Per-day totals of INCOMING payments captured on this phone (local SQLite).
+///
+/// Money is kept as integer minor units (Rule 5). `double` is never used here.
+class OwnerLedgerTotals {
+  final int totalCount;
+  final int syncedCount;
+  final int waitingCount;
+  final int failedCount;
+  final int totalMinor;
+
+  const OwnerLedgerTotals({
+    required this.totalCount,
+    required this.syncedCount,
+    required this.waitingCount,
+    required this.failedCount,
+    required this.totalMinor,
+  });
+
+  static const OwnerLedgerTotals empty = OwnerLedgerTotals(
+    totalCount: 0,
+    syncedCount: 0,
+    waitingCount: 0,
+    failedCount: 0,
+    totalMinor: 0,
+  );
+}
+
+/// OwnerLocalLedgerService — reads the owner's incoming payments from the
+/// phone's own SQLite (native Kotlin `NativePaymentDatabase`).
+///
+/// Why: the owner must see captured income even when Firestore has not
+/// accepted it yet (offline, rejected, pending). Reading locally costs ZERO
+/// Firestore reads.
+///
+/// Security: businessId / authUid are resolved NATIVELY (FirebaseAuth +
+/// EncryptedPrefs). Nothing identity-related is sent from Dart.
+///
+/// Fail closed: any platform error returns an empty result and is logged
+/// WITHOUT payment data. Never throws.
+class OwnerLocalLedgerService {
+  static const MethodChannel _channel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
+
+  /// Latest incoming payments (newest first), mapped to the Owner UI shape.
+  Future<List<Map<String, dynamic>>> recentIncoming({int limit = 20}) async {
+    try {
+      final dynamic raw = await _channel.invokeMethod('getOwnerIncoming', {
+        'limit': limit,
+      });
+      if (raw is! List) return const [];
+      final out = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        try {
+          out.add(_mapRow(Map<String, dynamic>.from(item as Map)));
+        } catch (e) {
+          // Skip one bad row; never lose the whole list.
+          // ignore: avoid_print
+          print('[OwnerLocalLedger] row mapping error: ${e.runtimeType}');
+        }
+      }
+      return out;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[OwnerLocalLedger] recentIncoming error: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// Totals for the device-local calendar day (today).
+  Future<OwnerLedgerTotals> todayTotals() async {
+    try {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day);
+      final end = DateTime(now.year, now.month, now.day + 1);
+      final dynamic raw = await _channel.invokeMethod('getOwnerTotals', {
+        'fromMs': start.millisecondsSinceEpoch,
+        'toMs': end.millisecondsSinceEpoch,
+      });
+      if (raw is! List) return OwnerLedgerTotals.empty;
+
+      int synced = 0, waiting = 0, failed = 0, minor = 0;
+      for (final item in raw) {
+        final row = Map<String, dynamic>.from(item as Map);
+        final int count = (row['item_count'] as num?)?.toInt() ?? 0;
+        final int sum = (row['sum_minor'] as num?)?.toInt() ?? 0;
+        minor += sum;
+        switch (_bucket(row['sync_status'] as String?)) {
+          case _Bucket.synced:
+            synced += count;
+            break;
+          case _Bucket.failed:
+            failed += count;
+            break;
+          case _Bucket.waiting:
+            waiting += count;
+            break;
+        }
+      }
+      return OwnerLedgerTotals(
+        totalCount: synced + waiting + failed,
+        syncedCount: synced,
+        waitingCount: waiting,
+        failedCount: failed,
+        totalMinor: minor,
+      );
+    } catch (e) {
+      // ignore: avoid_print
+      print('[OwnerLocalLedger] todayTotals error: ${e.runtimeType}');
+      return OwnerLedgerTotals.empty;
+    }
+  }
+
+  // ── helpers ────────────────────────────────────────────────────────────
+
+  static _Bucket _bucket(String? syncStatus) {
+    switch (syncStatus) {
+      case 'synced':
+        return _Bucket.synced;
+      case 'failed':
+      case 'dead_letter':
+        return _Bucket.failed;
+      default: // pending | processing | syncing
+        return _Bucket.waiting;
+    }
+  }
+
+  Map<String, dynamic> _mapRow(Map<String, dynamic> row) {
+    final int minor = (row['amount_minor'] as num?)?.toInt() ?? 0;
+    final int? ms =
+        (row['source_event_time'] as num?)?.toInt() ??
+        (row['created_at'] as num?)?.toInt();
+    final DateTime? dt = ms != null
+        ? DateTime.fromMillisecondsSinceEpoch(ms)
+        : null;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    String labelAm = '';
+    String labelEn = '';
+    if (dt != null) {
+      final d = DateTime(dt.year, dt.month, dt.day);
+      if (d == today) {
+        labelAm = 'ዛሬ';
+        labelEn = 'Today';
+      } else if (d == yesterday) {
+        labelAm = 'ትናንት';
+        labelEn = 'Yesterday';
+      } else {
+        labelAm = '${dt.day}/${dt.month}/${dt.year}';
+        labelEn = labelAm;
+      }
+    }
+
+    final String provider = ((row['provider_id'] as String?) ?? '')
+        .toLowerCase();
+    final String id = (row['id'] as String?) ?? '';
+    final String txn = (row['transaction_id'] as String?) ?? '';
+
+    // Keep the EXISTING status vocabulary the Owner UI already understands:
+    //   synced -> 'forwarded' (reached Firestore), pending -> 'waiting', failed -> 'failed'.
+    final String uiStatus = switch (_bucket(row['sync_status'] as String?)) {
+      _Bucket.synced => 'forwarded',
+      _Bucket.failed => 'failed',
+      _Bucket.waiting => 'waiting',
+    };
+
+    return {
+      'id': id,
+      'customerName': (row['sender_name'] as String?) ?? '',
+      'customerPhone': '',
+      'amount': minor / 100.0, // display only (Rule 5)
+      'amountMinor': minor,
+      'bank': provider.contains('telebirr')
+          ? 'Telebirr'
+          : (provider.contains('cbe') ? 'CBE' : provider),
+      'status': uiStatus,
+      'syncStatus': (row['sync_status'] as String?) ?? '',
+      'employeeName': '',
+      'time': dt != null ? _formatTime(dt) : '',
+      'dateTime': dt,
+      'dateLabelAm': labelAm,
+      'dateLabelEn': labelEn,
+      'referenceNumber': txn.isNotEmpty ? txn : '',
+      'rawSms': '', // raw SMS never leaves SQLite (Rule 9/11)
+      'source': 'local',
+    };
+  }
+
+  static String _formatTime(DateTime dt) {
+    final int h = dt.hour;
+    final String m = dt.minute.toString().padLeft(2, '0');
+    final String ampm = h < 12 ? 'ጠዋት' : 'ከሰዓት';
+    final int hour12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
+    return '$hour12:$m $ampm';
+  }
+}
+
+enum _Bucket { synced, waiting, failed }

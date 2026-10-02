@@ -12,8 +12,8 @@
 | | |
 |---|---|
 | **Step** | **Step 2 — Device Verification** |
-| **Task** | D16 Correction pass — lifecycle/security fixes 📋 ኮድ ተጽፏል — device test pending |
-| **ቀጣይ** | **Foreground SMS → Firestore regression test (ስልክ ላይ)** then stop() wiring to logout callers |
+| **Task** | Owner local ledger (branch `feature/owner-local-totals`) 📋 ኮድ ተጽፏል — build + device test pending |
+| **ቀጣይ** | **ባለቤቱ build አድርጎ ይፈትን፣ ከዚያ Foreground SMS → Firestore regression test** then stop() wiring to logout callers |
 | **ቀን** | 2026-10-01 |
 
 ---
@@ -59,3 +59,4 @@
 | 2026-10-01 | Step 2 / Firestore path fix | **Kotlin sync path → subcollection** — `businesses/{id}/paymentEvents/{ref}` (ከ top-level ተቀየረ) · `eventId`/`provider` field ስሞች · `Timestamp` type · ባዶ catch ተወገደ | ኮድ ተጽፏል 📋 | በስልክ አልተፈተነም · dashboard service ገና የተሳሳተ ቦታ ያነባል | Dashboard service fix ወይም foreground regression test |
 | 2026-10-01 | Step 2 / D16 Dashboard fix | **`payment_messages_service.dart` D16** — subcollection path ተቀየረ (`businesses/{businessId}/paymentEvents`)· `init(businessId)` method ተጨመረ · constructor listener ቆሟል · `today_payments_page` + `notifications_log_page` initState ላይ init() ጥሪ ተጨመረ | ኮድ ተጽፏል 📋 | በስልክ አልተፈተነም | Foreground SMS regression test (ስልክ ላይ) |
 | 2026-10-01 | Step 2 / D16 Correction | **D16 lifecycle+security correction** — `stop()` method ተጨመረ · generation guard (stale callback) · `_emit()` add-after-close guard · fail-closed on mapping error (empty emit, not stale) · sanitized error log (`runtimeType` only) · limit 100→20 · `'ዛረ'`→`'ዛሬ'` typo · business-switch clears before new listener | ኮድ ተጽፏል 📋 | device test pending · `clearSession()` callers don't call `stop()` yet (deferred) | stop() wiring to logout callers then Foreground SMS regression |
+| 2026-10-01 | Step 2 / Owner local ledger | **ባለቤቱ የገባ ክፍያ ከስልክ SQLite ያያል** — አዲስ `getOwnerIncoming`/`getOwnerTotals` (business+auth በ native የተወሰነ፣ LIMIT) · Home ድምር = ብዛት + ብር ድምር (integer minor) · ሁኔታ synced/waiting/failed · ገንዘብ የተላከበት SMS እና parse-failed አይቆጠርም · `getPaymentEvents` አሁን scoped | ኮድ ተጽፏል 📋 | build አልተሄደም · በስልክ አልተፈተነም · ሰራተኛ-ጥያቄ ተዛማጅ (Task 6) አልተሰራም | ባለቤቱ build+test፣ ከዚያ Foreground SMS regression |

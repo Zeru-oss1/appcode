@@ -2,6 +2,7 @@ package com.example.paybirr
 
 import android.os.Bundle
 import android.util.Log
+import com.google.firebase.auth.FirebaseAuth
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -114,14 +115,69 @@ class MainActivity : FlutterActivity() {
                 // Flutter UI reads payment events for display
                 "getPaymentEvents" -> {
                     try {
+                        // Rule 18/9: scoped to this business + auth user, bounded by LIMIT.
+                        // (Previously getAllForDisplay(): unfiltered, unbounded.)
+                        val scope = resolveOwnerScope()
+                        if (scope == null) {
+                            Log.w(TAG, "🚫 getPaymentEvents: no auth/business scope (fail closed)")
+                            result.success(emptyList<Any>())
+                            return@setMethodCallHandler
+                        }
                         val db = NativePaymentDatabase(applicationContext)
-                        val events = db.getAllForDisplay()
-                        db.close()
+                        val events = try {
+                            db.getIncomingForOwner(scope.first, scope.second, 200)
+                        } finally {
+                            db.close()
+                        }
                         result.success(events)
                         Log.d(TAG, "📋 Returned ${events.size} events to Flutter")
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ getPaymentEvents failed", e)
                         result.error("DB_ERROR", "Failed to read events: ${e.message}", null)
+                    }
+                }
+
+                // Owner ledger: incoming payments on THIS phone (local, bounded, scoped natively)
+                "getOwnerIncoming" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        if (scope == null) {
+                            Log.w(TAG, "🚫 getOwnerIncoming: no auth/business scope (fail closed)")
+                            result.success(emptyList<Any>())
+                            return@setMethodCallHandler
+                        }
+                        val limit = call.argument<Int>("limit") ?: 50
+                        val db = NativePaymentDatabase(applicationContext)
+                        try {
+                            result.success(db.getIncomingForOwner(scope.first, scope.second, limit))
+                        } finally {
+                            db.close()
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ getOwnerIncoming failed", e)
+                        result.error("DB_ERROR", "Failed to read owner payments", null)
+                    }
+                }
+
+                "getOwnerTotals" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val fromMs = call.argument<Number>("fromMs")?.toLong()
+                        val toMs = call.argument<Number>("toMs")?.toLong()
+                        if (scope == null || fromMs == null || toMs == null) {
+                            Log.w(TAG, "🚫 getOwnerTotals: missing scope or range (fail closed)")
+                            result.success(emptyList<Any>())
+                            return@setMethodCallHandler
+                        }
+                        val db = NativePaymentDatabase(applicationContext)
+                        try {
+                            result.success(db.getOwnerTotals(scope.first, scope.second, fromMs, toMs))
+                        } finally {
+                            db.close()
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ getOwnerTotals failed", e)
+                        result.error("DB_ERROR", "Failed to read owner totals", null)
                     }
                 }
 
@@ -196,5 +252,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+    }
+
+    /**
+     * Owner scope for local reads. Resolved NATIVELY (never trusted from Dart):
+     * FirebaseAuth uid + EncryptedPrefs business_id. Fail closed -> null (Rule 2/18).
+     * Returns Pair(businessId, authUid).
+     */
+    private fun resolveOwnerScope(): Pair<String, String>? {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
+        if (uid.isNullOrBlank() || businessId.isNullOrBlank()) return null
+        return Pair(businessId, uid)
     }
 }

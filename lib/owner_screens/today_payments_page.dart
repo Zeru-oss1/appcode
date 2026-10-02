@@ -13,6 +13,7 @@ import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
 import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
+import '../services/owner_local_ledger_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -49,7 +50,7 @@ class TodayPaymentsPage extends StatefulWidget {
 }
 
 class _TodayPaymentsPageState extends State<TodayPaymentsPage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Color textColor = AppColors.black;
   static const int _freePlanLimit = 2;
   static const int _premiumPlanLimit = 4;
@@ -73,6 +74,52 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   final int _dailyChangePercent = 18;
 
+  // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
+  // Zero Firestore reads. Firestore (PaymentMessagesService) is still the
+  // employee-sharing channel and is NOT merged into this view.
+  final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
+  OwnerLedgerTotals _totals = OwnerLedgerTotals.empty;
+  List<Map<String, dynamic>> _localMessages = const [];
+  StreamSubscription<List<Map<String, dynamic>>>? _syncTickSub;
+  bool _ledgerLoading = false;
+
+  Future<void> _reloadLedger() async {
+    if (_ledgerLoading) return; // drop overlapping reloads
+    _ledgerLoading = true;
+    try {
+      final results = await Future.wait([
+        _ledger.todayTotals(),
+        _ledger.recentIncoming(limit: 20),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _totals = results[0] as OwnerLedgerTotals;
+        _localMessages = results[1] as List<Map<String, dynamic>>;
+      });
+    } catch (e) {
+      // ignore: avoid_print
+      print('[TodayPaymentsPage] ledger reload error: ${e.runtimeType}');
+    } finally {
+      _ledgerLoading = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reloadLedger();
+  }
+
+  // 1,234.50 style; integer math only (Rule 5).
+  String _formatMinor(int minor) {
+    final int whole = minor ~/ 100;
+    final int frac = minor % 100;
+    final String w = whole.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (m) => ',',
+    );
+    return frac == 0 ? w : '$w.${frac.toString().padLeft(2, '0')}';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -88,10 +135,24 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // init() is idempotent — safe to call on every page open.
     // Fail-closed: if businessId is empty, emits [] and does nothing.
     PaymentMessagesService().init(AppSession.businessId);
+
+    // Local ledger: load now, on resume, on pull-to-refresh, and whenever the
+    // Firestore stream ticks (a sync finished -> statuses may have changed).
+    WidgetsBinding.instance.addObserver(this);
+    _reloadLedger();
+    _syncTickSub = PaymentMessagesService().messagesStream.listen(
+      (_) => _reloadLedger(),
+      onError: (Object e) {
+        // ignore: avoid_print
+        print('[TodayPaymentsPage] sync tick error: ${e.runtimeType}');
+      },
+    );
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncTickSub?.cancel();
     _scrollController.dispose();
     _successBannerController.dispose();
     _successBannerTimer?.cancel();
@@ -160,8 +221,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }
 
   Future<void> _onRefresh() async {
-    await Future.delayed(const Duration(seconds: 1));
-    setState(() {});
+    await _reloadLedger();
   }
 
   void _onFixSystemHealthPressed() {
@@ -183,16 +243,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Widget build(BuildContext context) {
     bool isAmharic = widget.isAmharic;
 
-    // ✅ Get messages from PaymentMessagesService
-    final allMessages = PaymentMessagesService().messages;
-
-    int forwardedCount = allMessages
-        .where((m) => m['status'] == 'forwarded')
-        .length;
-    int pendingMsgCount = allMessages
-        .where((m) => m['status'] == 'waiting')
-        .length;
-    int failedCount = allMessages.where((m) => m['status'] == 'failed').length;
+    // ✅ Owner income = LOCAL ledger (counts + SUM in integer minor units).
+    final int forwardedCount = _totals.syncedCount;
+    final int pendingMsgCount = _totals.waitingCount;
+    final int failedCount = _totals.failedCount;
     int onlineEmployeesCount = widget.employees
         .where((e) => e['isOnline'] == true)
         .length;
@@ -426,7 +480,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                     child: _buildTodayStatsContent(
                       isAmharic: isAmharic,
-                      totalIncoming: allMessages.length,
+                      totalIncoming: _totals.totalCount,
+                      totalMinor: _totals.totalMinor,
                       forwardedCount: forwardedCount,
                       pendingCount: pendingMsgCount,
                       failedCount: failedCount,
@@ -473,17 +528,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     // ***** 3. Recent Payment Messages *****
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: StreamBuilder<List<Map<String, dynamic>>>(
-                        stream: PaymentMessagesService().messagesStream,
-                        initialData: PaymentMessagesService().messages,
-                        builder: (context, snapshot) {
-                          final messages = snapshot.data ?? [];
-                          return RecentMessagesSection(
-                            isAmharic: isAmharic,
-                            messages: messages,
-                            onViewAll: widget.onGoToMessages,
-                          );
-                        },
+                      child: RecentMessagesSection(
+                        isAmharic: isAmharic,
+                        messages: _localMessages,
+                        onViewAll: widget.onGoToMessages,
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -577,6 +625,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Widget _buildTodayStatsContent({
     required bool isAmharic,
     required int totalIncoming,
+    required int totalMinor,
     required int forwardedCount,
     required int pendingCount,
     required int failedCount,
@@ -653,6 +702,15 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     fontWeight: FontWeight.w500,
                     color: AppColors.white.withValues(alpha: 0.65),
                     letterSpacing: 0.1,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${_formatMinor(totalMinor)} ${isAmharic ? 'ብር' : 'ETB'}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.white,
                   ),
                 ),
               ],
