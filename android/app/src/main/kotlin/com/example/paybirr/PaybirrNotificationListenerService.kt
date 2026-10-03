@@ -2,7 +2,7 @@ package com.example.paybirr
 
 import android.app.Notification
 import android.content.Intent
-import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -228,16 +228,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         val extras = notification.extras
         val raw = ArrayList<String>()
 
-        // MessagingStyle (Google Messages and newer OEM SMS apps): full body per message.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            try {
-                Notification.MessagingStyle
-                    .extractMessagingStyleFromNotification(notification)
-                    ?.messages
-                    ?.forEach { message -> message?.text?.toString()?.let { raw.add(it) } }
-            } catch (e: Exception) {
-                Log.w(TAG, "⚠️ MessagingStyle extraction skipped: ${e.javaClass.simpleName}")
+        // MessagingStyle (Google Messages and newer OEM SMS apps): one full, untruncated
+        // body per message. Read straight from the extras bundle — the framework's own
+        // extractor is not public API — and guarded, since the layout is OEM-dependent.
+        try {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { entry ->
+                val body = (entry as? Bundle)?.getCharSequence("text")?.toString()
+                if (!body.isNullOrBlank()) raw.add(body)
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "⚠️ MessagingStyle extras skipped: ${e.javaClass.simpleName}")
         }
 
         // InboxStyle: one entry per message in the group.
