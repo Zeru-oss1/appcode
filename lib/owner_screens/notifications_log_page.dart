@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
@@ -10,6 +11,7 @@ import 'widgets/messages/messages_empty_and_loading.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
+import '../services/owner_local_ledger_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -20,7 +22,8 @@ class NotificationsLogPage extends StatefulWidget {
   State<NotificationsLogPage> createState() => _NotificationsLogPageState();
 }
 
-class _NotificationsLogPageState extends State<NotificationsLogPage> {
+class _NotificationsLogPageState extends State<NotificationsLogPage>
+    with WidgetsBindingObserver {
   bool _isLoading = true;
   bool _isAmountHidden = false;
   String _searchQuery = '';
@@ -30,13 +33,29 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   final TextEditingController _searchController = TextEditingController();
   final _bankService = BankFilterService();
   final _limitService = PaymentLimitService();
-  
+
+  // Owner income = LOCAL ledger (phone SQLite). Zero Firestore reads.
+  final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
+  List<Map<String, dynamic>> _localMessages = const [];
+  bool _reloading = false;
+  StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
+
   // ✅ Premium Stream
   late final Stream<bool> _premiumSub; // keeping it simple since it's a broadcast or local state
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _reloadLedger();
+    // A Firestore tick means a sync finished -> sync status may have changed.
+    _msgSub = PaymentMessagesService().messagesStream.listen(
+      (_) => _reloadLedger(),
+      onError: (Object e) {
+        // ignore: avoid_print
+        print('[NotificationsLogPage] stream error: ${e.runtimeType}');
+      },
+    );
     Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted) setState(() => _isLoading = false);
     });
@@ -68,12 +87,34 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reloadLedger();
+  }
+
+  Future<void> _reloadLedger() async {
+    if (_reloading) return;
+    _reloading = true;
+    try {
+      final list = await _ledger.recentIncoming(limit: 200);
+      if (!mounted) return;
+      setState(() => _localMessages = list);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[NotificationsLogPage] reload error: ${e.runtimeType}');
+    } finally {
+      _reloading = false;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _msgSub?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  List<Map<String, dynamic>> get _messages => PaymentMessagesService().messages;
+  List<Map<String, dynamic>> get _messages => _localMessages;
 
   List<Map<String, dynamic>> get _filteredMessages {
     return _messages.where((m) {
@@ -92,10 +133,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
               _selectedFilter != 'forwarded' &&
               m['bank'] == _selectedFilter);
 
-      final DateTime msgDate = m['dateTime'];
+      final DateTime? msgDate = m['dateTime'] as DateTime?;
       final matchesDate =
           _selectedDate == null ||
-          (msgDate.year == _selectedDate!.year &&
+          (msgDate != null &&
+              msgDate.year == _selectedDate!.year &&
               msgDate.month == _selectedDate!.month &&
               msgDate.day == _selectedDate!.day);
 
@@ -114,13 +156,30 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
     return grouped;
   }
 
+  bool _isToday(DateTime? d) {
+    if (d == null) return false;
+    final n = DateTime.now();
+    return d.year == n.year && d.month == n.month && d.day == n.day;
+  }
+
+  Iterable<Map<String, dynamic>> get _todayMessages =>
+      _messages.where((m) => _isToday(m['dateTime'] as DateTime?));
+
+  // Chip badge: everything not yet forwarded (all loaded days).
   int get _pendingCount =>
       _messages.where((m) => m['status'] == 'pending').length;
+  // Strip (today): counts + SUM in integer minor units (Rule 5).
+  int get _todayPendingCount =>
+      _todayMessages.where((m) => m['status'] == 'pending').length;
   int get _forwardedCount =>
-      _messages.where((m) => m['status'] == 'forwarded').length;
-  double get _totalIncome => _messages
-      .where((m) => m['status'] != 'ignored')
-      .fold(0.0, (sum, m) => sum + (m['amount'] as double));
+      _todayMessages.where((m) => m['status'] == 'forwarded').length;
+  double get _totalIncome {
+    int minor = 0;
+    for (final m in _todayMessages) {
+      minor += (m['amountMinor'] as num?)?.toInt() ?? 0;
+    }
+    return minor / 100.0;
+  }
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
@@ -173,9 +232,15 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   }
 
   void _onMessageAction(String id, String newStatus) {
-    PaymentMessagesService().updateStatus(id, newStatus);
-    setState(() {}); // trigger rebuild so local getters reflect new state
     final isAmharic = widget.isAmharic;
+    if (newStatus == 'forwarded') {
+      // Forwarding to an employee is not built yet (Task 6/7).
+      return;
+    }
+    OwnerLocalLedgerService.ignore(id);
+    final int i = _localMessages.indexWhere((m) => m['id'] == id);
+    if (i != -1) _localMessages[i]['status'] = 'ignored';
+    setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -199,8 +264,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
   }
 
   Future<void> _onRefresh() async {
-    await Future.delayed(const Duration(milliseconds: 800));
-    setState(() {});
+    await _reloadLedger();
   }
 
   @override
@@ -313,7 +377,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage> {
                 isAmharic: isAmharic,
                 totalIncome: _totalIncome,
                 forwardedCount: _forwardedCount,
-                pendingCount: _pendingCount,
+                pendingCount: _todayPendingCount,
                 isAmountHidden: _isAmountHidden,
                 onToggleHidden: () =>
                     setState(() => _isAmountHidden = !_isAmountHidden),

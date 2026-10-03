@@ -244,9 +244,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     bool isAmharic = widget.isAmharic;
 
     // ✅ Owner income = LOCAL ledger (counts + SUM in integer minor units).
-    final int forwardedCount = _totals.syncedCount;
-    final int pendingMsgCount = _totals.waitingCount;
-    final int failedCount = _totals.failedCount;
+    // "Forwarded" = forwarded to an employee (not built yet -> 0).
+    // "Wait" = every payment not yet forwarded. "Unsynced" = not yet on server.
+    final int forwardedCount = 0;
+    final int pendingMsgCount = _totals.totalCount;
+    final int failedCount = _totals.waitingCount + _totals.failedCount;
     int onlineEmployeesCount = widget.employees
         .where((e) => e['isOnline'] == true)
         .length;
@@ -531,6 +533,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       child: RecentMessagesSection(
                         isAmharic: isAmharic,
                         messages: _localMessages,
+                        onChanged: () {
+                          if (mounted) setState(() {});
+                        },
                         onViewAll: widget.onGoToMessages,
                       ),
                     ),
@@ -743,7 +748,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     child: _StatChip(
                       icon: Icons.close_rounded,
                       value: failedCount,
-                      label: isAmharic ? 'አልተላለፈም' : 'Failed',
+                      label: isAmharic ? 'ሰርቨር ያልደረሰ' : 'Unsynced',
                       iconColor: AppColors.error,
                     ),
                   ),

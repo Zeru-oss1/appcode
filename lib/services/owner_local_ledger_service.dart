@@ -44,6 +44,12 @@ class OwnerLocalLedgerService {
     'com.example.paybirr/notification_listener',
   );
 
+  /// Session-only "dismissed" ids (UI hint only; money is still counted).
+  static final Set<String> ignoredIds = <String>{};
+  static void ignore(String id) {
+    if (id.isNotEmpty) ignoredIds.add(id);
+  }
+
   /// Latest incoming payments (newest first), mapped to the Owner UI shape.
   Future<List<Map<String, dynamic>>> recentIncoming({int limit = 20}) async {
     try {
@@ -160,18 +166,16 @@ class OwnerLocalLedgerService {
     final String id = (row['id'] as String?) ?? '';
     final String txn = (row['transaction_id'] as String?) ?? '';
 
-    // Keep the EXISTING status vocabulary the Owner UI already understands:
-    //   synced -> 'forwarded' (reached Firestore), pending -> 'waiting', failed -> 'failed'.
-    final String uiStatus = switch (_bucket(row['sync_status'] as String?)) {
-      _Bucket.synced => 'forwarded',
-      _Bucket.failed => 'failed',
-      _Bucket.waiting => 'waiting',
-    };
+    // 'forwarded' means "forwarded to an employee" (feature not built yet, Task 6/7),
+    // so a local row is 'pending' (= not forwarded to an employee) or 'ignored'.
+    // Whether it reached the server is a separate field: 'syncStatus'.
+    final String uiStatus = ignoredIds.contains(id) ? 'ignored' : 'pending';
 
     return {
       'id': id,
       'customerName': (row['sender_name'] as String?) ?? '',
       'customerPhone': '',
+      'customerAccount': '', // masked account not stored yet (later task)
       'amount': minor / 100.0, // display only (Rule 5)
       'amountMinor': minor,
       'bank': provider.contains('telebirr')

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/core/app_colors.dart';
+import 'message_card.dart' show pendingForLabel;
 
 class MessageDetailSheet extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -58,19 +59,32 @@ class MessageDetailSheet extends StatelessWidget {
             '${((message['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)} ${isAmharic ? 'ብር' : 'ETB'}',
           ),
           _row(isAmharic ? 'የላከው ደንበኛ' : 'Sender', (message['customerName'] as String?) ?? ''),
-          _row(isAmharic ? 'ስልክ ቁጥር' : 'Phone', (message['customerPhone'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'Not specified')),
           _row(
-            isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
-            (message['employeeName'] as String?) ?? (isAmharic ? 'አልተመደበም' : 'Not assigned'),
+            isAmharic ? 'አካውንት' : 'Account',
+            _nonEmpty(message['customerAccount']) ??
+                _nonEmpty(message['customerPhone']) ??
+                (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
           ),
+          _row(
+            isAmharic ? 'ተዛማጅ ሰራተኛ' : 'Employee',
+            _nonEmpty(message['employeeName']) ??
+                (isAmharic ? 'ገና አልተመደበም' : 'Not assigned yet'),
+          ),
+          if (message['status'] == 'pending' &&
+              pendingForLabel(message, isAmharic) != null)
+            _row(isAmharic ? 'ሁኔታ' : 'Status', pendingForLabel(message, isAmharic)!),
           _row(
             isAmharic ? 'ሰዓት' : 'Time',
             '${message['time'] ?? ''} • ${isAmharic ? (message['dateLabelAm'] ?? message['dateLabel'] ?? 'ዛሬ') : (message['dateLabelEn'] ?? message['dateLabel'] ?? 'Today')}',
           ),
-          _row('Reference', (message['referenceNumber'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A')),
+          _row(
+            isAmharic ? 'የግብይት ቁጥር' : 'Reference',
+            _nonEmpty(message['referenceNumber']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
+          ),
           const SizedBox(height: 10),
 
-          // Raw SMS
+          // Raw SMS (only when we have it)
+          if (_nonEmpty(message['rawSms']) != null)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
@@ -92,7 +106,13 @@ class MessageDetailSheet extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: (message['rawSms'] as String?) ?? ''));
+                    Clipboard.setData(
+                      ClipboardData(
+                        text: _nonEmpty(message['rawSms']) ??
+                            _nonEmpty(message['referenceNumber']) ??
+                            '',
+                      ),
+                    );
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
@@ -146,6 +166,12 @@ class MessageDetailSheet extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String? _nonEmpty(dynamic v) {
+    if (v is! String) return null;
+    final s = v.trim();
+    return s.isEmpty ? null : s;
   }
 
   Widget _row(String label, String value) {
