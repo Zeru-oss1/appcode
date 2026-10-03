@@ -210,7 +210,8 @@ object NativePaymentParser {
         val match = regexReceived.find(text)
         if (match != null) {
             val captured = match.groupValues.getOrNull(2)?.trim()
-            if (!captured.isNullOrBlank()) return captured
+            // A 1-char name means a lazy-regex mismatch (e.g. old Remote Config pattern) -> use fallback below.
+            if (!captured.isNullOrBlank() && captured.length >= 2) return captured
         }
 
         // Hardcoded generic fallback: "from <Name>"

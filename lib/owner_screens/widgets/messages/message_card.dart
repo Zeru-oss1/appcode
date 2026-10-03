@@ -1,27 +1,19 @@
 ﻿import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
-/// "ለስንት ጊዜ ያልተላለፈ" label from the message arrival time. No fixed limits here.
-String? pendingForLabel(Map<String, dynamic> m, bool isAmharic) {
+/// Elapsed time since the message arrived: "52 ደቂቃ" (no extra words).
+String? elapsedLabel(Map<String, dynamic> m, bool isAmharic) {
   final dynamic dt = m['dateTime'];
   if (dt is! DateTime) return null;
   final int mins = DateTime.now().difference(dt).inMinutes;
-  final String span;
-  if (mins < 1) {
-    span = isAmharic ? 'አሁን' : 'just now';
-  } else if (mins < 60) {
-    span = isAmharic ? '$mins ደቂቃ' : '$mins min';
-  } else if (mins < 1440) {
+  if (mins < 1) return isAmharic ? 'አሁን' : 'just now';
+  if (mins < 60) return isAmharic ? '$mins ደቂቃ' : '$mins min';
+  if (mins < 1440) {
     final int h = mins ~/ 60;
-    span = isAmharic ? '$h ሰዓት' : '$h h';
-  } else {
-    final int d = mins ~/ 1440;
-    span = isAmharic ? '$d ቀን' : '$d d';
+    return isAmharic ? '$h ሰዓት' : '$h h';
   }
-  if (mins < 1) {
-    return isAmharic ? 'አሁን የደረሰ · ገና አልተላለፈም' : 'Just arrived · not forwarded yet';
-  }
-  return isAmharic ? 'ለ$span ያልተላለፈ' : 'Not forwarded for $span';
+  final int d = mins ~/ 1440;
+  return isAmharic ? '$d ቀን' : '$d d';
 }
 
 String formatAmountEtb(double amount) =>
@@ -207,10 +199,10 @@ class MessageCard extends StatelessWidget {
                     const SizedBox(height: 8),
                     // ✅ Pending chip
                     _StatusChip(status: 'pending', isAmharic: isAmharic),
-                    if (pendingForLabel(message, isAmharic) != null) ...[
+                    if (elapsedLabel(message, isAmharic) != null) ...[
                       const SizedBox(height: 6),
                       Text(
-                        pendingForLabel(message, isAmharic)!,
+                        '${isAmharic ? 'ጥያቄ በማየት ላይ' : 'Looking for a request'} · ${elapsedLabel(message, isAmharic)!}',
                         style: const TextStyle(
                           fontSize: 11.5,
                           color: AppColors.greyDark,

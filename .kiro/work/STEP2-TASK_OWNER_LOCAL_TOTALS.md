@@ -137,10 +137,10 @@
 ### ተፈትሸው ያላለቁ
 - ሁለት local SQLite ፋይሎች (ልዩነት አደጋ) · local ጽሑፍ ማመስጠር አለመኖሩ ያልተረጋገጠ · የ"ሪጀክስ አልተጣራም" ናሙና መልዕክት ገና አልተገኘም።
 
-## ሥራ A — ተሠርቷል 📋 (2026-10-01፣ ኮድ ተጽፏል፣ build/ስልክ ፈተና ይቀራል)
-- Messages ገጽ አሁን ከ local ledger ያነባል (≤200፣ ዛሬ ድምር integer minor)፤ Home = የቅርብ 3 ብቻ።
-- local ሁኔታ: `pending` = ለሰራተኛ ያልተላለፈ፤ `forwarded` = ለሰራተኛ (ገና አልተሰራም፣ 0)። ሰርቨር መድረሱ በ`syncStatus` ተለይቶ በካርድ ይታያል።
-- ካርድ: "ለX ደቂቃ ያልተላለፈ" + "ሰርቨር ላይ ተመዝግቧል/አልተመዘገበም"። Detail: Phone→አካውንት፣ Received by→ተዛማጅ ሰራተኛ፣ Reference አማርኛ፣ ባዶ rawSms ተደብቋል።
-- Home ቺፕ: Fwd=0፣ Wait=ሁሉም ያልተላለፈ፣ "ሰርቨር ያልደረሰ"።
-- **Bug አገኘሁ:** Telebirr sender regex lazy+optional ጭራ ስለነበረ ስም 1 ፊደል ("A") ብቻ ይወስድ ነበር → lookahead ተጨምሮ ተስተካክሏል (`NativePaymentParser.kt`፣ Python ላይ በናሙና ተሞክሯል፤ Remote Config `regex_telebirr_received` ከተሞላ እሱ ይቀድማል)። የድሮ "A" ረድፎች አይስተካከሉም።
-- ያልተሠራ: አካውንት ቁጥር ዋጋ (አይቀመጥም) · "ሰርዝ" ለsession ብቻ (አይቀመጥም) · ሥራ B/C · D26 ጋር ያለው ግጭት ለባለቤቱ ውሳኔ።
+### ሥራ A — ማስተካከያ 1 (ባለቤቱ ከስልክ ሙከራ በኋላ) 📋
+- ያልተላለፈ ሕግ: ክፍያ ለ**30 ደቂቃ** `pending` ("ጥያቄ በማየት ላይ · N ደቂቃ" + ሰርዝ አዝራር)፤ ከዚያ በኋላ `notforwarded` ("አልተላለፈም"፣ ሰርዝ የለም)። 30 የሚኖረው በ**አንድ ቦታ** (`OwnerLocalLedgerService.pendingWindowMinutes`)፤ Task 6 ላይ ወደ settings/Remote Config ይሄዳል። ገጾች በየ1 ደቂቃ ይታደሳሉ።
+- Detail: "የተቀበለ ሰራተኛ" (ባዶ OK፤ pending=በመጠባበቅ ላይ፣ 30 ደቂቃ በኋላ=ጥያቄ የለም) · ሁኔታ = በመጠባበቅ ላይ·N ደቂቃ / ተሰርዟል / መልዕክቱ ተጋርቷል / አልተላለፈም።
+- Parser: ከ2 ፊደል በታች ስም አይቀበልም (የድሮ/Remote Config regex ቢሆንም generic fallback)። የድሮ "A" ረድፎች አይስተካከሉም (raw SMS አይቀመጥም)።
+### ወደ ሥራ B ተጨማሪ
+- **አካውንት ቁጥር** (ከ regex "(2519****7951)"): አዲስ column `sender_account` + DB migration ያስፈልጋል → ባለቤቱ ፈቃድ ይስጥ (crash አደጋ፣ በጥንቃቄ)።
+- **ሰርዝ ዘላቂ**: local ብቻ + ወደ Firestore እንዳይሰቀል (sync_status='dismissed')። Firestore ላይ መሰረዝ አይቻልም (rules update/delete ይከለክላል፤ rules አይላላም፤ D27: ያልተገናኘ አይሰቀልም)።

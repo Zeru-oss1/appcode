@@ -39,6 +39,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   List<Map<String, dynamic>> _localMessages = const [];
   bool _reloading = false;
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
+  Timer? _minuteTimer; // re-evaluates the pending window (pending -> not forwarded)
 
   // ✅ Premium Stream
   late final Stream<bool> _premiumSub; // keeping it simple since it's a broadcast or local state
@@ -48,6 +49,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
+    _minuteTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _reloadLedger(),
+    );
     // A Firestore tick means a sync finished -> sync status may have changed.
     _msgSub = PaymentMessagesService().messagesStream.listen(
       (_) => _reloadLedger(),
@@ -110,6 +115,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _msgSub?.cancel();
+    _minuteTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -126,7 +132,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
       final matchesFilter =
           _selectedFilter == 'all' ||
-          (_selectedFilter == 'pending' && m['status'] == 'pending') ||
+          (_selectedFilter == 'pending' &&
+              (m['status'] == 'pending' || m['status'] == 'notforwarded')) ||
           (_selectedFilter == 'forwarded' && m['status'] == 'forwarded') ||
           (_selectedFilter != 'all' &&
               _selectedFilter != 'pending' &&
@@ -167,10 +174,14 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   // Chip badge: everything not yet forwarded (all loaded days).
   int get _pendingCount =>
-      _messages.where((m) => m['status'] == 'pending').length;
+      _messages
+          .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
+          .length;
   // Strip (today): counts + SUM in integer minor units (Rule 5).
   int get _todayPendingCount =>
-      _todayMessages.where((m) => m['status'] == 'pending').length;
+      _todayMessages
+          .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
+          .length;
   int get _forwardedCount =>
       _todayMessages.where((m) => m['status'] == 'forwarded').length;
   double get _totalIncome {

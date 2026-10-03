@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/core/app_colors.dart';
-import 'message_card.dart' show pendingForLabel;
+import 'message_card.dart' show elapsedLabel;
 
 class MessageDetailSheet extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -66,13 +66,10 @@ class MessageDetailSheet extends StatelessWidget {
                 (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
           ),
           _row(
-            isAmharic ? 'ተዛማጅ ሰራተኛ' : 'Employee',
-            _nonEmpty(message['employeeName']) ??
-                (isAmharic ? 'ገና አልተመደበም' : 'Not assigned yet'),
+            isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
+            _nonEmpty(message['employeeName']) ?? _employeeFallback(),
           ),
-          if (message['status'] == 'pending' &&
-              pendingForLabel(message, isAmharic) != null)
-            _row(isAmharic ? 'ሁኔታ' : 'Status', pendingForLabel(message, isAmharic)!),
+          _row(isAmharic ? 'ሁኔታ' : 'Status', _statusText()),
           _row(
             isAmharic ? 'ሰዓት' : 'Time',
             '${message['time'] ?? ''} • ${isAmharic ? (message['dateLabelAm'] ?? message['dateLabel'] ?? 'ዛሬ') : (message['dateLabelEn'] ?? message['dateLabel'] ?? 'Today')}',
@@ -166,6 +163,36 @@ class MessageDetailSheet extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  // Employee empty is fine when nobody asked: pending -> waiting; after the
+  // window -> no request.
+  String _employeeFallback() {
+    switch (message['status']) {
+      case 'pending':
+        return isAmharic ? 'በመጠባበቅ ላይ' : 'Waiting';
+      case 'notforwarded':
+        return isAmharic ? 'ጥያቄ የለም' : 'No request';
+      default:
+        return '';
+    }
+  }
+
+  String _statusText() {
+    switch (message['status']) {
+      case 'forwarded':
+        return isAmharic ? 'መልዕክቱ ተጋርቷል' : 'Message shared';
+      case 'ignored':
+        return isAmharic ? 'ተሰርዟል' : 'Dismissed';
+      case 'notforwarded':
+        return isAmharic ? 'አልተላለፈም' : 'Not forwarded';
+      case 'expired':
+        return isAmharic ? 'ጊዜው አልፎበታል' : 'Expired';
+      default:
+        final String? el = elapsedLabel(message, isAmharic);
+        final String base = isAmharic ? 'በመጠባበቅ ላይ' : 'Pending';
+        return el == null ? base : '$base · $el';
+    }
   }
 
   static String? _nonEmpty(dynamic v) {

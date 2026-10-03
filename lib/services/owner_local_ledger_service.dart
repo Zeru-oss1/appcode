@@ -44,6 +44,10 @@ class OwnerLocalLedgerService {
     'com.example.paybirr/notification_listener',
   );
 
+  /// App rule (MASTER_GUIDE Task 6: 30-minute TTL). ONE place only; move to
+  /// Remote Config / settings when the request flow is built. Not scattered.
+  static const int pendingWindowMinutes = 30;
+
   /// Session-only "dismissed" ids (UI hint only; money is still counted).
   static final Set<String> ignoredIds = <String>{};
   static void ignore(String id) {
@@ -169,7 +173,16 @@ class OwnerLocalLedgerService {
     // 'forwarded' means "forwarded to an employee" (feature not built yet, Task 6/7),
     // so a local row is 'pending' (= not forwarded to an employee) or 'ignored'.
     // Whether it reached the server is a separate field: 'syncStatus'.
-    final String uiStatus = ignoredIds.contains(id) ? 'ignored' : 'pending';
+    // After the pending window with no matching request -> 'notforwarded'.
+    final String uiStatus;
+    if (ignoredIds.contains(id)) {
+      uiStatus = 'ignored';
+    } else if (dt != null &&
+        DateTime.now().difference(dt).inMinutes >= pendingWindowMinutes) {
+      uiStatus = 'notforwarded';
+    } else {
+      uiStatus = 'pending';
+    }
 
     return {
       'id': id,

@@ -81,6 +81,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   OwnerLedgerTotals _totals = OwnerLedgerTotals.empty;
   List<Map<String, dynamic>> _localMessages = const [];
   StreamSubscription<List<Map<String, dynamic>>>? _syncTickSub;
+  Timer? _minuteTimer; // re-evaluates the pending window
   bool _ledgerLoading = false;
 
   Future<void> _reloadLedger() async {
@@ -140,6 +141,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // Firestore stream ticks (a sync finished -> statuses may have changed).
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
+    _minuteTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _reloadLedger(),
+    );
     _syncTickSub = PaymentMessagesService().messagesStream.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -153,6 +158,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _syncTickSub?.cancel();
+    _minuteTimer?.cancel();
     _scrollController.dispose();
     _successBannerController.dispose();
     _successBannerTimer?.cancel();
