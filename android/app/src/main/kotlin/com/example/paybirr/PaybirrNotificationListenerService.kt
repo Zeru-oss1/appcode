@@ -2,6 +2,7 @@ package com.example.paybirr
 
 import android.app.Notification
 import android.content.Intent
+import android.os.Build
 import android.os.IBinder
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -110,10 +111,11 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         if (!isTrustedSender(sender)) return
 
         // ── 3. Deep Extraction ──
-        val extractedText = extractDeepText(notification)
-        if (extractedText.isBlank()) return
+        // One notification can carry SEVERAL SMS bodies, so each is kept separate.
+        val segments = extractSegments(notification)
+        if (segments.isEmpty()) return
 
-        Log.d(TAG, "✅ Notification extracted from $sender ($packageName)")
+        Log.d(TAG, "✅ Notification extracted from $sender ($packageName), segments=${segments.size}")
 
         // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
         try {
@@ -142,39 +144,52 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 "127" -> "telebirr"
                 else -> normalizeSender(sender)
             }
-            val parseResult = NativePaymentParser.parse(providerHint, extractedText)
-            
-            if (parseResult.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED ||
-                parseResult.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED) {
-                return
+            // Each segment is judged on its own. Judging the whole notification as one
+            // blob meant a single "you have transferred" line rejected an incoming
+            // payment that arrived in the same grouped notification (Rule 6).
+            val results = segments.map { NativePaymentParser.parse(providerHint, it) }
+            val parsed = results.filter { it.status == NativePaymentParser.ParseStatus.PARSED }
+            val isOutgoingNotification =
+                results.any { it.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED }
+
+            // Real payments win. When nothing parsed, ONE row for the longest segment keeps
+            // the message visible instead of dropping it silently — except for a pure
+            // outgoing transfer, which is not the shop's income and is ignored as before.
+            val toStore = when {
+                parsed.isNotEmpty() -> parsed
+                isOutgoingNotification -> emptyList()
+                else -> results
+                    .filterNot { it.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED }
+                    .take(1)
             }
+            if (toStore.isEmpty()) return
 
             val db = NativePaymentDatabase(applicationContext)
+            try {
+                for (result in toStore) {
+                    // Strict Deduplication
+                    val txnId = result.transactionId
+                    if (txnId != null && db.checkAndMarkDuplicate(txnId, businessId)) {
+                        Log.d(TAG, "🔁 Duplicate transaction dropped: $txnId")
+                        continue
+                    }
 
-            // Strict Deduplication
-            val txnId = parseResult.transactionId
-            if (txnId != null) {
-                val isDuplicate = db.checkAndMarkDuplicate(txnId, businessId)
-                if (isDuplicate) {
-                    Log.d(TAG, "🔁 Duplicate transaction dropped: $txnId")
-                    db.close()
-                    return
+                    // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
+                    val insertedId = db.insertPaymentEventWithAuth(
+                        result,
+                        businessId,
+                        authUid,  // ← NEW: Store auth_uid for cross-account protection
+                        timestamp
+                    )
+
+                    // ── 5. DECOUPLED SYNC HANDOFF ──
+                    if (insertedId != null) {
+                        val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
+                        NotificationProcessor.channel.trySend(syncEvent)
+                    }
                 }
-            }
-
-            // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
-            val insertedId = db.insertPaymentEventWithAuth(
-                parseResult, 
-                businessId, 
-                authUid,  // ← NEW: Store auth_uid for cross-account protection
-                timestamp
-            )
-            db.close()
-
-            // ── 5. DECOUPLED SYNC HANDOFF ──
-            if (insertedId != null) {
-                val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
-                NotificationProcessor.channel.trySend(syncEvent)
+            } finally {
+                db.close()
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error during secure persistence", e)
@@ -195,6 +210,85 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                TRUSTED_NAMES.any { clean.contains(it) }
     }
 
+    /**
+     * Returns every SMS body carried by one notification as its own segment, most
+     * complete first.
+     *
+     * A grouped/summary notification bundles several messages — typically an outgoing
+     * "you have transferred" next to an incoming "you have received" — plus a collapsed
+     * preview of the newest one that the system truncates with an ellipsis. Reading all
+     * of it as a single blob lost payments (Rule 6) and parsed cut-off names and amounts
+     * (Rule 5), so the bodies are separated here and parsed one by one.
+     *
+     * MessagingStyle and BigText are never truncated, so they are preferred; a preview
+     * that is only a shortened copy of a fuller segment is dropped. Pure in-memory
+     * string work — no I/O, so it stays cheap on the listener callback (Rule 9).
+     */
+    private fun extractSegments(notification: Notification): List<String> {
+        val extras = notification.extras
+        val raw = ArrayList<String>()
+
+        // MessagingStyle (Google Messages and newer OEM SMS apps): full body per message.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                Notification.MessagingStyle
+                    .extractMessagingStyleFromNotification(notification)
+                    ?.messages
+                    ?.forEach { message -> message?.text?.toString()?.let { raw.add(it) } }
+            } catch (e: Exception) {
+                Log.w(TAG, "⚠️ MessagingStyle extraction skipped: ${e.javaClass.simpleName}")
+            }
+        }
+
+        // InboxStyle: one entry per message in the group.
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
+            line?.toString()?.let { raw.add(it) }
+        }
+
+        // Full single body first, then the collapsed (possibly truncated) one.
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(it) }
+
+        // Longest first, so a preview is always compared against the full body.
+        val ordered = raw.map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedByDescending { it.length }
+
+        val kept = ArrayList<String>(ordered.size)
+        for (candidate in ordered) {
+            val needle = compareForm(candidate)
+            if (needle.isBlank()) continue
+            val isShortenedCopy = kept.any { compareForm(it).contains(needle) }
+            if (!isShortenedCopy) kept.add(candidate)
+        }
+
+        // Fail-safe: if nothing could be separated, fall back to the old combined read.
+        if (kept.isEmpty()) {
+            val combined = extractDeepText(notification)
+            if (combined.isNotBlank()) return listOf(combined)
+        }
+        return kept
+    }
+
+    /**
+     * Comparison form for preview detection: the trailing ellipsis is removed and
+     * whitespace collapsed, because the collapsed preview replaces the newlines of the
+     * full body with spaces.
+     */
+    private fun compareForm(text: String): String {
+        var t = text.trim()
+        if (t.endsWith("…")) t = t.dropLast(1)
+        if (t.endsWith("...")) t = t.dropLast(3)
+        return t.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * Combined read of every text field. Superseded by [extractSegments] (it cannot tell
+     * an outgoing message from an incoming one), kept only as its fail-safe.
+     */
     private fun extractDeepText(notification: Notification): String {
         val extras = notification.extras
         val sb = StringBuilder()

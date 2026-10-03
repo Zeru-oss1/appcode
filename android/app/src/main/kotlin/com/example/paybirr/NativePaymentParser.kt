@@ -22,6 +22,11 @@ object NativePaymentParser {
     private const val TAG = "PaybirrParser"
     private const val MAX_AMOUNT_ETB = 50_000.0 // 50,000 ETB max for retail
 
+    // Invisible Unicode format marks (bidi/zero-width) that Samsung and other OEMs
+    // wrap notification strings in. They are not part of the bank text.
+    private val INVISIBLE_MARKS =
+        Regex("[­​-‏‪-‮⁦-⁩﻿]")
+
     // ─── Telebirr Hardcoded Fallbacks ────────────────────────────────────────
 
     private const val FALLBACK_RECEIVED = """(?i)you\s+have\s+received\s+ETB\s+([\d,]+\.?\d*)\s+from\s+([^()]+?)(?=\s*\(|\s+on\s+\d|[.\n]|$)"""
@@ -109,7 +114,16 @@ object NativePaymentParser {
     // ─── Telebirr ─────────────────────────────────────────────────────────────
 
     private fun parseTelebirr(text: String): ParseResult {
-        val normalized = text.replace("\r\n", "\n").replace("\r", "\n").trim()
+        val sanitized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+
+        // A grouped/summary notification carries BOTH a truncated preview line
+        // ("...ETB 10.00 from A…") and the full message. Parsing the preview yields a
+        // partial sender name and — worse — a partial amount (Rule 5), so preview
+        // lines are dropped whenever the remaining text still holds a full match.
+        val normalized = preferUntruncated(sanitized)
 
         val regexOutgoing = getRegex("regex_telebirr_outgoing", FALLBACK_OUTGOING)
         val regexTxnId = getRegex("regex_telebirr_txnid", FALLBACK_TXN_ID)
@@ -194,30 +208,76 @@ object NativePaymentParser {
     private fun extractTelebirrAmount(text: String): Long? {
         val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
         val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
-        
-        val primary = regexReceived.find(text)?.groupValues?.get(1)
-        if (primary != null) return parseAmountToMinor(primary)
 
-        val fallback = regexReceivedAlt.find(text)?.groupValues?.get(1)
-        if (fallback != null) return parseAmountToMinor(fallback)
+        // Rule 5: a truncated amount is wrong money ("1,250.00" cut to "1,2" = 12 ETB),
+        // so any match whose digits run into an ellipsis is skipped, not rounded.
+        firstUntruncatedAmount(regexReceived, text)?.let { return parseAmountToMinor(it) }
+        firstUntruncatedAmount(regexReceivedAlt, text)?.let { return parseAmountToMinor(it) }
 
+        return null
+    }
+
+    private fun firstUntruncatedAmount(regex: Regex, text: String): String? {
+        for (match in regex.findAll(text)) {
+            val group = match.groups[1] ?: continue
+            val after = text.substring(group.range.last + 1)
+            if (after.startsWith("…") || after.startsWith("...")) continue
+            return match.groupValues[1]
+        }
         return null
     }
 
     private fun extractTelebirrSender(text: String): String? {
         val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
-        
-        val match = regexReceived.find(text)
-        if (match != null) {
-            val captured = match.groupValues.getOrNull(2)?.trim()
-            // A 1-char name means a lazy-regex mismatch (e.g. old Remote Config pattern) -> use fallback below.
-            if (!captured.isNullOrBlank() && captured.length >= 2) return captured
-        }
 
-        // Hardcoded generic fallback: "from <Name>"
-        val fallback = Regex("""(?i)from\s+([A-Za-z\u00C0-\u024F\u1200-\u137F\s]+?)(?:\s*\(|\.|\n|$)""")
-            .find(text)?.groupValues?.get(1)?.trim()
-        return fallback?.takeIf { it.isNotBlank() }
+        // Every occurrence is scored, not just the first: a truncated preview that
+        // survived [preferUntruncated] would otherwise win and store "A\u2026" as the name.
+        val primary = regexReceived.findAll(text)
+            .mapNotNull { cleanSenderCandidate(it.groupValues.getOrNull(2)) }
+            .maxByOrNull { it.length }
+        if (primary != null) return primary
+
+        // Hardcoded generic fallback: "from <Name>" (allows masked names like "A****e")
+        return Regex("""(?i)from\s+([A-Za-z\u00C0-\u024F\u1200-\u137F\s*'\u2019-]+?)(?:\s*\(|\.|\n|$)""")
+            .findAll(text)
+            .mapNotNull { cleanSenderCandidate(it.groupValues.getOrNull(1)) }
+            .maxByOrNull { it.length }
+    }
+
+    /**
+     * Rejects truncation leftovers and lazy-regex mismatches. A real sender name has
+     * at least two letters; "A", "A\u2026" and "A." do not qualify.
+     */
+    private fun cleanSenderCandidate(raw: String?): String? {
+        val cleaned = raw?.trim()?.trimEnd('\u2026', '.', ',', '-', '\u00B7')?.trim() ?: return null
+        if (cleaned.length < 2) return null
+        if (cleaned.count { it.isLetter() } < 2) return null
+        return cleaned
+    }
+
+    /**
+     * Drops notification preview lines (those carrying an ellipsis) and keeps the
+     * result only if a complete "received ETB <amount>" match survives. Fail-safe:
+     * when nothing survives, the untouched text is returned and the normal
+     * AMOUNT_MISSING / SENDER_MISSING checks apply.
+     */
+    private fun preferUntruncated(text: String): String {
+        if (!text.contains('\u2026') && !text.contains("...")) return text
+
+        val kept = text.split("\n")
+            .filterNot { line ->
+                val t = line.trimEnd()
+                t.contains('\u2026') || t.endsWith("...")
+            }
+            .joinToString("\n")
+            .trim()
+        if (kept.isBlank()) return text
+
+        val hasFullMatch =
+            getRegex("regex_telebirr_received", FALLBACK_RECEIVED).containsMatchIn(kept) ||
+                getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT).containsMatchIn(kept)
+
+        return if (hasFullMatch) kept else text
     }
 
     private fun parseAmountToMinor(raw: String): Long? {

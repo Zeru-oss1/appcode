@@ -144,3 +144,67 @@
 ### ወደ ሥራ B ተጨማሪ
 - **አካውንት ቁጥር** (ከ regex "(2519****7951)"): አዲስ column `sender_account` + DB migration ያስፈልጋል → ባለቤቱ ፈቃድ ይስጥ (crash አደጋ፣ በጥንቃቄ)።
 - **ሰርዝ ዘላቂ**: local ብቻ + ወደ Firestore እንዳይሰቀል (sync_status='dismissed')። Firestore ላይ መሰረዝ አይቻልም (rules update/delete ይከለክላል፤ rules አይላላም፤ D27: ያልተገናኘ አይሰቀልም)።
+
+### ሥራ A — ማስተካከያ 2 (የላኪ ስም "A" ሥር መሠረት ተገኘ) 📋
+**ባለቤቱ 2026-10-03 በስልክ ፈተነ፦** 30-ደቂቃ ሕግ ✅ · labels ✅ · Home=Messages ድምር ✅ · **ስም አሁንም "A"** ❌
+
+**ሥሩ** (ከእውነተኛ መልዕክት ተረጋገጠ — `You have received ETB 10.00 from Abebaw Abebe(2519****7951)`)፦
+የተቀመጠው regex ልክ ነበር። ችግሩ `extractDeepText` ነው — grouped/summary notification
+**የተቆረጠ preview** (`...from A…`) **እና** ሙሉውን ጽሑፍ አንድ ላይ ያጣምራል። `find()` **መጀመሪያውን**
+ይወስዳል = የተቆረጠው። `"A…"` 2 ቁምፊ ስለሆነ የ `length >= 2` ጥበቃ አላገደውም።
+
+**🔴 ተያያዥ የገንዘብ አደጋ (ከስሙ ጋር አንድ ሥር)፦** ያው የተቆረጠ preview **ብሩንም** ሊቆርጥ ይችላል —
+`1,250.00` → `1,2…` → **12 ብር**። Rule 5 ጥሰት። ስለዚህ አብሮ ተዘጋ።
+
+**የተደረገው** (`NativePaymentParser.kt` **ብቻ** — listener/DB/UI አልተነኩ)፦
+| ለውጥ | ምን ያደርጋል |
+|---|---|
+| `preferUntruncated()` | ellipsis ያለባቸው መስመሮች ይጣላሉ — ሙሉ ግጥጥሞሽ ከቀረ ብቻ። ካልቀረ ጽሑፉ እንዳለ ይቀራል (fail-safe) |
+| `firstUntruncatedAmount()` | ብሩ ወደ `…` የሚገባ ግጥጥሞሽ **ይዘለላል** (አይጠጋጋም) |
+| `extractTelebirrSender()` | `find()` → `findAll()` + **ረዘሙ** ይመረጣል (የተቆረጠ ቢያመልጥም) |
+| `cleanSenderCandidate()` | `…`/`.`/`,` ይላጣል፤ **ቢያንስ 2 ፊደል** ይጠይቃል (`"A…"`, `"A."` ይወድቃሉ) |
+| `INVISIBLE_MARKS` | የ Samsung bidi/zero-width ምልክቶች ከጽሑፉ ይጠረጋሉ |
+
+`rawText` **አልተቀየረም** → hash/dedupe (idempotency) እንዳለ ነው።
+
+**ያልተነካ / የተገኘ ግን ያልተሠራ፦**
+- 🟠 **outgoing + incoming በአንድ notification** ከመጡ `regexOutgoing.containsMatchIn` **ሙሉውን ይጥላል** → ክፍያ ይጠፋል (Rule 6)። ባለቤቱ በአንድ ስልክ ከሲም ወደ ሲም ስለሚፈትን አደጋው እውነተኛ ነው። ገና አልተነካም (ወሰን ውጭ)
+- 🟠 **Remote Config ሞቷል**፦ `fetchAndActivate` / `setDefaultsAsync` **በፕሮጀክቱ ውስጥ የለም** (ተረጋግጧል)። ስለዚህ `getString()` ሁሌም ባዶ → **የተቀመጠው (hardcoded) regex ብቻ** ይሰራል። "ባንክ መልዕክቱን ቢቀይር ያለ app-update ማስተካከል" **አሁን አይሰራም** → Task 9 / ሥራ C
+- የድሮ `"A"` ረድፎች አይስተካከሉም — **ጥሬ SMS አይቀመጥም** (hash ብቻ)፤ እንደገና parse ማድረግ አይቻልም
+- አንድ notification ሁለት የተለያዩ ክፍያዎች ከያዘ "ረዘሙን ስም ምረጥ" የተሳሳተ ሊመርጥ ይችላል (አሁን አንድ event በአንድ notification ይገመታል)
+
+**🧪 ባለቤቱ የሚፈትነው፦** `flutter run` → ከ10 ብር በላይ አዲስ ክፍያ → **ሙሉ ስም** (`Abebaw Abebe`) ይታይ
+
+### ሥራ B1 — "ተልኳል + ገብቷል በአንድ notification" (ባለቤቱ 2026-10-03 ፈቃድ ሰጠ) 📋
+**ባለቤቱ ያለው፦** "አንድ ጊዜ ቢቀበል አንድ ጊዜ ቢልክ እንደዚህ መሆን የለበትም · መልዕክቱ ቢቆረጥ እንኳን
+ሙሉውን ማንበብ ሚችልበት ነገር ሊኖር ይገባል · ፈጣን መሆን አለበት · በየሰው ሊያጋጥም ይችላል"
+
+**ሥሩ፦** `extractDeepText` ሁሉንም የ notification ጽሑፍ **አንድ ላይ አጣምሮ** ይመልስ ነበር። ከዚያ፦
+1. `regexOutgoing.containsMatchIn(blob)` — **አንድ** "transferred" መስመር ካለ **ሙሉው notification ይጣል**
+   → አብሮ የመጣ "received" ክፍያ **ይጠፋል** (Rule 6 ጥሰት)
+2. የተቆረጠው preview እና ሙሉው ተጣምረው አንድ መልዕክት ይመስሉ ነበር → የተቆረጠው ቀድሞ ይነበብ ነበር
+
+**የተደረገው** (`PaybirrNotificationListenerService.kt`)፦
+| ለውጥ | ምን ያደርጋል |
+|---|---|
+| 🆕 `extractSegments()` | አንድ notification ውስጥ ያለው **እያንዳንዱ መልዕክት ለብቻው** ይወጣል። ምንጮች፦ MessagingStyle (API 24+, try/catch) · `EXTRA_TEXT_LINES` · `BIG_TEXT` · `TEXT` · `SUB_TEXT` · `INFO_TEXT` |
+| | **ረዘሙ ይቀድማል**፤ የሌላው **የተቆረጠ ቅጂ** የሆነ ይጣላል (`compareForm` — ellipsis ይላጣል፣ whitespace ይጨመቃል ምክንያቱም preview `\n` በ space ይተካል) |
+| ✏️ parse loop | ለ**እያንዳንዱ segment** `parse` ይጠራል። outgoing የሆነው **ያ segment ብቻ** ይተዋል — incoming አይጠፋም |
+| ✏️ ማስቀመጥ ፖሊሲ | PARSED ያሉት **ሁሉም** ይቀመጣሉ (ሁለት ክፍያ በአንድ notification ቢመጣ አንዱ አይጠፋም) · ምንም ካልተነበበ **ረዘሙ አንድ** ረድፍ ብቻ ይቀመጣል (ያልታወቀ መልዕክት እንዳይደበቅ) · ንጹህ outgoing ብቻ ከሆነ እንደ በፊቱ ይተዋል |
+| ✏️ `db.close()` | ወደ `finally` ገባ (በፊት insert ቢወድቅ DB ክፍት ይቀር ነበር) · DB **አንድ ጊዜ** ይከፈታል ለሁሉም segment |
+| ✏️ `extractDeepText` | **አልተሰረዘም** — `extractSegments` ምንም ካላገኘ fail-safe ሆኖ ይቀራል |
+
+**ፍጥነት (Rule 9)፦** ሁሉም በ memory ላይ string ስራ ነው — network/disk የለም። የ DB መክፈቻ ቁጥር
+አልጨመረም (1 በ notification)። ⚠️ insert አሁንም በ listener callback (main thread) ላይ ነው —
+**ነባር ንድፍ**፣ አልተቀየረም፣ አልተለካም።
+
+**ID / dedupe አልተነካም፦** PARSED = `transactionId` · ያልተነበበ = `COMPOSITE_..._SHA256(segment)_minute`።
+አሁን hash የሚሰራው ከ**segment** ነው (ከበፊቱ blob አይደለም) — የድሮ ረድፎች ID አይቀየርም፤ PARSED ረድፎች
+ID (txn) ምንም አልተቀየረም።
+
+**ያልተነካ፦** Firestore rules · sync · UI · መረጃ ቤት schema · 10 ብር ገደብ · ባንክ ማጣሪያ (Free 2/Premium 5)
+
+**🧪 ባለቤቱ የሚፈትነው፦** (a) ከሲም ወደ ሲም 10 ብር+ ላክ → **ገቢው ይመዝገብ**፣ የተላከው አይመዝገብ
+(b) ሙሉ ስም `Abebaw Abebe` ይታይ (c) ድምሩ አንድ ጊዜ **ብቻ** ይጨምር
+
+**ገና ያልተሰራ፦** አዲስ SMS ሲመጣ Home **ወዲያው** መታደስ (native→Dart event) — የባለቤቱ ፈቃድ ይጠብቃል
