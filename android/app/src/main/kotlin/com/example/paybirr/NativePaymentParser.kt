@@ -35,6 +35,35 @@ object NativePaymentParser {
     private const val FALLBACK_BALANCE = """(?i)balance\s+is\s+ETB\s+([\d,]+\.?\d*)"""
     private const val FALLBACK_OUTGOING = """(?i)(you\s+have\s+transferred|transferred\s+ETB|you\s+transferred)"""
 
+    // ─── Telebirr Amharic Hardcoded Fallbacks ────────────────────────────────
+    //
+    // Telebirr sends in the language the customer picked, so the same payment can
+    // arrive in Amharic. Verified against the owner's device (2026-10-04):
+    //
+    //   ውድ Abebaw
+    //   ከ Ayilala Dejen(2519****8943) 50.00 ብር በ 17/09/2026 20:15:14 ተቀብለዋል፡፡
+    //   የሂሳብ እንቅስቃሴ ቁጥርዎ DIH9TDUZHP ነዉ፡፡ አሁን ያለዎት ቀሪ ሂሳብ  51.31 ብር ነዉ፡፡
+    //
+    // GROUP ORDER IS REVERSED from the English pattern: Amharic puts the sender
+    // before the amount, so group 1 = sender and group 2 = amount.
+    //
+    // "ተቀብለዋል" (= you received) is REQUIRED and must sit in the same sentence as the
+    // amount — `[^፡\n]*` cannot cross the Ethiopic full stop "፡". That is what keeps
+    // the balance figure ("ቀሪ ሂሳብ 51.31 ብር") and an outgoing Amharic message from
+    // being read as income (Rule 5/6).
+    private const val FALLBACK_AM_RECEIVED =
+        """ከ\s*([^()\n፡]+?)\s*(?:\([^)\n]*\))?\s*([\d,]+(?:\.\d+)?)\s*ብር[^፡\n]*ተቀብለዋል"""
+    private const val FALLBACK_AM_TXN_ID =
+        """(?:የሂሳብ\s+)?እንቅስቃሴ\s+ቁጥር\S*\s+([A-Z0-9]{6,20})"""
+    private const val FALLBACK_AM_BALANCE =
+        """ቀሪ\s+ሂሳብ\s+([\d,]+(?:\.\d+)?)\s*ብር"""
+
+    // 🚨 NO Amharic outgoing pattern yet — the owner has not produced a sent-money
+    // sample in Amharic, and Rule 2 forbids inventing one. Safe for now because
+    // income REQUIRES "ተቀብለዋል": an Amharic outgoing message simply fails to parse
+    // (it is never counted as income). It is stored as an unread row instead, which
+    // is why the "unknown message" alert (§5.3.1) is the next job.
+
     // Helper to get Regex from Remote Config or Fallback
     private fun getRegex(key: String, fallback: String): Regex {
         return try {
@@ -208,21 +237,24 @@ object NativePaymentParser {
     private fun extractTelebirrAmount(text: String): Long? {
         val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
         val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
+        val regexAmReceived = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
 
         // Rule 5: a truncated amount is wrong money ("1,250.00" cut to "1,2" = 12 ETB),
         // so any match whose digits run into an ellipsis is skipped, not rounded.
         firstUntruncatedAmount(regexReceived, text)?.let { return parseAmountToMinor(it) }
+        // Amharic keeps the amount in group 2, because the sender comes first.
+        firstUntruncatedAmount(regexAmReceived, text, group = 2)?.let { return parseAmountToMinor(it) }
         firstUntruncatedAmount(regexReceivedAlt, text)?.let { return parseAmountToMinor(it) }
 
         return null
     }
 
-    private fun firstUntruncatedAmount(regex: Regex, text: String): String? {
+    private fun firstUntruncatedAmount(regex: Regex, text: String, group: Int = 1): String? {
         for (match in regex.findAll(text)) {
-            val group = match.groups[1] ?: continue
-            val after = text.substring(group.range.last + 1)
+            val matched = match.groups[group] ?: continue
+            val after = text.substring(matched.range.last + 1)
             if (after.startsWith("…") || after.startsWith("...")) continue
-            return match.groupValues[1]
+            return match.groupValues[group]
         }
         return null
     }

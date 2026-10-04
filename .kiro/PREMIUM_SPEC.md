@@ -105,9 +105,11 @@ class Entitlements {
 > ✅ **የተወሰነ (2026-09-23)፦ V1 premium በ *መጠን* ብቻ ይለያያል።** የመጀመሪያዎቹ አራት ረድፎች (ሰራተኛ፣ ገደብ፣ ታሪክ፣ ባንክ) ብቻ ናቸው የሚቀየሩት።
 > ሶስቱ የ*ባህሪ* ረድፎች በ `Entitlements` ውስጥ **ቦታቸው ተይዞ `false`/`basic` ይቀመጣሉ** — V2 ላይ ኮድ ሳይፈርስ `true` ይሆናሉ። **V1 ላይ ለእነሱ ምንም UI፣ ምንም screen፣ ምንም rule አይሰራም።**
 
-**ዋጋ፦** 299 ብር/ወር ፣ 2,999 ብር/ዓመት
+**ዋጋ፦** ⚠️ **አልተወሰነም።** `299 ብር/ወር` እና `2,999 ብር/ዓመት` **ሞክ (mock) እሴቶች ናቸው** — ለ UI · ለሰነድ · ለ store listing እንደ የመጨረሻ ዋጋ አይወሰዱ (RDP-51)።
 
 > 🔴 **የገደብ ማስፈጸሚያ ህግ፦** `dailyPaymentLimit` **በ `firestore.rules` ውስጥ መፈጸም አለበት**። client-side check ለ UX ብቻ ነው። client ብቻ ከሆነ — clock manipulation፣ app data clear፣ modded APK ሁሉም ያልፋሉ።
+>
+> ⚙️ **ገደቡ *ማጋራትን* ይቆጣጠራል፣ *መመዝገብን* አይደለም።** የባለቤቱ ገንዘብ ሁሌም local ይመዘገባል። ሙሉ ህጉ፦ [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.3 (RDP-53 … RDP-57)።
 
 ---
 
@@ -328,6 +330,8 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 ---
 
 ## 10. ገደብ ሲያልፍ — Local Storage ባህሪ
+
+> ⚙️ **የዚህ ክፍል ስልጣን ያለው ህግ [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §6 እና §8.3 ላይ ነው** (sync ሁኔታዎች · `local_only_over_limit` · retention · ያልተላከ ክፍያ አይሰረዝም)። ከታች ያለው የ entitlement እይታ ነው።
 
 ### 10.1 ✅ የተወሰነው ባህሪ
 

@@ -12,6 +12,9 @@
 2. **`CLAUDE.md`** — the full, authoritative rulebook (Amharic). **Read it.**
 3. **`.kiro/MASTER_GUIDE.md` §5** — only the section for the Step/Task you were asked to do.
 
+➕ **Also required if your task touches storage, sync, offline behaviour, logout, clear-data or retention:**
+**`.kiro/RUNTIME_DATA_POLICY.md`** — the authority for runtime and data behaviour. Its §10 lists **CURRENT GAPS**: real bugs in today's code. 🚫 Never copy a gap, and never treat current buggy behaviour as policy.
+
 ⚠️ There are **110+ other `.md` files** under `.kiro/`. They contradict each other and most are stale. **Do not trust them.** Authority order is in `MASTER_GUIDE.md` §0.2.
 
 ---

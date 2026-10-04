@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | **Step 2 — Device Verification** |
-| **Task** | Owner local ledger (branch `feature/owner-local-totals`) 📋 ኮድ ተጽፏል — build + device test pending |
-| **ቀጣይ** | **ባለቤቱ build አድርጎ ይፈትን፣ ከዚያ Foreground SMS → Firestore regression test** then stop() wiring to logout callers |
-| **ቀን** | 2026-10-01 |
+| **Task** | Foreground Telebirr SMS → Kotlin capture → native SQLite → Firestore → owner dashboard (branch `feature/owner-local-totals`) |
+| **ቀጣይ** | **ባለቤቱ የአማርኛ ናሙና መልዕክት ይስጥ** (🔴 ቅድሚያ) · ከዚያ build + Foreground SMS regression። ⚙️ የሚጠበቀው runtime ባህሪ → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) · ክፍት ውሳኔዎች → §11 (Q-D9 = D26) |
+| **ቀን** | 2026-10-04 |
 
 ---
 
@@ -64,3 +64,4 @@
 | 2026-10-03 | Step 2 / ሥራ A — ማስተካከያ 2 | **የላኪ ስም "A" ሥር ተገኘ** — grouped notification የተቆረጠ preview (`from A…`) ይጣላል · ብር ወደ `…` የሚገባ ግጥጥሞሽ ይዘለላል (Rule 5) · `findAll`+ረዘሙ ይመረጣል · invisible marks ይጠረጋሉ (`NativePaymentParser.kt` ብቻ) | ✅ ባለቤቱ በስልክ፦ 30-ደቂቃ ሕግ · labels · Home=Messages ድምር | 📋 የስም ማስተካከያው አልተፈተነም · 🟠 outgoing+incoming በአንድ notification ክፍያ ያጠፋል · 🟠 Remote Config fetch የለም (Task 9) | ባለቤቱ flutter run + አዲስ ክፍያ → ሙሉ ስም ይረጋገጥ |
 | 2026-10-03 | Step 2 / ሥራ B1 | **"ተልኳል+ገብቷል በአንድ notification" ተስተካከለ** — `extractSegments()` እያንዳንዱን መልዕክት ለብቻው ያነባል (MessagingStyle/TEXT_LINES/BIG_TEXT) · የተቆረጠ ቅጂ ይጣላል · outgoing ያ segment ብቻ ይተዋል (ክፍያ አይጠፋም Rule 6) · PARSED ሁሉም ይቀመጣል · `db.close()` → finally | — | 📋 በስልክ አልተፈተነም · insert አሁንም main thread (ነባር) · Home ወዲያው መታደስ አልተሰራም | ባለቤቱ ከሲም ወደ ሲም ፈተና |
 | 2026-10-03 | Step 2 / ክፍተት ተገኘ | 🔴 **የአማርኛ የባንክ መልዕክት አይነበብም** — ሁሉም regex እንግሊዝኛ ብቻ። የአማርኛ "ተልኳል" እንደ ገቢ ሊቆጠር ይችላል (Rule 5/6 አደጋ) | — | ❌ አልተሰራም — የአማርኛ ናሙና መልዕክት ያስፈልጋል | ባለቤቱ የአማርኛ ናሙና ይስጥ → regex ይጨመር |
+| 2026-10-04 | Step 2 / Runtime & Data Policy | **`RUNTIME_DATA_POLICY.md` ተፈጠረ** (በባለቤቱ አንድ-ጊዜ ፈቃድ) — 65 ህግ (`RDP-n`)፦ online/offline · storage inventory · ጥሬ SMS አይለቅም · identity lifecycle (logout/role/business switch) · clear-data/uninstall · sync state machine (`processing` = **lease**) · ገደብ = **ማጋራት** መመዝገብ አይደለም · Free/Premium/expired · የሰራተኛ ድንበር። **27 CURRENT GAP** ለይቶ ተመዝግቧል (አትቅዳቸው) · **11 ክፍት ውሳኔ** (Q-D1…Q-D11)። ስልጣን §0.2 ተስተካክሏል | ሰነድ ብቻ — ✅ ምንም production ኮድ አልተነካም | 📋 ህጎቹ በስልክ አልተረጋገጡም (GAP-ዎቹ ጥገና የተለየ task ነው) · ⚠️ **D26 ተከፍቷል** → Q-D9 | ባለቤቱ ይገምግም (APPROVE/FIX/REJECT)፣ ከዚያ **Foreground Telebirr SMS regression** ይቀጥል |

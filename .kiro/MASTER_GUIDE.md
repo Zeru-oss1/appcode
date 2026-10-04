@@ -14,6 +14,7 @@
 > | 🧭 **[`AI_CONTEXT.md`](AI_CONTEXT.md)** | **ለ AI የሚለጠፍ ማዘዣ።** ትዕዛዝ ከመስጠት በፊት ይለጠፋል |
 > | 📍 **[`PROGRESS.md`](PROGRESS.md)** | **የት ደረስን።** የመጨረሻው ረድፍ = አሁን ያለንበት |
 > | 📘 **`MASTER_GUIDE.md`** (ይህ) | ሁኔታ · ቅደም ተከተል · ውሳኔዎች · ህጎች |
+> | ⚙️ **[`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md)** | **runtime · storage · sync · online/offline · identity · clear-data · recovery · retention** |
 > | 💎 **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም በየ task እንዴት እንደሚሰራ |
 > | 📁 **[`work/`](work/)** | የየ task ዝርዝር ሪፖርት — አንድ task = አንድ ፋይል |
 
@@ -33,13 +34,16 @@
 
 | ደረጃ | ምንጭ | ለምን |
 |---|---|---|
-| 1 | **የ codebase እራሱ** (`lib/`, `android/`, `firestore.rules`) | ኮድ አይዋሽም |
-| 2 | **ይህ ሰነድ** (`MASTER_GUIDE.md`) | ግጭቶቹ ተፈተው |
+| — | **የ codebase እራሱ** (`lib/`, `android/`, `firestore.rules`) | **ማስረጃ ብቻ።** "አሁን ምን ይሆናል" ይነግራል፣ "ምን *መሆን አለበት*" ግን አይነግራም። ሲጋጩ ኮዱን እመን — ግን ግጭቱን እንደ **GAP** መዝግብ፣ የአሁኑን bug ህግ አታድርገው |
+| 1 | **ይህ ሰነድ** (`MASTER_GUIDE.md`) | የምርት ውሳኔ ስልጣን |
+| 2 | **[`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md)** | runtime · storage · synchronization · online/offline · identity lifecycle · clear-data · uninstall · recovery · retention |
 | 3 | **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም/entitlements — በየ task ውስጥ የሚሰራ |
 | 4 | `PAYBIRR_RULES.md` | ህጎቹ — ግን §6.2 ያሉትን ስህተቶች አስተካክል |
-| 5 | `documentation/future_reference/ONLINE_GATED_ARCHITECTURE.md` | የመጨረሻው አርክቴክቸር ውሳኔ |
+| 5 | `documentation/future_reference/ONLINE_GATED_ARCHITECTURE.md` | ታሪካዊ የአርክቴክቸር ውሳኔ |
 | 6 | `task_specs/*` | የ requirements ምንጭ |
 | 7 | ሌሎች ሁሉ | ታሪካዊ ማስረጃ ብቻ |
+
+> 📍 **[`PROGRESS.md`](PROGRESS.md) የ"አሁን የት ደረስን" ብቸኛው ስልጣን ነው።** የመጨረሻው ረድፍ = አሁን ያለንበት።
 
 ### 0.3 ⚠️ የማይታመኑ ሰነዶች (Stale / Superseded)
 
@@ -391,7 +395,9 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | D9 | 💼 | Free ሰራተኞች | 1 vs 2 | **1** | **1** — ተወስኗል 2026-09-23 | ☑ |
 | D10 | 💼 | Premium ሰራተኞች | 2 / 4 / unlimited | **2** | **2** — ተወስኗል 2026-09-23 | ☑ |
 | D11 | 🔧 | businessId regex | `{20,28}` vs exactly 20 | **`^[A-Za-z0-9]{20}$`** — Firestore auto-ID 20 ነው (28 የ Auth UID ነው፣ አሁን decoupled) | **^[A-Za-z0-9]{20}$** | ☑ |
-| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | **DELETE + VACUUM** | ☑ |
+| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | ⚠️ **ግጭት — እንደገና ይወሰን** | ☐ |
+
+> ⚠️ **D26 ግጭት (2026-10-03)፦** ባለቤቱ "**UI ላይ ያሉ መልዕክቶች አይጠፉም**፤ Firestore/የተላለፈ መዝገብ ብቻ በ7/14 ቀን ይጥፋ" ብሏል። ይህ ከ D26 (local DELETE) **ይጋጫል**። ባለቤቱ እስኪወስን **DELETE አይተገበር**። D27 (local-first) ደግሞ local ledger **ብቸኛው** የባለቤቱ መዝገብ አድርጎታል — ከተሰረዘ ክፍያ ይጠፋል።
 
 #### 5.0.C የሰነድ ጥገና (4) — ውሳኔ አይፈልጉም፣ ስራ ብቻ። ዝርዝሩ §6.2
 
@@ -459,6 +465,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 የ **capture pipeline** ን አረጋግጥ — ይህ ያለ ማረጋገጫ ሁሉም ነገር ግምት ነው፦
 
+> ⚙️ **የሚጠበቀው runtime ባህሪ (offline · sync ሁኔታ · logout · clear-data · retention) በ [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) ላይ ነው።** ፈተና ሲወድቅ፦ §10 CURRENT GAPS ተመልከት — ምናልባት የታወቀ ጉድለት ነው። 🚫 ጉድለቶቹን እንደ ትክክለኛ ባህሪ አትቅዳቸው።
+
 > 🔴 **ከሁሉም በፊት፦ የ ክራሽ loop ችግር።** ባለቤቱ እንደዘገበው አፑ ከጀርባ ደጋግሞ ይወድቃል እና clear data/uninstall ካልተደረገ አይቆምም። **ይህ ከማንኛውም ሌላ ፈተና በፊት ይመርመር።**
 >
 > ```
@@ -480,10 +488,28 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 - [ ] Duplicate reference-ID collision
 - [ ] Battery drain በ 24 ሰዓት
 
+#### 5.3.1 ከስልክ ፈተና የተገኙ ጥገናዎች (ባለቤቱ 2026-10-03/04)
+
+> ሙሉ ዝርዝር + ሥር መሠረት → [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md)። **እዚህ ያለው ዝርዝር እንዳይረሳ ብቻ ነው።**
+
+| ቅድሚያ | ጥገና | ለምን | የት |
+|---|---|---|---|
+| 🔴 | **የአማርኛ SMS parser** | regex **እንግሊዝኛ ብቻ** ነበር → የአማርኛ ክፍያ አይቆጠርም። የአማርኛ **"ተልኳል"** ናሙና **ገና የለም** | §5.4 ቁ.0 · `NativePaymentParser.kt` |
+| 🔴 | **"ያልታወቀ መልዕክት" ማሳወቂያ** | መልዕክት ሳይነበብ **ዝም ይጣላል** — ባለቤቱ ገንዘብ እንደጠፋ አያውቅም። ይህ የሁሉም parser ጉድለት **መፈለጊያ** ነው | `PaybirrNotificationListenerService.kt` + UI |
+| 🔴 | **ከ10 ብር በታች 5× retry** | `PERMISSION_DENIED` እየተመለሰ 5 ጊዜ ይደገማል → Spark 20k/ቀን ኮታ ይበላል (ህግ 12) | `FirestoreSyncManager.kt` |
+| 🟠 | **"ሰርዝ" ዘላቂ መሆን** | አሁን አፑ ሲዘጋ ይመለሳል። `sync_status='dismissed'` + ወደ Firestore አይሰቀል (D27) | `NativePaymentDatabase.kt` |
+| 🟠 | **Home ወዲያው መታደስ** | አሁን ገጽ ሲከፈት/በየ1 ደቂቃ። native→Dart event ያስፈልጋል | `MainActivity.kt` + `today_payments_page.dart` |
+| 🟠 | **ባንክ ማጣሪያ በ listener** | `TRUSTED_SENDERS` **ሁሉንም** ባንክ ይቀበላል → ነፃ 2 / Premium 5 **አይፈጸምም** (ህግ 13 — ቁጥር ከ `entitlements`) | `PaybirrNotificationListenerService.kt` |
+| 🟡 | **አካውንት ቁጥር** `2519****7951` | ባለቤቱ ጠይቋል። አዲስ column `sender_account` + **DB migration** | ⚠️ crash አደጋ — ህግ 4 ፈቃድ ይጠይቃል |
+| 🟡 | **ሁለት local DB** | Dart `paybirr.db` እና Kotlin `paybirr_native.db` — ልዩነት አደጋ | ውሳኔ ይፈልጋል |
+| 🟡 | **`smart_auth` KGP ማስጠንቀቂያ** | አሁን ይሰራል፤ የወደፊት Flutter ላይ build ያቆማል | plugin upgrade |
+
+
 ### 5.4 Step 3 — Parser Truth (½ ቀን)
 
 > 💎 **Premium:** እዚህ የምታገኘው regex ወደ Task 9 (Remote Config) ይሄዳል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6
 
+0. 🔴 **አማርኛ** — ቴሌብር በተጠቃሚው ቋንቋ ይልካል። ሁሉም regex እንግሊዝኛ ብቻ ነበር። ገቢ ተጨምሯል (ናሙና 2026-10-04)፤ **የአማርኛ "ተልኳል" ናሙና ገና የለም** → ያ እስኪገኝ outgoing ማወቂያ እንግሊዝኛ ብቻ ነው
 1. **እውነተኛ Telebirr SMS ናሙናዎች ሰብስብ** (ቢያንስ 5፣ የተለያዩ ቅርጾች፣ አማርኛ + እንግሊዝኛ)
 2. Regex ን በእነሱ ላይ ፈትን
 3. `background_notification_handler.dart` **parser imports አስተካክል** (አሁን null ይመልሳል)
