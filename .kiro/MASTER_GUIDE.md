@@ -525,6 +525,9 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium — ፕሪሚየም እዚህ ይወለዳል 🔴** `Entitlements` model + `EntitlementsService` እዚህ ይገንባ። ከዚህ በኋላ ያለው **ሁሉም** task ይህን ያነባል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.1
 `lib/models/` ባዶ ነው። `PaymentRequest`, `PaymentEvent`, `Claim` ፍጠር። Money = `int` minor units። Doc ID = `referenceId` (idempotency)። 30-ደቂቃ TTL።
+- [ ] **Persistence/retention prerequisites:** Entitlements-driven Free 7/Premium 14 all-status local deletion, D26 cap/VACUUM, bounded owner-client Firestore cleanup and safe sync/expiry coordination — [runtime contract](RUNTIME_DATA_POLICY.md) §7 · §8.6 · §8.7; no TTL/Functions/Blaze.
+- [ ] **History data prerequisites before Task 10:** scoped native range/cursor reads, full-range integer aggregates, validity/direction/dedup, canonical time and separate matching/sharing/review fields — [exact UI data blockers and phases](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) §12 · §14 · §20–22. Backend prerequisites only; do not start the future UI early.
+- [ ] **Separate clocks:** PaymentRequest 30-minute expiry is not PaymentEvent sharing expiry; active-request admission/cancellation state contract must support the owner-set 3-request cap — [request contract](RUNTIME_DATA_POLICY.md) §8.7.
 
 #### 5.5.2 Task 4 — Employee request form
 
@@ -539,6 +542,7 @@ Exact `amountMinor` + fuzzy name + 30-ደቂቃ forward-only window + `pending` 
 Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 suggest፣ <0.5 manual።
 **Claims በ Firestore transaction ውስጥ** — first claim wins።
 > **LATEST OWNER DECISION:** unmatched valid payments remain native SQLite-only. Firestore PaymentEvent publication requires eligible request matching/exclusive binding + owner authorization + RDP-57 daily limit transaction; no event-first matching. Owner local income stays independent → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7. Current code is not yet compliant.
+- [ ] **Bounded publication:** one coordinated owner/business queue, stable event IDs, finite backoff/quota cooldown and request/event/counter transaction validation — [atomic sharing and retry contract](RUNTIME_DATA_POLICY.md) RDP-57 · §8.6 · §8.7. Request cap does not replace atomicity; no counter increment before eligible matched publication.
 🎯 target: 90%+ auto-match፣ <1% false positive፣ <500ms
 
 #### 5.5.4 Task 7 — Owner verification UI
@@ -551,6 +555,8 @@ Pending claims review፣ approve/reject፣ conflict resolution።
 
 > 💎 **Premium:** `retentionDays` ያንብብ — የሰራተኛ ታሪክ መስኮት = entitlement → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.5
 V1: Firestore realtime listeners (FCM አይደለም — §2.2)። `README.md` ን አስተካክል።
+- [ ] **Status/read contract:** business-scoped, active-membership-validated employee-safe reads; retain per-record matched/verification and shared/waiting/processing/failed/local-only distinctions. Global “መጋራት ለጊዜው ቆሟል” is a banner only, never a replacement for sent/unsent labels — [runtime contract](RUNTIME_DATA_POLICY.md) §8.6 · §8.7 · RDP-60–RDP-64.
+- [ ] **Consumer handoff:** establish real status/error/acknowledgement fields under Tasks 2/6–8 before the minimal Task 10 presentation — [UI status/totals specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) §13–16 · §21–23. Do not implement the full history layout here or claim employee receipt from server acknowledgement.
 
 #### 5.5.6 Task 9 — Remote Config regex 🔴
 
