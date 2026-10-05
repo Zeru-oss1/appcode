@@ -395,9 +395,11 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | D9 | 💼 | Free ሰራተኞች | 1 vs 2 | **1** | **1** — ተወስኗል 2026-09-23 | ☑ |
 | D10 | 💼 | Premium ሰራተኞች | 2 / 4 / unlimited | **2** | **2** — ተወስኗል 2026-09-23 | ☑ |
 | D11 | 🔧 | businessId regex | `{20,28}` vs exactly 20 | **`^[A-Za-z0-9]{20}$`** — Firestore auto-ID 20 ነው (28 የ Auth UID ነው፣ አሁን decoupled) | **^[A-Za-z0-9]{20}$** | ☑ |
-| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | ⚠️ **ግጭት — እንደገና ይወሰን** | ☐ |
+| D26 | 🔧 | Local SQLite expired | `is_expired=1` ምልክት ብቻ (አሁን) vs **እውነተኛ DELETE** | **DELETE + hard cap 10,000 ረድፍ + VACUUM** — አለበለዚያ ጠረጴዛው ለዘለዓለም ያድጋል → SPEC §10.2, P10 | **DELETE + VACUUM — SETTLED (2026-09-27)** | ☑ |
 
-> ⚠️ **D26 ግጭት (2026-10-03)፦** ባለቤቱ "**UI ላይ ያሉ መልዕክቶች አይጠፉም**፤ Firestore/የተላለፈ መዝገብ ብቻ በ7/14 ቀን ይጥፋ" ብሏል። ይህ ከ D26 (local DELETE) **ይጋጫል**። ባለቤቱ እስኪወስን **DELETE አይተገበር**። D27 (local-first) ደግሞ local ledger **ብቸኛው** የባለቤቱ መዝገብ አድርጎታል — ከተሰረዘ ክፍያ ይጠፋል።
+> ✅ **D26 DELETE/cap/VACUUM/pagination mechanics remain settled. LATEST OWNER AMENDMENT:** Free 7/Premium 14 age retention physically deletes ALL payment-record statuses, including unshared pending/processing/failed/review; the earlier status exemption is superseded. No account/business/identity/settings deletion; exact cutoff/race/capacity handling and Payment Messages warning → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §7 · §8.6።
+
+> ✅ **FINAL OWNER DECISION — Firestore:** Free PaymentEvents ከ7 ቀን፣ Premium ከ14 ቀን በኋላ **physical delete** በbounded owner-client cleanup፤ no managed TTL/Functions/Blaze/paid cleanup infrastructure። Local SQLite D26 የተለየ ነው፤ cloud delete local UI አይcascade-delete → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §7.3።
 
 #### 5.0.C የሰነድ ጥገና (4) — ውሳኔ አይፈልጉም፣ ስራ ብቻ። ዝርዝሩ §6.2
 
@@ -477,7 +479,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 > ህጉ፦ §6.1.1 **C1** — ሁሉም background callback try/catch ውስጥ፣ ባዶ catch ግን አይሁን።
 
 - [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል)
-- [ ] **Firestore path fix** — [.kiro/work/STEP2-TASK_FIRESTORE_PATH.md](.kiro/work/STEP2-TASK_FIRESTORE_PATH.md) (📋 ኮድ ተጽፏል፣ በስልክ ገና አልተፈተነም)
+- [ ] **Firestore path fix** — [.kiro/work/STEP2-TASK_FIRESTORE_PATH.md](work/STEP2-TASK_FIRESTORE_PATH.md) (📋 ኮድ ተጽፏል፣ በስልክ ገና አልተፈተነም)
 - [ ] **Owner local ledger** (ባለቤቱ የገባ ክፍያ ከስልክ ያያል) — [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) (📋 ኮድ ተጽፏል፣ branch `feature/owner-local-totals`፣ ሥራ A ማስተካከያ 2 — የላኪ ስም ፈተና ይቀራል)
 - [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
 - [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
@@ -496,8 +498,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 |---|---|---|---|
 | 🔴 | **የአማርኛ SMS parser** | regex **እንግሊዝኛ ብቻ** ነበር → የአማርኛ ክፍያ አይቆጠርም። የአማርኛ **"ተልኳል"** ናሙና **ገና የለም** | §5.4 ቁ.0 · `NativePaymentParser.kt` |
 | 🔴 | **"ያልታወቀ መልዕክት" ማሳወቂያ** | መልዕክት ሳይነበብ **ዝም ይጣላል** — ባለቤቱ ገንዘብ እንደጠፋ አያውቅም። ይህ የሁሉም parser ጉድለት **መፈለጊያ** ነው | `PaybirrNotificationListenerService.kt` + UI |
-| 🔴 | **ከ10 ብር በታች 5× retry** | `PERMISSION_DENIED` እየተመለሰ 5 ጊዜ ይደገማል → Spark 20k/ቀን ኮታ ይበላል (ህግ 12) | `FirestoreSyncManager.kt` |
-| 🟠 | **"ሰርዝ" ዘላቂ መሆን** | አሁን አፑ ሲዘጋ ይመለሳል። `sync_status='dismissed'` + ወደ Firestore አይሰቀል (D27) | `NativePaymentDatabase.kt` |
+| 🔴 | **ከ10 ብር በታች 5× retry** | `PERMISSION_DENIED` እየተመለሰ 5 ጊዜ ይደገማል → waste/retry/rules-read risk; not every denied attempt is a successful billed write. Bounded retry + per-business atomic counter contract → RUNTIME_DATA_POLICY §8.6 (ህግ 12) | `FirestoreSyncManager.kt` |
+| 🟠 | **"ሰርዝ" ዘላቂ መሆን** | Manual dismissed source states **UNRESOLVED**; no early pending/processing dismissal. All-status 7/14-day automatic cleanup is separately owner-approved. Transition አትፍጠር → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §6.1 | `NativePaymentDatabase.kt` |
 | 🟠 | **Home ወዲያው መታደስ** | አሁን ገጽ ሲከፈት/በየ1 ደቂቃ። native→Dart event ያስፈልጋል | `MainActivity.kt` + `today_payments_page.dart` |
 | 🟠 | **ባንክ ማጣሪያ በ listener** | `TRUSTED_SENDERS` **ሁሉንም** ባንክ ይቀበላል → ነፃ 2 / Premium 5 **አይፈጸምም** (ህግ 13 — ቁጥር ከ `entitlements`) | `PaybirrNotificationListenerService.kt` |
 | 🟡 | **አካውንት ቁጥር** `2519****7951` | ባለቤቱ ጠይቋል። አዲስ column `sender_account` + **DB migration** | ⚠️ crash አደጋ — ህግ 4 ፈቃድ ይጠይቃል |
@@ -528,6 +530,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium:** `dailyPaymentLimit` ያንብብ — ቀሪ ቦታ አመልካች + ገደብ ሲደርስ submit መዝጋት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2
 Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ owner-confirm dialog (`EMPLOYEE_VERIFICATION_UX.md`)።
+> **LATEST OWNER DECISION:** max 3 concurrent active PaymentRequests per employee (both tiers); a fourth needs an authorized slot release, not deletion of a real payment. Backend-enforced state/cancellation contract → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7; deferred implementation.
 
 #### 5.5.3 Task 6 — Matching + atomic claims
 
@@ -535,6 +538,7 @@ Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ own
 Exact `amountMinor` + fuzzy name + 30-ደቂቃ forward-only window + `pending` status።
 Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 suggest፣ <0.5 manual።
 **Claims በ Firestore transaction ውስጥ** — first claim wins።
+> **LATEST OWNER DECISION:** unmatched valid payments remain native SQLite-only. Firestore PaymentEvent publication requires eligible request matching/exclusive binding + owner authorization + RDP-57 daily limit transaction; no event-first matching. Owner local income stays independent → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7. Current code is not yet compliant.
 🎯 target: 90%+ auto-match፣ <1% false positive፣ <500ms
 
 #### 5.5.4 Task 7 — Owner verification UI
@@ -573,6 +577,8 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 #### 5.6.2 🟠 High
 Notification settings፣ language persistence፣ functional contact support፣ FAQ፣ forgot-PIN recovery፣ premium payment gateway (Telebirr ወይም Chapa — **ውሳኔ ይፈልጋል**)፣ payment history with real data፣ premium enforcement፣ Crashlytics፣ unit tests → 70%
+
+- [ ] Payment History 7/14-day entitlement UI and status-separated totals — [future specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) (Task 10 per PREMIUM_SPEC §4.7; implementation deferred, Step 2 unchanged).
 
 #### 5.6.3 Load testing (Rule 25)
 100+ ንግዶች፣ simultaneous claims፣ 100-sync race test፣ network failure + retry።
