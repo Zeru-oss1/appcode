@@ -603,3 +603,37 @@ Do not claim device verification from code inspection. Await review before push.
 ### 30. Final note
 
 **Specification only. Not yet implemented.**
+
+---
+
+## ሥራ B2 — Immediate local-ledger refresh + compact Ethiopian date (2026-10-05) 📋
+
+**ሁኔታ:** ኮድ ተጽፏል፤ build/device test አልተደረገም። Step 2 ይቀጥላል።
+
+### የተሰራው
+- Native SQLite insert ከተሳካ በኋላ payment data/identity የሌለው app-scoped refresh signal ይላካል።
+- `MainActivity` signal-ውን foreground Flutter MethodChannel callback ያደርገዋል፤ Home እና Messages የscoped local ledger-ቸውን ወዲያው ዳግም ያነባሉ። Firestore success አይጠብቁም።
+- የ1-ደቂቃ refresh፣ resume፣ pull-to-refresh እና Firestore tick እንደ fallback ተጠብቀዋል።
+- Home recent card ላይ አጭር የኢትዮጵያ ወር+ቀን+ሰዓት ይታያል። Messages date divider/detail የኢትዮጵያ ሙሉ ቀን ይጠቀማሉ፤ Today/Yesterday labels ተጠብቀዋል።
+- Dependency/package አልተጨመረም፤ deterministic Gregorian→Ethiopian conversion በአንድ formatter ውስጥ ተያዘ።
+
+### የተነኩ ፋይሎች
+- `android/app/src/main/kotlin/com/example/paybirr/PaybirrNotificationListenerService.kt`
+- `android/app/src/main/kotlin/com/example/paybirr/MainActivity.kt`
+- `lib/services/notification_listener_service.dart`
+- `lib/services/owner_local_ledger_service.dart`
+- `lib/services/ethiopian_date_formatter.dart` (አዲስ)
+- `lib/owner_screens/today_payments_page.dart`
+- `lib/owner_screens/notifications_log_page.dart`
+- `lib/owner_screens/widgets/home/recent_messages_section.dart`
+- `lib/owner_screens/widgets/messages/message_card.dart`
+
+### ያልተነካ
+- `sender_account` extraction/SQLite migration — ሥራ B3፣ የተለየ ፈቃድ ይፈልጋል።
+- Firestore sync timeout/worker `0 pending` gap፣ matching፣ retention፣ Payment History redesign፣ rules እና dependencies።
+
+### ማረጋገጫ
+- ✅ Static targeted inspection: signal ከsuccessful insert በኋላ ብቻ፤ payload/UID/businessId አይላክም፤ screen subscriptions dispose ላይ ይዘጋሉ።
+- 📋 `flutter test/analyze/build` እና Gradle አልተሄዱም።
+- 🧪 Owner device test: foreground app ላይ አዲስ Telebirr incoming SMS → Home/Messages ከ1 ደቂቃ በፊት ወዲያው መታደስ፤ Home compact Ethiopian date፤ Messages Ethiopian date divider/detail።
+

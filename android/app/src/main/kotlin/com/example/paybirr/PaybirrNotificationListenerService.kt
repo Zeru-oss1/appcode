@@ -184,6 +184,15 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
                     // ── 5. DECOUPLED SYNC HANDOFF ──
                     if (insertedId != null) {
+                        // Foreground UI refresh is independent of Firestore success.
+                        // The broadcast carries no payment data or identity; MainActivity
+                        // converts it to a MethodChannel tick only while Flutter is alive.
+                        sendBroadcast(
+                            Intent(MainActivity.ACTION_LOCAL_LEDGER_CHANGED)
+                                .setPackage(packageName)
+                        )
+                        Log.d(TAG, "🔄 Local ledger refresh signal sent")
+
                         val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
                         NotificationProcessor.channel.trySend(syncEvent)
                     }

@@ -81,6 +81,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   OwnerLedgerTotals _totals = OwnerLedgerTotals.empty;
   List<Map<String, dynamic>> _localMessages = const [];
   StreamSubscription<List<Map<String, dynamic>>>? _syncTickSub;
+  StreamSubscription<void>? _ledgerChangeSub;
   Timer? _minuteTimer; // re-evaluates the pending window
   bool _ledgerLoading = false;
 
@@ -145,6 +146,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
       const Duration(minutes: 1),
       (_) => _reloadLedger(),
     );
+    _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
+      (_) => _reloadLedger(),
+      onError: (Object e) {
+        // ignore: avoid_print
+        print('[TodayPaymentsPage] ledger signal error: ${e.runtimeType}');
+      },
+    );
     _syncTickSub = PaymentMessagesService().messagesStream.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -158,6 +166,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _syncTickSub?.cancel();
+    _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
     _scrollController.dispose();
     _successBannerController.dispose();

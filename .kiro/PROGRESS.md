@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | Step 2 — Device Verification |
-| **Task** | Runtime/Data Policy consistency correction — documentation only |
+| **Task** | ሥራ B2 — immediate local refresh + Ethiopian date (code written; device test pending) |
 | **ቀጣይ** | Foreground Telebirr SMS -> Firestore regression test |
-| **ቀን** | 2026-10-04 |
+| **ቀን** | 2026-10-05 |
 
 ---
 
@@ -66,3 +66,4 @@
 | 2026-10-03 | Step 2 / ክፍተት ተገኘ | 🔴 **የአማርኛ የባንክ መልዕክት አይነበብም** — ሁሉም regex እንግሊዝኛ ብቻ። የአማርኛ "ተልኳል" እንደ ገቢ ሊቆጠር ይችላል (Rule 5/6 አደጋ) | — | ❌ አልተሰራም — የአማርኛ ናሙና መልዕክት ያስፈልጋል | ባለቤቱ የአማርኛ ናሙና ይስጥ → regex ይጨመር |
 | 2026-10-04 | Step 2 / Runtime & Data Policy | **`RUNTIME_DATA_POLICY.md` ተፈጠረ** (በባለቤቱ አንድ-ጊዜ ፈቃድ) — 65 ህግ (`RDP-n`)፦ online/offline · storage inventory · ጥሬ SMS አይለቅም · identity lifecycle (logout/role/business switch) · clear-data/uninstall · sync state machine (`processing` = **lease**) · ገደብ = **ማጋራት** መመዝገብ አይደለም · Free/Premium/expired · የሰራተኛ ድንበር። **27 CURRENT GAP** ለይቶ ተመዝግቧል (አትቅዳቸው) · **11 ክፍት ውሳኔ** (Q-D1…Q-D11)። ስልጣን §0.2 ተስተካክሏል | ሰነድ ብቻ — ✅ ምንም production ኮድ አልተነካም | 📋 ህጎቹ በስልክ አልተረጋገጡም (GAP-ዎቹ ጥገና የተለየ task ነው) · ⚠️ **D26 ተከፍቷል** → Q-D9 | ባለቤቱ ይገምግም (APPROVE/FIX/REJECT)፣ ከዚያ **Foreground Telebirr SMS regression** ይቀጥል |
 | 2026-10-04 | Step 2 / Documentation-only future UI planning | Payment History UI architecture/impact specification በነባሩ `work/STEP2-TASK_OWNER_LOCAL_TOTALS.md` ተዘጋጀ፤ Task 10 future link ተጨመረ። **Specification only — not implemented** | Static code inspection + documentation structure/link checks only፤ no production changes | Device verification pending፤ UI/Entitlements/status/query/cleanup implementation deferred፤ latest owner all-status 7/14 retention + bounded retries + max-3 requests + match-before-publication contract included፤ owner-approved documentation integration on feature/owner-local-totals; implementation not started | Foreground Telebirr SMS -> Firestore regression test |
+| 2026-10-05 | Step 2 / ሥራ B2 | **Immediate local refresh + Ethiopian date** — successful native SQLite insert → payload-free native→Dart refresh signal፤ Home/Messages local ledger ወዲያው reload፤ Home compact Ethiopian month/day/time፤ Messages Ethiopian date grouping/detail፤ no new dependency | Static targeted inspection only፤ code written 📋 | build/analyze/Gradle/device test አልተሄደም፤ sender account migration B3 ነው፤ Firestore timeout/worker 0-pending gap አልተነካም | Owner `flutter run` + foreground Telebirr regression፣ immediate UI refresh/date እና Firestore stop-point ይመዝግብ |

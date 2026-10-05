@@ -39,6 +39,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   List<Map<String, dynamic>> _localMessages = const [];
   bool _reloading = false;
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
+  StreamSubscription<void>? _ledgerChangeSub;
   Timer? _minuteTimer; // re-evaluates the pending window (pending -> not forwarded)
 
   // ✅ Premium Stream
@@ -52,6 +53,13 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     _minuteTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => _reloadLedger(),
+    );
+    _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
+      (_) => _reloadLedger(),
+      onError: (Object e) {
+        // ignore: avoid_print
+        print('[NotificationsLogPage] ledger signal error: ${e.runtimeType}');
+      },
     );
     // A Firestore tick means a sync finished -> sync status may have changed.
     _msgSub = PaymentMessagesService().messagesStream.listen(
@@ -115,6 +123,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _msgSub?.cancel();
+    _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
     _searchController.dispose();
     super.dispose();

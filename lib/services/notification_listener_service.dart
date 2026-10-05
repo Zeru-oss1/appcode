@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'local_database.dart';
 import 'sync_queue_service.dart';
 import 'app_session.dart';
+import 'owner_local_ledger_service.dart';
 import 'payment_parser/parsers/telebirr_parser.dart';
 import 'payment_parser/parsers/cbe_parser.dart';
 import 'payment_parser/models/parsed_payment_notification.dart';
@@ -89,6 +90,11 @@ class NotificationListenerService {
 
   /// Handle method calls from Android native layer
   Future<dynamic> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'onLocalLedgerChanged') {
+      OwnerLocalLedgerService.notifyChanged();
+      return null;
+    }
+
     if (call.method == 'onQueueUpdated') {
       // New event queued by Kotlin - process queue
       await processQueue();

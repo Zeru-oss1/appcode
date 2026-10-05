@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/services.dart';
+import 'ethiopian_date_formatter.dart';
 
 /// Per-day totals of INCOMING payments captured on this phone (local SQLite).
 ///
@@ -40,6 +42,17 @@ class OwnerLedgerTotals {
 /// Fail closed: any platform error returns an empty result and is logged
 /// WITHOUT payment data. Never throws.
 class OwnerLocalLedgerService {
+  static final StreamController<void> _changesController =
+      StreamController<void>.broadcast();
+
+  /// Foreground-only tick emitted after native SQLite commits a new payment.
+  /// It carries no payment data; screens re-read their scoped local ledger.
+  static Stream<void> get changes => _changesController.stream;
+
+  static void notifyChanged() {
+    if (!_changesController.isClosed) _changesController.add(null);
+  }
+
   static const MethodChannel _channel = MethodChannel(
     'com.example.paybirr/notification_listener',
   );
@@ -151,7 +164,11 @@ class OwnerLocalLedgerService {
     final yesterday = today.subtract(const Duration(days: 1));
     String labelAm = '';
     String labelEn = '';
+    String compactDateAm = '';
+    String compactDateEn = '';
     if (dt != null) {
+      compactDateAm = EthiopianDateFormatter.compact(dt, isAmharic: true);
+      compactDateEn = EthiopianDateFormatter.compact(dt, isAmharic: false);
       final d = DateTime(dt.year, dt.month, dt.day);
       if (d == today) {
         labelAm = 'ዛሬ';
@@ -160,8 +177,8 @@ class OwnerLocalLedgerService {
         labelAm = 'ትናንት';
         labelEn = 'Yesterday';
       } else {
-        labelAm = '${dt.day}/${dt.month}/${dt.year}';
-        labelEn = labelAm;
+        labelAm = EthiopianDateFormatter.full(dt, isAmharic: true);
+        labelEn = EthiopianDateFormatter.full(dt, isAmharic: false);
       }
     }
 
@@ -201,6 +218,8 @@ class OwnerLocalLedgerService {
       'dateTime': dt,
       'dateLabelAm': labelAm,
       'dateLabelEn': labelEn,
+      'compactDateAm': compactDateAm,
+      'compactDateEn': compactDateEn,
       'referenceNumber': txn.isNotEmpty ? txn : '',
       'rawSms': '', // raw SMS never leaves SQLite (Rule 9/11)
       'source': 'local',

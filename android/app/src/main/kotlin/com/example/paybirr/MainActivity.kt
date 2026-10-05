@@ -1,7 +1,12 @@
 package com.example.paybirr
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,9 +28,21 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_NAME = "com.example.paybirr/notification_listener"
         private const val ENCRYPTED_PREFS_CHANNEL = "com.example.paybirr/encrypted_prefs"
         private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
+        const val ACTION_LOCAL_LEDGER_CHANGED =
+            "com.example.paybirr.LOCAL_LEDGER_CHANGED"
         
         // Order 5: Standard Firestore auto-ID format (exactly 20 alphanumeric)
         private val FIRESTORE_AUTO_ID_REGEX = Regex("^[A-Za-z0-9]{20}$")
+    }
+
+    private var notificationChannel: MethodChannel? = null
+    private var ledgerReceiverRegistered = false
+    private val ledgerRefreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_LOCAL_LEDGER_CHANGED) return
+            notificationChannel?.invokeMethod("onLocalLedgerChanged", null)
+            Log.d(TAG, "🔄 Local ledger refresh forwarded to Flutter")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,6 +62,16 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL_NAME,
         )
+        notificationChannel = channel
+        if (!ledgerReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                ledgerRefreshReceiver,
+                IntentFilter(ACTION_LOCAL_LEDGER_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            ledgerReceiverRegistered = true
+        }
 
         // Task 4: Encrypted preferences channel for businessId storage
         val encryptedPrefsChannel = MethodChannel(
@@ -251,6 +278,15 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        notificationChannel = null
+        if (ledgerReceiverRegistered) {
+            try {
+                unregisterReceiver(ledgerRefreshReceiver)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Ledger refresh receiver was already unregistered")
+            }
+            ledgerReceiverRegistered = false
+        }
         super.onDestroy()
     }
 

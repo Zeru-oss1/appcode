@@ -25,6 +25,7 @@ class MessageCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onForward;
   final VoidCallback onIgnore; // ✅ ሰርዝ ሲነካ → ignored ይሆናል
+  final bool showCompactDate;
 
   const MessageCard({
     super.key,
@@ -33,9 +34,21 @@ class MessageCard extends StatelessWidget {
     required this.onTap,
     required this.onForward,
     required this.onIgnore,
+    this.showCompactDate = false,
   });
 
   bool get _isPending => message['status'] == 'pending';
+
+  String _dateTimeLabel(String time) {
+    if (!showCompactDate) return time;
+    final String date = ((isAmharic
+            ? message['compactDateAm']
+            : message['compactDateEn']) as String?)
+        ?.trim() ?? '';
+    if (date.isEmpty) return time;
+    if (time.isEmpty) return date;
+    return '$date · $time';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +152,7 @@ class MessageCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    time,
+                    _dateTimeLabel(time),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.greyMedium,
@@ -277,7 +290,7 @@ class MessageCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    time,
+                    _dateTimeLabel(time),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.greyMedium,

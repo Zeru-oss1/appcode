@@ -84,6 +84,7 @@ class RecentMessagesSection extends StatelessWidget {
                     onTap: () => _openDetail(context, m),
                     // Forwarding to an employee is not built yet (Task 6/7).
                     onForward: () {},
+                    showCompactDate: true,
                     onIgnore: () {
                       OwnerLocalLedgerService.ignore((m['id'] as String?) ?? '');
                       m['status'] = 'ignored';
