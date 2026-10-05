@@ -133,8 +133,8 @@ class RecentMessagesSection extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             isAmharic
-                ? 'ዛሬ ምንም የክፍያ መልዕክት አልደረሰም'
-                : 'No payment messages received today',
+                ? 'ምንም የክፍያ መልዕክት አልተገኘም'
+                : 'No payment messages found',
             style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
           ),
         ],

@@ -31,7 +31,7 @@ class MessagesEmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            isAmharic ? 'ዛሬ ምንም የክፍያ መልዕክት የለም' : 'No payment messages today',
+            isAmharic ? 'ምንም የክፍያ መልዕክት አልተገኘም' : 'No payment messages found',
             style: const TextStyle(
               fontSize: 14.5,
               fontWeight: FontWeight.w600,
