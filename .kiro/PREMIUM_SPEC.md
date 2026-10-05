@@ -55,8 +55,8 @@
 businesses/{businessId}
   subscriptionTier:  "free" | "premium"     ← ብቸኛው flag
   premiumExpiresAt:  Timestamp | null       ← null = ጊዜ የለውም
-  todayEventCount:   int                    ← server-managed
-  lastSyncTimestamp: Timestamp              ← server-managed
+  todayEventCount:   int                    ← client Firestore transaction; rules-validated (RDP-57)
+  lastSyncTimestamp: Timestamp              ← same Firestore event/counter transaction (RDP-57)
 ```
 
 **ለምን `users/{uid}` ሳይሆን `businesses/{businessId}`፦**
@@ -95,7 +95,7 @@ class Entitlements {
 |---|---|---|---|
 | `maxEmployees` | **1** | **2** | client + rules |
 | `dailyPaymentLimit` | **20** | **50** | 🔴 **rules (server)** — client soft-check ብቻ |
-| `retentionDays` | **7** | **14** | client cleanup + local SQLite TTL |
+| `retentionDays` | **7** | **14** | **Physical Firestore delete** by bounded owner-client cleanup + independent server-age/ownership rules፤ local SQLite D26 የተለየ policy (RDP-41 · RDP-42) |
 | `allowedBanks` | Telebirr, CBE | + Awash, Dashen, BOA | client filter + rules |
 | `canManualEntry` | ❌ | ❌ **V2** (D21 ☑) | field ይኖራል፣ ሁሌም `false` |
 | `canExportData` | ❌ | ❌ **V2** (D22 ☑) | field ይኖራል፣ ሁሌም `false` |
@@ -105,9 +105,11 @@ class Entitlements {
 > ✅ **የተወሰነ (2026-09-23)፦ V1 premium በ *መጠን* ብቻ ይለያያል።** የመጀመሪያዎቹ አራት ረድፎች (ሰራተኛ፣ ገደብ፣ ታሪክ፣ ባንክ) ብቻ ናቸው የሚቀየሩት።
 > ሶስቱ የ*ባህሪ* ረድፎች በ `Entitlements` ውስጥ **ቦታቸው ተይዞ `false`/`basic` ይቀመጣሉ** — V2 ላይ ኮድ ሳይፈርስ `true` ይሆናሉ። **V1 ላይ ለእነሱ ምንም UI፣ ምንም screen፣ ምንም rule አይሰራም።**
 
-**ዋጋ፦** 299 ብር/ወር ፣ 2,999 ብር/ዓመት
+**ዋጋ፦** ⚠️ **አልተወሰነም።** `299 ብር/ወር` እና `2,999 ብር/ዓመት` **ሞክ (mock) እሴቶች ናቸው** — ለ UI · ለሰነድ · ለ store listing እንደ የመጨረሻ ዋጋ አይወሰዱ (RDP-51)።
 
 > 🔴 **የገደብ ማስፈጸሚያ ህግ፦** `dailyPaymentLimit` **በ `firestore.rules` ውስጥ መፈጸም አለበት**። client-side check ለ UX ብቻ ነው። client ብቻ ከሆነ — clock manipulation፣ app data clear፣ modded APK ሁሉም ያልፋሉ።
+>
+> ⚙️ **ገደቡ *ማጋራትን* ይቆጣጠራል፣ *መመዝገብን* አይደለም።** Valid owner/auth/business መስፈርቶችና የተሳካ parsing/local insertion ሲኖሩ ክፍያው local ይቀመጥ። ሙሉ ህጉ፦ [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.3 (RDP-53 … RDP-57)።
 
 ---
 
@@ -137,12 +139,14 @@ class Entitlements {
 | **አብሮ ይሰራል** | ቀሪ ቦታ አመልካች ("14/20 ዛሬ")፣ ገደብ ሲደርስ submit መዝጋት |
 | **⚠️ ወጥመድ** | `20` ብለው አይጻፉ። `e.dailyPaymentLimit` ይጠቀሙ |
 
+> **OWNER-SET request admission:** at most 3 concurrent active PaymentRequests per employee in both tiers; lifecycle slot release does not reset daily sharing allowance. Server-enforced implementation is deferred → RUNTIME_DATA_POLICY §8.7.
+
 ### 4.3 Task 6 — Matching + atomic claims
 
 | | |
 |---|---|
 | **ያነባል** | `dailyPaymentLimit` |
-| **አብሮ ይሰራል** | PaymentEvent የሚጽፈው Firestore transaction ገደቡን ከ business doc ያንብብ |
+| **አብሮ ይሰራል** | Unmatched payment = SQLite-only. Owner Firestore transaction validates eligible matched request/exclusive claim + business entitlement/daily limit before creating PaymentEvent and incrementing counter (RDP-57 · runtime §8.7) |
 | **⚠️ ወጥመድ** | **client limit ≠ server rule limit = ጸጥ ያለ 403**። ሁለቱ ከአንድ ምንጭ ይነበቡ |
 
 ### 4.4 Task 7 — Owner verification UI
@@ -199,6 +203,8 @@ Firebase Remote Config
 |---|---|
 | **ያነባል** | `retentionDays`, `reportsLevel`, `canExportData` |
 | **አብሮ ይሰራል** | የታሪክ መስኮት፣ የ report ደረጃ፣ export ቁልፍ |
+
+**Future Task 10 UI contract:** [Payment History specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) — 7/14-day controls/status-separated totals; V1 export remains disabled.
 
 ### 4.8 Task 11 — Premium ✅ **አሁን ትንሽ ነው**
 
@@ -271,7 +277,7 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 > | ጉዳይ | ባህሪ |
 > |---|---|
 > | 2ኛው ሰራተኛ | **ይቆያል** (grandfather) — ግን **አዲስ መጨመር አይቻልም** |
-> | የ8–14 ቀን ታሪክ | በ **7 ቀን** cleanup ይጠረጋል |
+> | የ8–14 ቀን Firestore ታሪክ | Free ሲሆን trusted age 7 ቀን ያለፈው **በowner-client physical delete** ይጠራ፤ local ledger በራሱ D26 policy ይያዝ (RDP-42) |
 > | የዕለት ገደብ | ወዲያውኑ ወደ **20** ይመለሳል |
 > | ባንኮች | Awash/Dashen/BOA ወዲያውኑ ይቆለፋሉ |
 >
@@ -329,6 +335,8 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 
 ## 10. ገደብ ሲያልፍ — Local Storage ባህሪ
 
+> ⚙️ **የዚህ ክፍል ስልጣን ያለው ህግ [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §6 · §7 · §8.3 ላይ ነው** (sync ሁኔታዎች · `local_only_over_limit` · D26 mechanics · latest owner all-status age retention · bounded retries/counter contention §8.6)። ከታች ያለው የ entitlement እይታ ነው።
+
 ### 10.1 ✅ የተወሰነው ባህሪ
 
 | | Free | Premium |
@@ -337,11 +345,14 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 | ገደቡ ሲያልፍ | Firestore ላይ **አይገባም** → local SQLite ብቻ | ተመሳሳይ |
 | ሰራተኛ ያያል? | ❌ አያይም (Firestore ላይ ስለሌለ) | ❌ አያይም |
 | ባለቤቱ ያያል? | ✅ በ local ታሪክ ውስጥ | ✅ |
-| ታሪክ ይቆያል | **7 ቀን** | **14 ቀን** |
-| አፑ ቢጠፋ (uninstall / clear data) | ገደብ ውስጥ የገቡት **20 ይመለሳሉ** (ከ Firestore)፣ የተረፉት **ይጠፋሉ** | **50 ይመለሳሉ**፣ የተረፉት ይጠፋሉ |
+| Firestore physical retention | **7 ቀን**፣ bounded owner-client physical delete | **14 ቀን**፣ bounded owner-client physical delete |
+| Local SQLite retention | D26 DELETE/cap/VACUUM፣ ALL statuses expire at Free 7/Premium 14 age | ተመሳሳይ D26፣ `retentionDays` ከEntitlements |
+| አፑ ቢጠፋ (uninstall / clear data) | **በFirestore የቀሩት ብቻ** ሊመለሱ ይችላሉ፤ retention-deleted እና local-only records አይመለሱም | ተመሳሳይ፣ የpremium retention 14 ቀን |
 
 > ይህ ሆን ተብሎ ነው። ገደቡ **መጋራትን (sharing)** ይቆጣጠራል እንጂ **መቅዳትን (recording)** አይደለም።
-> ባለቤቱ ገንዘቡን ሁሌም ያያል፤ ሰራተኛው ግን ከገደብ በኋላ notification አያገኝም።
+> ባለቤቱ በvalid owner/auth/business መስፈርቶች፣ በተሳካ parsing/local insertion እና በተፈቀደ retention ውስጥ የlocal መዝገቡን ማየት ይችላል። Clear-data/uninstall local-only records ሊያጠፋ ይችላል፤ ሰራተኛው over-limit payment አያይም → RDP-14 … RDP-16 · RDP-32 · RDP-41 · RDP-54።
+
+> **FINAL OWNER DECISION:** Firestore retention **physical delete ነው፣ UI/query visibility ብቻ አይደለም**። Owner-client cleanup፣ server-authenticated timestamps፣ bounded queries/batches፣ independent rules checks፣ Spark free quota accounting፣ capture non-blocking/retry። No managed TTL/Cloud Functions/Blaze/paid cleanup infrastructure። Firestore delete owner local ledger/UI dataን በራሱ አይሰርዝ፤ D26 የተለየ local policy ነው። ሙሉ contractና exact-time limitation → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §7.3። Implementation/rules ገና አልተቀየሩም።
 
 ### 10.2 🔴 የ Local DB እድገት ችግር (P10)
 
@@ -365,12 +376,12 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 
 ### 10.3 ✅ የሚደረገው (Task 2 ውስጥ)
 
-- [ ] **ትክክለኛ DELETE** — `retentionDays` ካለፈ በኋላ `is_expired=1` ሳይሆን `DELETE FROM events WHERE created_at < cutoff AND sync_status IN ('synced','expired')`
+- [ ] **ትክክለኛ DELETE — latest owner amendment:** at age >= Entitlements.retentionDays, delete native payment-message/event rows irrespective of sync/parse/review status; no is_expired-only marker or synced/expired whitelist. Exact native timestamp/cutoff and worker-race coordination are implementation prerequisites (RDP-41 · RDP-44).
 - [ ] **`retentionDays` ከ `entitlements` ይነበብ** — ቋሚ `7` አይጻፍ
-- [ ] **ጠንካራ ጣሪያ (hard cap)** — `retentionDays` ምንም ይሁን፣ ጠረጴዛው ከ **10,000 ረድፍ** አይለፍ። ካለፈ ጥንታዊዎቹ ይሰረዙ። (እድገት fail-safe)
+- [ ] **ጠንካራ ጣሪያ (hard cap)** — `retentionDays` ምንም ይሁን፣ ጠረጴዛው ከ **10,000 ረድፍ** አይለፍ። expired all-status rows are eligible. This does not grant early deletion of unexpired pending/processing/failed evidence; if eligible rows are insufficient, expose capacity warning and resolve bounded admission/overflow in the storage task → RDP-41 · RDP-44 · RDP-45።
 - [ ] **ሁሉም history query `LIMIT` + pagination ይኑረው** — `SELECT *` ያለ `LIMIT` የተከለከለ ነው
 - [ ] **`VACUUM`** — በወር አንዴ ወይም 1,000+ ረድፍ ከተሰረዘ በኋላ፣ background ላይ ብቻ
-- [ ] `sync_status='pending'` ያሉ **በፍጹም አይሰረዙም** — ገና አልተላኩም
+- [ ] **All statuses**, including pending/processing/failed/dead_letter/local-only, become age-delete-eligible at Free 7/Premium 14. Earlier retention exemptions are owner-superseded (RDP-44). Failure alone is not an early-deletion reason; stop expired uploads, coordinate workers, disclose unsent-loss risk and show the Payment Messages warning. D26 mechanics remain settled; RUNTIME_DATA_POLICY §8.6 owns bounded retry/counter design.
 
 > ⚠️ **ፍጥነት ህግ፦** cleanup እና VACUUM **በፍጹም** UI thread ላይ አይሰሩ። app startup ላይም አይሰሩ (startup ያዘገያል) — ከ startup **30 ሰከንድ በኋላ** ወይም app background ሲገባ ይሁን።
 
