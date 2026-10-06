@@ -76,6 +76,7 @@ object FirestoreSyncManager {
      */
     fun attemptImmediateSync(context: Context, eventId: String, businessId: String) {
         CoroutineScope(Dispatchers.IO).launch {
+            Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_STARTED")
             val db = NativePaymentDatabase(context)
             try {
                 val event = db.getEventById(eventId)
@@ -116,14 +117,17 @@ object FirestoreSyncManager {
                     }
 
                     // Only update SQLite to STATUS_SYNCED if Firebase successfully returns within timeout
+                    Log.i("PaybirrCaptureDiag", "SYNC_SERVER_ACKNOWLEDGED")
                     db.markSynced(eventId)
                     Log.d(TAG, "🚀 IMMEDIATE SYNC SUCCESS within ${TIMEOUT_MS}ms via Transaction: $referenceId")
 
                 } catch (e: TimeoutCancellationException) {
+                    Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_TIMEOUT")
                     Log.w(TAG, "⏱️ Immediate sync TIMED OUT (>3000ms) for $referenceId. Leaving as STATUS_PENDING and enqueuing Expedited WorkManager.")
                     db.setPending(eventId)
                     FirestoreSyncWorker.schedule(context)
                 } catch (e: Exception) {
+                    Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_FAILED error=${e.javaClass.simpleName}")
                     Log.w(TAG, "🌐 Immediate sync failed for $referenceId (${e.message}). Leaving as STATUS_PENDING and enqueuing Expedited WorkManager.", e)
                     db.setPending(eventId)
                     FirestoreSyncWorker.schedule(context)

@@ -81,6 +81,7 @@ class FirestoreSyncWorker(
                 request,
             )
 
+            Log.i("PaybirrCaptureDiag", "SYNC_WORK_ENQUEUE_RETURNED")
             Log.d(TAG, "📅 Expedited Batch Work scheduled (ExistingWorkPolicy.APPEND, Backoff: 10s EXPONENTIAL)")
         }
     }
@@ -128,6 +129,7 @@ class FirestoreSyncWorker(
     }
 
     override suspend fun doWork(): ListenableWorker.Result {
+        Log.i("PaybirrCaptureDiag", "SYNC_WORK_STARTED attempt=$runAttemptCount")
         Log.d(TAG, "▶️ FirestoreSyncWorker started (Expedited Batch, RunAttempt: $runAttemptCount)")
 
         return try {
