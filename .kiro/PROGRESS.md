@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | Step 2 — Device Verification |
-| **Task** | Runtime/Data Policy consistency correction — documentation only |
-| **ቀጣይ** | Foreground Telebirr SMS -> Firestore regression test |
-| **ቀን** | 2026-10-04 |
+| **Task** | G9/swipe-away device test — PASSED (owner-reported); record only |
+| **ቀጣይ** | Phone reboot/background recovery device test (next session) |
+| **ቀን** | 2026-10-06 |
 
 ---
 
@@ -66,3 +66,4 @@
 | 2026-10-03 | Step 2 / ክፍተት ተገኘ | 🔴 **የአማርኛ የባንክ መልዕክት አይነበብም** — ሁሉም regex እንግሊዝኛ ብቻ። የአማርኛ "ተልኳል" እንደ ገቢ ሊቆጠር ይችላል (Rule 5/6 አደጋ) | — | ❌ አልተሰራም — የአማርኛ ናሙና መልዕክት ያስፈልጋል | ባለቤቱ የአማርኛ ናሙና ይስጥ → regex ይጨመር |
 | 2026-10-04 | Step 2 / Runtime & Data Policy | **`RUNTIME_DATA_POLICY.md` ተፈጠረ** (በባለቤቱ አንድ-ጊዜ ፈቃድ) — 65 ህግ (`RDP-n`)፦ online/offline · storage inventory · ጥሬ SMS አይለቅም · identity lifecycle (logout/role/business switch) · clear-data/uninstall · sync state machine (`processing` = **lease**) · ገደብ = **ማጋራት** መመዝገብ አይደለም · Free/Premium/expired · የሰራተኛ ድንበር። **27 CURRENT GAP** ለይቶ ተመዝግቧል (አትቅዳቸው) · **11 ክፍት ውሳኔ** (Q-D1…Q-D11)። ስልጣን §0.2 ተስተካክሏል | ሰነድ ብቻ — ✅ ምንም production ኮድ አልተነካም | 📋 ህጎቹ በስልክ አልተረጋገጡም (GAP-ዎቹ ጥገና የተለየ task ነው) · ⚠️ **D26 ተከፍቷል** → Q-D9 | ባለቤቱ ይገምግም (APPROVE/FIX/REJECT)፣ ከዚያ **Foreground Telebirr SMS regression** ይቀጥል |
 | 2026-10-04 | Step 2 / Documentation-only future UI planning | Payment History UI architecture/impact specification በነባሩ `work/STEP2-TASK_OWNER_LOCAL_TOTALS.md` ተዘጋጀ፤ Task 10 future link ተጨመረ። **Specification only — not implemented** | Static code inspection + documentation structure/link checks only፤ no production changes | Device verification pending፤ UI/Entitlements/status/query/cleanup implementation deferred፤ latest owner all-status 7/14 retention + bounded retries + max-3 requests + match-before-publication contract included፤ owner-approved documentation integration on feature/owner-local-totals; implementation not started | Foreground Telebirr SMS -> Firestore regression test |
+| 2026-10-06 | Step 2 / G9 swipe-away device test | **PASSED — owner-reported device result; record only, no code changes.** A new Telebirr payment was captured while PayBirr was removed from recents and appeared correctly in Home/Messages after reopening. | Owner verified capture while removed from recents and correct Home/Messages display after reopening; unmatched payment also reached/was marked on the server (current-code behavior only). | **Already-known current-code gap, not policy-compliant end-to-end Firestore success:** unmatched valid payments should eventually remain native SQLite-only. Correction deferred to **Task 6 — PaymentRequest matching and authorized atomic publication**; not fixed now. Step 2 remains current; reboot/background recovery not yet tested. | **Next session: phone reboot/background recovery device test. Stop after recording this result.** |
