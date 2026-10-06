@@ -33,24 +33,24 @@ object EncryptedPrefsManager {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         } catch (e: Exception) {
-            Log.e(TAG, "⚠️ Failed to initialize EncryptedSharedPreferences, falling back to private prefs", e)
+            Log.i("PaybirrCaptureDiag", "IDENTITY_PREFS_FALLBACK error=${e.javaClass.simpleName}")
             context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)
         }
     }
 
     fun savePersistentBusinessId(context: Context, businessId: String) {
         getPrefs(context).edit().putString(KEY_BUSINESS_ID, businessId).apply()
-        Log.d(TAG, "🔐 Persisted business_id into EncryptedSharedPreferences (Login): $businessId")
+        Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_REQUESTED")
     }
 
     fun getPersistentBusinessId(context: Context): String? {
         val businessId = getPrefs(context).getString(KEY_BUSINESS_ID, null)
-        Log.d(TAG, "🔐 Retrieved business_id from EncryptedSharedPreferences: $businessId")
+        Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_READ present=${!businessId.isNullOrBlank()}")
         return businessId
     }
 
     fun clearPersistentBusinessId(context: Context) {
         getPrefs(context).edit().remove(KEY_BUSINESS_ID).apply()
-        Log.d(TAG, "🧹 clearPersistentBusinessId(): Completely wiped stored business_id from EncryptedSharedPreferences (Logout)")
+        Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_CLEAR_REQUESTED")
     }
 }

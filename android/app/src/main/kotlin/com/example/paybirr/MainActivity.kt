@@ -41,7 +41,7 @@ class MainActivity : FlutterActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != ACTION_LOCAL_LEDGER_CHANGED) return
             notificationChannel?.invokeMethod("onLocalLedgerChanged", null)
-            Log.d(TAG, "🔄 Local ledger refresh forwarded to Flutter")
+            Log.i("PaybirrCaptureDiag", "UI_LEDGER_SIGNAL_FORWARDED")
         }
     }
 
@@ -166,6 +166,7 @@ class MainActivity : FlutterActivity() {
 
                 // Owner ledger: incoming payments on THIS phone (local, bounded, scoped natively)
                 "getOwnerIncoming" -> {
+                    Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_STARTED method=getOwnerIncoming")
                     try {
                         val scope = resolveOwnerScope()
                         if (scope == null) {
@@ -176,17 +177,20 @@ class MainActivity : FlutterActivity() {
                         val limit = call.argument<Int>("limit") ?: 50
                         val db = NativePaymentDatabase(applicationContext)
                         try {
-                            result.success(db.getIncomingForOwner(scope.first, scope.second, limit))
+                            val rows = db.getIncomingForOwner(scope.first, scope.second, limit)
+                            Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_RESULT method=getOwnerIncoming count=${rows.size}")
+                            result.success(rows)
                         } finally {
                             db.close()
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "❌ getOwnerIncoming failed", e)
+                        Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_FAILED method=getOwnerIncoming error=${e.javaClass.simpleName}")
                         result.error("DB_ERROR", "Failed to read owner payments", null)
                     }
                 }
 
                 "getOwnerTotals" -> {
+                    Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_STARTED method=getOwnerTotals")
                     try {
                         val scope = resolveOwnerScope()
                         val fromMs = call.argument<Number>("fromMs")?.toLong()
@@ -198,12 +202,14 @@ class MainActivity : FlutterActivity() {
                         }
                         val db = NativePaymentDatabase(applicationContext)
                         try {
-                            result.success(db.getOwnerTotals(scope.first, scope.second, fromMs, toMs))
+                            val rows = db.getOwnerTotals(scope.first, scope.second, fromMs, toMs)
+                            Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_RESULT method=getOwnerTotals groups=${rows.size}")
+                            result.success(rows)
                         } finally {
                             db.close()
                         }
                     } catch (e: Exception) {
-                        Log.e(TAG, "❌ getOwnerTotals failed", e)
+                        Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_FAILED method=getOwnerTotals error=${e.javaClass.simpleName}")
                         result.error("DB_ERROR", "Failed to read owner totals", null)
                     }
                 }
@@ -222,13 +228,13 @@ class MainActivity : FlutterActivity() {
                         
                         // Optional: Validate Firestore auto-ID format (20 alphanumeric)
                         if (!FIRESTORE_AUTO_ID_REGEX.matches(businessId)) {
-                            Log.w(TAG, "⚠️ businessId format unexpected (not 20 alphanumeric): $businessId")
+                            Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_FORMAT_UNEXPECTED")
                             // Continue anyway - format validation is not critical
                         }
                         
                         // Step 1: Write to EncryptedSharedPreferences
                         EncryptedPrefsManager.savePersistentBusinessId(applicationContext, businessId)
-                        Log.d(TAG, "✅ businessId saved to EncryptedPrefs: $businessId")
+                        Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_RETURNED")
                         
                         // Step 2: Schedule FirestoreSyncWorker (CRITICAL for Sub-Task 1.4.4 & 1.4.11)
                         FirestoreSyncWorker.schedule(applicationContext)
@@ -277,6 +283,12 @@ class MainActivity : FlutterActivity() {
         Log.d(TAG, "✅ MethodChannel ready — Flutter UI can read payment events")
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Activity resume is not proof of a screen reload; correlate with query markers.
+        Log.i("PaybirrCaptureDiag", "UI_ACTIVITY_RESUMED")
+    }
+
     override fun onDestroy() {
         notificationChannel = null
         if (ledgerReceiverRegistered) {
@@ -298,7 +310,11 @@ class MainActivity : FlutterActivity() {
     private fun resolveOwnerScope(): Pair<String, String>? {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
-        if (uid.isNullOrBlank() || businessId.isNullOrBlank()) return null
+        if (uid.isNullOrBlank() || businessId.isNullOrBlank()) {
+            Log.i("PaybirrCaptureDiag", "UI_LEDGER_SCOPE_MISSING authPresent=${!uid.isNullOrBlank()} businessPresent=${!businessId.isNullOrBlank()}")
+            return null
+        }
+        Log.i("PaybirrCaptureDiag", "UI_LEDGER_SCOPE_PRESENT")
         return Pair(businessId, uid)
     }
 }

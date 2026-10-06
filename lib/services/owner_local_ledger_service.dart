@@ -69,11 +69,20 @@ class OwnerLocalLedgerService {
 
   /// Latest incoming payments (newest first), mapped to the Owner UI shape.
   Future<List<Map<String, dynamic>>> recentIncoming({int limit = 20}) async {
+    // No row, identity, reference, amount or notification payload is logged.
+    // ignore: avoid_print
+    print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_STARTED method=recentIncoming');
     try {
       final dynamic raw = await _channel.invokeMethod('getOwnerIncoming', {
         'limit': limit,
       });
-      if (raw is! List) return const [];
+      if (raw is! List) {
+        // ignore: avoid_print
+        print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=recentIncoming');
+        return const [];
+      }
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=recentIncoming count=${raw.length}');
       final out = <Map<String, dynamic>>[];
       for (final item in raw) {
         try {
@@ -81,19 +90,23 @@ class OwnerLocalLedgerService {
         } catch (e) {
           // Skip one bad row; never lose the whole list.
           // ignore: avoid_print
-          print('[OwnerLocalLedger] row mapping error: ${e.runtimeType}');
+          print('[PaybirrLedgerDiag] UI_LEDGER_ROW_MAPPING_FAILED error=${e.runtimeType}');
         }
       }
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] UI_LEDGER_MAPPING_RESULT count=${out.length}');
       return out;
     } catch (e) {
       // ignore: avoid_print
-      print('[OwnerLocalLedger] recentIncoming error: ${e.runtimeType}');
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=recentIncoming error=${e.runtimeType}');
       return const [];
     }
   }
 
   /// Totals for the device-local calendar day (today).
   Future<OwnerLedgerTotals> todayTotals() async {
+    // ignore: avoid_print
+    print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_STARTED method=todayTotals');
     try {
       final now = DateTime.now();
       final start = DateTime(now.year, now.month, now.day);
@@ -102,7 +115,13 @@ class OwnerLocalLedgerService {
         'fromMs': start.millisecondsSinceEpoch,
         'toMs': end.millisecondsSinceEpoch,
       });
-      if (raw is! List) return OwnerLedgerTotals.empty;
+      if (raw is! List) {
+        // ignore: avoid_print
+        print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=todayTotals');
+        return OwnerLedgerTotals.empty;
+      }
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=todayTotals groups=${raw.length}');
 
       int synced = 0, waiting = 0, failed = 0, minor = 0;
       for (final item in raw) {
@@ -131,7 +150,7 @@ class OwnerLocalLedgerService {
       );
     } catch (e) {
       // ignore: avoid_print
-      print('[OwnerLocalLedger] todayTotals error: ${e.runtimeType}');
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=todayTotals error=${e.runtimeType}');
       return OwnerLedgerTotals.empty;
     }
   }

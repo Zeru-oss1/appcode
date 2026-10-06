@@ -46,10 +46,26 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     }
 
     private var firebaseAuth: FirebaseAuth? = null
+    private var diagnosticSequence = 0L
+
+    // Process-local callback sequence only; never a payment or user identifier.
+    private fun diagnostic(code: String) {
+        Log.i("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+    }
+
+    override fun onListenerDisconnected() {
+        diagnostic("LISTENER_DISCONNECTED")
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        diagnostic("LISTENER_DESTROYED")
+        super.onDestroy()
+    }
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "🟢 NotificationListenerService onCreate()")
+        diagnostic("LISTENER_CREATED")
         
         // FIX #1: Initialize Firebase in Service context
         try {
@@ -57,7 +73,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             firebaseAuth = FirebaseAuth.getInstance()
             Log.d(TAG, "✅ Firebase initialized in Service")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Firebase initialization failed", e)
+            diagnostic("CAPTURE_FIREBASE_INIT_FAILED error=${e.javaClass.simpleName}")
         }
         
         NotificationProcessor.start(applicationContext)
@@ -74,14 +90,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        Log.d(TAG, "🟢 NotificationListenerService Connected to system")
+        diagnostic("LISTENER_CONNECTED")
         NotificationProcessor.start(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null) return
+        diagnosticSequence++
+        diagnostic("CAPTURE_CALLBACK_RECEIVED")
+        if (sbn == null) {
+            diagnostic("CAPTURE_NOTIFICATION_MISSING")
+            return
+        }
 
-        val packageName = sbn.packageName ?: return
+        val packageName = sbn.packageName ?: run {
+            diagnostic("CAPTURE_PACKAGE_MISSING")
+            return
+        }
         val timestamp = sbn.postTime
         val notification = sbn.notification
         val extras = notification.extras
@@ -98,24 +122,33 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         
         if (packageName.contains("sms") || packageName.contains("messaging") || packageName.contains("mms")) {
             if (!isDefaultSmsApp && !isTrustedSmsApp) {
-                Log.w(TAG, "🚫 Untrusted SMS package rejected: $packageName")
+                diagnostic("CAPTURE_PACKAGE_REJECTED")
                 return
             }
         }
+
+        diagnostic("CAPTURE_PACKAGE_GATE_PASSED")
 
         // ── 2. Determine Sender Identity ──
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
         val sender = if (title.isNotBlank()) title else bigTitle
         
-        if (!isTrustedSender(sender)) return
+        if (!isTrustedSender(sender)) {
+            diagnostic("CAPTURE_SENDER_REJECTED")
+            return
+        }
+        diagnostic("CAPTURE_SENDER_GATE_PASSED")
 
         // ── 3. Deep Extraction ──
         // One notification can carry SEVERAL SMS bodies, so each is kept separate.
         val segments = extractSegments(notification)
-        if (segments.isEmpty()) return
+        if (segments.isEmpty()) {
+            diagnostic("CAPTURE_SEGMENTS_EMPTY")
+            return
+        }
 
-        Log.d(TAG, "✅ Notification extracted from $sender ($packageName), segments=${segments.size}")
+        diagnostic("CAPTURE_SEGMENTS_EXTRACTED count=${segments.size}")
 
         // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
         try {
@@ -123,20 +156,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val currentUser = firebaseAuth?.currentUser
             
             if (currentUser == null) {
-                Log.w(TAG, "🚫 Unauthorized context (FirebaseAuth.currentUser is null). Dropping SMS per Rule 2.")
+                diagnostic("CAPTURE_AUTH_MISSING")
                 return
             }
             
             val authUid = currentUser.uid
-            Log.d(TAG, "✅ Authenticated user: $authUid")
+            diagnostic("CAPTURE_AUTH_PRESENT")
             
             // FIX #3: Get business_id from EncryptedPrefs (still needed for business context)
             val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
             
             if (businessId.isNullOrBlank()) {
-                Log.w(TAG, "🚫 No business_id (user not setup). Dropping SMS per Rule 2.")
+                diagnostic("CAPTURE_BUSINESS_MISSING")
                 return
             }
+
+            diagnostic("CAPTURE_BUSINESS_PRESENT")
 
             // SMS sender 127 is Telebirr. Samsung wraps sender titles in invisible
             // Unicode format marks, so normalize before choosing the parser.
@@ -148,6 +183,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // blob meant a single "you have transferred" line rejected an incoming
             // payment that arrived in the same grouped notification (Rule 6).
             val results = segments.map { NativePaymentParser.parse(providerHint, it) }
+            results.forEach { result ->
+                diagnostic("CAPTURE_PARSE_RESULT status=${result.status.name}")
+                if (result.status != NativePaymentParser.ParseStatus.PARSED) {
+                    diagnostic("CAPTURE_PARSE_REJECTED status=${result.status.name}")
+                }
+                diagnostic("CAPTURE_REFERENCE_CHECK present=${!result.transactionId.isNullOrBlank()}")
+            }
             val parsed = results.filter { it.status == NativePaymentParser.ParseStatus.PARSED }
             val isOutgoingNotification =
                 results.any { it.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED }
@@ -162,7 +204,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     .filterNot { it.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED }
                     .take(1)
             }
-            if (toStore.isEmpty()) return
+            if (toStore.isEmpty()) {
+                diagnostic("CAPTURE_NOTHING_ELIGIBLE_TO_STORE")
+                return
+            }
 
             val db = NativePaymentDatabase(applicationContext)
             try {
@@ -170,10 +215,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     // Strict Deduplication
                     val txnId = result.transactionId
                     if (txnId != null && db.checkAndMarkDuplicate(txnId, businessId)) {
-                        Log.d(TAG, "🔁 Duplicate transaction dropped: $txnId")
+                        // The DB also returns true on lock failure: do not call this proof of a duplicate.
+                        diagnostic("CAPTURE_DEDUP_REJECTED reason=DUPLICATE_OR_LOCK")
                         continue
                     }
 
+                    diagnostic("CAPTURE_DEDUP_GATE_PASSED")
+                    diagnostic("CAPTURE_SQLITE_INSERT_STARTED")
                     // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
                     val insertedId = db.insertPaymentEventWithAuth(
                         result,
@@ -181,6 +229,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         authUid,  // ← NEW: Store auth_uid for cross-account protection
                         timestamp
                     )
+
+                    // Method returns only after its transaction/finally has completed.
+                    if (insertedId == null) {
+                        diagnostic("CAPTURE_SQLITE_NOT_INSERTED reason=CONSTRAINT_LOCK_OR_ERROR")
+                    } else {
+                        diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
+                    }
 
                     // ── 5. DECOUPLED SYNC HANDOFF ──
                     if (insertedId != null) {
@@ -191,17 +246,18 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                             Intent(MainActivity.ACTION_LOCAL_LEDGER_CHANGED)
                                 .setPackage(packageName)
                         )
-                        Log.d(TAG, "🔄 Local ledger refresh signal sent")
+                        diagnostic("UI_LEDGER_SIGNAL_SENT")
 
                         val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
-                        NotificationProcessor.channel.trySend(syncEvent)
+                        val handoff = NotificationProcessor.channel.trySend(syncEvent)
+                        diagnostic("SYNC_HANDOFF_RESULT accepted=${handoff.isSuccess}")
                     }
                 }
             } finally {
                 db.close()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Error during secure persistence", e)
+            diagnostic("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
         }
     }
 
