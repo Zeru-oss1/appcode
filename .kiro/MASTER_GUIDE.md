@@ -502,7 +502,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | 🟠 | **"ሰርዝ" ዘላቂ መሆን** | Manual dismissed source states **UNRESOLVED**; no early pending/processing dismissal. All-status 7/14-day automatic cleanup is separately owner-approved. Transition አትፍጠር → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §6.1 | `NativePaymentDatabase.kt` |
 | 🟠 | **Home ወዲያው መታደስ** | አሁን ገጽ ሲከፈት/በየ1 ደቂቃ። native→Dart event ያስፈልጋል | `MainActivity.kt` + `today_payments_page.dart` |
 | 🟠 | **ባንክ ማጣሪያ በ listener** | `TRUSTED_SENDERS` **ሁሉንም** ባንክ ይቀበላል → ነፃ 2 / Premium 5 **አይፈጸምም** (ህግ 13 — ቁጥር ከ `entitlements`) | `PaybirrNotificationListenerService.kt` |
-| 🟡 | **አካውንት ቁጥር** `2519****7951` | ባለቤቱ ጠይቋል። አዲስ column `sender_account` + **DB migration** | ⚠️ crash አደጋ — ህግ 4 ፈቃድ ይጠይቃል |
+| ✅ | **አካውንት ቁጥር** `2519****7951` — **ሥራ B3 ተሰርቷል** | B3 ተተግብሯል፤ ባለቤቱ በእውነተኛ **አዲስ** Telebirr SMS ላይ በስልክ አረጋግጧል። SQLite **v8** nullable `sender_account` migration — ነባር ረድፎች `null` ሆነው ይቀራሉ | local-only — ወደ Firestore **አይላክም** → [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) |
 | 🟡 | **ሁለት local DB** | Dart `paybirr.db` እና Kotlin `paybirr_native.db` — ልዩነት አደጋ | ውሳኔ ይፈልጋል |
 | 🟡 | **`smart_auth` KGP ማስጠንቀቂያ** | አሁን ይሰራል፤ የወደፊት Flutter ላይ build ያቆማል | plugin upgrade |
 

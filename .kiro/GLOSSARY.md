@@ -45,6 +45,7 @@
 |---|---|---|
 | **NotificationListenerService** | Android ላይ የሚመጡ notification ማንበብ የሚፈቅድ | የባንክ SMS ማንበቢያው። ⚖️ ጥሬውን ወደ internet ከላከ Google አፑን **ያግዳል** |
 | **WorkManager** | አፑ ተዘግቶም ስራ የሚያሰራ Android መሳሪያ | ያልተላኩ ክፍያዎችን በኋላ መላክ |
+| **MethodChannel** | Flutter እና Kotlin የሚነጋገሩበት "የስልክ መስመር"። ስሙ **ፊደል በፊደል** መመሳሰል አለበት | `setBusinessId` — ስሙ ከተሳሳተ ጥሪው ጸጥ ብሎ ይወድቃል፣ native capture ይሞታል |
 | **background / foreground** | foreground = አፑ ተከፍቶ · background = ተዘግቶ ግን እየሰራ | ክራሹ የሚሆነው **background** ላይ ነው |
 | **UI thread** | ስዕሉን የሚሰራው መስመር። እዚህ ላይ ከባድ ስራ ከተሰራ አፑ **ይቀዘቅዛል** | parse · DB cleanup · VACUUM — ሁሉም ከዚህ ውጭ |
 | **isolate** | ለብቻው የሚሰራ ሁለተኛ መስመር። UI እንዳይቀዘቅዝ | SMS parsing |
