@@ -133,6 +133,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
         val sender = if (title.isNotBlank()) title else bigTitle
+        logSenderShape(title, bigTitle, sender)
+        logNotificationShape(notification)
         
         if (!isTrustedSender(sender)) {
             diagnostic("CAPTURE_SENDER_REJECTED")
@@ -149,6 +151,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
 
         diagnostic("CAPTURE_SEGMENTS_EXTRACTED count=${segments.size}")
+        segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
 
         // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
         try {
@@ -179,6 +182,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 "127" -> "telebirr"
                 else -> normalizeSender(sender)
             }
+            diagnostic("CAPTURE_PROVIDER_ROUTE route=${providerRoute(providerHint)}")
             // Each segment is judged on its own. Judging the whole notification as one
             // blob meant a single "you have transferred" line rejected an incoming
             // payment that arrived in the same grouped notification (Rule 6).
@@ -259,6 +263,104 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         } catch (e: Exception) {
             diagnostic("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
         }
+    }
+
+    // ── Swipe-away routing diagnostics (STEP 2, diagnostic-only) ──
+    // Fixed enums / booleans / counts / exception class names ONLY.
+    // Never logs title, sender, SMS text, name, phone, account, amount, balance,
+    // reference, auth UID or business ID, and never a hash of any of them.
+
+    private fun logSenderShape(title: String, bigTitle: String, sender: String) {
+        try {
+            val titleSource = when {
+                title.isNotBlank() -> "TITLE"
+                bigTitle.isNotBlank() -> "BIG_TITLE"
+                else -> "NONE"
+            }
+            val clean = normalizeSender(sender)
+            diagnostic(
+                "CAPTURE_SENDER_SHAPE titleSource=$titleSource" +
+                    " is127=${clean == "127"}" +
+                    " category=${senderCategory(clean)}" +
+                    " digitsOnly=${clean.isNotEmpty() && clean.all { it.isDigit() }}"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_SENDER_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun senderCategory(clean: String): String = when {
+        clean.isEmpty() -> "NONE"
+        clean == "127" -> "EXACT_127"
+        clean.startsWith("telebirr") -> "TELEBIRR_PREFIX"
+        clean.contains("telebirr") -> "TELEBIRR_OTHER"
+        clean.contains("127") -> "CONTAINS_127"
+        clean == "8432" -> "EXACT_8432"
+        clean.contains("8432") -> "CONTAINS_8432"
+        clean.contains("cbe") || clean.contains("commercial bank of ethiopia") -> "CBE"
+        TRUSTED_SENDERS.any { clean.contains(it) } ||
+            TRUSTED_NAMES.any { clean.contains(it) } -> "OTHER_TRUSTED"
+        else -> "UNTRUSTED"
+    }
+
+    private fun logNotificationShape(notification: Notification) {
+        try {
+            val extras = notification.extras
+            val groupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            val messageCount = messages?.size ?: 0
+            val lastMessageSender = (messages?.lastOrNull() as? Bundle)
+                ?.getCharSequence("sender")?.toString()
+            val lastSenderShape = when {
+                messageCount == 0 -> "NO_MESSAGES"
+                lastMessageSender.isNullOrBlank() -> "ABSENT"
+                normalizeSender(lastMessageSender) == "127" -> "EXACT_127"
+                else -> "OTHER"
+            }
+            val lineCount = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0
+            val hasBigText = !extras.getCharSequence(Notification.EXTRA_BIG_TEXT).isNullOrBlank()
+            diagnostic(
+                "CAPTURE_NOTIFICATION_SHAPE groupSummary=$groupSummary" +
+                    " messagingStyle=${messageCount > 0} messages=$messageCount" +
+                    " lastMessageSender=$lastSenderShape" +
+                    " textLines=$lineCount bigText=$hasBigText"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_NOTIFICATION_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun logSegmentShape(index: Int, segment: String) {
+        try {
+            val lower = segment.lowercase()
+            val trimmed = segment.trimEnd()
+            diagnostic(
+                "CAPTURE_SEGMENT_SHAPE index=$index" +
+                    " lengthBucket=${lengthBucket(segment.length)}" +
+                    " ellipsis=${trimmed.contains('\u2026') || trimmed.endsWith("...")}" +
+                    " ethiopic=${segment.any { it in '\u1200'..'\u137F' }}" +
+                    " receivedWord=${lower.contains("received")}" +
+                    " transferredWord=${lower.contains("transferred")}" +
+                    " etbWord=${lower.contains("etb")}" +
+                    " amharicReceivedWord=${segment.contains("\u1270\u1240\u1265\u1208\u12CB\u120D")}" +
+                    " referenceWord=${lower.contains("transaction number")}"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_SEGMENT_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun lengthBucket(length: Int): String = when {
+        length < 40 -> "LT40"
+        length < 100 -> "LT100"
+        length < 200 -> "LT200"
+        else -> "GE200"
+    }
+
+    private fun providerRoute(providerHint: String): String = when {
+        providerHint.startsWith("telebirr") -> "TELEBIRR"
+        providerHint.startsWith("cbe") -> "DISABLED_PROVIDER"
+        else -> "OTHER"
     }
 
     private fun normalizeSender(sender: String): String {
