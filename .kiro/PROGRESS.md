@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | Step 2 — Device Verification |
-| **Task** | ሥራ B2 — immediate local refresh + Ethiopian date (code written; device test pending) |
-| **ቀጣይ** | Foreground Telebirr SMS -> Firestore regression test |
-| **ቀን** | 2026-10-05 |
+| **Task** | ሥራ B3 — masked Telebirr sender account (owner device-verified) |
+| **ቀጣይ** | Foreground Telebirr SMS -> eligible PaymentRequest matching -> Firestore regression (matching not implemented; do not infer cloud success) |
+| **ቀን** | 2026-10-06 |
 
 ---
 
@@ -68,3 +68,4 @@
 | 2026-10-04 | Step 2 / Documentation-only future UI planning | Payment History UI architecture/impact specification በነባሩ `work/STEP2-TASK_OWNER_LOCAL_TOTALS.md` ተዘጋጀ፤ Task 10 future link ተጨመረ። **Specification only — not implemented** | Static code inspection + documentation structure/link checks only፤ no production changes | Device verification pending፤ UI/Entitlements/status/query/cleanup implementation deferred፤ latest owner all-status 7/14 retention + bounded retries + max-3 requests + match-before-publication contract included፤ owner-approved documentation integration on feature/owner-local-totals; implementation not started | Foreground Telebirr SMS -> Firestore regression test |
 | 2026-10-05 | Step 2 / ሥራ B2 | **Immediate local refresh + Ethiopian date** — successful native SQLite insert → payload-free native→Dart refresh signal፤ Home/Messages local ledger ወዲያው reload፤ Home compact Ethiopian month/day/time፤ Messages Ethiopian date grouping/detail፤ no new dependency | Static targeted inspection only፤ code written 📋 | build/analyze/Gradle/device test አልተሄደም፤ sender account migration B3 ነው፤ Firestore timeout/worker 0-pending gap አልተነካም | Owner `flutter run` + foreground Telebirr regression፣ immediate UI refresh/date እና Firestore stop-point ይመዝግብ |
 | 2026-10-06 | Step 2 / UI cleanup | **Range-neutral empty state wording** — "ዛሬ ምንም የለም / no messages today" → "ምንም አልተገኘም / no messages found" በ Home recent + Messages empty state። 2 ፋይል፣ 4 መስመር text-only። Filters/retention/date-range ጋር ትክክል | ✅ Static text pair verification | 📋 Device rendering · empty state trigger · language toggle | Owner `flutter run` + trigger empty (filter/clear) → verify wording፣ then Foreground SMS regression |
+| 2026-10-06 | Step 2 / ሥራ B2+B3 device verification | **B2:** Home/Messages immediate local refresh + Ethiopian dates። **B3:** Telebirr masked sender account extraction፣ SQLite v8 nullable `sender_account` migration፣ owner local-ledger mapping፤ local-only፣ Firestore field አልተጨመረም | ✅ ባለቤቱ በአዲስ Telebirr SMS፦ immediate refresh፣ Ethiopian date፣ sender name እና masked account በUI ላይ ታይተዋል | 📋 Complete PaymentRequest-match -> Firestore -> employee/owner path አልተረጋገጠም፤ Task 9 signed/versioned Remote Config ገና future work ነው | Step 2 ይቀጥል፤ matching/entitlement prerequisites ሲደርሱ Foreground Telebirr cloud regression፤ ከባለቤቱ ፈቃድ ውጭ Step 3 አትጀምር |
