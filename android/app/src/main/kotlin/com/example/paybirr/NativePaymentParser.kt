@@ -87,6 +87,7 @@ object NativePaymentParser {
         val providerId: String,
         val amountMinor: Long?,
         val senderName: String?,
+        val senderAccount: String?, // Masked account from incoming SMS (e.g., "2519****7951")
         val transactionId: String?,
         val balanceMinor: Long?,
         val rawText: String,
@@ -121,6 +122,7 @@ object NativePaymentParser {
                     providerId = providerHint,
                     amountMinor = null,
                     senderName = null,
+                    senderAccount = null,
                     transactionId = null,
                     balanceMinor = null,
                     rawText = text,
@@ -133,6 +135,7 @@ object NativePaymentParser {
                 providerId = providerHint,
                 amountMinor = null,
                 senderName = null,
+                senderAccount = null,
                 transactionId = null,
                 balanceMinor = null,
                 rawText = text,
@@ -166,6 +169,7 @@ object NativePaymentParser {
                 providerId = "telebirr",
                 amountMinor = null,
                 senderName = null,
+                senderAccount = null,
                 transactionId = null,
                 balanceMinor = null,
                 rawText = text,
@@ -181,6 +185,7 @@ object NativePaymentParser {
                 providerId = "telebirr",
                 amountMinor = null,
                 senderName = null,
+                senderAccount = null,
                 transactionId = null,
                 balanceMinor = null,
                 rawText = text,
@@ -196,11 +201,15 @@ object NativePaymentParser {
                 providerId = "telebirr",
                 amountMinor = amountMinor,
                 senderName = null,
+                senderAccount = null,
                 transactionId = null,
                 balanceMinor = null,
                 rawText = text,
             )
         }
+
+        // Extract masked account (optional — does not fail the payment if absent)
+        val senderAccount = extractTelebirrAccount(normalized, senderName)
 
         // Extract transaction ID
         val txnId = regexTxnId.find(normalized)?.groupValues?.get(1)
@@ -211,6 +220,7 @@ object NativePaymentParser {
                 providerId = "telebirr",
                 amountMinor = amountMinor,
                 senderName = senderName.trim(),
+                senderAccount = senderAccount,
                 transactionId = null,
                 balanceMinor = null,
                 rawText = text,
@@ -228,6 +238,7 @@ object NativePaymentParser {
             providerId = "telebirr",
             amountMinor = amountMinor,
             senderName = senderName.trim(),
+            senderAccount = senderAccount,
             transactionId = txnId,
             balanceMinor = balanceMinor,
             rawText = text,
@@ -284,6 +295,35 @@ object NativePaymentParser {
         val cleaned = raw?.trim()?.trimEnd('\u2026', '.', ',', '-', '\u00B7')?.trim() ?: return null
         if (cleaned.length < 2) return null
         if (cleaned.count { it.isLetter() } < 2) return null
+        return cleaned
+    }
+
+    /**
+     * Extracts the masked account/phone number from Telebirr incoming SMS.
+     * Example: "from Ayilala Dejen(2519****8943)" → "2519****8943"
+     *
+     * Returns only the already-masked value present in the SMS immediately after
+     * the sender name. Never reconstructs or guesses hidden digits. If absent or
+     * malformed, returns null without failing the payment parse (account is optional).
+     */
+    private fun extractTelebirrAccount(text: String, senderName: String): String? {
+        // Pattern: escaped sender name followed by optional whitespace and parentheses
+        // containing digits, asterisks, and optional spaces/dashes
+        val escapedName = Regex.escape(senderName.trim())
+        val accountPattern = Regex("""$escapedName\s*\(([\d*\s-]+)\)""")
+        val match = accountPattern.find(text) ?: return null
+        val raw = match.groupValues.getOrNull(1)?.trim() ?: return null
+        
+        // Validate: must contain at least one digit and at least one asterisk (masked)
+        if (!raw.contains('*')) return null
+        if (!raw.any { it.isDigit() }) return null
+        
+        // Clean: remove spaces and dashes, keep only digits and asterisks
+        val cleaned = raw.replace(" ", "").replace("-", "")
+        
+        // Sanity check: reasonable length (Ethiopian phone: 10-13 chars with mask)
+        if (cleaned.length < 8 || cleaned.length > 20) return null
+        
         return cleaned
     }
 

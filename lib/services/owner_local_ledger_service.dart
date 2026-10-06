@@ -205,7 +205,7 @@ class OwnerLocalLedgerService {
       'id': id,
       'customerName': (row['sender_name'] as String?) ?? '',
       'customerPhone': '',
-      'customerAccount': '', // masked account not stored yet (later task)
+      'customerAccount': (row['sender_account'] as String?) ?? '', // Work B3: masked account
       'amount': minor / 100.0, // display only (Rule 5)
       'amountMinor': minor,
       'bank': provider.contains('telebirr')

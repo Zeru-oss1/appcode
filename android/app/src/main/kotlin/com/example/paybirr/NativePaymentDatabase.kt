@@ -28,7 +28,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 7 // Incremented for auth_uid column
+        private const val DATABASE_VERSION = 8 // Incremented for sender_account column
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -39,6 +39,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         const val COL_STATUS = "parse_status"
         const val COL_AMOUNT = "amount_minor"
         const val COL_SENDER = "sender_name"
+        const val COL_SENDER_ACCOUNT = "sender_account" // Masked account (e.g., "2519****7951")
         const val COL_TXN_ID = "transaction_id"
         const val COL_BALANCE = "balance_minor"
         const val COL_SOURCE_TIME = "source_event_time"
@@ -123,6 +124,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 $COL_STATUS         TEXT NOT NULL,
                 $COL_AMOUNT         INTEGER,
                 $COL_SENDER         TEXT,
+                $COL_SENDER_ACCOUNT TEXT,
                 $COL_TXN_ID         TEXT,
                 $COL_BALANCE        INTEGER,
                 $COL_SOURCE_TIME    INTEGER,
@@ -166,6 +168,12 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 db.execSQL("DROP TABLE IF EXISTS orphan_payments")
                 onCreate(db)
             }
+        }
+
+        // Add sender_account column (Work B3: masked account extraction)
+        if (oldVersion < 8) {
+            db.execSQL("ALTER TABLE $TABLE_EVENTS ADD COLUMN $COL_SENDER_ACCOUNT TEXT")
+            Log.d(TAG, "✅ Added sender_account column (masked account storage)")
         }
     }
 
@@ -245,6 +253,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 put(COL_STATUS, result.status.name)
                 put(COL_AMOUNT, result.amountMinor)
                 put(COL_SENDER, result.senderName)
+                put(COL_SENDER_ACCOUNT, result.senderAccount) // Work B3: masked account
                 put(COL_TXN_ID, result.transactionId)
                 put(COL_BALANCE, result.balanceMinor)
                 put(COL_SOURCE_TIME, sourceEventTimeMs)
@@ -431,7 +440,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         val cursor = db.query(
             TABLE_EVENTS,
             arrayOf(
-                COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_TXN_ID,
+                COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
                 COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS
             ),
             "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
