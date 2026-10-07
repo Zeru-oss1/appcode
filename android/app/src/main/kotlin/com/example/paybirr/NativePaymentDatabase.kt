@@ -58,6 +58,10 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         const val STATUS_FAILED = "failed"
         const val STATUS_DEAD_LETTER = "dead_letter"
 
+        // A `processing` row whose lock is older than this belongs to a run that was
+        // killed (WorkManager stops a worker after ~10 min; the worker stops itself at 6).
+        private const val PROCESSING_LEASE_MS = 15L * 60L * 1000L
+
         // processed_transactions columns (persistent deduplication)
         private const val TABLE_DEDUP = "processed_transactions"
         private const val COL_DEDUP_TXN = "txn_id"
@@ -352,15 +356,24 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         return try {
+            val now = System.currentTimeMillis()
             val cursor = db.query(
                 TABLE_EVENTS,
                 null,
                 // One bound argument per placeholder. Previously 3 placeholders / 2 arguments:
                 // business_id was compared with NULL, so the worker always found 0 rows.
-                // PROCESSING is included so rows locked by a run that was killed mid-way are
-                // recovered; runs of this unique work are chained and never overlap.
-                "$COL_BUSINESS_ID = ? AND $COL_SYNC_STATUS IN (?, ?, ?)",
-                arrayOf(businessId, STATUS_PENDING, STATUS_SYNCING, STATUS_PROCESSING),
+                // PROCESSING is a LEASE: a row locked by another run is taken over only when
+                // its lock (last_sync_attempt, set below when locking) is older than
+                // PROCESSING_LEASE_MS, i.e. that run was killed. A live run keeps its rows.
+                "$COL_BUSINESS_ID = ? AND ($COL_SYNC_STATUS IN (?, ?) OR " +
+                    "($COL_SYNC_STATUS = ? AND ($COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?)))",
+                arrayOf(
+                    businessId,
+                    STATUS_PENDING,
+                    STATUS_SYNCING,
+                    STATUS_PROCESSING,
+                    (now - PROCESSING_LEASE_MS).toString(),
+                ),
                 null, null,
                 "$COL_CREATED_AT ASC",
                 limit.toString()
@@ -373,6 +386,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 val placeholders = ids.joinToString(",") { "?" }
                 val cv = ContentValues().apply {
                     put(COL_SYNC_STATUS, STATUS_PROCESSING)
+                    put(COL_LAST_SYNC, now) // lease start
                 }
                 db.update(TABLE_EVENTS, cv, "$COL_ID IN ($placeholders)", ids.toTypedArray())
             }
@@ -388,15 +402,17 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * Returns rows of this business still locked as PROCESSING to PENDING.
-     * Called whenever a sync run ends (success, retry, error or cancellation) so no
-     * row is stranded. Never deletes data.
+     * Returns to PENDING only the given rows (the ones a single worker run locked) that
+     * are still PROCESSING. Rows already marked synced / failed / pending are untouched,
+     * and rows locked by any other run are never released by this run.
+     * Called whenever a run ends (success, retry, error or cancellation). Never deletes.
      *
      * The former wipeAllData() was removed on purpose: no Firebase / auth / rules error
      * may delete unsent payments. Any future logout cleanup must be a separate,
      * explicit, owner-approved flow.
      */
-    fun releaseProcessingLocks(businessId: String): Int {
+    fun releaseProcessingLocks(ids: Collection<String>): Int {
+        if (ids.isEmpty()) return 0
         val db = writableDatabase
         db.beginTransaction()
         var released = 0
@@ -404,16 +420,21 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             val cv = ContentValues().apply {
                 put(COL_SYNC_STATUS, STATUS_PENDING)
             }
-            released = db.update(
-                TABLE_EVENTS,
-                cv,
-                "$COL_BUSINESS_ID = ? AND $COL_SYNC_STATUS = ?",
-                arrayOf(businessId, STATUS_PROCESSING)
-            )
+            // Stay far below SQLite's bound-variable limit (999 on older Android).
+            for (chunk in ids.chunked(400)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                released += db.update(
+                    TABLE_EVENTS,
+                    cv,
+                    "$COL_SYNC_STATUS = ? AND $COL_ID IN ($placeholders)",
+                    (listOf(STATUS_PROCESSING) + chunk).toTypedArray()
+                )
+            }
             db.setTransactionSuccessful()
             if (released > 0) Log.d(TAG, "PROCESSING_LOCKS_RELEASED count=$released")
         } catch (e: Exception) {
             Log.e(TAG, "PROCESSING_LOCK_RELEASE_FAILED error=${e.javaClass.simpleName}")
+            released = 0
         } finally {
             db.endTransaction()
         }
@@ -561,6 +582,29 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
     
+    /**
+     * Marks one row `failed` with a fixed, non-identifying reason code. Used when retrying
+     * cannot help (malformed document / invalid document path). The row stays on the
+     * phone and remains visible to the owner. Never deletes.
+     */
+    fun markSyncFailed(id: String, reason: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "UPDATE $TABLE_EVENTS SET $COL_SYNC_STATUS = ?, $COL_DEAD_REASON = ?, " +
+                    "$COL_SYNC_ATTEMPTS = $COL_SYNC_ATTEMPTS + 1, $COL_LAST_SYNC = ? WHERE $COL_ID = ?",
+                arrayOf<Any>(STATUS_FAILED, reason, System.currentTimeMillis(), id)
+            )
+            db.setTransactionSuccessful()
+            Log.w(TAG, "EVENT_MARKED_SYNC_FAILED reason=$reason")
+        } catch (e: Exception) {
+            Log.e(TAG, "EVENT_MARK_SYNC_FAILED_FAILED error=${e.javaClass.simpleName}")
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun deleteEvent(id: String) {
         val db = writableDatabase
         db.beginTransaction()

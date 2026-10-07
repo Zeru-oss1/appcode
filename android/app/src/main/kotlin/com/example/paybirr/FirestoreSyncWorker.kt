@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -51,10 +52,20 @@ class FirestoreSyncWorker(
         private const val BATCH_TIMEOUT_MS = 30000L
         private const val MAX_TRANSACTION_CHUNK_SIZE = 100 // 100 reads + 100 writes = 200 ops < 500 Firestore limit
 
-        // NEW: Retry Window Configuration (Phase 2: PaymentEvent Retry Window)
-        private const val MAX_RETRY_ATTEMPTS = 5 // Retry up to 5 times before confirming orphan
-        private const val RETRY_WINDOW_MS = 60000L // 60 seconds total retry window
         private const val SINGLE_WRITE_TIMEOUT_MS = 10000L // per-document write / existence check
+
+        // Bounded retries (Fail Closed): when a budget is used up the run ends with
+        // failure() and every unsent payment stays on the phone as `pending`. The next
+        // enqueue (new payment, setBusinessId on login, manual trigger) starts a fresh
+        // chain, because APPEND_OR_REPLACE drops a failed predecessor.
+        private const val MAX_AUTH_RUN_ATTEMPTS = 3      // signed out / UNAUTHENTICATED
+        private const val MAX_TRANSIENT_RUN_ATTEMPTS = 8 // network, timeout, unexpected error
+        // WorkManager stops a worker after about 10 minutes; stop earlier and retry cleanly.
+        private const val RUN_BUDGET_MS = 6L * 60L * 1000L
+
+        // Fixed, non-identifying reasons stored with a `failed` row (dead_reason column).
+        private const val REASON_INVALID_DATA = "SYNC_INVALID_DATA"
+        private const val REASON_INVALID_PATH = "SYNC_INVALID_DOCUMENT_PATH"
 
         // Foreground notification shown while expedited work runs as a foreground
         // service (required on API < 31, and as WorkManager's general fallback).
@@ -79,8 +90,11 @@ class FirestoreSyncWorker(
                 )
                 .build()
 
-            // APPEND_OR_REPLACE chains runs (no overlap) and, unlike APPEND, drops a failed or
-            // cancelled earlier run instead of failing every new request appended to it.
+            // APPEND_OR_REPLACE never stops a RUNNING worker: while earlier work is unfinished
+            // (enqueued or running) the new request is appended behind it, so runs never
+            // overlap. Only an earlier run that already FAILED or was CANCELLED is dropped and
+            // the new request starts a fresh chain. (APPEND would fail every request appended
+            // to a failed run; KEEP would discard a request made while a run is active.)
             WorkManager.getInstance(context).enqueueUniqueWork(
                 WORK_NAME,
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
@@ -142,6 +156,8 @@ class FirestoreSyncWorker(
         // payments, never clears the stored business ID and never cancels other work
         // because of a Firebase / auth / rules error. Worst case a payment stays on the
         // phone as `pending` (retried later) or `failed` (kept for manual review).
+        // Every retry path is bounded (Fail Closed): when its budget is used up the run
+        // ends with failure(), the data stays, and the next enqueue starts a new chain.
         return try {
             if (FirebaseApp.getApps(applicationContext).isEmpty()) {
                 FirebaseApp.initializeApp(applicationContext)
@@ -155,29 +171,40 @@ class FirestoreSyncWorker(
             }
 
             // Auth pre-check BEFORE any row is locked: without a signed-in user every
-            // write is rejected. Nothing is touched; WorkManager retries with backoff.
+            // write is rejected. A short bounded retry covers a session that is still being
+            // restored; a real sign-out ends the chain (failure) instead of polling.
+            // setBusinessId (login flow) enqueues a new run afterwards.
             if (FirebaseAuth.getInstance().currentUser == null) {
-                Log.w(TAG, "WORKER_AUTH_MISSING action=RETRY_KEEP_PENDING")
-                return ListenableWorker.Result.retry()
+                return retryBounded("AUTH_MISSING", MAX_AUTH_RUN_ATTEMPTS)
             }
 
             val db = FirebaseFirestore.getInstance()
             val sqliteDb = NativePaymentDatabase(applicationContext)
+            val lockedIds = mutableListOf<String>()
             try {
-                syncPending(db, sqliteDb, businessId)
+                syncPending(db, sqliteDb, businessId, lockedIds)
             } finally {
-                // Rows still locked (processing) when the run ends - success, retry, error
-                // or cancellation - go back to pending. Nothing is deleted.
-                sqliteDb.releaseProcessingLocks(businessId)
+                // Only rows locked by THIS run that are still `processing` go back to
+                // `pending` (success, retry, error or cancellation). Nothing is deleted.
+                sqliteDb.releaseProcessingLocks(lockedIds)
                 sqliteDb.close()
             }
         } catch (e: Exception) {
             Log.e(TAG, "WORKER_FATAL error=${e.javaClass.simpleName}")
-            ListenableWorker.Result.retry()
+            retryBounded("FATAL", MAX_TRANSIENT_RUN_ATTEMPTS)
         }
     }
 
-    private enum class FailureKind { REJECTED, AUTH, TRANSIENT }
+    private enum class FailureKind { REJECTED, INVALID_DATA, AUTH, TRANSIENT }
+
+    private enum class ServerPresence { EXISTS, ABSENT, UNKNOWN }
+
+    /** One locked SQLite row ready to upload. */
+    private class PendingDoc(
+        val sqliteId: String,
+        val docRef: DocumentReference,
+        val docData: Map<String, Any?>,
+    )
 
     /** Result of retrying a rejected batch one document at a time. */
     private class IsolationOutcome(
@@ -185,13 +212,34 @@ class FirestoreSyncWorker(
         val stopWith: ListenableWorker.Result?,
     )
 
+    /**
+     * retry() while the run budget for [reason] lasts, then failure(). Never touches
+     * data: unsent rows stay `pending` and the next enqueue starts a new chain.
+     */
+    private fun retryBounded(reason: String, maxRunAttempts: Int): ListenableWorker.Result {
+        return if (runAttemptCount + 1 >= maxRunAttempts) {
+            Log.w(TAG, "WORKER_RETRY_EXHAUSTED reason=$reason attempt=$runAttemptCount action=STOP_KEEP_PENDING")
+            ListenableWorker.Result.failure()
+        } else {
+            Log.w(TAG, "WORKER_RETRY reason=$reason attempt=$runAttemptCount action=RETRY_KEEP_PENDING")
+            ListenableWorker.Result.retry()
+        }
+    }
+
+    private fun budgetExceeded(startedAt: Long): Boolean =
+        SystemClock.elapsedRealtime() - startedAt > RUN_BUDGET_MS
+
     private suspend fun syncPending(
         db: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
         businessId: String,
+        lockedIds: MutableList<String>,
     ): ListenableWorker.Result {
+        val startedAt = SystemClock.elapsedRealtime()
+
         // Query SQLite and lock up to 490 rows (Constraint 4)
         val pending = sqliteDb.getAndLockPendingSync(businessId, 490)
+        pending.mapNotNullTo(lockedIds) { it["id"] as? String }
         Log.d(TAG, "WORKER_PENDING_LOCKED count=${pending.size}")
         if (pending.isEmpty()) return ListenableWorker.Result.success()
 
@@ -199,55 +247,69 @@ class FirestoreSyncWorker(
 
         // Process in chunks of up to 100 to stay well below the 500 op batch limit
         for (chunk in pending.chunked(MAX_TRANSACTION_CHUNK_SIZE)) {
-            val validEvents = mutableListOf<Triple<String, String, Map<String, Any?>>>() // Triple<sqliteId, referenceId, docData>
+            if (budgetExceeded(startedAt)) {
+                Log.w(TAG, "WORKER_RUN_BUDGET_REACHED action=RETRY_KEEP_PENDING")
+                return ListenableWorker.Result.retry()
+            }
+
+            val docs = mutableListOf<PendingDoc>()
             for (event in chunk) {
                 val sqliteId = event["id"] as? String ?: continue
                 val referenceId = (event["transaction_id"] as? String)?.takeIf { it.isNotBlank() }
                     ?: sqliteId
+                // Rule 18: businesses/{businessId}/paymentEvents/{referenceId}, shared with
+                // FirestoreSyncManager. An ID that is not a valid document path would make
+                // every batch throw forever; that one row is set aside as `failed` (kept).
+                val docRef = try {
+                    FirestoreSyncManager.paymentEventDoc(db, businessId, referenceId)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "WORKER_INVALID_DOCUMENT_PATH action=MARK_FAILED_KEEP_LOCAL")
+                    sqliteDb.markSyncFailed(sqliteId, REASON_INVALID_PATH)
+                    continue
+                }
                 val docData = FirestoreSyncManager.buildFirestoreDocument(event, businessId)
-                validEvents.add(Triple(sqliteId, referenceId, docData))
+                docs.add(PendingDoc(sqliteId, docRef, docData))
             }
-            if (validEvents.isEmpty()) continue
+            if (docs.isEmpty()) continue
 
             try {
                 withTimeout(BATCH_TIMEOUT_MS) {
                     val batch = db.batch()
-                    for ((_, referenceId, docData) in validEvents) {
-                        // Rule 18: businesses/{businessId}/paymentEvents/{referenceId}
-                        // Shared with FirestoreSyncManager so both sync paths use one path.
-                        val docRef = FirestoreSyncManager.paymentEventDoc(db, businessId, referenceId)
-                        batch.set(docRef, docData, SetOptions.merge())
+                    for (doc in docs) {
+                        batch.set(doc.docRef, doc.docData, SetOptions.merge())
                     }
                     batch.commit().await()
                 }
-                for ((sqliteId, _, _) in validEvents) {
-                    sqliteDb.markSynced(sqliteId)
+                for (doc in docs) {
+                    sqliteDb.markSynced(doc.sqliteId)
                 }
-                Log.d(TAG, "WORKER_BATCH_SYNCED count=${validEvents.size}")
+                Log.d(TAG, "WORKER_BATCH_SYNCED count=${docs.size}")
                 continue
             } catch (e: Exception) {
                 val kind = classifyFailure(e)
                 Log.w(
                     TAG,
                     "WORKER_BATCH_COMMIT_FAILED kind=${kind.name} error=${e.javaClass.simpleName}" +
-                        " code=${FirestoreSyncManager.firestoreCode(e)} count=${validEvents.size}"
+                        " code=${FirestoreSyncManager.firestoreCode(e)} count=${docs.size}"
                 )
-                if (kind != FailureKind.REJECTED) {
+                when (kind) {
                     // Network / timeout / auth: nothing is counted against the payments.
-                    return ListenableWorker.Result.retry()
+                    FailureKind.AUTH -> return retryBounded("AUTH", MAX_AUTH_RUN_ATTEMPTS)
+                    FailureKind.TRANSIENT -> return retryBounded("TRANSIENT", MAX_TRANSIENT_RUN_ATTEMPTS)
+                    FailureKind.REJECTED, FailureKind.INVALID_DATA -> Unit // isolate below
                 }
             }
 
-            // A batch is all-or-nothing: one rejected document blocks the whole chunk.
+            // A batch is all-or-nothing: one bad document blocks the whole chunk.
             // Retry this chunk one document at a time so valid payments still upload.
-            val outcome = syncIndividually(db, sqliteDb, businessId, validEvents)
+            val outcome = syncIndividually(sqliteDb, docs, startedAt)
             outcome.stopWith?.let { return it }
             rejectedStillPending += outcome.rejectedStillPending
         }
 
         return if (rejectedStillPending > 0) {
             Log.w(TAG, "WORKER_REJECTED_RETRY_SCHEDULED count=$rejectedStillPending")
-            ListenableWorker.Result.retry()
+            retryBounded("REJECTED_PENDING", MAX_TRANSIENT_RUN_ATTEMPTS)
         } else {
             Log.d(TAG, "🏁 Pending queue processed.")
             ListenableWorker.Result.success()
@@ -255,101 +317,143 @@ class FirestoreSyncWorker(
     }
 
     private suspend fun syncIndividually(
-        db: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
-        businessId: String,
-        events: List<Triple<String, String, Map<String, Any?>>>,
+        docs: List<PendingDoc>,
+        startedAt: Long,
     ): IsolationOutcome {
         var synced = 0
         var alreadyOnServer = 0
         var rejectedStillPending = 0
         var rejectedFailed = 0
+        var invalidData = 0
 
-        for ((sqliteId, referenceId, docData) in events) {
-            val docRef = FirestoreSyncManager.paymentEventDoc(db, businessId, referenceId)
+        fun summary(): String =
+            "synced=$synced alreadyOnServer=$alreadyOnServer rejectedRetry=$rejectedStillPending" +
+                " rejectedFailed=$rejectedFailed invalidData=$invalidData"
+
+        for (doc in docs) {
+            if (budgetExceeded(startedAt)) {
+                Log.w(TAG, "WORKER_RUN_BUDGET_REACHED ${summary()} action=RETRY_KEEP_PENDING")
+                return IsolationOutcome(rejectedStillPending, ListenableWorker.Result.retry())
+            }
+
             var failure: FailureKind? = null
+            var failureCode = "NONE"
             try {
                 withTimeout(SINGLE_WRITE_TIMEOUT_MS) {
-                    docRef.set(docData, SetOptions.merge()).await()
+                    doc.docRef.set(doc.docData, SetOptions.merge()).await()
                 }
             } catch (e: Exception) {
                 val kind = classifyFailure(e)
                 failure = kind
+                failureCode = FirestoreSyncManager.firestoreCode(e)
                 if (kind != FailureKind.REJECTED) {
                     Log.w(
                         TAG,
                         "WORKER_SINGLE_WRITE_FAILED kind=${kind.name} error=${e.javaClass.simpleName}" +
-                            " code=${FirestoreSyncManager.firestoreCode(e)}"
+                            " code=$failureCode"
                     )
                 }
             }
 
             when (failure) {
                 null -> {
-                    sqliteDb.markSynced(sqliteId)
+                    sqliteDb.markSynced(doc.sqliteId)
                     synced++
                 }
-                FailureKind.REJECTED -> {
+                FailureKind.REJECTED -> when (checkServerPresence(doc.docRef)) {
                     // Rules allow create only (update: false), so a document that already
-                    // exists on the server - e.g. an earlier write acknowledged late - is
-                    // also rejected. It is in the cloud: mark it synced.
-                    if (existsOnServer(docRef)) {
-                        sqliteDb.markSynced(sqliteId)
+                    // exists on the server (e.g. an earlier write acknowledged late) is
+                    // rejected too. It is in the cloud: mark it synced.
+                    ServerPresence.EXISTS -> {
+                        sqliteDb.markSynced(doc.sqliteId)
                         alreadyOnServer++
-                    } else {
-                        // Genuine rejection (amount outside the rules range, not the business
-                        // owner, daily limit ...). Count the attempt; after the retry window the
-                        // row becomes `failed` and stays on the phone. Never deleted.
-                        sqliteDb.incrementSyncAttempt(sqliteId, null)
-                        val status = sqliteDb.getEventById(sqliteId)?.get("sync_status")
+                    }
+                    // Genuine rejection (amount outside the rules range, not the business
+                    // owner, daily limit ...). Count the attempt; after the retry limit the
+                    // row becomes `failed` and stays on the phone. Never deleted.
+                    ServerPresence.ABSENT -> {
+                        sqliteDb.incrementSyncAttempt(doc.sqliteId, null)
+                        val status = sqliteDb.getEventById(doc.sqliteId)?.get("sync_status")
                         if (status == NativePaymentDatabase.STATUS_PENDING) rejectedStillPending++ else rejectedFailed++
                     }
+                    // Offline / timeout during the check proves nothing: do not count it.
+                    ServerPresence.UNKNOWN -> {
+                        Log.w(TAG, "WORKER_ISOLATION_STOPPED ${summary()} reason=EXISTENCE_UNKNOWN action=RETRY_KEEP_PENDING")
+                        return IsolationOutcome(
+                            rejectedStillPending,
+                            retryBounded("EXISTENCE_UNKNOWN", MAX_TRANSIENT_RUN_ATTEMPTS),
+                        )
+                    }
                 }
-                else -> {
-                    Log.w(
-                        TAG,
-                        "WORKER_ISOLATION_STOPPED synced=$synced alreadyOnServer=$alreadyOnServer" +
-                            " rejectedRetry=$rejectedStillPending rejectedFailed=$rejectedFailed action=RETRY_KEEP_PENDING"
+                FailureKind.INVALID_DATA -> {
+                    // The document itself is malformed (a code/data defect, not network or
+                    // rules): retrying cannot fix it. Kept on the phone as `failed` with a
+                    // fixed reason, reported separately from PERMISSION_DENIED.
+                    Log.e(TAG, "WORKER_INVALID_DATA code=$failureCode action=MARK_FAILED_KEEP_LOCAL")
+                    sqliteDb.markSyncFailed(doc.sqliteId, REASON_INVALID_DATA)
+                    invalidData++
+                }
+                FailureKind.AUTH -> {
+                    Log.w(TAG, "WORKER_ISOLATION_STOPPED ${summary()} reason=AUTH action=RETRY_KEEP_PENDING")
+                    return IsolationOutcome(rejectedStillPending, retryBounded("AUTH", MAX_AUTH_RUN_ATTEMPTS))
+                }
+                FailureKind.TRANSIENT -> {
+                    Log.w(TAG, "WORKER_ISOLATION_STOPPED ${summary()} reason=TRANSIENT action=RETRY_KEEP_PENDING")
+                    return IsolationOutcome(
+                        rejectedStillPending,
+                        retryBounded("TRANSIENT", MAX_TRANSIENT_RUN_ATTEMPTS),
                     )
-                    return IsolationOutcome(rejectedStillPending, ListenableWorker.Result.retry())
                 }
             }
         }
 
-        Log.w(
-            TAG,
-            "WORKER_ISOLATION_RESULT synced=$synced alreadyOnServer=$alreadyOnServer" +
-                " rejectedRetry=$rejectedStillPending rejectedFailed=$rejectedFailed"
-        )
+        Log.w(TAG, "WORKER_ISOLATION_RESULT ${summary()}")
         return IsolationOutcome(rejectedStillPending, null)
     }
 
-    private suspend fun existsOnServer(docRef: DocumentReference): Boolean {
+    /**
+     * Server-side existence of a rejected document.
+     * firestore.rules gives the owner `read` on paymentEvents with the SAME
+     * isBusinessOwner() check that `create` uses, so a denied read means the create was
+     * denied for ownership as well -> ABSENT (a genuine rejection, counted).
+     * Any other error (offline, timeout, unavailable) proves nothing -> UNKNOWN (not
+     * counted; the run stops and retries later). Errors are never read as "absent".
+     */
+    private suspend fun checkServerPresence(docRef: DocumentReference): ServerPresence {
         return try {
-            withTimeout(SINGLE_WRITE_TIMEOUT_MS) {
+            val exists = withTimeout(SINGLE_WRITE_TIMEOUT_MS) {
                 docRef.get(Source.SERVER).await().exists()
             }
+            if (exists) ServerPresence.EXISTS else ServerPresence.ABSENT
         } catch (e: Exception) {
             Log.w(
                 TAG,
                 "WORKER_EXISTENCE_CHECK_FAILED error=${e.javaClass.simpleName}" +
                     " code=${FirestoreSyncManager.firestoreCode(e)}"
             )
-            false
+            if ((e as? FirebaseFirestoreException)?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                ServerPresence.ABSENT
+            } else {
+                ServerPresence.UNKNOWN
+            }
         }
     }
 
     /**
-     * Classified by Firestore status CODE, never by exception message text
+     * Classified by exception type / Firestore status CODE, never by message text
      * (message matching was fragile and used to trigger the removed self-destruct).
-     *   REJECTED  - the server refused this document (rules / invalid data)
-     *   AUTH      - no valid sign-in; payments stay pending
-     *   TRANSIENT - network, timeout, unavailable, cancellation, anything else
+     *   REJECTED     - PERMISSION_DENIED: rules refused this document
+     *   INVALID_DATA - INVALID_ARGUMENT from the server, or IllegalArgumentException from
+     *                  the SDK's client-side validation: the document itself is malformed
+     *   AUTH         - UNAUTHENTICATED: no valid sign-in; payments stay pending
+     *   TRANSIENT    - network, timeout, unavailable, cancellation, anything else
      */
     private fun classifyFailure(e: Exception): FailureKind {
+        if (e is IllegalArgumentException) return FailureKind.INVALID_DATA
         return when ((e as? FirebaseFirestoreException)?.code) {
-            FirebaseFirestoreException.Code.PERMISSION_DENIED,
-            FirebaseFirestoreException.Code.INVALID_ARGUMENT -> FailureKind.REJECTED
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> FailureKind.REJECTED
+            FirebaseFirestoreException.Code.INVALID_ARGUMENT -> FailureKind.INVALID_DATA
             FirebaseFirestoreException.Code.UNAUTHENTICATED -> FailureKind.AUTH
             else -> FailureKind.TRANSIENT
         }
