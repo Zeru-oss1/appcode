@@ -199,14 +199,14 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             return false
 
         } catch (e: SQLiteConstraintException) {
-            Log.d(TAG, "🔁 SQLiteConstraintException: Duplicate transaction $transactionId")
+            Log.d(TAG, "DEDUP_DUPLICATE_CONSTRAINT")
             dedupCache.put(transactionId, true)
             return true
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during deduplication", e)
+            Log.w(TAG, "DEDUP_DB_LOCKED error=${e.javaClass.simpleName}")
             return true // Fail safe
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Unknown error during deduplication", e)
+            Log.e(TAG, "DEDUP_FAILED error=${e.javaClass.simpleName}")
             return false
         } finally {
             db.endTransaction()
@@ -267,16 +267,16 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId, auth_uid: $authUid)")
+            Log.d(TAG, "EVENT_INSERTED syncStatus=$syncStatus")
             id
         } catch (e: SQLiteConstraintException) {
-            Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
+            Log.w(TAG, "EVENT_INSERT_CONSTRAINT")
             null
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during insert", e)
+            Log.w(TAG, "EVENT_INSERT_DB_LOCKED error=${e.javaClass.simpleName}")
             null
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to insert payment event", e)
+            Log.e(TAG, "EVENT_INSERT_FAILED error=${e.javaClass.simpleName}")
             null
         } finally {
             db.endTransaction()
@@ -330,16 +330,16 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId)")
+            Log.d(TAG, "EVENT_INSERTED syncStatus=$syncStatus")
             id
         } catch (e: SQLiteConstraintException) {
-            Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
+            Log.w(TAG, "EVENT_INSERT_CONSTRAINT")
             null
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during insert", e)
+            Log.w(TAG, "EVENT_INSERT_DB_LOCKED error=${e.javaClass.simpleName}")
             null
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to insert payment event", e)
+            Log.e(TAG, "EVENT_INSERT_FAILED error=${e.javaClass.simpleName}")
             null
         } finally {
             db.endTransaction()
@@ -481,7 +481,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(id))
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Marked as synced in SQLite: $id")
+            Log.d(TAG, "EVENT_MARKED_SYNCED")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to mark synced", e)
         } finally {
@@ -498,9 +498,9 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(id))
             db.setTransactionSuccessful()
-            Log.d(TAG, "⏳ SQLite status updated to STATUS_PENDING: $id")
+            Log.d(TAG, "EVENT_SET_PENDING")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to update status to pending for $id", e)
+            Log.e(TAG, "EVENT_SET_PENDING_FAILED error=${e.javaClass.simpleName}")
         } finally {
             db.endTransaction()
         }
@@ -580,7 +580,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             )
             
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Moved $movedCount events to failed (businessId: $businessId, reason: $reason)")
+            Log.d(TAG, "EVENTS_MOVED_TO_FAILED count=$movedCount")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to move events to failed", e)
         } finally {
@@ -641,7 +641,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(eventId))
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Event $eventId confirmed as orphan")
+            Log.d(TAG, "EVENT_CONFIRMED_ORPHAN")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to confirm orphan", e)
         } finally {

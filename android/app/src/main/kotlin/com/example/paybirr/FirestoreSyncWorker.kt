@@ -149,7 +149,7 @@ class FirestoreSyncWorker(
 
             // Query SQLite and lock up to 490 rows (Constraint 4)
             val pending = sqliteDb.getAndLockPendingSync(businessId, 490)
-            Log.d(TAG, "📦 Found and locked ${pending.size} pending events for business $businessId")
+            Log.d(TAG, "WORKER_PENDING_LOCKED count=${pending.size}")
 
             if (pending.isEmpty()) {
                 sqliteDb.close()
@@ -187,10 +187,10 @@ class FirestoreSyncWorker(
                     }
 
                     // Mark all successfully committed rows as STATUS_SYNCED
-                    for ((sqliteId, referenceId, _) in validEvents) {
+                    for ((sqliteId, _, _) in validEvents) {
                         sqliteDb.markSynced(sqliteId)
-                        Log.d(TAG, "✅ Transaction Batch Sync Success: $referenceId")
                     }
+                    Log.d(TAG, "WORKER_BATCH_SYNCED count=${validEvents.size}")
 
                 } catch (e: Exception) {
                     // NEW: Distinguish ordering race from genuine rejection
@@ -200,14 +200,14 @@ class FirestoreSyncWorker(
                         Log.w(TAG, "🔒 Permission denied during transaction commit. Checking retry eligibility...")
                         
                         // Check if events should be retried or moved to failed
-                        for ((sqliteId, referenceId, _) in validEvents) {
+                        for ((sqliteId, _, _) in validEvents) {
                             val eventData = sqliteDb.getEventById(sqliteId)
                             val attemptCount = (eventData?.get("sync_attempts") as? Long)?.toInt() ?: 0
                             
                             if (attemptCount < MAX_RETRY_ATTEMPTS) {
                                 // Still within retry window - increment and retry
                                 sqliteDb.incrementSyncAttempt(sqliteId, null)
-                                Log.d(TAG, "🔄 Event $referenceId retry scheduled (attempt ${attemptCount + 1}/$MAX_RETRY_ATTEMPTS)")
+                                Log.d(TAG, "WORKER_RETRY_SCHEDULED attempt=${attemptCount + 1}/$MAX_RETRY_ATTEMPTS")
                             } else {
                                 // Retry window exhausted - move to failed_events (Rule 2: Fail Closed)
                                 val eventBusinessId = eventData?.get("business_id") as? String
@@ -217,7 +217,7 @@ class FirestoreSyncWorker(
                                         eventBusinessId,
                                         "Permission denied after $MAX_RETRY_ATTEMPTS attempts - requires manual review"
                                     )
-                                    Log.w(TAG, "⚠️ Event $referenceId moved to failed (REQUIRES_MANUAL_REVIEW) - businessId: $eventBusinessId")
+                                    Log.w(TAG, "WORKER_MOVED_TO_FAILED reason=PERMISSION_DENIED_RETRIES_EXHAUSTED")
                                 } else {
                                     // No businessId - permanent failure
                                     sqliteDb.incrementSyncAttempt(sqliteId, "No businessId set")
@@ -227,7 +227,7 @@ class FirestoreSyncWorker(
                         hasNetworkFailure = true
                         
                     } else if (isPermanentFirebaseError(e)) {
-                        Log.e(TAG, "💀 Fatal Firebase Auth Error. Initiating Self-Destruct Sequence.", e)
+                        Log.e(TAG, "WORKER_FATAL_FIREBASE_ERROR error=${e.javaClass.simpleName} code=${FirestoreSyncManager.firestoreCode(e)} action=SELF_DESTRUCT")
                         
                         // SELF-DESTRUCT (Rule 2 & 18)
                         EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
@@ -236,7 +236,7 @@ class FirestoreSyncWorker(
                         
                         return ListenableWorker.Result.failure()
                     } else {
-                        Log.w(TAG, "🌐 Network/Transient error during transaction commit: ${e.message}")
+                        Log.w(TAG, "WORKER_TRANSIENT_COMMIT_FAILURE error=${e.javaClass.simpleName} code=${FirestoreSyncManager.firestoreCode(e)}")
                         for ((sqliteId, _, _) in validEvents) {
                             sqliteDb.incrementSyncAttempt(sqliteId, null)
                         }
@@ -256,7 +256,7 @@ class FirestoreSyncWorker(
             }
 
         } catch (e: Exception) {
-            Log.e(TAG, "❌ FirestoreSyncWorker fatal error", e)
+            Log.e(TAG, "WORKER_FATAL error=${e.javaClass.simpleName}")
             ListenableWorker.Result.retry()
         }
     }

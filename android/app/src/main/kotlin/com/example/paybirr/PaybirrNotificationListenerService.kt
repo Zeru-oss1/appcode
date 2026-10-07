@@ -2,6 +2,7 @@ package com.example.paybirr
 
 import android.app.Notification
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Telephony
@@ -31,6 +32,9 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         private val TRUSTED_SENDERS = setOf("127", "8432", "telebirr", "cbe", "awash", "abyssinia", "boa", "dashen")
         private val TRUSTED_NAMES = setOf("telebirr", "commercial bank of ethiopia", "awash bank", "dashen bank")
 
+        // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS
+        // app IDs, consulted only when Android cannot report a default SMS app.
+        // Never a substitute for the default-app check; never matched by name fragment.
         private val TRUSTED_SMS_PACKAGES = setOf(
             "com.samsung.android.messaging",
             "com.google.android.apps.messaging",
@@ -48,13 +52,81 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     private var firebaseAuth: FirebaseAuth? = null
     private var diagnosticSequence = 0L
 
+    // Verbose capture diagnostics follow the build type: ON for debuggable builds
+    // (owner `flutter run` device tests), OFF for release builds. Failure markers
+    // (diagnosticFailure) are emitted regardless, so production errors stay visible.
+    private val verboseDiagnostics: Boolean by lazy {
+        try {
+            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        } catch (e: Exception) {
+            Log.w(TAG, "CAPTURE_DIAGNOSTIC_MODE_UNKNOWN error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     // Process-local callback sequence only; never a payment or user identifier.
     private fun diagnostic(code: String) {
+        if (!verboseDiagnostics) return
         Log.i("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
     }
 
+    // Always emitted: fixed failure code, status or exception class only.
+    private fun diagnosticFailure(code: String) {
+        Log.w("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+    }
+
+    private enum class SmsSource { DEFAULT_SMS_APP, TRUSTED_FALLBACK, REJECTED }
+
+    /**
+     * Decides whether a notification comes from the phone's SMS app BEFORE any
+     * notification text is read.
+     *
+     * 1. Android reports a default SMS app -> only that exact package is accepted.
+     *    It is re-read on every callback, so a default-app change applies at once.
+     * 2. Lookup failed or no default reported -> only an exact TRUSTED_SMS_PACKAGES
+     *    entry is accepted (fallback). Unknown packages are never trusted, and name
+     *    fragments such as "sms", "messaging" or "mms" grant nothing.
+     *
+     * Unrelated packages (VPN, system, other apps) return REJECTED without any log.
+     */
+    // "No default SMS app known" is reported once per transition, not per callback.
+    private var defaultSmsUnavailableReported = false
+
+    private fun classifySmsSource(sourcePackage: String): SmsSource {
+        var lookupError: String? = null
+        val defaultSmsPackage = try {
+            Telephony.Sms.getDefaultSmsPackage(applicationContext)
+        } catch (e: Exception) {
+            lookupError = e.javaClass.simpleName
+            null
+        }
+
+        if (!defaultSmsPackage.isNullOrBlank()) {
+            defaultSmsUnavailableReported = false
+            if (sourcePackage == defaultSmsPackage) return SmsSource.DEFAULT_SMS_APP
+            // A known SMS app that is not the current default: one verbose marker only.
+            if (TRUSTED_SMS_PACKAGES.contains(sourcePackage)) {
+                diagnostic("CAPTURE_PACKAGE_REJECTED reason=NOT_DEFAULT_SMS_APP")
+            }
+            return SmsSource.REJECTED
+        }
+
+        if (!defaultSmsUnavailableReported) {
+            defaultSmsUnavailableReported = true
+            val reason = if (lookupError != null) "LOOKUP_FAILED" else "NO_DEFAULT"
+            diagnosticFailure(
+                "CAPTURE_DEFAULT_SMS_UNAVAILABLE reason=$reason" +
+                    " error=${lookupError ?: "NONE"} fallback=TRUSTED_EXACT_ONLY"
+            )
+        }
+
+        if (!TRUSTED_SMS_PACKAGES.contains(sourcePackage)) return SmsSource.REJECTED
+        diagnostic("CAPTURE_SMS_SOURCE_FALLBACK_ACCEPTED")
+        return SmsSource.TRUSTED_FALLBACK
+    }
+
     override fun onListenerDisconnected() {
-        diagnostic("LISTENER_DISCONNECTED")
+        diagnosticFailure("LISTENER_DISCONNECTED")
         super.onListenerDisconnected()
     }
 
@@ -73,7 +145,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             firebaseAuth = FirebaseAuth.getInstance()
             Log.d(TAG, "✅ Firebase initialized in Service")
         } catch (e: Exception) {
-            diagnostic("CAPTURE_FIREBASE_INIT_FAILED error=${e.javaClass.simpleName}")
+            diagnosticFailure("CAPTURE_FIREBASE_INIT_FAILED error=${e.javaClass.simpleName}")
         }
         
         NotificationProcessor.start(applicationContext)
@@ -96,45 +168,31 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         diagnosticSequence++
-        diagnostic("CAPTURE_CALLBACK_RECEIVED")
-        if (sbn == null) {
-            diagnostic("CAPTURE_NOTIFICATION_MISSING")
-            return
-        }
 
-        val packageName = sbn.packageName ?: run {
-            diagnostic("CAPTURE_PACKAGE_MISSING")
-            return
-        }
+        // ── 1. SMS source gate — runs FIRST ──
+        // Unrelated notifications (VPN, system, other apps) stop here: no notification
+        // text, sender check, parsing, database or sync work, and no diagnostic output.
+        // Android still delivers the callback; only the app's own work is skipped.
+        if (sbn == null) return
+        val packageName = sbn.packageName ?: return
+        val smsSource = classifySmsSource(packageName)
+        if (smsSource == SmsSource.REJECTED) return
+
+        diagnostic("CAPTURE_CALLBACK_RECEIVED")
+        diagnostic("CAPTURE_PACKAGE_GATE_PASSED source=${smsSource.name}")
+
         val timestamp = sbn.postTime
         val notification = sbn.notification
         val extras = notification.extras
-
-        // ── 1. Dynamic SMS Package Validation ──
-        val defaultSmsPackage = try {
-            Telephony.Sms.getDefaultSmsPackage(applicationContext)
-        } catch (e: Exception) {
-            null
-        }
-
-        val isDefaultSmsApp = defaultSmsPackage == packageName
-        val isTrustedSmsApp = TRUSTED_SMS_PACKAGES.contains(packageName)
-        
-        if (packageName.contains("sms") || packageName.contains("messaging") || packageName.contains("mms")) {
-            if (!isDefaultSmsApp && !isTrustedSmsApp) {
-                diagnostic("CAPTURE_PACKAGE_REJECTED")
-                return
-            }
-        }
-
-        diagnostic("CAPTURE_PACKAGE_GATE_PASSED")
 
         // ── 2. Determine Sender Identity ──
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
         val sender = if (title.isNotBlank()) title else bigTitle
-        logSenderShape(title, bigTitle, sender)
-        logNotificationShape(notification)
+        if (verboseDiagnostics) {
+            logSenderShape(title, bigTitle, sender)
+            logNotificationShape(notification)
+        }
         
         if (!isTrustedSender(sender)) {
             diagnostic("CAPTURE_SENDER_REJECTED")
@@ -151,7 +209,9 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
 
         diagnostic("CAPTURE_SEGMENTS_EXTRACTED count=${segments.size}")
-        segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
+        if (verboseDiagnostics) {
+            segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
+        }
 
         // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
         try {
@@ -159,7 +219,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val currentUser = firebaseAuth?.currentUser
             
             if (currentUser == null) {
-                diagnostic("CAPTURE_AUTH_MISSING")
+                diagnosticFailure("CAPTURE_AUTH_MISSING")
                 return
             }
             
@@ -170,7 +230,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
             
             if (businessId.isNullOrBlank()) {
-                diagnostic("CAPTURE_BUSINESS_MISSING")
+                diagnosticFailure("CAPTURE_BUSINESS_MISSING")
                 return
             }
 
@@ -220,7 +280,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     val txnId = result.transactionId
                     if (txnId != null && db.checkAndMarkDuplicate(txnId, businessId)) {
                         // The DB also returns true on lock failure: do not call this proof of a duplicate.
-                        diagnostic("CAPTURE_DEDUP_REJECTED reason=DUPLICATE_OR_LOCK")
+                        diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE_OR_LOCK")
                         continue
                     }
 
@@ -236,7 +296,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
                     // Method returns only after its transaction/finally has completed.
                     if (insertedId == null) {
-                        diagnostic("CAPTURE_SQLITE_NOT_INSERTED reason=CONSTRAINT_LOCK_OR_ERROR")
+                        diagnosticFailure("CAPTURE_SQLITE_NOT_INSERTED reason=CONSTRAINT_LOCK_OR_ERROR")
                     } else {
                         diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
                     }
@@ -261,7 +321,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 db.close()
             }
         } catch (e: Exception) {
-            diagnostic("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
+            diagnosticFailure("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
         }
     }
 

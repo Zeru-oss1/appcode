@@ -130,7 +130,7 @@ object NativePaymentParser {
                 )
             }
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Parse exception for hint=$providerHint", e)
+            Log.e(TAG, "PARSE_EXCEPTION error=${e.javaClass.simpleName}")
             ParseResult(
                 status = ParseStatus.PARSE_FAILED,
                 providerId = providerHint,
@@ -232,7 +232,7 @@ object NativePaymentParser {
         val balanceMinor = regexBalance.find(normalized)?.groupValues?.get(1)
             ?.let { parseAmountToMinor(it) }
 
-        Log.d(TAG, "✅ Telebirr parsed: ETB ${amountMinor / 100.0} from=$senderName txn=$txnId")
+        Log.d(TAG, "PARSE_TELEBIRR_PARSED balancePresent=${balanceMinor != null} accountPresent=${senderAccount != null}")
 
         return ParseResult(
             status = ParseStatus.PARSED,
