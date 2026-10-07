@@ -355,8 +355,12 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             val cursor = db.query(
                 TABLE_EVENTS,
                 null,
-                "($COL_SYNC_STATUS = ? OR $COL_SYNC_STATUS = ?) AND $COL_BUSINESS_ID = ?",
-                arrayOf(STATUS_PENDING, STATUS_SYNCING),
+                // One bound argument per placeholder. Previously 3 placeholders / 2 arguments:
+                // business_id was compared with NULL, so the worker always found 0 rows.
+                // PROCESSING is included so rows locked by a run that was killed mid-way are
+                // recovered; runs of this unique work are chained and never overlap.
+                "$COL_BUSINESS_ID = ? AND $COL_SYNC_STATUS IN (?, ?, ?)",
+                arrayOf(businessId, STATUS_PENDING, STATUS_SYNCING, STATUS_PROCESSING),
                 null, null,
                 "$COL_CREATED_AT ASC",
                 limit.toString()
@@ -376,26 +380,44 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
             results
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to get and lock pending sync", e)
+            Log.e(TAG, "PENDING_LOCK_FAILED error=${e.javaClass.simpleName}")
             emptyList()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun wipeAllData() {
+    /**
+     * Returns rows of this business still locked as PROCESSING to PENDING.
+     * Called whenever a sync run ends (success, retry, error or cancellation) so no
+     * row is stranded. Never deletes data.
+     *
+     * The former wipeAllData() was removed on purpose: no Firebase / auth / rules error
+     * may delete unsent payments. Any future logout cleanup must be a separate,
+     * explicit, owner-approved flow.
+     */
+    fun releaseProcessingLocks(businessId: String): Int {
         val db = writableDatabase
         db.beginTransaction()
+        var released = 0
         try {
-            db.delete(TABLE_EVENTS, null, null)
-            db.delete(TABLE_DEDUP, null, null)
+            val cv = ContentValues().apply {
+                put(COL_SYNC_STATUS, STATUS_PENDING)
+            }
+            released = db.update(
+                TABLE_EVENTS,
+                cv,
+                "$COL_BUSINESS_ID = ? AND $COL_SYNC_STATUS = ?",
+                arrayOf(businessId, STATUS_PROCESSING)
+            )
             db.setTransactionSuccessful()
-            Log.d(TAG, "💀 SELF-DESTRUCT: Wiped all local SQLite data.")
+            if (released > 0) Log.d(TAG, "PROCESSING_LOCKS_RELEASED count=$released")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to wipe local database", e)
+            Log.e(TAG, "PROCESSING_LOCK_RELEASE_FAILED error=${e.javaClass.simpleName}")
         } finally {
             db.endTransaction()
         }
+        return released
     }
 
     /**
