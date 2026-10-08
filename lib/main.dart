@@ -355,7 +355,9 @@ class PayBirrApp extends StatelessWidget {
   /// STEP 1: Notify Native Kotlin about businessId for SMS processing
   Future<void> _notifyNativeKotlinBusinessId(String businessId) async {
     try {
-      const platform = MethodChannel('com.example.paybirr/native_payment');
+      const platform = MethodChannel(
+        'com.example.paybirr/notification_listener',
+      );
       await platform.invokeMethod('setBusinessId', {'businessId': businessId});
       debugPrint('[STARTUP] ✅ Native Kotlin notified: $businessId');
     } catch (e) {

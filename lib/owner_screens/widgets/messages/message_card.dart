@@ -1,12 +1,31 @@
 ﻿import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
+/// Elapsed time since the message arrived: "52 ደቂቃ" (no extra words).
+String? elapsedLabel(Map<String, dynamic> m, bool isAmharic) {
+  final dynamic dt = m['dateTime'];
+  if (dt is! DateTime) return null;
+  final int mins = DateTime.now().difference(dt).inMinutes;
+  if (mins < 1) return isAmharic ? 'አሁን' : 'just now';
+  if (mins < 60) return isAmharic ? '$mins ደቂቃ' : '$mins min';
+  if (mins < 1440) {
+    final int h = mins ~/ 60;
+    return isAmharic ? '$h ሰዓት' : '$h h';
+  }
+  final int d = mins ~/ 1440;
+  return isAmharic ? '$d ቀን' : '$d d';
+}
+
+String formatAmountEtb(double amount) =>
+    amount == amount.roundToDouble() ? amount.toStringAsFixed(0) : amount.toStringAsFixed(2);
+
 class MessageCard extends StatelessWidget {
   final Map<String, dynamic> message;
   final bool isAmharic;
   final VoidCallback onTap;
   final VoidCallback onForward;
   final VoidCallback onIgnore; // ✅ ሰርዝ ሲነካ → ignored ይሆናል
+  final bool showCompactDate;
 
   const MessageCard({
     super.key,
@@ -15,9 +34,21 @@ class MessageCard extends StatelessWidget {
     required this.onTap,
     required this.onForward,
     required this.onIgnore,
+    this.showCompactDate = false,
   });
 
   bool get _isPending => message['status'] == 'pending';
+
+  String _dateTimeLabel(String time) {
+    if (!showCompactDate) return time;
+    final String date = ((isAmharic
+            ? message['compactDateAm']
+            : message['compactDateEn']) as String?)
+        ?.trim() ?? '';
+    if (date.isEmpty) return time;
+    if (time.isEmpty) return date;
+    return '$date · $time';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -112,7 +143,7 @@ class MessageCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${amount.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                    '${formatAmountEtb(amount)} ${isAmharic ? 'ብር' : 'ETB'}',
                     style: const TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.bold,
@@ -121,7 +152,7 @@ class MessageCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    time,
+                    _dateTimeLabel(time),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.greyMedium,
@@ -181,6 +212,30 @@ class MessageCard extends StatelessWidget {
                     const SizedBox(height: 8),
                     // ✅ Pending chip
                     _StatusChip(status: 'pending', isAmharic: isAmharic),
+                    if (elapsedLabel(message, isAmharic) != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        '${isAmharic ? 'ጥያቄ በማየት ላይ' : 'Looking for a request'} · ${elapsedLabel(message, isAmharic)!}',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.greyDark,
+                        ),
+                      ),
+                    ],
+                    if (message['source'] == 'local') ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        message['syncStatus'] == 'synced'
+                            ? (isAmharic ? 'ሰርቨር ላይ ተመዝግቧል' : 'Recorded on server')
+                            : (isAmharic
+                                  ? 'ሰርቨር ላይ ገና አልተመዘገበም'
+                                  : 'Not recorded on server yet'),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.greyMedium,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     // ✅ "ሰርዝ" button — ሲነካ ignored ይሆናል
                     GestureDetector(
@@ -226,7 +281,7 @@ class MessageCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${amount.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                    '${formatAmountEtb(amount)} ${isAmharic ? 'ብር' : 'ETB'}',
                     style: const TextStyle(
                       fontSize: 15.5,
                       fontWeight: FontWeight.bold,
@@ -235,7 +290,7 @@ class MessageCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    time,
+                    _dateTimeLabel(time),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.greyMedium,

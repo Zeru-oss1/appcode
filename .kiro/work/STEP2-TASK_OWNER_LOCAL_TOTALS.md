@@ -1,12 +1,10 @@
 # Step 2 / Owner local ledger — ባለቤቱ የገባ ክፍያ ከስልኩ ያያል
 
-**Main integration provenance:** These documentation decisions and the linked UI inspection were transferred from `feature/owner-local-totals` at `87c9fc2138c9df27e5f4028958c5dfa0d449342f`. This documentation-only merge does not transfer that branch’s Dart/Kotlin/rules changes. Historical code-written rows and CURRENT CODE inventories describe their recorded feature-branch snapshots, not proof that the same implementation exists on `main`. Step 2 device verification remains pending.
-
 | | |
 |---|---|
 | **Step / Task** | Step 2 / Owner local ledger |
 | **ቀን** | 2026-10-01 |
-| **ሁኔታ** | ⚠️ በከፊል — ኮድ ተጽፏል 📋፣ build እና የስልክ ፈተና ይቀራል |
+| **ሁኔታ** | ⚠️ በከፊል — B2/B3 በባለቤቱ ስልክ ተረጋግጠዋል፤ full PaymentRequest → Firestore regression ገና ይቀራል |
 | **የሰራው** | AI (Notion AI "AB"), branch `feature/owner-local-totals` |
 
 **የወደፊት UI specification:** [Payment History UI architecture and impact](#payment-history-ui-architecture-and-impact-specification) — specification only, not implemented; Step 2 remains current.
@@ -605,3 +603,50 @@ Do not claim device verification from code inspection. Await review before push.
 ### 30. Final note
 
 **Specification only. Not yet implemented.**
+
+---
+
+## ሥራ B2 — Immediate local-ledger refresh + compact Ethiopian date (2026-10-05) 📋
+
+**ሁኔታ:** ኮድ ተጽፏል፤ build/device test አልተደረገም። Step 2 ይቀጥላል።
+
+### የተሰራው
+- Native SQLite insert ከተሳካ በኋላ payment data/identity የሌለው app-scoped refresh signal ይላካል።
+- `MainActivity` signal-ውን foreground Flutter MethodChannel callback ያደርገዋል፤ Home እና Messages የscoped local ledger-ቸውን ወዲያው ዳግም ያነባሉ። Firestore success አይጠብቁም።
+- የ1-ደቂቃ refresh፣ resume፣ pull-to-refresh እና Firestore tick እንደ fallback ተጠብቀዋል።
+- Home recent card ላይ አጭር የኢትዮጵያ ወር+ቀን+ሰዓት ይታያል። Messages date divider/detail የኢትዮጵያ ሙሉ ቀን ይጠቀማሉ፤ Today/Yesterday labels ተጠብቀዋል።
+- Dependency/package አልተጨመረም፤ deterministic Gregorian→Ethiopian conversion በአንድ formatter ውስጥ ተያዘ።
+
+### የተነኩ ፋይሎች
+- `android/app/src/main/kotlin/com/example/paybirr/PaybirrNotificationListenerService.kt`
+- `android/app/src/main/kotlin/com/example/paybirr/MainActivity.kt`
+- `lib/services/notification_listener_service.dart`
+- `lib/services/owner_local_ledger_service.dart`
+- `lib/services/ethiopian_date_formatter.dart` (አዲስ)
+- `lib/owner_screens/today_payments_page.dart`
+- `lib/owner_screens/notifications_log_page.dart`
+- `lib/owner_screens/widgets/home/recent_messages_section.dart`
+- `lib/owner_screens/widgets/messages/message_card.dart`
+
+### ያልተነካ
+- `sender_account` extraction/SQLite migration — ሥራ B3፣ የተለየ ፈቃድ ይፈልጋል።
+- Firestore sync timeout/worker `0 pending` gap፣ matching፣ retention፣ Payment History redesign፣ rules እና dependencies።
+
+### ማረጋገጫ
+- ✅ Static targeted inspection: signal ከsuccessful insert በኋላ ብቻ፤ payload/UID/businessId አይላክም፤ screen subscriptions dispose ላይ ይዘጋሉ።
+- 📋 `flutter test/analyze/build` እና Gradle አልተሄዱም።
+- 🧪 Owner device test: foreground app ላይ አዲስ Telebirr incoming SMS → Home/Messages ከ1 ደቂቃ በፊት ወዲያው መታደስ፤ Home compact Ethiopian date፤ Messages Ethiopian date divider/detail።
+
+---
+
+## Work B3 — masked Telebirr sender account (device-verified 2026-10-06)
+
+- `ParseResult.senderAccount` እንደ optional field ተጨመረ።
+- ከተፈታው sender name ቀጥሎ ያለው already-masked Telebirr account ብቻ ይወሰዳል፤ hidden digits አይገመቱም።
+- Native SQLite schema version `7 -> 8`; nullable `sender_account` በnon-destructive `ALTER TABLE ... ADD COLUMN` ተጨመረ። የድሮ ረድፎች `NULL`/“አልተጠቀሰም” ይቆያሉ።
+- Field በowner local ledger ብቻ ይታያል፤ Firestore document ላይ አልተጨመረም፣ raw SMS ወደ cloud አይላክም።
+- Commits: `c8c3f0a3d1e979adf39c56f8eaea1c27453e0b5a`, compile-constructor correction `43ee3c5dc3b77b876b9cb8b4d7f7cbb4d6d8883b`.
+- ✅ Owner device evidence: a genuinely new Telebirr SMS displayed sender name and masked account; B2 immediate refresh and Ethiopian date also displayed correctly.
+- 📋 Not proven: PaymentRequest matching, eligible Firestore publication, employee delivery, or end-to-end cloud path. Step 2 remains current.
+- 📋 Task 9 remains future work: signed/versioned per-provider Firebase Remote Config patterns with rollback, hardcoded fallback and fail-closed behavior. Do not populate unsigned production regex merely because current code reads individual Remote Config keys.
+

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/core/app_colors.dart';
+import 'message_card.dart' show elapsedLabel;
 
 class MessageDetailSheet extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -58,19 +59,29 @@ class MessageDetailSheet extends StatelessWidget {
             '${((message['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)} ${isAmharic ? 'ብር' : 'ETB'}',
           ),
           _row(isAmharic ? 'የላከው ደንበኛ' : 'Sender', (message['customerName'] as String?) ?? ''),
-          _row(isAmharic ? 'ስልክ ቁጥር' : 'Phone', (message['customerPhone'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'Not specified')),
+          _row(
+            isAmharic ? 'አካውንት' : 'Account',
+            _nonEmpty(message['customerAccount']) ??
+                _nonEmpty(message['customerPhone']) ??
+                (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
+          ),
           _row(
             isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
-            (message['employeeName'] as String?) ?? (isAmharic ? 'አልተመደበም' : 'Not assigned'),
+            _nonEmpty(message['employeeName']) ?? _employeeFallback(),
           ),
+          _row(isAmharic ? 'ሁኔታ' : 'Status', _statusText()),
           _row(
             isAmharic ? 'ሰዓት' : 'Time',
             '${message['time'] ?? ''} • ${isAmharic ? (message['dateLabelAm'] ?? message['dateLabel'] ?? 'ዛሬ') : (message['dateLabelEn'] ?? message['dateLabel'] ?? 'Today')}',
           ),
-          _row('Reference', (message['referenceNumber'] as String?) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A')),
+          _row(
+            isAmharic ? 'የግብይት ቁጥር' : 'Reference',
+            _nonEmpty(message['referenceNumber']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
+          ),
           const SizedBox(height: 10),
 
-          // Raw SMS
+          // Raw SMS (only when we have it)
+          if (_nonEmpty(message['rawSms']) != null)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
@@ -92,7 +103,13 @@ class MessageDetailSheet extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: (message['rawSms'] as String?) ?? ''));
+                    Clipboard.setData(
+                      ClipboardData(
+                        text: _nonEmpty(message['rawSms']) ??
+                            _nonEmpty(message['referenceNumber']) ??
+                            '',
+                      ),
+                    );
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
@@ -146,6 +163,42 @@ class MessageDetailSheet extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  // Employee empty is fine when nobody asked: pending -> waiting; after the
+  // window -> no request.
+  String _employeeFallback() {
+    switch (message['status']) {
+      case 'pending':
+        return isAmharic ? 'በመጠባበቅ ላይ' : 'Waiting';
+      case 'notforwarded':
+        return isAmharic ? 'ጥያቄ የለም' : 'No request';
+      default:
+        return '';
+    }
+  }
+
+  String _statusText() {
+    switch (message['status']) {
+      case 'forwarded':
+        return isAmharic ? 'መልዕክቱ ተጋርቷል' : 'Message shared';
+      case 'ignored':
+        return isAmharic ? 'ተሰርዟል' : 'Dismissed';
+      case 'notforwarded':
+        return isAmharic ? 'አልተላለፈም' : 'Not forwarded';
+      case 'expired':
+        return isAmharic ? 'ጊዜው አልፎበታል' : 'Expired';
+      default:
+        final String? el = elapsedLabel(message, isAmharic);
+        final String base = isAmharic ? 'በመጠባበቅ ላይ' : 'Pending';
+        return el == null ? base : '$base · $el';
+    }
+  }
+
+  static String? _nonEmpty(dynamic v) {
+    if (v is! String) return null;
+    final s = v.trim();
+    return s.isEmpty ? null : s;
   }
 
   Widget _row(String label, String value) {

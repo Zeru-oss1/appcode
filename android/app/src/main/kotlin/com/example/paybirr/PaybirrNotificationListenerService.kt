@@ -2,6 +2,8 @@ package com.example.paybirr
 
 import android.app.Notification
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import android.os.IBinder
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -30,6 +32,9 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         private val TRUSTED_SENDERS = setOf("127", "8432", "telebirr", "cbe", "awash", "abyssinia", "boa", "dashen")
         private val TRUSTED_NAMES = setOf("telebirr", "commercial bank of ethiopia", "awash bank", "dashen bank")
 
+        // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS
+        // app IDs, consulted only when Android cannot report a default SMS app.
+        // Never a substitute for the default-app check; never matched by name fragment.
         private val TRUSTED_SMS_PACKAGES = setOf(
             "com.samsung.android.messaging",
             "com.google.android.apps.messaging",
@@ -45,10 +50,94 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     }
 
     private var firebaseAuth: FirebaseAuth? = null
+    private var diagnosticSequence = 0L
+
+    // Verbose capture diagnostics follow the build type: ON for debuggable builds
+    // (owner `flutter run` device tests), OFF for release builds. Failure markers
+    // (diagnosticFailure) are emitted regardless, so production errors stay visible.
+    private val verboseDiagnostics: Boolean by lazy {
+        try {
+            (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        } catch (e: Exception) {
+            Log.w(TAG, "CAPTURE_DIAGNOSTIC_MODE_UNKNOWN error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    // Process-local callback sequence only; never a payment or user identifier.
+    private fun diagnostic(code: String) {
+        if (!verboseDiagnostics) return
+        Log.i("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+    }
+
+    // Always emitted: fixed failure code, status or exception class only.
+    private fun diagnosticFailure(code: String) {
+        Log.w("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+    }
+
+    private enum class SmsSource { DEFAULT_SMS_APP, TRUSTED_FALLBACK, REJECTED }
+
+    /**
+     * Decides whether a notification comes from the phone's SMS app BEFORE any
+     * notification text is read.
+     *
+     * 1. Android reports a default SMS app -> only that exact package is accepted.
+     *    It is re-read on every callback, so a default-app change applies at once.
+     * 2. Lookup failed or no default reported -> only an exact TRUSTED_SMS_PACKAGES
+     *    entry is accepted (fallback). Unknown packages are never trusted, and name
+     *    fragments such as "sms", "messaging" or "mms" grant nothing.
+     *
+     * Unrelated packages (VPN, system, other apps) return REJECTED without any log.
+     */
+    // "No default SMS app known" is reported once per transition, not per callback.
+    private var defaultSmsUnavailableReported = false
+
+    private fun classifySmsSource(sourcePackage: String): SmsSource {
+        var lookupError: String? = null
+        val defaultSmsPackage = try {
+            Telephony.Sms.getDefaultSmsPackage(applicationContext)
+        } catch (e: Exception) {
+            lookupError = e.javaClass.simpleName
+            null
+        }
+
+        if (!defaultSmsPackage.isNullOrBlank()) {
+            defaultSmsUnavailableReported = false
+            if (sourcePackage == defaultSmsPackage) return SmsSource.DEFAULT_SMS_APP
+            // A known SMS app that is not the current default: one verbose marker only.
+            if (TRUSTED_SMS_PACKAGES.contains(sourcePackage)) {
+                diagnostic("CAPTURE_PACKAGE_REJECTED reason=NOT_DEFAULT_SMS_APP")
+            }
+            return SmsSource.REJECTED
+        }
+
+        if (!defaultSmsUnavailableReported) {
+            defaultSmsUnavailableReported = true
+            val reason = if (lookupError != null) "LOOKUP_FAILED" else "NO_DEFAULT"
+            diagnosticFailure(
+                "CAPTURE_DEFAULT_SMS_UNAVAILABLE reason=$reason" +
+                    " error=${lookupError ?: "NONE"} fallback=TRUSTED_EXACT_ONLY"
+            )
+        }
+
+        if (!TRUSTED_SMS_PACKAGES.contains(sourcePackage)) return SmsSource.REJECTED
+        diagnostic("CAPTURE_SMS_SOURCE_FALLBACK_ACCEPTED")
+        return SmsSource.TRUSTED_FALLBACK
+    }
+
+    override fun onListenerDisconnected() {
+        diagnosticFailure("LISTENER_DISCONNECTED")
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        diagnostic("LISTENER_DESTROYED")
+        super.onDestroy()
+    }
 
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, "🟢 NotificationListenerService onCreate()")
+        diagnostic("LISTENER_CREATED")
         
         // FIX #1: Initialize Firebase in Service context
         try {
@@ -56,7 +145,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             firebaseAuth = FirebaseAuth.getInstance()
             Log.d(TAG, "✅ Firebase initialized in Service")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Firebase initialization failed", e)
+            diagnosticFailure("CAPTURE_FIREBASE_INIT_FAILED error=${e.javaClass.simpleName}")
         }
         
         NotificationProcessor.start(applicationContext)
@@ -73,47 +162,56 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        Log.d(TAG, "🟢 NotificationListenerService Connected to system")
+        diagnostic("LISTENER_CONNECTED")
         NotificationProcessor.start(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null) return
+        diagnosticSequence++
 
+        // ── 1. SMS source gate — runs FIRST ──
+        // Unrelated notifications (VPN, system, other apps) stop here: no notification
+        // text, sender check, parsing, database or sync work, and no diagnostic output.
+        // Android still delivers the callback; only the app's own work is skipped.
+        if (sbn == null) return
         val packageName = sbn.packageName ?: return
+        val smsSource = classifySmsSource(packageName)
+        if (smsSource == SmsSource.REJECTED) return
+
+        diagnostic("CAPTURE_CALLBACK_RECEIVED")
+        diagnostic("CAPTURE_PACKAGE_GATE_PASSED source=${smsSource.name}")
+
         val timestamp = sbn.postTime
         val notification = sbn.notification
         val extras = notification.extras
-
-        // ── 1. Dynamic SMS Package Validation ──
-        val defaultSmsPackage = try {
-            Telephony.Sms.getDefaultSmsPackage(applicationContext)
-        } catch (e: Exception) {
-            null
-        }
-
-        val isDefaultSmsApp = defaultSmsPackage == packageName
-        val isTrustedSmsApp = TRUSTED_SMS_PACKAGES.contains(packageName)
-        
-        if (packageName.contains("sms") || packageName.contains("messaging") || packageName.contains("mms")) {
-            if (!isDefaultSmsApp && !isTrustedSmsApp) {
-                Log.w(TAG, "🚫 Untrusted SMS package rejected: $packageName")
-                return
-            }
-        }
 
         // ── 2. Determine Sender Identity ──
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val bigTitle = extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString() ?: ""
         val sender = if (title.isNotBlank()) title else bigTitle
+        if (verboseDiagnostics) {
+            logSenderShape(title, bigTitle, sender)
+            logNotificationShape(notification)
+        }
         
-        if (!isTrustedSender(sender)) return
+        if (!isTrustedSender(sender)) {
+            diagnostic("CAPTURE_SENDER_REJECTED")
+            return
+        }
+        diagnostic("CAPTURE_SENDER_GATE_PASSED")
 
         // ── 3. Deep Extraction ──
-        val extractedText = extractDeepText(notification)
-        if (extractedText.isBlank()) return
+        // One notification can carry SEVERAL SMS bodies, so each is kept separate.
+        val segments = extractSegments(notification)
+        if (segments.isEmpty()) {
+            diagnostic("CAPTURE_SEGMENTS_EMPTY")
+            return
+        }
 
-        Log.d(TAG, "✅ Notification extracted from $sender ($packageName)")
+        diagnostic("CAPTURE_SEGMENTS_EXTRACTED count=${segments.size}")
+        if (verboseDiagnostics) {
+            segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
+        }
 
         // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
         try {
@@ -121,20 +219,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val currentUser = firebaseAuth?.currentUser
             
             if (currentUser == null) {
-                Log.w(TAG, "🚫 Unauthorized context (FirebaseAuth.currentUser is null). Dropping SMS per Rule 2.")
+                diagnosticFailure("CAPTURE_AUTH_MISSING")
                 return
             }
             
             val authUid = currentUser.uid
-            Log.d(TAG, "✅ Authenticated user: $authUid")
+            diagnostic("CAPTURE_AUTH_PRESENT")
             
             // FIX #3: Get business_id from EncryptedPrefs (still needed for business context)
             val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
             
             if (businessId.isNullOrBlank()) {
-                Log.w(TAG, "🚫 No business_id (user not setup). Dropping SMS per Rule 2.")
+                diagnosticFailure("CAPTURE_BUSINESS_MISSING")
                 return
             }
+
+            diagnostic("CAPTURE_BUSINESS_PRESENT")
 
             // SMS sender 127 is Telebirr. Samsung wraps sender titles in invisible
             // Unicode format marks, so normalize before choosing the parser.
@@ -142,43 +242,185 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 "127" -> "telebirr"
                 else -> normalizeSender(sender)
             }
-            val parseResult = NativePaymentParser.parse(providerHint, extractedText)
-            
-            if (parseResult.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED ||
-                parseResult.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED) {
+            diagnostic("CAPTURE_PROVIDER_ROUTE route=${providerRoute(providerHint)}")
+            // Each segment is judged on its own. Judging the whole notification as one
+            // blob meant a single "you have transferred" line rejected an incoming
+            // payment that arrived in the same grouped notification (Rule 6).
+            val results = segments.map { NativePaymentParser.parse(providerHint, it) }
+            results.forEach { result ->
+                diagnostic("CAPTURE_PARSE_RESULT status=${result.status.name}")
+                if (result.status != NativePaymentParser.ParseStatus.PARSED) {
+                    diagnostic("CAPTURE_PARSE_REJECTED status=${result.status.name}")
+                }
+                diagnostic("CAPTURE_REFERENCE_CHECK present=${!result.transactionId.isNullOrBlank()}")
+            }
+            val parsed = results.filter { it.status == NativePaymentParser.ParseStatus.PARSED }
+            val isOutgoingNotification =
+                results.any { it.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED }
+
+            // Real payments win. When nothing parsed, ONE row for the longest segment keeps
+            // the message visible instead of dropping it silently — except for a pure
+            // outgoing transfer, which is not the shop's income and is ignored as before.
+            val toStore = when {
+                parsed.isNotEmpty() -> parsed
+                isOutgoingNotification -> emptyList()
+                else -> results
+                    .filterNot { it.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED }
+                    .take(1)
+            }
+            if (toStore.isEmpty()) {
+                diagnostic("CAPTURE_NOTHING_ELIGIBLE_TO_STORE")
                 return
             }
 
             val db = NativePaymentDatabase(applicationContext)
+            try {
+                for (result in toStore) {
+                    // Strict Deduplication
+                    val txnId = result.transactionId
+                    if (txnId != null && db.checkAndMarkDuplicate(txnId, businessId)) {
+                        // The DB also returns true on lock failure: do not call this proof of a duplicate.
+                        diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE_OR_LOCK")
+                        continue
+                    }
 
-            // Strict Deduplication
-            val txnId = parseResult.transactionId
-            if (txnId != null) {
-                val isDuplicate = db.checkAndMarkDuplicate(txnId, businessId)
-                if (isDuplicate) {
-                    Log.d(TAG, "🔁 Duplicate transaction dropped: $txnId")
-                    db.close()
-                    return
+                    diagnostic("CAPTURE_DEDUP_GATE_PASSED")
+                    diagnostic("CAPTURE_SQLITE_INSERT_STARTED")
+                    // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
+                    val insertedId = db.insertPaymentEventWithAuth(
+                        result,
+                        businessId,
+                        authUid,  // ← NEW: Store auth_uid for cross-account protection
+                        timestamp
+                    )
+
+                    // Method returns only after its transaction/finally has completed.
+                    if (insertedId == null) {
+                        diagnosticFailure("CAPTURE_SQLITE_NOT_INSERTED reason=CONSTRAINT_LOCK_OR_ERROR")
+                    } else {
+                        diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
+                    }
+
+                    // ── 5. DECOUPLED SYNC HANDOFF ──
+                    if (insertedId != null) {
+                        // Foreground UI refresh is independent of Firestore success.
+                        // The broadcast carries no payment data or identity; MainActivity
+                        // converts it to a MethodChannel tick only while Flutter is alive.
+                        sendBroadcast(
+                            Intent(MainActivity.ACTION_LOCAL_LEDGER_CHANGED)
+                                .setPackage(packageName)
+                        )
+                        diagnostic("UI_LEDGER_SIGNAL_SENT")
+
+                        val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
+                        val handoff = NotificationProcessor.channel.trySend(syncEvent)
+                        diagnostic("SYNC_HANDOFF_RESULT accepted=${handoff.isSuccess}")
+                    }
                 }
-            }
-
-            // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
-            val insertedId = db.insertPaymentEventWithAuth(
-                parseResult, 
-                businessId, 
-                authUid,  // ← NEW: Store auth_uid for cross-account protection
-                timestamp
-            )
-            db.close()
-
-            // ── 5. DECOUPLED SYNC HANDOFF ──
-            if (insertedId != null) {
-                val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
-                NotificationProcessor.channel.trySend(syncEvent)
+            } finally {
+                db.close()
             }
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Error during secure persistence", e)
+            diagnosticFailure("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
         }
+    }
+
+    // ── Swipe-away routing diagnostics (STEP 2, diagnostic-only) ──
+    // Fixed enums / booleans / counts / exception class names ONLY.
+    // Never logs title, sender, SMS text, name, phone, account, amount, balance,
+    // reference, auth UID or business ID, and never a hash of any of them.
+
+    private fun logSenderShape(title: String, bigTitle: String, sender: String) {
+        try {
+            val titleSource = when {
+                title.isNotBlank() -> "TITLE"
+                bigTitle.isNotBlank() -> "BIG_TITLE"
+                else -> "NONE"
+            }
+            val clean = normalizeSender(sender)
+            diagnostic(
+                "CAPTURE_SENDER_SHAPE titleSource=$titleSource" +
+                    " is127=${clean == "127"}" +
+                    " category=${senderCategory(clean)}" +
+                    " digitsOnly=${clean.isNotEmpty() && clean.all { it.isDigit() }}"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_SENDER_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun senderCategory(clean: String): String = when {
+        clean.isEmpty() -> "NONE"
+        clean == "127" -> "EXACT_127"
+        clean.startsWith("telebirr") -> "TELEBIRR_PREFIX"
+        clean.contains("telebirr") -> "TELEBIRR_OTHER"
+        clean.contains("127") -> "CONTAINS_127"
+        clean == "8432" -> "EXACT_8432"
+        clean.contains("8432") -> "CONTAINS_8432"
+        clean.contains("cbe") || clean.contains("commercial bank of ethiopia") -> "CBE"
+        TRUSTED_SENDERS.any { clean.contains(it) } ||
+            TRUSTED_NAMES.any { clean.contains(it) } -> "OTHER_TRUSTED"
+        else -> "UNTRUSTED"
+    }
+
+    private fun logNotificationShape(notification: Notification) {
+        try {
+            val extras = notification.extras
+            val groupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            val messageCount = messages?.size ?: 0
+            val lastMessageSender = (messages?.lastOrNull() as? Bundle)
+                ?.getCharSequence("sender")?.toString()
+            val lastSenderShape = when {
+                messageCount == 0 -> "NO_MESSAGES"
+                lastMessageSender.isNullOrBlank() -> "ABSENT"
+                normalizeSender(lastMessageSender) == "127" -> "EXACT_127"
+                else -> "OTHER"
+            }
+            val lineCount = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0
+            val hasBigText = !extras.getCharSequence(Notification.EXTRA_BIG_TEXT).isNullOrBlank()
+            diagnostic(
+                "CAPTURE_NOTIFICATION_SHAPE groupSummary=$groupSummary" +
+                    " messagingStyle=${messageCount > 0} messages=$messageCount" +
+                    " lastMessageSender=$lastSenderShape" +
+                    " textLines=$lineCount bigText=$hasBigText"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_NOTIFICATION_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun logSegmentShape(index: Int, segment: String) {
+        try {
+            val lower = segment.lowercase()
+            val trimmed = segment.trimEnd()
+            diagnostic(
+                "CAPTURE_SEGMENT_SHAPE index=$index" +
+                    " lengthBucket=${lengthBucket(segment.length)}" +
+                    " ellipsis=${trimmed.contains('\u2026') || trimmed.endsWith("...")}" +
+                    " ethiopic=${segment.any { it in '\u1200'..'\u137F' }}" +
+                    " receivedWord=${lower.contains("received")}" +
+                    " transferredWord=${lower.contains("transferred")}" +
+                    " etbWord=${lower.contains("etb")}" +
+                    " amharicReceivedWord=${segment.contains("\u1270\u1240\u1265\u1208\u12CB\u120D")}" +
+                    " referenceWord=${lower.contains("transaction number")}"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_SEGMENT_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun lengthBucket(length: Int): String = when {
+        length < 40 -> "LT40"
+        length < 100 -> "LT100"
+        length < 200 -> "LT200"
+        else -> "GE200"
+    }
+
+    private fun providerRoute(providerHint: String): String = when {
+        providerHint.startsWith("telebirr") -> "TELEBIRR"
+        providerHint.startsWith("cbe") -> "DISABLED_PROVIDER"
+        else -> "OTHER"
     }
 
     private fun normalizeSender(sender: String): String {
@@ -195,6 +437,85 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                TRUSTED_NAMES.any { clean.contains(it) }
     }
 
+    /**
+     * Returns every SMS body carried by one notification as its own segment, most
+     * complete first.
+     *
+     * A grouped/summary notification bundles several messages — typically an outgoing
+     * "you have transferred" next to an incoming "you have received" — plus a collapsed
+     * preview of the newest one that the system truncates with an ellipsis. Reading all
+     * of it as a single blob lost payments (Rule 6) and parsed cut-off names and amounts
+     * (Rule 5), so the bodies are separated here and parsed one by one.
+     *
+     * MessagingStyle and BigText are never truncated, so they are preferred; a preview
+     * that is only a shortened copy of a fuller segment is dropped. Pure in-memory
+     * string work — no I/O, so it stays cheap on the listener callback (Rule 9).
+     */
+    private fun extractSegments(notification: Notification): List<String> {
+        val extras = notification.extras
+        val raw = ArrayList<String>()
+
+        // MessagingStyle (Google Messages and newer OEM SMS apps): one full, untruncated
+        // body per message. Read straight from the extras bundle — the framework's own
+        // extractor is not public API — and guarded, since the layout is OEM-dependent.
+        try {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { entry ->
+                val body = (entry as? Bundle)?.getCharSequence("text")?.toString()
+                if (!body.isNullOrBlank()) raw.add(body)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "⚠️ MessagingStyle extras skipped: ${e.javaClass.simpleName}")
+        }
+
+        // InboxStyle: one entry per message in the group.
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
+            line?.toString()?.let { raw.add(it) }
+        }
+
+        // Full single body first, then the collapsed (possibly truncated) one.
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(it) }
+        extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(it) }
+
+        // Longest first, so a preview is always compared against the full body.
+        val ordered = raw.map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedByDescending { it.length }
+
+        val kept = ArrayList<String>(ordered.size)
+        for (candidate in ordered) {
+            val needle = compareForm(candidate)
+            if (needle.isBlank()) continue
+            val isShortenedCopy = kept.any { compareForm(it).contains(needle) }
+            if (!isShortenedCopy) kept.add(candidate)
+        }
+
+        // Fail-safe: if nothing could be separated, fall back to the old combined read.
+        if (kept.isEmpty()) {
+            val combined = extractDeepText(notification)
+            if (combined.isNotBlank()) return listOf(combined)
+        }
+        return kept
+    }
+
+    /**
+     * Comparison form for preview detection: the trailing ellipsis is removed and
+     * whitespace collapsed, because the collapsed preview replaces the newlines of the
+     * full body with spaces.
+     */
+    private fun compareForm(text: String): String {
+        var t = text.trim()
+        if (t.endsWith("…")) t = t.dropLast(1)
+        if (t.endsWith("...")) t = t.dropLast(3)
+        return t.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * Combined read of every text field. Superseded by [extractSegments] (it cannot tell
+     * an outgoing message from an incoming one), kept only as its fail-safe.
+     */
     private fun extractDeepText(notification: Notification): String {
         val extras = notification.extras
         val sb = StringBuilder()

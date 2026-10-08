@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
-import '../../../../services/payment_messages_service.dart';
+import '../../../../services/owner_local_ledger_service.dart';
 import '../../widgets/messages/message_card.dart';
 import '../../widgets/messages/message_detail_sheet.dart';
 
@@ -8,12 +8,14 @@ class RecentMessagesSection extends StatelessWidget {
   final bool isAmharic;
   final List<Map<String, dynamic>> messages;
   final VoidCallback? onViewAll;
+  final VoidCallback? onChanged;
 
   const RecentMessagesSection({
     super.key,
     required this.isAmharic,
     required this.messages,
     this.onViewAll,
+    this.onChanged,
   });
 
   void _openDetail(BuildContext context, Map<String, dynamic> message) {
@@ -80,12 +82,13 @@ class RecentMessagesSection extends StatelessWidget {
                     isAmharic: isAmharic,
                     // ✅ tap → detail sheet (same as Messages tab)
                     onTap: () => _openDetail(context, m),
-                    onForward: () {
-                      PaymentMessagesService().updateStatus(m['id'], 'forwarded');
-                      _showActionSnackbar(context, 'forwarded');
-                    },
+                    // Forwarding to an employee is not built yet (Task 6/7).
+                    onForward: () {},
+                    showCompactDate: true,
                     onIgnore: () {
-                      PaymentMessagesService().updateStatus(m['id'], 'ignored');
+                      OwnerLocalLedgerService.ignore((m['id'] as String?) ?? '');
+                      m['status'] = 'ignored';
+                      onChanged?.call();
                       _showActionSnackbar(context, 'ignored');
                     },
                   ),
@@ -130,8 +133,8 @@ class RecentMessagesSection extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             isAmharic
-                ? 'ዛሬ ምንም የክፍያ መልዕክት አልደረሰም'
-                : 'No payment messages received today',
+                ? 'ምንም የክፍያ መልዕክት አልተገኘም'
+                : 'No payment messages found',
             style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
           ),
         ],

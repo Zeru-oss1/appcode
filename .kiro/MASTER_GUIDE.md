@@ -1,7 +1,5 @@
 # PayBirr — MASTER GUIDE
 
-**Main integration provenance:** These documentation decisions and the linked UI inspection were transferred from `feature/owner-local-totals` at `87c9fc2138c9df27e5f4028958c5dfa0d449342f`. This documentation-only merge does not transfer that branch’s Dart/Kotlin/rules changes. Historical code-written rows and CURRENT CODE inventories describe their recorded feature-branch snapshots, not proof that the same implementation exists on `main`. Step 2 device verification remains pending.
-
 **ተዘጋጀበት ቀን:** 2026-09-21
 **ሁኔታ:** ACTIVE — ይህ ከዚህ ቀን በኋላ **ብቸኛው** የፕሮጀክት መመሪያ ነው
 **የሚተካቸው:** `COMPLETE_PROJECT_STATUS.md`, `WHERE_WE_ARE.md` (ሁለቱም 2026-09-12 ላይ ቆመዋል)
@@ -403,6 +401,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > ✅ **FINAL OWNER DECISION — Firestore:** Free PaymentEvents ከ7 ቀን፣ Premium ከ14 ቀን በኋላ **physical delete** በbounded owner-client cleanup፤ no managed TTL/Functions/Blaze/paid cleanup infrastructure። Local SQLite D26 የተለየ ነው፤ cloud delete local UI አይcascade-delete → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §7.3።
 
+> 🧭 **D27 — ተወስኗል (2026-10-01፣ ባለቤቱ ለAB ወክሏል) — ለወደፊት Task 6/7 (አሁን አይሰራም፣ ማንም AI አይዝለለው):** የባለቤቱ ገቢ ክፍያ **መጀመሪያ በስልክ SQLite ብቻ** (local ledger)። ወደ Firestore `paymentEvents` የሚሰቀለው **ከሰራተኛ ጥያቄ ጋር የተገናኘ ወይም ባለቤቱ በእጁ "አስተላልፍ" ያለው** ብቻ። የግል/ያልተገናኙ ክፍያዎች አይሰቀሉም። ምክንያት፦ ግላዊነት (rules update/delete ይከለክላል — አንዴ የተሰቀለ አይመለስም) · 20/50 ኮታ ለተላለፉ ብቻ መቁጠር አለበት · የ Firestore ወጪ። ክፍያ ሲደርስና internet ሲጠፋ "ዳታ ያብሩ" ማሳወቂያ። ወደፊት፦ የተመሰጠረ በፈቃድ ምትኬ (ስልክ ቢጠፋ)። **`firestore.rules` አይላላም። የአሁኑን Kotlin sync (FirestoreSyncWorker) መቀየር = የተለየ በባለቤቱ የጸደቀ Task።** ዝርዝር፦ [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) §ውሳኔ D27
+
 #### 5.0.C የሰነድ ጥገና (4) — ውሳኔ አይፈልጉም፣ ስራ ብቻ። ዝርዝሩ §6.2
 
 | # | ስራ | ፋይል | ☐ |
@@ -504,7 +504,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | 🟠 | **"ሰርዝ" ዘላቂ መሆን** | Manual dismissed source states **UNRESOLVED**; no early pending/processing dismissal. All-status 7/14-day automatic cleanup is separately owner-approved. Transition አትፍጠር → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §6.1 | `NativePaymentDatabase.kt` |
 | 🟠 | **Home ወዲያው መታደስ** | አሁን ገጽ ሲከፈት/በየ1 ደቂቃ። native→Dart event ያስፈልጋል | `MainActivity.kt` + `today_payments_page.dart` |
 | 🟠 | **ባንክ ማጣሪያ በ listener** | `TRUSTED_SENDERS` **ሁሉንም** ባንክ ይቀበላል → ነፃ 2 / Premium 5 **አይፈጸምም** (ህግ 13 — ቁጥር ከ `entitlements`) | `PaybirrNotificationListenerService.kt` |
-| 🟡 | **አካውንት ቁጥር** `2519****7951` | ባለቤቱ ጠይቋል። አዲስ column `sender_account` + **DB migration** | ⚠️ crash አደጋ — ህግ 4 ፈቃድ ይጠይቃል |
+| ✅ | **አካውንት ቁጥር** `2519****7951` — **ሥራ B3 ተሰርቷል** | B3 ተተግብሯል፤ ባለቤቱ በእውነተኛ **አዲስ** Telebirr SMS ላይ በስልክ አረጋግጧል። SQLite **v8** nullable `sender_account` migration — ነባር ረድፎች `null` ሆነው ይቀራሉ | local-only — ወደ Firestore **አይላክም** → [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) |
 | 🟡 | **ሁለት local DB** | Dart `paybirr.db` እና Kotlin `paybirr_native.db` — ልዩነት አደጋ | ውሳኔ ይፈልጋል |
 | 🟡 | **`smart_auth` KGP ማስጠንቀቂያ** | አሁን ይሰራል፤ የወደፊት Flutter ላይ build ያቆማል | plugin upgrade |
 

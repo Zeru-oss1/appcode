@@ -2,6 +2,10 @@
 
 **Purpose:** Core principles and rules that apply to ALL development work on PayBirr project.
 
+> ⚠️ **Authority:** this file ranks **4th** — after [`MASTER_GUIDE.md`](MASTER_GUIDE.md), [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) and [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) (see `MASTER_GUIDE.md` §0.2). Known errors in this file are listed in `MASTER_GUIDE.md` §6.2.
+>
+> ⚙️ For **runtime behaviour** — online/offline, storage locations, sync states and recovery, identity lifecycle, logout, clear-data, uninstall, retention — read [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md). It is the authority for how Rules 9, 11, 18, 19, 20, 21, 22 and 24 are actually applied at runtime.
+
 ---
 
 ## 💰 Rule 1: Money Handling

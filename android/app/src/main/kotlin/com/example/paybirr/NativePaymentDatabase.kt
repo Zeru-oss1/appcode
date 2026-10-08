@@ -28,7 +28,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 7 // Incremented for auth_uid column
+        private const val DATABASE_VERSION = 8 // Incremented for sender_account column
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -39,6 +39,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         const val COL_STATUS = "parse_status"
         const val COL_AMOUNT = "amount_minor"
         const val COL_SENDER = "sender_name"
+        const val COL_SENDER_ACCOUNT = "sender_account" // Masked account (e.g., "2519****7951")
         const val COL_TXN_ID = "transaction_id"
         const val COL_BALANCE = "balance_minor"
         const val COL_SOURCE_TIME = "source_event_time"
@@ -56,6 +57,10 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         const val STATUS_SYNCED = "synced"
         const val STATUS_FAILED = "failed"
         const val STATUS_DEAD_LETTER = "dead_letter"
+
+        // A `processing` row whose lock is older than this belongs to a run that was
+        // killed (WorkManager stops a worker after ~10 min; the worker stops itself at 6).
+        private const val PROCESSING_LEASE_MS = 15L * 60L * 1000L
 
         // processed_transactions columns (persistent deduplication)
         private const val TABLE_DEDUP = "processed_transactions"
@@ -123,6 +128,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 $COL_STATUS         TEXT NOT NULL,
                 $COL_AMOUNT         INTEGER,
                 $COL_SENDER         TEXT,
+                $COL_SENDER_ACCOUNT TEXT,
                 $COL_TXN_ID         TEXT,
                 $COL_BALANCE        INTEGER,
                 $COL_SOURCE_TIME    INTEGER,
@@ -167,6 +173,12 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 onCreate(db)
             }
         }
+
+        // Add sender_account column (Work B3: masked account extraction)
+        if (oldVersion < 8) {
+            db.execSQL("ALTER TABLE $TABLE_EVENTS ADD COLUMN $COL_SENDER_ACCOUNT TEXT")
+            Log.d(TAG, "✅ Added sender_account column (masked account storage)")
+        }
     }
 
     // ─── Deduplication ────────────────────────────────────────────────────────
@@ -191,14 +203,14 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             return false
 
         } catch (e: SQLiteConstraintException) {
-            Log.d(TAG, "🔁 SQLiteConstraintException: Duplicate transaction $transactionId")
+            Log.d(TAG, "DEDUP_DUPLICATE_CONSTRAINT")
             dedupCache.put(transactionId, true)
             return true
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during deduplication", e)
+            Log.w(TAG, "DEDUP_DB_LOCKED error=${e.javaClass.simpleName}")
             return true // Fail safe
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Unknown error during deduplication", e)
+            Log.e(TAG, "DEDUP_FAILED error=${e.javaClass.simpleName}")
             return false
         } finally {
             db.endTransaction()
@@ -245,6 +257,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 put(COL_STATUS, result.status.name)
                 put(COL_AMOUNT, result.amountMinor)
                 put(COL_SENDER, result.senderName)
+                put(COL_SENDER_ACCOUNT, result.senderAccount) // Work B3: masked account
                 put(COL_TXN_ID, result.transactionId)
                 put(COL_BALANCE, result.balanceMinor)
                 put(COL_SOURCE_TIME, sourceEventTimeMs)
@@ -258,16 +271,16 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId, auth_uid: $authUid)")
+            Log.d(TAG, "EVENT_INSERTED syncStatus=$syncStatus")
             id
         } catch (e: SQLiteConstraintException) {
-            Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
+            Log.w(TAG, "EVENT_INSERT_CONSTRAINT")
             null
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during insert", e)
+            Log.w(TAG, "EVENT_INSERT_DB_LOCKED error=${e.javaClass.simpleName}")
             null
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to insert payment event", e)
+            Log.e(TAG, "EVENT_INSERT_FAILED error=${e.javaClass.simpleName}")
             null
         } finally {
             db.endTransaction()
@@ -321,16 +334,16 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
             db.insertOrThrow(TABLE_EVENTS, null, cv)
             db.setTransactionSuccessful()
-            Log.d(TAG, "📥 Inserted payment event: $id (status: $syncStatus, business_id: $businessId)")
+            Log.d(TAG, "EVENT_INSERTED syncStatus=$syncStatus")
             id
         } catch (e: SQLiteConstraintException) {
-            Log.w(TAG, "⚠️ SQLiteConstraintException: Event $id already exists")
+            Log.w(TAG, "EVENT_INSERT_CONSTRAINT")
             null
         } catch (e: SQLiteDatabaseLockedException) {
-            Log.w(TAG, "⚠️ SQLiteDatabaseLockedException during insert", e)
+            Log.w(TAG, "EVENT_INSERT_DB_LOCKED error=${e.javaClass.simpleName}")
             null
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to insert payment event", e)
+            Log.e(TAG, "EVENT_INSERT_FAILED error=${e.javaClass.simpleName}")
             null
         } finally {
             db.endTransaction()
@@ -343,11 +356,24 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         return try {
+            val now = System.currentTimeMillis()
             val cursor = db.query(
                 TABLE_EVENTS,
                 null,
-                "($COL_SYNC_STATUS = ? OR $COL_SYNC_STATUS = ?) AND $COL_BUSINESS_ID = ?",
-                arrayOf(STATUS_PENDING, STATUS_SYNCING),
+                // One bound argument per placeholder. Previously 3 placeholders / 2 arguments:
+                // business_id was compared with NULL, so the worker always found 0 rows.
+                // PROCESSING is a LEASE: a row locked by another run is taken over only when
+                // its lock (last_sync_attempt, set below when locking) is older than
+                // PROCESSING_LEASE_MS, i.e. that run was killed. A live run keeps its rows.
+                "$COL_BUSINESS_ID = ? AND ($COL_SYNC_STATUS IN (?, ?) OR " +
+                    "($COL_SYNC_STATUS = ? AND ($COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?)))",
+                arrayOf(
+                    businessId,
+                    STATUS_PENDING,
+                    STATUS_SYNCING,
+                    STATUS_PROCESSING,
+                    (now - PROCESSING_LEASE_MS).toString(),
+                ),
                 null, null,
                 "$COL_CREATED_AT ASC",
                 limit.toString()
@@ -360,6 +386,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 val placeholders = ids.joinToString(",") { "?" }
                 val cv = ContentValues().apply {
                     put(COL_SYNC_STATUS, STATUS_PROCESSING)
+                    put(COL_LAST_SYNC, now) // lease start
                 }
                 db.update(TABLE_EVENTS, cv, "$COL_ID IN ($placeholders)", ids.toTypedArray())
             }
@@ -367,28 +394,59 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             db.setTransactionSuccessful()
             results
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to get and lock pending sync", e)
+            Log.e(TAG, "PENDING_LOCK_FAILED error=${e.javaClass.simpleName}")
             emptyList()
         } finally {
             db.endTransaction()
         }
     }
 
-    fun wipeAllData() {
+    /**
+     * Returns to PENDING only the given rows (the ones a single worker run locked) that
+     * are still PROCESSING. Rows already marked synced / failed / pending are untouched,
+     * and rows locked by any other run are never released by this run.
+     * Called whenever a run ends (success, retry, error or cancellation). Never deletes.
+     *
+     * The former wipeAllData() was removed on purpose: no Firebase / auth / rules error
+     * may delete unsent payments. Any future logout cleanup must be a separate,
+     * explicit, owner-approved flow.
+     */
+    fun releaseProcessingLocks(ids: Collection<String>): Int {
+        if (ids.isEmpty()) return 0
         val db = writableDatabase
         db.beginTransaction()
+        var released = 0
         try {
-            db.delete(TABLE_EVENTS, null, null)
-            db.delete(TABLE_DEDUP, null, null)
+            val cv = ContentValues().apply {
+                put(COL_SYNC_STATUS, STATUS_PENDING)
+            }
+            // Stay far below SQLite's bound-variable limit (999 on older Android).
+            for (chunk in ids.chunked(400)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                released += db.update(
+                    TABLE_EVENTS,
+                    cv,
+                    "$COL_SYNC_STATUS = ? AND $COL_ID IN ($placeholders)",
+                    (listOf(STATUS_PROCESSING) + chunk).toTypedArray()
+                )
+            }
             db.setTransactionSuccessful()
-            Log.d(TAG, "💀 SELF-DESTRUCT: Wiped all local SQLite data.")
+            if (released > 0) Log.d(TAG, "PROCESSING_LOCKS_RELEASED count=$released")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to wipe local database", e)
+            Log.e(TAG, "PROCESSING_LOCK_RELEASE_FAILED error=${e.javaClass.simpleName}")
+            released = 0
         } finally {
             db.endTransaction()
         }
+        return released
     }
 
+    /**
+     * @deprecated Returns ALL rows with no business_id / auth_uid filter and no LIMIT
+     * (violates Rule 18 and Rule 9). Do not add new callers — use [getIncomingForOwner].
+     * Kept (not deleted) per AGENTS.md rule 4; removal needs the owner's approval.
+     */
+    @Deprecated("No business isolation, no LIMIT. Use getIncomingForOwner")
     fun getAllForDisplay(): List<Map<String, Any?>> {
         val db = readableDatabase
         val cursor = db.query(
@@ -398,6 +456,60 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 COL_SYNC_STATUS, COL_SYNCED_AT),
             null, null, null, null,
             "$COL_CREATED_AT DESC",
+        )
+        return cursorToMapList(cursor)
+    }
+
+    // ─── Owner ledger (local-first, zero Firestore cost) ─────────────────────
+
+    /**
+     * SQL fragment: a row counts as owner INCOMING income only when the amount is
+     * positive AND it is not a permanent PARSE failure (unparseable / outgoing "sent" SMS).
+     * A row that parsed fine but was later rejected by sync is still real income, so a
+     * dead_letter caused by sync (different dead_reason) is NOT excluded.
+     */
+    private val incomingOnlyClause: String
+        get() = "$COL_AMOUNT IS NOT NULL AND $COL_AMOUNT > 0 AND " +
+            "NOT ($COL_SYNC_STATUS = '$STATUS_DEAD_LETTER' AND $COL_DEAD_REASON = 'Permanent parse failure')"
+
+    /**
+     * Incoming payments captured on THIS phone for ONE business + ONE auth user (Rule 18).
+     * Bounded by LIMIT (Rule 9). No raw SMS is selected (Rule 11).
+     */
+    fun getIncomingForOwner(businessId: String, authUid: String, limit: Int = 50): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val safeLimit = limit.coerceIn(1, 200)
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(
+                COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
+                COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS
+            ),
+            "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
+            arrayOf(businessId, authUid),
+            null, null,
+            "$COL_CREATED_AT DESC",
+            safeLimit.toString()
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * Per-status count and SUM(amount_minor) of incoming payments captured in
+     * [fromMs, toMs). Money stays integer minor units (Rule 5). Max ~6 rows returned.
+     */
+    fun getOwnerTotals(businessId: String, authUid: String, fromMs: Long, toMs: Long): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT $COL_SYNC_STATUS AS sync_status, COUNT(*) AS item_count, " +
+                "COALESCE(SUM($COL_AMOUNT), 0) AS sum_minor " +
+                "FROM $TABLE_EVENTS " +
+                "WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? " +
+                "AND $COL_CREATED_AT >= ? AND $COL_CREATED_AT < ? AND $incomingOnlyClause " +
+                "GROUP BY $COL_SYNC_STATUS",
+            arrayOf(businessId, authUid, fromMs.toString(), toMs.toString())
         )
         return cursorToMapList(cursor)
     }
@@ -412,7 +524,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(id))
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Marked as synced in SQLite: $id")
+            Log.d(TAG, "EVENT_MARKED_SYNCED")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to mark synced", e)
         } finally {
@@ -429,9 +541,9 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(id))
             db.setTransactionSuccessful()
-            Log.d(TAG, "⏳ SQLite status updated to STATUS_PENDING: $id")
+            Log.d(TAG, "EVENT_SET_PENDING")
         } catch (e: Exception) {
-            Log.e(TAG, "❌ Failed to update status to pending for $id", e)
+            Log.e(TAG, "EVENT_SET_PENDING_FAILED error=${e.javaClass.simpleName}")
         } finally {
             db.endTransaction()
         }
@@ -470,6 +582,29 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
     
+    /**
+     * Marks one row `failed` with a fixed, non-identifying reason code. Used when retrying
+     * cannot help (malformed document / invalid document path). The row stays on the
+     * phone and remains visible to the owner. Never deletes.
+     */
+    fun markSyncFailed(id: String, reason: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "UPDATE $TABLE_EVENTS SET $COL_SYNC_STATUS = ?, $COL_DEAD_REASON = ?, " +
+                    "$COL_SYNC_ATTEMPTS = $COL_SYNC_ATTEMPTS + 1, $COL_LAST_SYNC = ? WHERE $COL_ID = ?",
+                arrayOf<Any>(STATUS_FAILED, reason, System.currentTimeMillis(), id)
+            )
+            db.setTransactionSuccessful()
+            Log.w(TAG, "EVENT_MARKED_SYNC_FAILED reason=$reason")
+        } catch (e: Exception) {
+            Log.e(TAG, "EVENT_MARK_SYNC_FAILED_FAILED error=${e.javaClass.simpleName}")
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun deleteEvent(id: String) {
         val db = writableDatabase
         db.beginTransaction()
@@ -511,7 +646,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             )
             
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Moved $movedCount events to failed (businessId: $businessId, reason: $reason)")
+            Log.d(TAG, "EVENTS_MOVED_TO_FAILED count=$movedCount")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to move events to failed", e)
         } finally {
@@ -572,7 +707,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
             }
             db.update(TABLE_EVENTS, cv, "$COL_ID = ?", arrayOf(eventId))
             db.setTransactionSuccessful()
-            Log.d(TAG, "✅ Event $eventId confirmed as orphan")
+            Log.d(TAG, "EVENT_CONFIRMED_ORPHAN")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to confirm orphan", e)
         } finally {

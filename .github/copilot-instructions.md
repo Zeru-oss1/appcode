@@ -6,6 +6,8 @@
 2. `AGENTS.md` — the full rulebook (English)
 3. `.kiro/MASTER_GUIDE.md` §5 — only the Step/Task you were asked to do
 
+Plus `.kiro/RUNTIME_DATA_POLICY.md` if your task touches storage, sync, offline behaviour, logout, clear-data or retention. Its §10 lists **CURRENT GAPS** — real bugs in today's code. Never copy one, and never treat current buggy behaviour as policy.
+
 ⚠️ `.kiro/` holds 110+ other `.md` files. They contradict each other and most are stale. **Do not trust them.**
 
 ## Non-negotiable

@@ -7,6 +7,7 @@ import android.util.Log
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,10 @@ object FirestoreSyncManager {
 
     private const val TIMEOUT_MS = 3000L
 
+    /** Fixed Firestore status code for logs — never the exception message. */
+    fun firestoreCode(e: Throwable): String =
+        (e as? FirebaseFirestoreException)?.code?.name ?: "NONE"
+
     /**
      * The one place that builds a PaymentEvent document path.
      * Shared with FirestoreSyncWorker so the immediate-sync and retry paths can
@@ -76,23 +81,24 @@ object FirestoreSyncManager {
      */
     fun attemptImmediateSync(context: Context, eventId: String, businessId: String) {
         CoroutineScope(Dispatchers.IO).launch {
+            Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_STARTED")
             val db = NativePaymentDatabase(context)
             try {
                 val event = db.getEventById(eventId)
                 if (event == null) {
-                    Log.e(TAG, "❌ Event $eventId not found in SQLite.")
+                    Log.e(TAG, "SYNC_EVENT_NOT_FOUND")
                     return@launch
                 }
 
                 // Don't sync dead_letter items
                 if (event["sync_status"] == NativePaymentDatabase.STATUS_DEAD_LETTER) {
-                    Log.w(TAG, "⚠️ Event $eventId is in dead_letter. Skipping sync.")
+                    Log.w(TAG, "SYNC_SKIPPED_DEAD_LETTER")
                     return@launch
                 }
 
                 // ── PRE-FLIGHT NETWORK CHECK ──
                 if (!isOnline(context)) {
-                    Log.w(TAG, "🌐 Pre-flight check: OFFLINE. Skipping Firebase to defeat silent queuing. Marking PENDING & enqueuing Expedited WorkManager for $eventId.")
+                    Log.w(TAG, "SYNC_PREFLIGHT_OFFLINE action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
                     FirestoreSyncWorker.schedule(context)
                     return@launch
@@ -116,26 +122,29 @@ object FirestoreSyncManager {
                     }
 
                     // Only update SQLite to STATUS_SYNCED if Firebase successfully returns within timeout
+                    Log.i("PaybirrCaptureDiag", "SYNC_SERVER_ACKNOWLEDGED")
                     db.markSynced(eventId)
-                    Log.d(TAG, "🚀 IMMEDIATE SYNC SUCCESS within ${TIMEOUT_MS}ms via Transaction: $referenceId")
+                    Log.d(TAG, "SYNC_IMMEDIATE_SUCCESS")
 
                 } catch (e: TimeoutCancellationException) {
-                    Log.w(TAG, "⏱️ Immediate sync TIMED OUT (>3000ms) for $referenceId. Leaving as STATUS_PENDING and enqueuing Expedited WorkManager.")
+                    Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_TIMEOUT")
+                    Log.w(TAG, "SYNC_IMMEDIATE_TIMEOUT action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
                     FirestoreSyncWorker.schedule(context)
                 } catch (e: Exception) {
-                    Log.w(TAG, "🌐 Immediate sync failed for $referenceId (${e.message}). Leaving as STATUS_PENDING and enqueuing Expedited WorkManager.", e)
+                    Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_FAILED error=${e.javaClass.simpleName}")
+                    Log.w(TAG, "SYNC_IMMEDIATE_FAILED error=${e.javaClass.simpleName} code=${firestoreCode(e)} action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
                     FirestoreSyncWorker.schedule(context)
                 }
 
             } catch (e: Exception) {
-                Log.e(TAG, "❌ Fatal error in attemptImmediateSync for $eventId", e)
+                Log.e(TAG, "SYNC_IMMEDIATE_FATAL error=${e.javaClass.simpleName}")
                 try {
                     db.setPending(eventId)
                 } catch (inner: Exception) {
                     // Rule 8: never swallow silently — log, then fail closed.
-                    Log.e(TAG, "❌ Could not mark $eventId as PENDING after fatal sync error", inner)
+                    Log.e(TAG, "SYNC_MARK_PENDING_AFTER_FATAL_FAILED error=${inner.javaClass.simpleName}")
                 }
                 FirestoreSyncWorker.schedule(context)
             } finally {

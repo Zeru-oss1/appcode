@@ -7,9 +7,10 @@
 1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻውን ረድፍ** አንብብ። የት እንዳለን ያ ይነግርሃል
 2. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — ሙሉ ማዘዣ (ፕሮጀክቱ፣ ቁጥሮች፣ ህጎች፣ ሪፖርት ቅርጸት)
 3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 — የዚያ Step/Task ክፍል **ብቻ**
-4. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — የዚያ task premium contract
-5. የ task ዝርዝር requirements → [`.kiro/task_specs/`](.kiro/task_specs/)
-6. ስራ ሲያልቅ → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ አዲስ ቃላት ጨምር (ህግ 16)
+4. [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) — ⚙️ task-ው **storage · sync · offline · logout · clear-data · retention** ከነካ **ግዴታ**። §10 CURRENT GAPS ያሉት የታወቁ ጉድለቶች ናቸው — 🚫 **አትቅዳቸው**
+5. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — የዚያ task premium contract
+6. የ task ዝርዝር requirements → [`.kiro/task_specs/`](.kiro/task_specs/)
+7. ስራ ሲያልቅ → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ አዲስ ቃላት ጨምር (ህግ 16)
 
 ⚠️ በ `.kiro/` ውስጥ 110+ ሌሎች `.md` አሉ። **ይቃረናሉ። አትመናቸው።** ስልጣኑ MASTER_GUIDE §0.2 ላይ ነው።
 
@@ -46,6 +47,7 @@
 **⚙️ አካባቢ**
 14. `flutter test` / `analyze` / `build` እና Gradle **አትሂድ**። ባለቤቱ ራሱ ያደርጋል
 15. በ `.kiro/` ስር አዲስ `.md` አትፍጠር — ከ `.kiro/work/STEP_-TASK_.md` እና `.kiro/GLOSSARY.md` (append-only) በስተቀር
+    > ℹ️ [`RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) በባለቤቱ **አንድ ጊዜ** ፈቃድ (2026-10-04) ተፈጥሯል። ያ ፈቃድ **አልቋል** — ሌላ አዲስ `.md` አይፈጠር።
 
 **📚 ማስተማር**
 16. **ባለቤቱ የኮድ እውቀት የለውም፣ ግን መማር ይፈልጋል።** ስራ ሲያልቅ በሪፖርቱ መጨረሻ `📚 ትምህርት` ጨምር፦ በዚህ task ውስጥ **በእውነት የተጠቀምከውን** ከ**3 ያልበለጠ** ጽንሰ-ሀሳብ · አንዳንዱን **በ2 መስመር በአማርኛ** · ምሳሌው ከ PayBirr ራሱ ይውጣ።

@@ -36,9 +36,10 @@ object NotificationProcessor {
             for (syncEvent in channel) {
                 try {
                     // Handoff to immediate Firestore sync with 3-second timeout & offline pre-flight check
+                    Log.i("PaybirrCaptureDiag", "SYNC_HANDOFF_STARTED")
                     FirestoreSyncManager.attemptImmediateSync(appContext, syncEvent.insertedId, syncEvent.businessId)
                 } catch (e: Exception) {
-                    Log.e(TAG, "❌ Error handing off to sync manager", e)
+                    Log.i("PaybirrCaptureDiag", "SYNC_HANDOFF_FAILED error=${e.javaClass.simpleName}")
                 }
             }
         }

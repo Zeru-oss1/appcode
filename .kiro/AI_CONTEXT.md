@@ -29,11 +29,12 @@
 
 ---
 
-## 2. ሁለቱ ዋና ሰነዶች
+## 2. ዋናዎቹ ሰነዶች
 
 | ሰነድ | ምን ይዟል |
 |---|---|
 | **`.kiro/MASTER_GUIDE.md`** | ሁኔታ · የስራ ቅደም ተከተል (Step 0–5) · ውሳኔዎች · ህጎች |
+| **`.kiro/RUNTIME_DATA_POLICY.md`** | **runtime · storage · sync · online/offline · identity · clear-data · recovery · retention** — ⚙️ "offline ምን ይሰራል?" · "ሲወጡ ምን ይጠፋል?" ለሚሉ ጥያቄዎች **ብቸኛው** መልስ |
 | **`.kiro/PREMIUM_SPEC.md`** | ፕሪሚየም በየ task ውስጥ እንዴት እንደሚሰራ |
 | **`.kiro/PROGRESS.md`** | የት እንደደረስን — **የመጨረሻውን ረድፍ አንብብ** |
 | **`.kiro/GLOSSARY.md`** | የባለቤቱ መማሪያ — አዲስ ቃል ሲጠቀሙ **አንድ መስመር** ጨምሩ |

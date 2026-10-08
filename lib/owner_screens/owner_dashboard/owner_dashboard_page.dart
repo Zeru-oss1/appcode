@@ -526,7 +526,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
 
       // Send to Native Kotlin (non-fatal)
       try {
-        const platform = MethodChannel('com.example.paybirr/native_payment');
+        const platform = MethodChannel(
+          'com.example.paybirr/notification_listener',
+        );
         await platform.invokeMethod('setBusinessId', {
           'businessId': businessId,
         });

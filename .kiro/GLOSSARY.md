@@ -45,6 +45,7 @@
 |---|---|---|
 | **NotificationListenerService** | Android ላይ የሚመጡ notification ማንበብ የሚፈቅድ | የባንክ SMS ማንበቢያው። ⚖️ ጥሬውን ወደ internet ከላከ Google አፑን **ያግዳል** |
 | **WorkManager** | አፑ ተዘግቶም ስራ የሚያሰራ Android መሳሪያ | ያልተላኩ ክፍያዎችን በኋላ መላክ |
+| **MethodChannel** | Flutter እና Kotlin የሚነጋገሩበት "የስልክ መስመር"። ስሙ **ፊደል በፊደል** መመሳሰል አለበት | `setBusinessId` — ስሙ ከተሳሳተ ጥሪው ጸጥ ብሎ ይወድቃል፣ native capture ይሞታል |
 | **background / foreground** | foreground = አፑ ተከፍቶ · background = ተዘግቶ ግን እየሰራ | ክራሹ የሚሆነው **background** ላይ ነው |
 | **UI thread** | ስዕሉን የሚሰራው መስመር። እዚህ ላይ ከባድ ስራ ከተሰራ አፑ **ይቀዘቅዛል** | parse · DB cleanup · VACUUM — ሁሉም ከዚህ ውጭ |
 | **isolate** | ለብቻው የሚሰራ ሁለተኛ መስመር። UI እንዳይቀዘቅዝ | SMS parsing |
@@ -66,3 +67,13 @@
 | **build / APK** | ኮዱን ወደ ስልክ ሚጫን ፋይል መቀየር | `flutter build apk` |
 | **deploy** | rules/config ወደ Firebase መላክ | `firebase deploy --only firestore:rules` |
 | **commit ሳይደረግ የቀረ (uncommitted)** | የተሰራ ግን ያልተመዘገበ ስራ | አደገኛ — ሊጠፋ ይችላል |
+| **local ledger** | የባለቤቱ ገቢ ክፍያ መዝገብ **በስልኩ SQLite** ውስጥ። internet ባይኖርም ይታያል፤ Firestore አያነብም (ወጪ 0) | Home ላይ ያለው ጠቅላላ ብዛት እና ብር ድምር |
+| **source of truth** | ሁለት ቦታ ሲኖር "የቱን ነው የምናምነው" የሚለው አንድ ቦታ | ባለቤቱ ገቢ → ስልክ SQLite · ለሰራተኛ ማረጋገጫ → Firestore |
+| **sync status** | ክፍያው ወደ server ደርሷል ወይስ አልደረሰም የሚል ምልክት | `pending` በስልክ ብቻ · `synced` Firestore ደርሷል · `failed`/`dead_letter` አልተሳካም |
+| **truncated preview (የተቆረጠ ቅጂ)** | ስልኩ notification ላይ ለማሳየት መልዕክቱን ቆርጦ `…` የሚጨምርበት አጭር ቅጂ። ሙሉው ለብቻው ይመጣል | የላኪ ስም `"A…"` ሆኖ የቀረው ከዚህ ነው — አሁን እነዚህ መስመሮች ይጣላሉ |
+| **fail-safe** | ማስተካከያው እርግጠኛ ካልሆነ **ወደ ነባሩ ባህሪ** ይመለሳል (ይልቅ ምንም አያጠፋም) | ellipsis ከተጣለ በኋላ ሙሉ ግጥጥሞሽ ከጠፋ ጽሑፉ እንዳለ ይቀራል |
+| **Remote Config** | የ regex ፊርማዎችን ከ Firebase ላይ ያለ app-update መቀየር የሚያስችል | ⚠️ አሁን **አይሰራም** — fetch የለም፤ Task 9 ላይ ይነቃል (ፊርማ ማረጋገጫ ጋር) |
+| **segment (ክፍል)** | አንድ notification ውስጥ ያለ **አንድ** መልዕክት። የስልክ notification ብዙ SMS አንድ ላይ ያጠቃልላል | "ተልኳል" እና "ገብቷል" አንድ ላይ ሲመጡ እያንዳንዱ ለብቻው ይነበባል — አለበለዚያ ገቢው ይጠፋ ነበር |
+| **lease (ውሰት)** | ረድፍ **ጊዜያዊ** ተይዞ "አሁን እየተሰራበት ነው" መባሉ። ጊዜው ካለፈ **ይለቀቃል** | `processing` lease ነው፦ sync ቢቋረጥ ረድፉ ወደ `pending` ይመለስ እንጂ ለዘለዓለም አይቆም |
+| **deprecated (የተተወ)** | ኮዱ አሁንም አለ ግን **አይሰራም**፣ አዲስ ስራ ላይ አይጠቀምም። ለመሰረዝ ፈቃድ ይፈልጋል | የ Dart queue/DB መንገድ — Kotlin ተክቶታል |
+| **policy vs gap** | **policy** = መሆን ያለበት ህግ · **gap** = አሁን ኮዱ የሚያደርገው ስህተት | `RUNTIME_DATA_POLICY.md` ሁለቱን ለይቶ ይይዛል — bug መኖሩ ህግ አያደርገውም |
