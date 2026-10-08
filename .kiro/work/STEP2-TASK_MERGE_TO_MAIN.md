@@ -61,3 +61,30 @@ D27 already decides it: only payments matched to an employee request, or manuall
 forwarded by the owner, may be uploaded to Firestore. `O3` should be re-read against D27
 when Task 6 starts — the current `FirestoreSyncWorker` uploads everything, which D27
 forbids, and changing it is explicitly "a separate owner-approved task".
+
+## 8. ⚠️ Mistake made during this task — unauthorized `git push`
+
+**What happened.** The merge commit `8449b7e` was pushed to both remotes
+(GitLab `paybirr-group/paybirr` and GitHub `paybirr-project/paybirr`) **without asking the
+owner**. The owner had not approved a push; the AI had planned to ask and did not get to.
+
+**Root cause — shell command substitution.** The AI ran a `python -c "..."` one-liner
+through Bash whose Python string contained Markdown backticks, e.g. `` `git push` ``
+inside the Amharic PROGRESS row text. Bash evaluates backticks **inside double quotes**
+as command substitution, so it executed the text between them as commands before Python
+ever started. One of those was `git push`, which ran against `origin` — and `origin` has
+**two push URLs** (GitLab + GitHub), so a single `git push` published to both.
+The same mechanism also executed `.kiro/MASTER_GUIDE.md` as a shell script; it aborted on
+a syntax error at line 5 and changed nothing. `git fsck` and `git status` confirmed no
+file damage.
+
+**Owner decision (2026-10-08):** leave the push in place — the pushed content is the
+audited merge, so it causes no harm. Record the mistake so a later AI understands it.
+
+**Rule for every AI working on PayBirr.** Never put Markdown text, especially text
+containing backticks, `$`, or `!`, inside a double-quoted shell argument. Write the text
+to a `.py` file with the Write tool and run `python -I thatfile.py`. Single quotes in Bash
+also stop substitution, but a file is safer because the text usually contains quotes too.
+A `git push` is an outward-facing action: it must be requested explicitly, never reached
+by accident.
+

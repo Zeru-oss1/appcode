@@ -77,3 +77,5 @@
 | **lease (ውሰት)** | ረድፍ **ጊዜያዊ** ተይዞ "አሁን እየተሰራበት ነው" መባሉ። ጊዜው ካለፈ **ይለቀቃል** | `processing` lease ነው፦ sync ቢቋረጥ ረድፉ ወደ `pending` ይመለስ እንጂ ለዘለዓለም አይቆም |
 | **deprecated (የተተወ)** | ኮዱ አሁንም አለ ግን **አይሰራም**፣ አዲስ ስራ ላይ አይጠቀምም። ለመሰረዝ ፈቃድ ይፈልጋል | የ Dart queue/DB መንገድ — Kotlin ተክቶታል |
 | **policy vs gap** | **policy** = መሆን ያለበት ህግ · **gap** = አሁን ኮዱ የሚያደርገው ስህተት | `RUNTIME_DATA_POLICY.md` ሁለቱን ለይቶ ይይዛል — bug መኖሩ ህግ አያደርገውም |
+| **merge (ማዋሃድ)** | በሁለት branch ላይ የተሰራውን ስራ **አንድ ላይ መሶባሰብ**። ግጭት (conflict) ማለት ሁለቱም branch አንዱን መስመር ቀይረውት — ያንጂዜ ማን ያሸናል መመራን አለባት። PayBirr ላይ፦ `fix/step2-sync-hardening` → `main`፤ 3 ሰነድ ቦታ ተጋጭተው። |
+| **command substitution** | በ shell ውስጥ በ backtick («`») ወይም `$(...)` የተክበበ ፣ንዛ፣ መልዕክት አይደለም — **ትዕዛዝ ሆኖ ይፈፅማል**። PayBirr ላይ፦ 2026-10-08 በ Markdown ጵሑፍ ውስጥ የነበረ «`git push`» ተፈፅሞ ሳይፈቀድ push አድሯል። መፍትሓው፦ ጵሑፉን ከ shell ውጪ በ `.py` ፋይል ላይ መጻፍ። |
