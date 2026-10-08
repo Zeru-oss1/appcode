@@ -543,7 +543,7 @@ Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ own
 Exact `amountMinor` + fuzzy name + 30-ደቂቃ forward-only window + `pending` status።
 Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 suggest፣ <0.5 manual።
 **Claims በ Firestore transaction ውስጥ** — first claim wins።
-> **LATEST OWNER DECISION:** unmatched valid payments remain native SQLite-only. Firestore PaymentEvent publication requires eligible request matching/exclusive binding + owner authorization + RDP-57 daily limit transaction; no event-first matching. Owner local income stays independent → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7. Current code is not yet compliant.
+> **LATEST OWNER DECISION (= ውሳኔ D27, §5.0.B — ማንም AI አይዝለለው):** unmatched valid payments remain native SQLite-only. Firestore PaymentEvent publication requires eligible request matching/exclusive binding + owner authorization + RDP-57 daily limit transaction; no event-first matching. Owner local income stays independent → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7. Current code is not yet compliant — `FirestoreSyncWorker` uploads every payment → [`STEP2-OPEN_ISSUES.md`](work/STEP2-OPEN_ISSUES.md) `O3`.
 - [ ] **Bounded publication:** one coordinated owner/business queue, stable event IDs, finite backoff/quota cooldown and request/event/counter transaction validation — [atomic sharing and retry contract](RUNTIME_DATA_POLICY.md) RDP-57 · §8.6 · §8.7. Request cap does not replace atomicity; no counter increment before eligible matched publication.
 🎯 target: 90%+ auto-match፣ <1% false positive፣ <500ms
 
