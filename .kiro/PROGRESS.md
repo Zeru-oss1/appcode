@@ -12,9 +12,9 @@
 | | |
 |---|---|
 | **Step** | Step 2 — Device Verification |
-| **Task** | ሥራ B3 — masked Telebirr sender account (owner device-verified) |
-| **ቀጣይ** | Foreground Telebirr SMS -> eligible PaymentRequest matching -> Firestore regression (matching not implemented; do not infer cloud success) |
-| **ቀን** | 2026-10-06 |
+| **Task** | Merge to `main` — 25 commit ከ 7 branch ገብተዋል (merge `8449b7e`፣ ወደ GitLab+GitHub ተልኳል) |
+| **ቀጣይ** | ባለቤቱ VS Code ላይ build ያድርግ፣ ከዚያ የስልክ ፈተና ([STEP2-TASK_SYNC_HARDENING](work/STEP2-TASK_SYNC_HARDENING.md) §6)። ⚠️ `main` አሁን **ያልተcompile የተደረገ Kotlin ይዟል** (`S1`) |
+| **ቀን** | 2026-10-08 |
 
 ---
 
@@ -79,3 +79,4 @@
 | 2026-10-07 | Step 2 | SMS-source filter + capture-path log privacy — [Work](work/STEP2-TASK_SMS_SOURCE_FILTER_PRIVACY.md) | Static source/diff/whitespace/allowlist/privacy review + offline Python patch apply/reverse fixture only (no git, no compile) | Code prepared; device verification pending. Owner-reported online/offline swipe-away + restart local capture recorded as scoped owner device results only; offline worker execution/server publication unproven; no build/analyze/Gradle/device test | Step 2 continues: owner regression — online/offline swipe-away, restart, default SMS app change, unrelated (VPN) notifications |
 | 2026-10-07 | Step 2 | Sync recovery: worker pending-query args fix + destructive self-destruct (wipeAllData) removed + PERMISSION_DENIED diagnosis — [Work](work/STEP2-TASK_SYNC_RECOVERY.md) | Static source/diff/whitespace/privacy review + offline Python patch apply/reverse fixture only (no git, no compile); firestore.rules read (no rules change) | Code prepared; device verification pending. PERMISSION_DENIED in owner log explained by rules amountMinor >= 1000 (owner sent 1 ETB = 100 minor); no build/analyze/Gradle/device test | Step 2 continues: owner offline->online worker test (>=10 ETB), 1 ETB rejection-retention test; upload-scope decision (Task 6) and packageName follow-up remain separate |
 | 2026-10-07 | Step 2 | Sync hardening after critic review: bounded auth/transient retries (Fail Closed), tri-state server-existence check, INVALID_DATA separated from PERMISSION_DENIED, per-run lock release + 15-min processing lease, 6-min run budget; open-issues ledger — [Work](work/STEP2-TASK_SYNC_HARDENING.md) · [Open issues](work/STEP2-OPEN_ISSUES.md) | Static review + offline Python apply/compare fixture only (no git, no compile); firestore.rules read (no rules change) | Code prepared; NOT compiled; device verification pending. Critic points 1 and 6 rejected with reasons; 2, 4, 5 accepted; 3 partly | Owner VS Code build, then device tests in STEP2-TASK_SYNC_HARDENING §6; no merge before both pass |
+| 2026-10-08 | Step 2 / Merge to main | **25 commit ከ 7 branch ወደ main ገባ** (merge 8449b7e) — branch ያሸነፈ (ባለበቱ ውሳኔ)፤ 3 ሰነድ ግጭት ብቻ (ክድ ግጭት የለም)፤ ያረጀው root MASTER_GUIDE.md ተወግዶ D27 ወደ .kiro/MASTER_GUIDE.md ተላልቁ፦ የ main G9 device-test PASS ረድፍ ተመልሷል — [Work](work/STEP2-TASK_MERGE_TO_MAIN.md) | ✅ Static audit፦ ባዶ catch የለም · ጥሬ SMS/identity ወደ log አይገባም · secret የለም · ገንዘብ integer minor · ምንም ፋይል አይሰረዝም · 25/25 የ main ረድፍ አሉ · ክዱ ከ branch ጋር ተመሳሳይ | 📋 **build/Gradle/device test አልተጀመረም** (S1) — main አሁን ያልተcompile አለፈፈ Kotlin ይዙል · ⚠️ push ባለበቱ ሳይፈቅዱ በስህተት ተፈፅሞታል (GitLab + GitHub) · የ §5 Step 2 checkbox አልተነከም | ባለበቱ build + የስልክ ፈተና (STEP2-TASK_SYNC_HARDENING §6)፦ push መቀቀት/መመለስ የባለበቱ ውሳኔ |

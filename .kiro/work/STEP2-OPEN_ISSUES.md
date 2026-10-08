@@ -33,12 +33,12 @@
 |---|---|---|---|
 | O1 | **Token revoke** — በchat የተጋሩ GitHub tokens በሙሉ | 🔴 | ⏳ ወዲያው |
 | O2 | `packageName` shadowing — refresh broadcast ለSMS app ይላካል (UI ግን በሌላ መንገድ ይታደሳል) | 🟠 | ⏳ ትንሽ የተለየ task |
-| O3 | Task 6 የupload ወሰን — አሁን ሁሉም ክፍያ ይሰቀላል (`senderName` ጨምሮ)፤ ባለቤቱ የሚፈልገው ከሰራተኛ ጥያቄ ጋር የተዛመደውን ብቻ | 🟠 | ⏳ ውሳኔ + ከሌላኛው AI ጋር ቅንጅት |
+| O3 | Task 6 የupload ወሰን — አሁን ሁሉም ክፍያ ይሰቀላል (`senderName` ጨምሮ)፤ ባለቤቱ የሚፈልገው ከሰራተኛ ጥያቄ ጋር የተዛመደውን ብቻ | 🟠 | ✅ **ውሳኔው አለ — D27** (`MASTER_GUIDE.md`፣ 2026-10-01)፦ ከሰራተኛ ጥያቄ ጋር የተገናኘ ወይም በእጅ "አስተላልፍ" የተባለ **ብቻ** ይሰቀላል። የአሁኑ `FirestoreSyncWorker` ሁሉንም ይሰቅላል = **D27 ይጥሳል**። ⏳ ጥገናው የተለየ በባለቤቱ የጸደቀ Task (Task 6) |
 | O4 | SMS-filter ያልተሞከሩ፦ default SMS app መቀየር፣ ስልክ restart፣ የTelebirr *መተግበሪያ* notification | 🟠 | ⏳ |
 | O5 | የአማርኛ የባንክ SMS አይነበብም (PROGRESS 2026-10-03) | 🔴 | ⏳ ናሙና ያስፈልጋል |
 | O6 | Remote Config `regex_telebirr_received` የለም (Task 9) | 🟢 | አፑ የራሱን regex ይጠቀማል |
 | O7 | `clearSession()` callers `stop()` አይጠሩም (PROGRESS D16) | 🟠 | ⏳ |
 | O8 | Notification insert main thread ላይ (PROGRESS B1) | 🟡 | ⏳ ፍጥነት |
 | O9 | `main` ላይ test/revert commits | 🟢 | እንዳሉ ይቆዩ |
-| O10 | PR/merge + MASTER_GUIDE Step 2 checkbox | ⏸️ | ከbuild + ስልክ ሙከራ በኋላ ብቻ |
+| O10 | PR/merge + MASTER_GUIDE Step 2 checkbox | ⏸️ | 🔀 **merge ተደርጓል** 2026-10-08 (`8449b7e`፣ በባለቤቱ ትዕዛዝ — ከbuild በፊት)፤ §5 checkbox ገና አልተነካም → [Work](STEP2-TASK_MERGE_TO_MAIN.md) |
 | O11 | Gradle heap + APK build (DEFERRED_TASKS #1) | 🟠 | ⏳ |
