@@ -483,6 +483,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 - [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል)
 - [ ] **Firestore path fix** — [.kiro/work/STEP2-TASK_FIRESTORE_PATH.md](work/STEP2-TASK_FIRESTORE_PATH.md) (📋 ኮድ ተጽፏል፣ በስልክ ገና አልተፈተነም)
 - [ ] **Owner local ledger** (ባለቤቱ የገባ ክፍያ ከስልክ ያያል) — [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) (📋 ኮድ ተጽፏል፣ branch `feature/owner-local-totals`፣ ሥራ A ማስተካከያ 2 — የላኪ ስም ፈተና ይቀራል)
+- [ ] **Logout listener stop (G18)** — [work/STEP2-TASK_LOGOUT_LISTENER_STOP.md](work/STEP2-TASK_LOGOUT_LISTENER_STOP.md) (📋 ኮድ ተጽፏል፣ analyze/በስልክ አልተፈተነም። G1 — `signOut()`/native businessId — **አልተዘጋም**)
+- [ ] **Ledger signal package fix (O2)** — [work/STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md](work/STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md) (📋 ኮድ ተጽፏል፣ **አልተcompile ተደረገም**። "ወዲያው አድስ" ምልክት ወደ SMS አፑ ይላክ ነበር)
 - [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
 - [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
 - [ ] Screen off / Doze survival

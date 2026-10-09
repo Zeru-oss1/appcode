@@ -306,9 +306,15 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         // Foreground UI refresh is independent of Firestore success.
                         // The broadcast carries no payment data or identity; MainActivity
                         // converts it to a MethodChannel tick only while Flutter is alive.
+                        //
+                        // setPackage MUST be PayBirr's own package. The local `packageName`
+                        // above (line ~177) is the SMS app that posted the notification
+                        // (sbn.packageName) and it SHADOWS Context.packageName — sending it
+                        // there delivered the signal to the SMS app, where no PayBirr
+                        // receiver exists, so the tick was silently dropped (open issue O2).
                         sendBroadcast(
                             Intent(MainActivity.ACTION_LOCAL_LEDGER_CHANGED)
-                                .setPackage(packageName)
+                                .setPackage(applicationContext.packageName)
                         )
                         diagnostic("UI_LEDGER_SIGNAL_SENT")
 

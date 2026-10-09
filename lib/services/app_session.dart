@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'payment_limit_service.dart';
+import 'payment_messages_service.dart';
 import 'pin_service.dart';
 
 /// AppSession — single source of truth for all session/user data.
@@ -108,6 +109,31 @@ class AppSession {
     );
   }
 
+  // ─── _stopPaymentListeners ────────────────────────────────────────────────
+  /// ማንነት ሲፈርስ (logout · switch account · delete account) ንቁ የሆነው የ Firestore
+  /// paymentEvents listener **ይቆም** — RDP-25 ④ · RUNTIME_DATA_POLICY §4.1።
+  ///
+  /// ያለበለዚያ ከወጡ በኋላ የአሮጌው ንግድ listener ይቀጥላል፦
+  ///   - የአሮጌው ንግድ ክፍያ ወደ UI ሊመጣ ይችላል (stale / cross-identity)
+  ///   - በየ snapshot Firestore read ይበላል → Spark 50k/ቀን quota (Rule 21)
+  ///
+  /// `stop()` ምን ያደርጋል፦ subscription cancel · cached messages clear ·
+  /// generation++ (የዘገዩ callback ይወድቃሉ)። broadcast controller **አይዘጋም**፣
+  /// ስለዚህ ዳግም ሲገቡ `init(businessId)` እንደገና ይጀምራል።
+  ///
+  /// try/catch ግዴታ ነው፦ listener teardown ቢወድቅ logout መቆም የለበትም።
+  /// ባዶ catch የተከለከለ — ሁሌም log (Rule 8)። log ላይ payload/raw SMS አይገባም።
+  static void _stopPaymentListeners(String reason) {
+    try {
+      PaymentMessagesService().stop();
+      debugPrint('[AppSession] Firestore payment listener stopped — $reason');
+    } catch (e) {
+      debugPrint(
+        '[AppSession] payment listener stop failed ($reason): ${e.runtimeType}',
+      );
+    }
+  }
+
   // ─── deleteAccount ────────────────────────────────────────────────────────
   /// Delete Account — ሁሉም local data ይሰረዛል (ወደ ቅድመ-ምዝገባ state ይመለሳል)।
   ///
@@ -117,6 +143,9 @@ class AppSession {
   /// TODO: Replace with Firebase Auth.currentUser.delete() + Firestore cleanup
   ///       when Firebase is connected.
   static Future<void> deleteAccount() async {
+    // የአሮጌው ንግድ listener መጀመሪያ ይቆም — ከዚያ local data ይሰረዝ (§4.1 "መለያ መሰረዝ")
+    _stopPaymentListeners('deleteAccount()');
+
     final prefs = await SharedPreferences.getInstance();
 
     // ── ሁሉም fields ይሰረዛሉ ───────────────────────────────────────
@@ -165,6 +194,10 @@ class AppSession {
   /// This is 100% LOCAL cleanup - no Firestore/Firebase cloud data
   /// (profile, business, payments, connections) is ever touched here.
   static Future<void> clearAccountScopedLocalState() async {
+    // አዲስ Firebase account ገብቷል — የአሮጌው account listener ወዲያው ይቆም
+    // (§4.1 "መለያ መቀየር")። የአሮጌው ንግድ ክፍያ ወደ አዲሱ session አይገባም።
+    _stopPaymentListeners('clearAccountScopedLocalState()');
+
     final prefs = await SharedPreferences.getInstance();
 
     await prefs.remove(keyFullName);
@@ -206,6 +239,10 @@ class AppSession {
   ///
   /// TODO: Replace with Firebase Auth.signOut() when Firebase is connected.
   static Future<void> clearSession() async {
+    // 🔴 G18 — መጀመሪያ listener ይቆም፣ ከዚያ session ይጠረግ (RDP-25 ④ · RDP-29 ②)።
+    // ቅደም ተከተል አስፈላጊ ነው፦ ግማሽ የተጠረገ ማንነት ላይ callback መድረስ የለበትም።
+    _stopPaymentListeners('clearSession() — logout');
+
     final prefs = await SharedPreferences.getInstance();
 
     // ── የሚሰረዙ fields (session-only data) ─────────────────────────
