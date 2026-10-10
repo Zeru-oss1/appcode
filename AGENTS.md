@@ -1,7 +1,7 @@
 # AGENTS.md — PayBirr
 
 > 🇪🇹 **ለባለቤቱ፦** ይህ ፋይል ከ VS Code **ውጭ** ላሉ AI ነው (Codex · Cursor · Copilot · Jules · GitHub-connected chat)።
-> በእንግሊዘኛ የተጻፈው **ሆን ተብሎ ነው** — አብዛኛው AI በእንግሊዘኛ ህግን በተሻለ ይከተላል።
+> በእንግሊዘኛ የተጻፈው **ሆን ተብሎ ነው** — አብዛኛው AI በእንግሊዝኛ ህግን በተሻለ ይከተላል።
 > ሙሉው መመሪያ በአማርኛ [`CLAUDE.md`](CLAUDE.md) እና [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) ላይ ነው።
 
 ---
@@ -11,6 +11,8 @@
 1. **`.kiro/PROGRESS.md`** — read the **last row**. It tells you where the work stands.
 2. **`CLAUDE.md`** — the full, authoritative rulebook (Amharic). **Read it.**
 3. **`.kiro/MASTER_GUIDE.md` §5** — only the section for the Step/Task you were asked to do.
+
+➕ **Required for every Step 2 session:** read [`.kiro/work/STEP2-OPEN_ISSUES.md`](.kiro/work/STEP2-OPEN_ISSUES.md), including [the latest owner G1 decision](.kiro/work/STEP2-OPEN_ISSUES.md#g1-owner-decision). Owner decision dated 2026-10-10: **App Lock is NOT Logout** (keep authenticated owner/business binding and authorized capture; PIN-gated UI). **Full Sign out IS Logout** (Firebase signOut; revoke active native/in-memory capture/sync scope; preserve tenant-scoped local payment records). O12/G1 + O16 are the current task; O13/H1 follows separately; O14 PIN UX and O15 external audit remain deferred. Do not claim G1 is fixed or apply the incomplete chat diff. Do not attribute the 15 rows to A without record-level evidence. Read the linked decision for exact warnings, scope, races and acceptance tests. This is documentation/owner-decision routing, not proof of implementation or blanket approval for unrelated tasks.
 
 ➕ **Also required if your task touches storage, sync, offline behaviour, logout, clear-data or retention:**
 **`.kiro/RUNTIME_DATA_POLICY.md`** — the authority for runtime and data behaviour. Its §10 lists **CURRENT GAPS**: real bugs in today's code. 🚫 Never copy a gap, and never treat current buggy behaviour as policy.
