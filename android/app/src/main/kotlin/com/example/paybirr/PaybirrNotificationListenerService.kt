@@ -21,6 +21,15 @@ import com.google.firebase.auth.FirebaseAuth
  * 3. Dual-key storage (business_id + auth_uid) for cross-account protection
  * 4. Fail-closed if unauthenticated (Rule 2)
  *
+ * G1 / O12 (capture scope, RDP-30):
+ * - The UID-bound scope (business_id + business_owner_uid + scope_established_at)
+ *   is checked right after the package gate and BEFORE any notification content
+ *   (title, text, extras) is read. No valid scope -> nothing is read or stored.
+ * - Replay protection: a notification posted before the scope was established
+ *   (postTime) is dropped, and MessagingStyle messages whose own timestamp is
+ *   before the scope are dropped too.
+ * - Stale protection: the scope is re-checked right before the SQLite insert.
+ *
  * CONSTRAINT: NO SharedPreferences business_id fallback.
  * If FirebaseAuth.currentUser is null, SMS is DROPPED.
  */
@@ -73,6 +82,48 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     // Always emitted: fixed failure code, status or exception class only.
     private fun diagnosticFailure(code: String) {
         Log.w("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+    }
+
+    /**
+     * G1: the capture scope for THIS callback, or null (fail closed).
+     * Requires a signed-in FirebaseAuth user AND a complete scope bound to that uid.
+     * Reads no notification content. Logs fixed codes only.
+     */
+    private fun resolveCaptureScope(): EncryptedPrefsManager.BusinessScope? {
+        return try {
+            val authUid = firebaseAuth?.currentUser?.uid
+            if (authUid.isNullOrBlank()) {
+                diagnosticFailure("CAPTURE_AUTH_MISSING")
+                return null
+            }
+            val scope = EncryptedPrefsManager.getValidScope(applicationContext, authUid)
+            if (scope == null) {
+                diagnosticFailure("CAPTURE_SCOPE_MISSING")
+                return null
+            }
+            diagnostic("CAPTURE_SCOPE_PRESENT")
+            scope
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** G1: true only if the same uid, business and binding time are still current. */
+    private fun isScopeStillCurrent(scope: EncryptedPrefsManager.BusinessScope): Boolean {
+        return try {
+            val current = EncryptedPrefsManager.getValidScope(
+                applicationContext,
+                firebaseAuth?.currentUser?.uid,
+            )
+            current != null &&
+                current.ownerUid == scope.ownerUid &&
+                current.businessId == scope.businessId &&
+                current.establishedAtMs == scope.establishedAtMs
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
     }
 
     private enum class SmsSource { DEFAULT_SMS_APP, TRUSTED_FALLBACK, REJECTED }
@@ -181,7 +232,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         diagnostic("CAPTURE_CALLBACK_RECEIVED")
         diagnostic("CAPTURE_PACKAGE_GATE_PASSED source=${smsSource.name}")
 
+        // ── 1b. CAPTURE SCOPE GATE (G1, fail closed) ──
+        // Runs BEFORE any notification content is read. Logged out, no business,
+        // incomplete scope or another owner's scope -> drop: nothing read, stored,
+        // queued or synced.
+        val scope = resolveCaptureScope() ?: return
+        val authUid = scope.ownerUid
+        val businessId = scope.businessId
+
+        // Replay protection: a notification posted before this scope existed (e.g. an
+        // old grouped SMS re-posted after login) is never assigned to this owner.
         val timestamp = sbn.postTime
+        if (timestamp < scope.establishedAtMs) {
+            diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=POST_TIME")
+            return
+        }
+
         val notification = sbn.notification
         val extras = notification.extras
 
@@ -202,7 +268,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
         // ── 3. Deep Extraction ──
         // One notification can carry SEVERAL SMS bodies, so each is kept separate.
-        val segments = extractSegments(notification)
+        val segments = extractSegments(notification, scope.establishedAtMs)
         if (segments.isEmpty()) {
             diagnostic("CAPTURE_SEGMENTS_EMPTY")
             return
@@ -213,29 +279,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
         }
 
-        // ── 4. CRYPTOGRAPHIC AUTH CHECK (Rule 2: Fail-Closed) ──
+        // ── 4. PARSE + STORE under the scope resolved in 1b (Rule 2: Fail-Closed) ──
         try {
-            // FIX #2: Use FirebaseAuth.currentUser (NOT SharedPreferences)
-            val currentUser = firebaseAuth?.currentUser
-            
-            if (currentUser == null) {
-                diagnosticFailure("CAPTURE_AUTH_MISSING")
-                return
-            }
-            
-            val authUid = currentUser.uid
-            diagnostic("CAPTURE_AUTH_PRESENT")
-            
-            // FIX #3: Get business_id from EncryptedPrefs (still needed for business context)
-            val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
-            
-            if (businessId.isNullOrBlank()) {
-                diagnosticFailure("CAPTURE_BUSINESS_MISSING")
-                return
-            }
-
-            diagnostic("CAPTURE_BUSINESS_PRESENT")
-
             // SMS sender 127 is Telebirr. Samsung wraps sender titles in invisible
             // Unicode format marks, so normalize before choosing the parser.
             val providerHint = when (normalizeSender(sender)) {
@@ -270,6 +315,12 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             }
             if (toStore.isEmpty()) {
                 diagnostic("CAPTURE_NOTHING_ELIGIBLE_TO_STORE")
+                return
+            }
+
+            // Stale protection: sign-out / account change while this callback ran.
+            if (!isScopeStillCurrent(scope)) {
+                diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_BEFORE_STORE")
                 return
             }
 
@@ -456,33 +507,50 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
      * MessagingStyle and BigText are never truncated, so they are preferred; a preview
      * that is only a shortened copy of a fuller segment is dropped. Pure in-memory
      * string work — no I/O, so it stays cheap on the listener callback (Rule 9).
+     *
+     * G1 replay protection: a MessagingStyle message whose own timestamp is earlier
+     * than [notBeforeMs] (the scope binding time) is skipped. When any message was
+     * skipped, the mirror fields (TEXT_LINES, BIG_TEXT, TEXT, SUB_TEXT, INFO_TEXT and
+     * the deep-text fallback) are NOT read, because they may repeat the old message.
      */
-    private fun extractSegments(notification: Notification): List<String> {
+    private fun extractSegments(notification: Notification, notBeforeMs: Long): List<String> {
         val extras = notification.extras
         val raw = ArrayList<String>()
+        var droppedBeforeScope = 0
 
         // MessagingStyle (Google Messages and newer OEM SMS apps): one full, untruncated
         // body per message. Read straight from the extras bundle — the framework's own
         // extractor is not public API — and guarded, since the layout is OEM-dependent.
         try {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { entry ->
-                val body = (entry as? Bundle)?.getCharSequence("text")?.toString()
-                if (!body.isNullOrBlank()) raw.add(body)
+                val bundle = entry as? Bundle
+                val messageTime = bundle?.getLong("time", 0L) ?: 0L
+                if (messageTime > 0L && messageTime < notBeforeMs) {
+                    droppedBeforeScope++
+                } else {
+                    val body = bundle?.getCharSequence("text")?.toString()
+                    if (!body.isNullOrBlank()) raw.add(body)
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "⚠️ MessagingStyle extras skipped: ${e.javaClass.simpleName}")
         }
 
-        // InboxStyle: one entry per message in the group.
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
-            line?.toString()?.let { raw.add(it) }
-        }
+        val skipMirrorFields = droppedBeforeScope > 0
+        if (skipMirrorFields) {
+            diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=MESSAGE_TIME count=$droppedBeforeScope")
+        } else {
+            // InboxStyle: one entry per message in the group.
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
+                line?.toString()?.let { raw.add(it) }
+            }
 
-        // Full single body first, then the collapsed (possibly truncated) one.
-        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(it) }
-        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(it) }
-        extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(it) }
-        extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(it) }
+            // Full single body first, then the collapsed (possibly truncated) one.
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(it) }
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(it) }
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(it) }
+            extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(it) }
+        }
 
         // Longest first, so a preview is always compared against the full body.
         val ordered = raw.map { it.trim() }
@@ -499,7 +567,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
 
         // Fail-safe: if nothing could be separated, fall back to the old combined read.
-        if (kept.isEmpty()) {
+        if (kept.isEmpty() && !skipMirrorFields) {
             val combined = extractDeepText(notification)
             if (combined.isNotBlank()) return listOf(combined)
         }

@@ -30,6 +30,9 @@ class MainActivity : FlutterActivity() {
         private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
         const val ACTION_LOCAL_LEDGER_CHANGED =
             "com.example.paybirr.LOCAL_LEDGER_CHANGED"
+
+        // O19 / G1: bounded failed-events list for the owner UI (Rule 9).
+        private const val FAILED_EVENTS_UI_LIMIT = 100
         
         // Order 5: Standard Firestore auto-ID format (exactly 20 alphanumeric)
         private val FIRESTORE_AUTO_ID_REGEX = Regex("^[A-Za-z0-9]{20}$")
@@ -90,7 +93,9 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "getPersistentBusinessId" -> {
                     try {
-                        val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
+                        // G1: only the scope bound to the CURRENT uid is ever returned.
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                        val businessId = EncryptedPrefsManager.getScopedBusinessId(applicationContext, uid)
                         result.success(businessId)
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ getPersistentBusinessId failed (Keystore/EncryptedPrefs error)", e)
@@ -100,8 +105,9 @@ class MainActivity : FlutterActivity() {
 
                 "clearPersistentBusinessId" -> {
                     try {
-                        EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
-                        result.success(true)
+                        FirestoreSyncWorker.cancel(applicationContext)
+                        val committed = EncryptedPrefsManager.clearBusinessScope(applicationContext)
+                        result.success(committed)
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ clearPersistentBusinessId failed (Keystore/EncryptedPrefs error)", e)
                         result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
@@ -118,12 +124,21 @@ class MainActivity : FlutterActivity() {
         syncQueueChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getFailedEvents" -> {
-                    // Read-only query for UI display
+                    // Read-only query for UI display. O19 / G1: scoped to the current
+                    // uid + uid-bound business; no scope -> empty list (no global fallback).
                     try {
+                        val scope = resolveOwnerScope()
+                        if (scope == null) {
+                            result.success(emptyList<Any>())
+                            return@setMethodCallHandler
+                        }
                         val db = NativePaymentDatabase(applicationContext)
-                        val failed = db.getFailedEvents()
-                        db.close()
-                        
+                        val failed = try {
+                            db.getFailedEventsForOwner(scope.first, scope.second, FAILED_EVENTS_UI_LIMIT)
+                        } finally {
+                            db.close()
+                        }
+
                         result.success(failed)
                         Log.d(TAG, "📋 UI query: ${failed.size} failed events")
                     } catch (e: Exception) {
@@ -232,11 +247,47 @@ class MainActivity : FlutterActivity() {
                             // Continue anyway - format validation is not critical
                         }
                         
-                        // Step 1: Write to EncryptedSharedPreferences
-                        EncryptedPrefsManager.savePersistentBusinessId(applicationContext, businessId)
+                        // G1 / O12: the scope is bound to the CURRENT FirebaseAuth uid.
+                        // No signed-in user -> nothing is stored (fail closed).
+                        val authUid = FirebaseAuth.getInstance().currentUser?.uid
+                        if (authUid.isNullOrBlank()) {
+                            Log.w("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_REJECTED reason=AUTH_MISSING")
+                            result.error("AUTH_MISSING", "No signed-in user", null)
+                            return@setMethodCallHandler
+                        }
+                        // Optional caller check: Dart passes the uid it resolved the business
+                        // for. A different signed-in uid means a stale call -> reject.
+                        val expectedOwnerUid = call.argument<String>("ownerUid")
+                        if (!expectedOwnerUid.isNullOrBlank() && expectedOwnerUid != authUid) {
+                            Log.w("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_REJECTED reason=OWNER_MISMATCH")
+                            result.error("OWNER_MISMATCH", "Signed-in user changed", null)
+                            return@setMethodCallHandler
+                        }
+
+                        // Same uid + same business already bound -> keep its binding time
+                        // (a PIN re-entry after app-lock must not move the replay boundary).
+                        val existing = EncryptedPrefsManager.getValidScope(applicationContext, authUid)
+                        val establishedAtMs = if (existing != null && existing.businessId == businessId) {
+                            existing.establishedAtMs
+                        } else {
+                            System.currentTimeMillis()
+                        }
+
+                        // Step 1: Atomic write business_id + business_owner_uid + scope_established_at
+                        val committed = EncryptedPrefsManager.setBusinessScope(
+                            applicationContext,
+                            businessId,
+                            authUid,
+                            establishedAtMs,
+                        )
+                        if (!committed) {
+                            result.error("SCOPE_SAVE_FAILED", "Capture scope was not stored", null)
+                            return@setMethodCallHandler
+                        }
                         Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_RETURNED")
-                        
-                        // Step 2: Schedule FirestoreSyncWorker (CRITICAL for Sub-Task 1.4.4 & 1.4.11)
+
+                        // Step 2: Explicit reschedule after a valid binding, so rows kept
+                        // `pending` during a signed-out period are retried for THIS owner.
                         FirestoreSyncWorker.schedule(applicationContext)
                         Log.d(TAG, "📅 FirestoreSyncWorker scheduled (zero-cost check on empty queue)")
                         
@@ -249,8 +300,20 @@ class MainActivity : FlutterActivity() {
 
                 "clearBusinessId", "clearAuthData" -> {
                     try {
-                        EncryptedPrefsManager.clearPersistentBusinessId(applicationContext)
-                        result.success(true)
+                        // G1: stop sync work first; a cancelled run unlocks its own rows
+                        // back to `pending`. Rows are never deleted.
+                        try {
+                            FirestoreSyncWorker.cancel(applicationContext)
+                        } catch (e: Exception) {
+                            Log.w("PaybirrCaptureDiag", "SYNC_WORK_CANCEL_FAILED error=${e.javaClass.simpleName}")
+                        }
+                        val committed = EncryptedPrefsManager.clearBusinessScope(applicationContext)
+                        if (committed) {
+                            result.success(true)
+                        } else {
+                            Log.w("PaybirrCaptureDiag", "IDENTITY_SCOPE_CLEAR_FAILED")
+                            result.error("SCOPE_CLEAR_FAILED", "Capture scope was not cleared", null)
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ clearBusinessId/clearAuthData failed (Keystore/EncryptedPrefs error)", e)
                         result.error("ENCRYPTED_PREFS_ERROR", e.message ?: "EncryptedSharedPreferences failure", e.stackTraceToString())
@@ -304,12 +367,12 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Owner scope for local reads. Resolved NATIVELY (never trusted from Dart):
-     * FirebaseAuth uid + EncryptedPrefs business_id. Fail closed -> null (Rule 2/18).
-     * Returns Pair(businessId, authUid).
+     * FirebaseAuth uid + the EncryptedPrefs scope bound to that uid (G1).
+     * Fail closed -> null (Rule 2/18). Returns Pair(businessId, authUid).
      */
     private fun resolveOwnerScope(): Pair<String, String>? {
         val uid = FirebaseAuth.getInstance().currentUser?.uid
-        val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
+        val businessId = EncryptedPrefsManager.getScopedBusinessId(applicationContext, uid)
         if (uid.isNullOrBlank() || businessId.isNullOrBlank()) {
             Log.i("PaybirrCaptureDiag", "UI_LEDGER_SCOPE_MISSING authPresent=${!uid.isNullOrBlank()} businessPresent=${!businessId.isNullOrBlank()}")
             return null

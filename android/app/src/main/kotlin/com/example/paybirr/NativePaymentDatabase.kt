@@ -352,7 +352,13 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
     // ─── Utility Methods ──────────────────────────────────────────────────────
 
-    fun getAndLockPendingSync(businessId: String, limit: Int = 490): List<Map<String, Any?>> {
+    /**
+     * G1 / O12: locks only rows that belong to BOTH [businessId] AND [authUid].
+     * Rows of any other owner, and legacy rows without auth_uid, are never selected,
+     * locked, rewritten or uploaded by this run.
+     */
+    fun getAndLockPendingSync(businessId: String, authUid: String, limit: Int = 490): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
         val db = writableDatabase
         db.beginTransaction()
         return try {
@@ -365,10 +371,11 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 // PROCESSING is a LEASE: a row locked by another run is taken over only when
                 // its lock (last_sync_attempt, set below when locking) is older than
                 // PROCESSING_LEASE_MS, i.e. that run was killed. A live run keeps its rows.
-                "$COL_BUSINESS_ID = ? AND ($COL_SYNC_STATUS IN (?, ?) OR " +
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND ($COL_SYNC_STATUS IN (?, ?) OR " +
                     "($COL_SYNC_STATUS = ? AND ($COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?)))",
                 arrayOf(
                     businessId,
+                    authUid,
                     STATUS_PENDING,
                     STATUS_SYNCING,
                     STATUS_PROCESSING,
@@ -510,6 +517,30 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 "AND $COL_CREATED_AT >= ? AND $COL_CREATED_AT < ? AND $incomingOnlyClause " +
                 "GROUP BY $COL_SYNC_STATUS",
             arrayOf(businessId, authUid, fromMs.toString(), toMs.toString())
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * O19 / G1: `failed` rows of ONE business + ONE auth user only (Rule 18), newest
+     * first, bounded by LIMIT (Rule 9). Blank scope -> empty list; there is no global
+     * fallback. Read-only: rows are never changed here.
+     */
+    fun getFailedEventsForOwner(businessId: String, authUid: String, limit: Int): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val safeLimit = limit.coerceIn(1, 200)
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_EVENTS,
+            arrayOf(
+                COL_ID, COL_BUSINESS_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER,
+                COL_TXN_ID, COL_CREATED_AT, COL_SYNC_ATTEMPTS, COL_DEAD_REASON
+            ),
+            "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_SYNC_STATUS = ?",
+            arrayOf(businessId, authUid, STATUS_FAILED),
+            null, null,
+            "$COL_CREATED_AT DESC",
+            safeLimit.toString()
         )
         return cursorToMapList(cursor)
     }

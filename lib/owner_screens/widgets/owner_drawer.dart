@@ -6,6 +6,7 @@ import 'package:paybirr/owner_screens/payment_premium_page.dart';
 import 'package:paybirr/services/app_session.dart';
 import 'package:paybirr/services/account_switch_service.dart';
 import 'package:paybirr/auth_screens/login/login_page.dart';
+import 'package:paybirr/owner_screens/widgets/owner_session_actions.dart';
 
 Widget buildOwnerDrawer({
   required BuildContext context,
@@ -68,17 +69,36 @@ Widget buildOwnerDrawer({
                 ),
               ],
 
-              // ── Logout ──────────────────────────────────────────────
+              // ── G1: Lock app (session + capture stay active) ─────────────
+              _DrawerTile(
+                iconData: Icons.lock_outline_rounded,
+                iconColor: AppColors.blue,
+                iconBg: Color(0xFFE8F0FE),
+                title: isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
+                subtitle: isAmharic
+                    ? 'ክፍያዎችን መቀበል ይቀጥላል። ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
+                    : 'Payments keep being received. PIN needed to return.',
+                onTap: () async {
+                  Navigator.pop(context);
+                  await lockOwnerApp(context);
+                },
+              ),
+              const Divider(
+                height: 1,
+                indent: 56,
+                color: AppColors.greyLight,
+              ),
+
+              // ── G1: Full sign out (real Firebase sign-out) ───────────────
               _DrawerTile(
                 iconData: Icons.logout_rounded,
                 iconColor: AppColors.error,
                 iconBg: Color(0xFFFFEBEB),
-                title: isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
-                onTap: () => _showLogoutDialog(
-                  context,
-                  isAmharic: isAmharic,
-                  onLogout: onLogout,
-                ),
+                title: isAmharic ? 'ከአካውንት ሙሉ በሙሉ ውጣ' : 'Sign out completely',
+                onTap: () {
+                  Navigator.pop(context);
+                  confirmFullSignOut(context, isAmharic: isAmharic);
+                },
               ),
             ],
           ),
@@ -94,66 +114,6 @@ Widget buildOwnerDrawer({
               fontSize: 11.5,
               color: AppColors.greyMedium,
               letterSpacing: 0.3,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-// ─── Logout dialog (extracted) ─────────────────────────────────────────────
-
-void _showLogoutDialog(
-  BuildContext context, {
-  required bool isAmharic,
-  required VoidCallback onLogout,
-}) {
-  showDialog(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text(
-        isAmharic ? 'ከአካውንት ውጣ' : 'Logout',
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-      ),
-      content: Text(
-        isAmharic ? 'ከአካውንትዎ መውጣት ይፈልጋሉ?' : 'Are you sure you want to logout?',
-        style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: Text(
-            isAmharic ? 'ሰርዝ' : 'Cancel',
-            style: const TextStyle(color: AppColors.greyDark),
-          ),
-        ),
-        TextButton(
-          onPressed: () async {
-            Navigator.pop(ctx);
-            Navigator.pop(context);
-            // SAME-DEVICE SESSION LOCK (not a full account sign-out):
-            // Firebase Auth is intentionally left signed in so a returning
-            // trusted device can skip OTP. Only the in-app session
-            // (AppSession) is cleared. Route through LoginPage (phone
-            // number entry) - LoginPage itself detects the same trusted
-            // account/device and skips straight to PinLoginScreen without
-            // sending a real OTP. This matches the employee logout flow
-            // (see employee_more_dialogs.dart).
-            await AppSession.clearSession();
-            if (context.mounted) {
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const LoginPage()),
-                (route) => false,
-              );
-            }
-          },
-          child: Text(
-            isAmharic ? 'አዎ፣ ውጣ' : 'Yes, Logout',
-            style: const TextStyle(
-              color: AppColors.error,
-              fontWeight: FontWeight.bold,
             ),
           ),
         ),

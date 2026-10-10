@@ -105,6 +105,23 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
 
+      // G1 / RDP-30: owner capture resumes only with a uid-bound native scope.
+      // After app-lock this is an idempotent local re-bind; after a full
+      // sign-out + OTP it re-binds (recovering businessId once if needed).
+      if (AppSession.role == 'owner') {
+        final bound = await AppSession.ensureOwnerCaptureScope();
+        if (!mounted) return;
+        if (!bound) {
+          // Fail closed: no owner navigation without a valid capture scope.
+          _showError(
+            isAmharicMsg
+                ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                : 'Payment capture could not be started. Please try again.',
+          );
+          return;
+        }
+      }
+
       // ════════════════════════════════════════════════════════════
       // CRITICAL: NAVIGATE IMMEDIATELY (Offline-First!)
       // ════════════════════════════════════════════════════════════

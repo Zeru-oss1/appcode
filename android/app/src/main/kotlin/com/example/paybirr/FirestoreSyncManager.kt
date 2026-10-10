@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -76,6 +77,39 @@ object FirestoreSyncManager {
     }
 
     /**
+     * G1 / O12: true only when the signed-in FirebaseAuth uid equals [authUid] AND the
+     * stored uid-bound scope for that uid still points at [businessId].
+     * Any error -> false (fail closed). Logs fixed codes only.
+     */
+    fun isScopeCurrent(context: Context, businessId: String, authUid: String): Boolean {
+        if (businessId.isBlank() || authUid.isBlank()) return false
+        return try {
+            val currentUid = FirebaseAuth.getInstance().currentUser?.uid
+            if (currentUid.isNullOrBlank() || currentUid != authUid) {
+                false
+            } else {
+                EncryptedPrefsManager.getScopedBusinessId(context, currentUid) == businessId
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "SYNC_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * Reschedules the worker only while the row's scope is still current. After a
+     * sign-out / account change the row stays local and `pending`; the next valid
+     * binding (MainActivity setBusinessId) schedules the worker explicitly.
+     */
+    private fun scheduleIfScopeCurrent(context: Context, businessId: String, authUid: String?) {
+        if (authUid != null && isScopeCurrent(context, businessId, authUid)) {
+            FirestoreSyncWorker.schedule(context)
+        } else {
+            Log.w(TAG, "SYNC_RESCHEDULE_SKIPPED reason=SCOPE_NOT_CURRENT action=KEEP_LOCAL")
+        }
+    }
+
+    /**
      * Attempts an immediate sync to Firestore with strict timeout, pre-flight offline check,
      * and guaranteed document(referenceId) idempotency via transactions.
      */
@@ -83,6 +117,7 @@ object FirestoreSyncManager {
         CoroutineScope(Dispatchers.IO).launch {
             Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_STARTED")
             val db = NativePaymentDatabase(context)
+            var scopedAuthUid: String? = null
             try {
                 val event = db.getEventById(eventId)
                 if (event == null) {
@@ -96,11 +131,26 @@ object FirestoreSyncManager {
                     return@launch
                 }
 
+                // ── G1 SCOPE CHECK (authUid + businessId) ──
+                // The row must belong to the CURRENT signed-in owner and the CURRENT
+                // uid-bound scope. Otherwise: no Firestore write, no reschedule; the row
+                // stays local exactly as it is (never deleted, rewritten or reassigned).
+                val rowAuthUid = event["auth_uid"] as? String
+                val rowBusinessId = event["business_id"] as? String
+                if (rowAuthUid.isNullOrBlank() ||
+                    rowBusinessId != businessId ||
+                    !isScopeCurrent(context, businessId, rowAuthUid)
+                ) {
+                    Log.w(TAG, "SYNC_SCOPE_MISMATCH action=KEEP_LOCAL")
+                    return@launch
+                }
+                scopedAuthUid = rowAuthUid
+
                 // ── PRE-FLIGHT NETWORK CHECK ──
                 if (!isOnline(context)) {
                     Log.w(TAG, "SYNC_PREFLIGHT_OFFLINE action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
-                    FirestoreSyncWorker.schedule(context)
+                    scheduleIfScopeCurrent(context, businessId, scopedAuthUid)
                     return@launch
                 }
 
@@ -130,12 +180,12 @@ object FirestoreSyncManager {
                     Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_TIMEOUT")
                     Log.w(TAG, "SYNC_IMMEDIATE_TIMEOUT action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
-                    FirestoreSyncWorker.schedule(context)
+                    scheduleIfScopeCurrent(context, businessId, scopedAuthUid)
                 } catch (e: Exception) {
                     Log.i("PaybirrCaptureDiag", "SYNC_ATTEMPT_FAILED error=${e.javaClass.simpleName}")
                     Log.w(TAG, "SYNC_IMMEDIATE_FAILED error=${e.javaClass.simpleName} code=${firestoreCode(e)} action=MARK_PENDING_AND_ENQUEUE")
                     db.setPending(eventId)
-                    FirestoreSyncWorker.schedule(context)
+                    scheduleIfScopeCurrent(context, businessId, scopedAuthUid)
                 }
 
             } catch (e: Exception) {
@@ -146,7 +196,7 @@ object FirestoreSyncManager {
                     // Rule 8: never swallow silently — log, then fail closed.
                     Log.e(TAG, "SYNC_MARK_PENDING_AFTER_FATAL_FAILED error=${inner.javaClass.simpleName}")
                 }
-                FirestoreSyncWorker.schedule(context)
+                scheduleIfScopeCurrent(context, businessId, scopedAuthUid)
             } finally {
                 db.close()
             }

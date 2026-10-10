@@ -1,10 +1,29 @@
 // TODO: Replace SharedPreferences with Firebase Auth/Firestore later.
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'firebase_service.dart' as fb;
 import 'payment_limit_service.dart';
 import 'payment_messages_service.dart';
 import 'pin_service.dart';
+
+/// Result of [AppSession.signOutFully] (G1 / O12).
+///
+/// - firebaseSignedOut=false → nothing changed locally; the user is still signed in.
+/// - firebaseSignedOut=true, localCleanupComplete=false → the user IS signed out and
+///   capture is blocked (no auth → native gate fails closed); native scope cleanup is
+///   retried on the next app start.
+class FullSignOutResult {
+  final bool firebaseSignedOut;
+  final bool localCleanupComplete;
+
+  const FullSignOutResult({
+    required this.firebaseSignedOut,
+    required this.localCleanupComplete,
+  });
+}
 
 /// AppSession — single source of truth for all session/user data.
 ///
@@ -40,6 +59,18 @@ class AppSession {
   // TODO: Restore to false when Firebase is connected.
   // For local testing only — set true to see premium UI.
   static bool isPremium = true;
+
+  // ─── G1 / O12 capture scope ────────────────────────────────────────────────────
+  /// Incremented on every identity teardown (full sign-out, account switch,
+  /// account deletion). An async scope bind that started under an older value is
+  /// stale and must not write anything (stale-callback protection).
+  static int scopeGeneration = 0;
+
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
+  static const int _maxNativeCleanupAttempts = 3;
+  static const Duration _scopeRecoveryTimeout = Duration(seconds: 10);
 
   // ─── hasSavedUser ─────────────────────────────────────────────────────────
   /// true = PIN + phoneNumber ሁለቱም ተቀምጠዋል → PinLoginScreen አሳይ (FLOW B)
@@ -134,6 +165,181 @@ class AppSession {
     }
   }
 
+  // ─── _clearNativeCaptureScope ────────────────────────────────────────────
+  /// G1: cancels native sync work and removes the uid-bound native scope
+  /// (business_id + business_owner_uid + scope_established_at) in one commit.
+  /// Bounded retries. Returns true only when native confirmed the commit.
+  /// Never deletes payment rows. Logs fixed codes only (no IDs).
+  static Future<bool> _clearNativeCaptureScope(String reason) async {
+    for (var attempt = 1; attempt <= _maxNativeCleanupAttempts; attempt++) {
+      try {
+        final cleared = await _nativeChannel.invokeMethod<bool>(
+          'clearBusinessId',
+        );
+        if (cleared == true) {
+          debugPrint('[AppSession] NATIVE_SCOPE_CLEARED reason=$reason');
+          return true;
+        }
+        debugPrint(
+          '[AppSession] NATIVE_SCOPE_CLEAR_NOT_COMMITTED reason=$reason '
+          'attempt=$attempt',
+        );
+      } on PlatformException catch (e) {
+        debugPrint(
+          '[AppSession] NATIVE_SCOPE_CLEAR_FAILED reason=$reason '
+          'attempt=$attempt code=${e.code}',
+        );
+      } catch (e) {
+        debugPrint(
+          '[AppSession] NATIVE_SCOPE_CLEAR_FAILED reason=$reason '
+          'attempt=$attempt error=${e.runtimeType}',
+        );
+      }
+    }
+    return false;
+  }
+
+  static bool _isScopeBindCurrent(int generation, String uid) =>
+      generation == scopeGeneration &&
+      FirebaseAuth.instance.currentUser?.uid == uid;
+
+  // ─── ensureOwnerCaptureScope ─────────────────────────────────────────────
+  /// G1 / RDP-30: capture may resume only after login established a valid uid
+  /// AND businessId. Binds the native scope to the CURRENT FirebaseAuth uid.
+  ///
+  /// - Not signed in, not an owner, or cached authUid of another account → false.
+  /// - businessId missing (after full sign-out) → recovered once for this uid.
+  /// - A sign-out / account change during any await makes the call stale → false,
+  ///   nothing is written.
+  /// After app-lock this is an idempotent re-bind (binding time is kept natively).
+  static Future<bool> ensureOwnerCaptureScope() async {
+    final generation = scopeGeneration;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || role != 'owner') {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NOT_OWNER_SESSION');
+      return false;
+    }
+    if (authUid.isNotEmpty && authUid != user.uid) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_REJECTED reason=AUTH_UID_MISMATCH');
+      return false;
+    }
+
+    if (businessId.isEmpty) {
+      String? recovered;
+      try {
+        recovered = await fb.FirebaseService.getUserBusinessId(
+          user.uid,
+        ).timeout(_scopeRecoveryTimeout);
+      } catch (e) {
+        debugPrint(
+          '[AppSession] CAPTURE_SCOPE_RECOVERY_FAILED error=${e.runtimeType}',
+        );
+        return false;
+      }
+      if (!_isScopeBindCurrent(generation, user.uid)) {
+        debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=RECOVERY');
+        return false;
+      }
+      if (recovered == null || recovered.isEmpty) {
+        debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NO_BUSINESS');
+        return false;
+      }
+      businessId = recovered;
+      authUid = user.uid;
+      await save();
+    }
+
+    if (!_isScopeBindCurrent(generation, user.uid)) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=BEFORE_NATIVE');
+      return false;
+    }
+    try {
+      final bound = await _nativeChannel.invokeMethod<bool>('setBusinessId', {
+        'businessId': businessId,
+        'ownerUid': user.uid,
+      });
+      if (!_isScopeBindCurrent(generation, user.uid)) {
+        debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=AFTER_NATIVE');
+        if (FirebaseAuth.instance.currentUser == null) {
+          await _clearNativeCaptureScope('ensureOwnerCaptureScope() stale');
+        }
+        return false;
+      }
+      debugPrint('[AppSession] CAPTURE_SCOPE_BOUND result=${bound == true}');
+      return bound == true;
+    } on PlatformException catch (e) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_FAILED code=${e.code}');
+      return false;
+    } catch (e) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_FAILED error=${e.runtimeType}');
+      return false;
+    }
+  }
+
+  // ─── lockApp ──────────────────────────────────────────────────────────────
+  /// G1 "🔒 አፑን ቆልፍ" — NOT a logout. Firebase session, uid-bound native scope,
+  /// native capture, SQLite queue and sync worker all stay active. Only the UI
+  /// Firestore listener stops; the PIN screen is shown next.
+  static Future<void> lockApp() async {
+    _stopPaymentListeners('lockApp()');
+    debugPrint('[AppSession.lockApp()] UI locked — session and capture kept');
+  }
+
+  // ─── signOutFully ─────────────────────────────────────────────────────────
+  /// G1 "🚪 ከአካውንት ሙሉ በሙሉ ውጣ" — real sign-out.
+  ///
+  /// 1. FirebaseAuth.signOut(). If it throws, NOTHING else changes.
+  /// 2. scopeGeneration++ → in-flight binds become stale.
+  /// 3. Native: sync worker cancelled + uid-bound scope cleared (bounded retry).
+  /// 4. Dart Firestore listener stopped.
+  /// 5. In-memory + persisted businessId cleared. role / authUid / name / phone /
+  ///    PIN are kept for same-uid routing after the next OTP.
+  /// Local payment rows are never deleted, rewritten or uploaded here.
+  static Future<FullSignOutResult> signOutFully() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (e) {
+      debugPrint('[AppSession] SIGN_OUT_FIREBASE_FAILED error=${e.runtimeType}');
+      return const FullSignOutResult(
+        firebaseSignedOut: false,
+        localCleanupComplete: false,
+      );
+    }
+
+    scopeGeneration++;
+    final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
+    _stopPaymentListeners('signOutFully()');
+
+    var prefsCleared = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      prefsCleared = await prefs.remove(keyBusinessId);
+    } catch (e) {
+      prefsCleared = false;
+      debugPrint('[AppSession] SIGN_OUT_PREFS_CLEAR_FAILED error=${e.runtimeType}');
+    }
+    businessId = '';
+
+    final complete = nativeCleared && prefsCleared;
+    debugPrint(
+      '[AppSession.signOutFully()] firebaseSignedOut=true '
+      'localCleanupComplete=$complete',
+    );
+    return FullSignOutResult(
+      firebaseSignedOut: true,
+      localCleanupComplete: complete,
+    );
+  }
+
+  // ─── retryNativeScopeCleanup ──────────────────────────────────────────────
+  /// G1: safe, idempotent retry of native scope cleanup while signed out (e.g.
+  /// on app start after a cleanup failure). Does nothing while a user is signed in.
+  static Future<bool> retryNativeScopeCleanup() async {
+    if (FirebaseAuth.instance.currentUser != null) return false;
+    scopeGeneration++;
+    return _clearNativeCaptureScope('retryNativeScopeCleanup()');
+  }
+
   // ─── deleteAccount ────────────────────────────────────────────────────────
   /// Delete Account — ሁሉም local data ይሰረዛል (ወደ ቅድመ-ምዝገባ state ይመለሳል)।
   ///
@@ -145,6 +351,13 @@ class AppSession {
   static Future<void> deleteAccount() async {
     // የአሮጌው ንግድ listener መጀመሪያ ይቆም — ከዚያ local data ይሰረዝ (§4.1 "መለያ መሰረዝ")
     _stopPaymentListeners('deleteAccount()');
+
+    // G1: invalidate in-flight binds, stop native capture scope + sync work.
+    scopeGeneration++;
+    final nativeCleared = await _clearNativeCaptureScope('deleteAccount()');
+    if (!nativeCleared) {
+      debugPrint('[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE');
+    }
 
     final prefs = await SharedPreferences.getInstance();
 
@@ -162,6 +375,7 @@ class AppSession {
     // PIN removed - handled by PinService
     role = '';
     businessName = '';
+    businessId = '';
     employeeName = '';
     isPremium = false;
 
@@ -197,6 +411,18 @@ class AppSession {
     // አዲስ Firebase account ገብቷል — የአሮጌው account listener ወዲያው ይቆም
     // (§4.1 "መለያ መቀየር")። የአሮጌው ንግድ ክፍያ ወደ አዲሱ session አይገባም።
     _stopPaymentListeners('clearAccountScopedLocalState()');
+
+    // G1: the old account's native capture scope must never serve the new uid.
+    scopeGeneration++;
+    final nativeCleared = await _clearNativeCaptureScope(
+      'clearAccountScopedLocalState()',
+    );
+    if (!nativeCleared) {
+      debugPrint(
+        '[AppSession.clearAccountScopedLocalState()] '
+        'NATIVE_SCOPE_CLEANUP_INCOMPLETE',
+      );
+    }
 
     final prefs = await SharedPreferences.getInstance();
 

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
@@ -170,6 +169,9 @@ class PayBirrApp extends StatelessWidget {
     final currentUser = FirebaseAuth.instance.currentUser;
 
     if (currentUser == null) {
+      // G1: signed out → make sure no capture scope survived an earlier failed
+      // cleanup (retry is safe and idempotent). Capture stays blocked either way.
+      await AppSession.retryNativeScopeCleanup();
       debugPrint('[STARTUP] No Firebase Auth → LoginPage (OTP)');
       return const LoginPage();
     }
@@ -307,8 +309,8 @@ class PayBirrApp extends StatelessWidget {
         );
       }
 
-      // Notify Native Kotlin for SMS processing
-      await _notifyNativeKotlinBusinessId(AppSession.businessId);
+      // G1: bind the native capture scope to THIS uid + business (fail closed).
+      await AppSession.ensureOwnerCaptureScope();
     } else if (AppSession.role == 'employee') {
       if (AppSession.businessName.isEmpty) {
         debugPrint(
@@ -350,19 +352,5 @@ class PayBirrApp extends StatelessWidget {
 
     debugPrint('[STARTUP] FALLBACK → LoginPage');
     return const LoginPage();
-  }
-
-  /// STEP 1: Notify Native Kotlin about businessId for SMS processing
-  Future<void> _notifyNativeKotlinBusinessId(String businessId) async {
-    try {
-      const platform = MethodChannel(
-        'com.example.paybirr/notification_listener',
-      );
-      await platform.invokeMethod('setBusinessId', {'businessId': businessId});
-      debugPrint('[STARTUP] ✅ Native Kotlin notified: $businessId');
-    } catch (e) {
-      debugPrint('[STARTUP] ⚠️ Failed to notify Native Kotlin: $e');
-      // Non-fatal - SMS won't work until next login
-    }
   }
 }

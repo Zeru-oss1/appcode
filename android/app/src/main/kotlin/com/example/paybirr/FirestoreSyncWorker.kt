@@ -104,6 +104,17 @@ class FirestoreSyncWorker(
             Log.i("PaybirrCaptureDiag", "SYNC_WORK_ENQUEUE_RETURNED")
             Log.d(TAG, "📅 Expedited Batch Work scheduled (ExistingWorkPolicy.APPEND_OR_REPLACE, Backoff: 10s EXPONENTIAL)")
         }
+
+        /**
+         * G1 / O12: cancels queued/running sync work on full sign-out, account switch
+         * or account deletion. A cancelled run releases its own `processing` locks in
+         * doWork()'s finally, so every unsent row stays local as `pending`.
+         * Nothing is deleted. The next valid binding schedules a new run explicitly.
+         */
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            Log.i("PaybirrCaptureDiag", "SYNC_WORK_CANCEL_REQUESTED")
+        }
     }
 
     /**
@@ -163,26 +174,28 @@ class FirestoreSyncWorker(
                 FirebaseApp.initializeApp(applicationContext)
             }
 
-            // Retrieve business_id from EncryptedSharedPreferences (Constraint 2)
-            val businessId = EncryptedPrefsManager.getPersistentBusinessId(applicationContext)
-            if (businessId.isNullOrBlank()) {
-                Log.w(TAG, "WORKER_BUSINESS_MISSING action=STOP_KEEP_LOCAL")
-                return ListenableWorker.Result.failure()
-            }
-
             // Auth pre-check BEFORE any row is locked: without a signed-in user every
             // write is rejected. A short bounded retry covers a session that is still being
             // restored; a real sign-out ends the chain (failure) instead of polling.
             // setBusinessId (login flow) enqueues a new run afterwards.
-            if (FirebaseAuth.getInstance().currentUser == null) {
+            val authUid = FirebaseAuth.getInstance().currentUser?.uid
+            if (authUid.isNullOrBlank()) {
                 return retryBounded("AUTH_MISSING", MAX_AUTH_RUN_ATTEMPTS)
+            }
+
+            // G1 / O12: business_id only from the uid-bound scope of THIS uid.
+            // Missing, incomplete or another owner's scope -> stop, keep rows local.
+            val businessId = EncryptedPrefsManager.getScopedBusinessId(applicationContext, authUid)
+            if (businessId.isNullOrBlank()) {
+                Log.w(TAG, "WORKER_SCOPE_MISSING action=STOP_KEEP_LOCAL")
+                return ListenableWorker.Result.failure()
             }
 
             val db = FirebaseFirestore.getInstance()
             val sqliteDb = NativePaymentDatabase(applicationContext)
             val lockedIds = mutableListOf<String>()
             try {
-                syncPending(db, sqliteDb, businessId, lockedIds)
+                syncPending(db, sqliteDb, businessId, authUid, lockedIds)
             } finally {
                 // Only rows locked by THIS run that are still `processing` go back to
                 // `pending` (success, retry, error or cancellation). Nothing is deleted.
@@ -233,12 +246,13 @@ class FirestoreSyncWorker(
         db: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
         businessId: String,
+        authUid: String,
         lockedIds: MutableList<String>,
     ): ListenableWorker.Result {
         val startedAt = SystemClock.elapsedRealtime()
 
-        // Query SQLite and lock up to 490 rows (Constraint 4)
-        val pending = sqliteDb.getAndLockPendingSync(businessId, 490)
+        // Query SQLite and lock up to 490 rows (Constraint 4) of THIS business + uid only
+        val pending = sqliteDb.getAndLockPendingSync(businessId, authUid, 490)
         pending.mapNotNullTo(lockedIds) { it["id"] as? String }
         Log.d(TAG, "WORKER_PENDING_LOCKED count=${pending.size}")
         if (pending.isEmpty()) return ListenableWorker.Result.success()
@@ -250,6 +264,13 @@ class FirestoreSyncWorker(
             if (budgetExceeded(startedAt)) {
                 Log.w(TAG, "WORKER_RUN_BUDGET_REACHED action=RETRY_KEEP_PENDING")
                 return ListenableWorker.Result.retry()
+            }
+
+            // G1: stop at once if the owner signed out / switched during this run.
+            // The finally in doWork() unlocks this run's rows back to `pending`.
+            if (!FirestoreSyncManager.isScopeCurrent(applicationContext, businessId, authUid)) {
+                Log.w(TAG, "WORKER_SCOPE_CHANGED action=STOP_KEEP_LOCAL")
+                return ListenableWorker.Result.failure()
             }
 
             val docs = mutableListOf<PendingDoc>()
@@ -302,6 +323,10 @@ class FirestoreSyncWorker(
 
             // A batch is all-or-nothing: one bad document blocks the whole chunk.
             // Retry this chunk one document at a time so valid payments still upload.
+            if (!FirestoreSyncManager.isScopeCurrent(applicationContext, businessId, authUid)) {
+                Log.w(TAG, "WORKER_SCOPE_CHANGED action=STOP_KEEP_LOCAL")
+                return ListenableWorker.Result.failure()
+            }
             val outcome = syncIndividually(sqliteDb, docs, startedAt)
             outcome.stopWith?.let { return it }
             rejectedStillPending += outcome.rejectedStillPending

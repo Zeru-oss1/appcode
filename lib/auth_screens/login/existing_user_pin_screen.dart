@@ -159,6 +159,23 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       await AppSession.save();
 
+      // G1 / RDP-30: bind the native capture scope to this uid + business.
+      if (AppSession.role == 'owner') {
+        final bound = await AppSession.ensureOwnerCaptureScope();
+        if (!mounted) return;
+        if (!bound) {
+          // Fail closed: no owner navigation without a valid capture scope.
+          setState(() {
+            _isVerifying = false;
+            _hasError = true;
+            _errorMessage = isAmharic
+                ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                : 'Payment capture could not be started. Please try again.';
+          });
+          return;
+        }
+      }
+
       debugPrint(
         '✅ [ExistingUserPin] PIN verified & local credential restored',
       );
