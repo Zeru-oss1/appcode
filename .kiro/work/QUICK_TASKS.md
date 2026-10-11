@@ -66,7 +66,7 @@
 
 | መዝገብ | የሚይዘው |
 |---|---|
-| [`SIDE_TASKS.md`](SIDE_TASKS.md) | ከMASTER_GUIDE ውጭ የተገኙ ስራዎች — 33 ንቁ · 4 ያለቀ |
+| [`SIDE_TASKS.md`](SIDE_TASKS.md) | ከMASTER_GUIDE ውጭ የተገኙ ስራዎች — 34 ንቁ · 4 ያለቀ |
 | [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` gaps · `Q-D1`–`Q-D11` — **POLICY vs GAP** ስልጣን |
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker |
 | [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — **የተለየ ID ስርዓት** |

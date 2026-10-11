@@ -107,6 +107,8 @@
       G1 ሰነድ follow-up፦ RDP-25a (Lock ≠ Logout) · RDP-28 ማስተካከያ (full sign-out → OTP ግዴታ) · RDP-30/`G8` ማካተት · replay ህግ (`postTime` ከ binding በፊት → drop + log) · §4.1 ማስታወሻ · `work/STEP2-TASK_G1_CAPTURE_SCOPE.md`። ማስታወሻ: **መመዝገብ ብቻ** — በዚህ task አልተሰራም። `RUNTIME_DATA_POLICY.md` አልተነካም
 - [ ] **O30** 🟢 | ተራ: 32 | የተገኘው: Step 2 / branch ቆጠራ | ቀን: 2026-10-11
       ነባር local branches፦ `backup-d16` · `g1-test` · `diag/step2-swipe-away-routing` · `feature/owner-local-totals` · `fix/step2-sms-source-filter` · `fix/step2-swipe-away-diagnostics` · `fix/step2-sync-hardening` (+ `cline/732e7`፣ `laser-air` በሌላ worktree)። ማስታወሻ: **የባለቤቱ ውሳኔ። አይሰረዙም።** "አንድ branch" ህግ ከ2026-10-11 ጀምሮ ይሰራል
+- [ ] **O31** 🟢 | ተራ: 34 | የተገኘው: Step 2 / ሰነድ ስራ (ጊት ማጽዳት) | ቀን: 2026-10-11
+      `paybirr-safe-diagnostics.txt` (159,853 byte · 3,480 መስመር) በ repo root ላይ **አልተጠቀለለም** (untracked)፤ `.gitignore` ደግሞ **አይይዘውም** (`git check-ignore` = exit 1)። ይዘቱ `PaybirrCaptureDiag` log ነው። ማስታወሻ: **ከወሰን ውጭ** (`O30` የ branch ጉዳይ አይደለም)። ⚠️ ጥሬ SMS/identity መሆኑ **አልተረጋገጠም** — መጀመሪያ ማረጋገጥ፤ በ `.gitignore` ከመጨመሩ በፊት የባለቤቱ ፈቃድ፤ **መሰረዝ ህግ 4 ፈቃድ ይፈልጋል** → [PRIVACY](STEP2-TASK_SWIPE_AWAY_ROUTING_DIAGNOSTICS.md)
 
 ## ⏸️ የሚጠብቅ
 
