@@ -14,6 +14,14 @@
 
 ⚠️ በ `.kiro/` ውስጥ 110+ ሌሎች `.md` አሉ። **ይቃረናሉ። አትመናቸው።** ስልጣኑ MASTER_GUIDE §0.2 ላይ ነው።
 
+🗂️ **የስራ መዝገቦች — ግዴታ፦**
+
+> Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
+> If you find a problem outside your current task: register it there, do NOT fix it now.
+> Never skip these files.
+
+> 🇪🇹 ማንኛውንም task ከመጀመር በፊት [`work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) እና [`work/QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md) አንብብ፤ ከ task-ህ ውጭ ችግር ካገኘህ **እዚያ መዝግብ፣ አሁን አታስተካክል**፤ እነዚህን ፋይሎች በፍጹም አትዝለል።
+
 🔄 **ይህ ፋይል ሲቀየር** — [`AGENTS.md`](AGENTS.md) እና [`.github/copilot-instructions.md`](.github/copilot-instructions.md) ም **አብረው ይዘመኑ**። ከ VS Code ውጭ ያሉ AI የሚያነቡት እነሱን ነው።
 
 ---
@@ -46,8 +54,9 @@
 
 **⚙️ አካባቢ**
 14. `flutter test` / `analyze` / `build` እና Gradle **አትሂድ**። ባለቤቱ ራሱ ያደርጋል
-15. በ `.kiro/` ስር አዲስ `.md` አትፍጠር — ከ `.kiro/work/STEP_-TASK_.md` እና `.kiro/GLOSSARY.md` (append-only) በስተቀር
-    > ℹ️ [`RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) በባለቤቱ **አንድ ጊዜ** ፈቃድ (2026-10-04) ተፈጥሯል። ያ ፈቃድ **አልቋል** — ሌላ አዲስ `.md` አይፈጠር።
+15. በ `.kiro/` ስር አዲስ `.md` አትፍጠር — ከ `.kiro/work/STEP_-TASK_.md` · `.kiro/work/SIDE_TASKS.md` · `.kiro/work/QUICK_TASKS.md` · `.kiro/steering/task-registries.md` እና `.kiro/GLOSSARY.md` (append-only) በስተቀር
+    > ℹ️ [`RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) በባለቤቱ **አንድ ጊዜ** ፈቃድ (2026-10-04) ተፈጥሯል። ያ ፈቃድ **አልቋል**።
+    > ℹ️ ሶስቱ የስራ መዝገቦች (`SIDE_TASKS` · `QUICK_TASKS` · `steering/task-registries`) በባለቤቱ **አንድ ጊዜ** ፈቃድ (2026-10-11) ተፈጥረዋል፤ አሁን **ቋሚ የተፈቀዱ** ናቸው። ያ ፈቃድ **እነዚህን ሶስት ብቻ** ይሸፍናል — ሌላ አዲስ `.md` አይፈጠር።
 
 **📚 ማስተማር**
 16. **ባለቤቱ የኮድ እውቀት የለውም፣ ግን መማር ይፈልጋል።** ስራ ሲያልቅ በሪፖርቱ መጨረሻ `📚 ትምህርት` ጨምር፦ በዚህ task ውስጥ **በእውነት የተጠቀምከውን** ከ**3 ያልበለጠ** ጽንሰ-ሀሳብ · አንዳንዱን **በ2 መስመር በአማርኛ** · ምሳሌው ከ PayBirr ራሱ ይውጣ።

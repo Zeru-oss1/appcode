@@ -358,6 +358,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > ይህ ቅደም ተከተል ሆን ተብሎ ነው። ደረጃ ሳትዘል ሂድ።
 
+> 🗂️ **ከዚህ ውጭ የተገኙ ስራዎች መዝገብ** → [work/SIDE_TASKS.md](work/SIDE_TASKS.md) · [work/QUICK_TASKS.md](work/QUICK_TASKS.md)
+
 > ### 💎 በሁሉም Step ላይ የሚሰራ ህግ — PREMIUM
 >
 > **ፕሪሚየም ለብቻው የሚሰራ task አይደለም።** በየ task ውስጥ አብሮ ይሰራል። ለብቻው ከተሰራ **አፍርሶ መገንባት** ይሆናል።

@@ -41,6 +41,14 @@
 
 ⚠️ በ `.kiro/` ውስጥ **110+ ሌሎች `.md` ፋይሎች** አሉ። እርስ በርስ ይቃረናሉ። ብዙዎቹ ጊዜ ያለፈባቸው ናቸው። **አትመኗቸው።**
 
+🗂️ **የስራ መዝገቦች — ግዴታ፦**
+
+> Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
+> If you find a problem outside your current task: register it there, do NOT fix it now.
+> Never skip these files.
+
+> 🇪🇹 ማንኛውንም task ከመጀመር በፊት [`work/SIDE_TASKS.md`](work/SIDE_TASKS.md) እና [`work/QUICK_TASKS.md`](work/QUICK_TASKS.md) አንብብ፤ ከ task-ህ ውጭ ችግር ካገኘህ **እዚያ መዝግብ፣ አሁን አታስተካክል**፤ እነዚህን በፍጹም አትዝለል።
+
 ---
 
 ## 3. የጸኑ ቁጥሮች (አትቀይሩ፣ አትገምቱ)
@@ -108,8 +116,10 @@
 ━━ 💎 Premium እና አካባቢ ━━
 14. ቋሚ ቁጥር (20 · 50 · 7 · 14 · 1 · 2) አትጻፍ። entitlements አንብብ።
 15. flutter test/analyze/build እና Gradle አትሂድ። ባለቤቱ ራሱ ያደርጋል።
-16. በ .kiro/ ስር አዲስ .md አትፍጠር — ከ .kiro/work/STEP_-TASK_.md እና
-    .kiro/GLOSSARY.md (append-only) በስተቀር።
+16. በ .kiro/ ስር አዲስ .md አትፍጠር — ከ .kiro/work/STEP_-TASK_.md ·
+    .kiro/work/SIDE_TASKS.md · .kiro/work/QUICK_TASKS.md ·
+    .kiro/steering/task-registries.md እና .kiro/GLOSSARY.md (append-only)
+    በስተቀር። (ሶስቱ መዝገቦች በባለቤቱ አንድ-ጊዜ ፈቃድ 2026-10-11 ቋሚ ተፈቅደዋል።)
 17. ✅ የተረጋገጠ (በመሳሪያ ተሂዷል) እና 📋 የተባለ (ኮድ ተጽፏል ብቻ) ለይ። አታጋንን።
 18. ኮድ እና ሰነድ ሲጋጩ — ኮዱን እመን፣ ግጭቱን ንገር።
 
@@ -261,7 +271,7 @@ Step / Task:   Step 4 / Task 2 — Models & persistence
 .kiro/work/STEP4-TASK2.md      ← ቅርጸቱ: STEP{ቁጥር}-TASK{ቁጥር}.md
 ```
 
-`.kiro/work/_TEMPLATE.md` ቅጂውን ተጠቀም። **ከዚህ ውጭ አዲስ `.md` አትፍጠር።**
+`.kiro/work/_TEMPLATE.md` ቅጂውን ተጠቀም። **ከዚህ ውጭ አዲስ `.md` አትፍጠር** — ከ [`work/SIDE_TASKS.md`](work/SIDE_TASKS.md) · [`work/QUICK_TASKS.md`](work/QUICK_TASKS.md) · `steering/task-registries.md` (በባለቤቱ ፈቃድ 2026-10-11፣ ቋሚ) እና `GLOSSARY.md` በስተቀር።
 
 ከዚያ **ሁለት** ቦታ ተመዝግቦ ይዘጋል፦
 

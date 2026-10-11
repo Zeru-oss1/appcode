@@ -109,3 +109,4 @@
 - [ ] `MASTER_GUIDE.md` §5 — checkbox `[x]` + ሊንክ ተጨምሯል
 - [ ] `PROGRESS.md` — አንድ ረድፍ ተጨምሯል
 - [ ] `GLOSSARY.md` — አዲስ ቃላት ተጨምረዋል (ካሉ)
+- [ ] [`SIDE_TASKS.md`](SIDE_TASKS.md) / [`QUICK_TASKS.md`](QUICK_TASKS.md) — ከወሰን ውጭ የተገኘ ሁሉ **ተመዝግቧል** (አዲስ ረድፍ፤ ነባር ID አልተቀየረም፣ አልተዋሃደም፣ አልተሰረዘም)

@@ -1,5 +1,7 @@
 # PayBirr — ክፍት ጉዳዮች መዝገብ (Step 2)
 
+> 🧊 **Frozen 2026-10-11 — active items moved to [`SIDE_TASKS.md`](SIDE_TASKS.md) / [`QUICK_TASKS.md`](QUICK_TASKS.md).** `S4` `S5` `S6` `S7` `O9` (መረጃ — ስራ አይጠይቁም) እና `## G1 owner decision` እዚህ ይቀራሉ። ረድፍ አልተሰረዘም፣ ID አልተቀየረም።
+
 > **ዓላማ፦** በውይይት የተገኙ ግን ገና ያልተሰሩ ችግሮች እንዳይረሱ። ረድፍ አይሰረዝም፤ ሲሰራ "ሁኔታ" ብቻ ይቀየራል።
 > **የተፈጠረ፦** 2026-10-07 · ምንጭ፦ sync-recovery (`95f4f86`) ግምገማ + `firestore.rules` ንባብ።
 > ⚠️ ይህ ሰነድ ብቻ ነው፤ ከታች ያሉት ጉዳዮች ውስጥ አንዱም በዚህ ሰነድ አልተስተካከለም።

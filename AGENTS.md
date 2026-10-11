@@ -12,7 +12,15 @@
 2. **`CLAUDE.md`** — the full, authoritative rulebook (Amharic). **Read it.**
 3. **`.kiro/MASTER_GUIDE.md` §5** — only the section for the Step/Task you were asked to do.
 
-➕ **Required for every Step 2 session:** read [`.kiro/work/STEP2-OPEN_ISSUES.md`](.kiro/work/STEP2-OPEN_ISSUES.md), including [the latest owner G1 decision](.kiro/work/STEP2-OPEN_ISSUES.md#g1-owner-decision). Owner decision dated 2026-10-10: **App Lock is NOT Logout** (keep authenticated owner/business binding and authorized capture; PIN-gated UI). **Full Sign out IS Logout** (Firebase signOut; revoke active native/in-memory capture/sync scope; preserve tenant-scoped local payment records). O12/G1 + O16 are the current task; O13/H1 follows separately; O14 PIN UX and O15 external audit remain deferred. Do not claim G1 is fixed or apply the incomplete chat diff. Do not attribute the 15 rows to A without record-level evidence. Read the linked decision for exact warnings, scope, races and acceptance tests. This is documentation/owner-decision routing, not proof of implementation or blanket approval for unrelated tasks.
+➕ **Required for every session — the task registries:** read [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) and [`.kiro/work/QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md).
+
+> Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
+> If you find a problem outside your current task: register it there, do NOT fix it now.
+> Never skip these files.
+
+➕ **Required for every Step 2 session:** read [`.kiro/work/STEP2-OPEN_ISSUES.md`](.kiro/work/STEP2-OPEN_ISSUES.md) (🧊 frozen 2026-10-11 — active items are in the registries above), including [the latest owner G1 decision](.kiro/work/STEP2-OPEN_ISSUES.md#g1-owner-decision). Owner decision dated 2026-10-10: **App Lock is NOT Logout** (keep authenticated owner/business binding and authorized capture; PIN-gated UI). **Full Sign out IS Logout** (Firebase signOut; revoke active native/in-memory capture/sync scope; preserve tenant-scoped local payment records).
+
+**G1 result — owner-stated, 2026-10-11:** G1/O12 (+O16) is merged in `7a2f01a` and was **device-tested by the owner on 2026-10-10**: lock keeps capture · full sign-out stops capture · OTP is required after sign-out · SIM1/SIM2 switching on the same phone showed no cross-account payments. `S1` and `O2` also closed on `7a2f01a` (owner build + device log `UI_LEDGER_SIGNAL_SENT` and `UI_LEDGER_SIGNAL_FORWARDED`, `callback=210`). `S2` stays open — only the logout part was tested; **offline→online worker and the 1-birr rejection were not tested**. O13/H1 follows separately; O14 PIN UX and O15 external audit remain deferred. `RUNTIME_DATA_POLICY.md` alignment is **O29 — not done**. Do not attribute the 15 rows to A without record-level evidence. Read the linked decision for exact warnings, scope, races and acceptance tests. This is documentation/owner-decision routing, not proof of implementation or blanket approval for unrelated tasks.
 
 ➕ **Also required if your task touches storage, sync, offline behaviour, logout, clear-data or retention:**
 **`.kiro/RUNTIME_DATA_POLICY.md`** — the authority for runtime and data behaviour. Its §10 lists **CURRENT GAPS**: real bugs in today's code. 🚫 Never copy a gap, and never treat current buggy behaviour as policy.
@@ -72,7 +80,8 @@ Manual Entry · Export · Advanced Reports are **V2**. They do not exist in V1.
 
 ### Environment
 14. **Never run** `flutter test`, `flutter analyze`, `flutter build`, or any Gradle command. The owner runs these.
-15. **Never create a new `.md`** under `.kiro/` — the only exceptions are `.kiro/work/STEP{n}-TASK{n}.md` and `.kiro/GLOSSARY.md` (append-only).
+15. **Never create a new `.md`** under `.kiro/` — the only exceptions are `.kiro/work/STEP{n}-TASK{n}.md`, `.kiro/work/SIDE_TASKS.md`, `.kiro/work/QUICK_TASKS.md`, `.kiro/steering/task-registries.md` and `.kiro/GLOSSARY.md` (append-only).
+    > ℹ️ The three registry files were created under a **one-time owner permission dated 2026-10-11** and are now permanently allowed. That permission covers **only** those three files — no other new `.md`.
 
 ---
 
@@ -115,6 +124,7 @@ Step / Task:   [Step _ / Task _]
 - `MASTER_GUIDE.md` §5 — tick the checkbox `[x]` and add **only a link** to the work doc
 - `.kiro/PROGRESS.md` — append **one row**. Never edit or delete an existing row.
 - `.kiro/GLOSSARY.md` — append one line per new term (never rewrite existing rows)
+- `.kiro/work/SIDE_TASKS.md` / `QUICK_TASKS.md` — append one row per out-of-scope finding; update only the status of a row you actually worked on. Never renumber, merge or delete an ID.
 
 🚫 **Never write "100% COMPLETE ✅".** Always separate ✅ **verified** (actually run) from 📋 **claimed** (code written only). Do not overstate.
 
