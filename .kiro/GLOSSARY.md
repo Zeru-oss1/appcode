@@ -71,6 +71,9 @@
 | **source of truth** | ሁለት ቦታ ሲኖር "የቱን ነው የምናምነው" የሚለው አንድ ቦታ | ባለቤቱ ገቢ → ስልክ SQLite · ለሰራተኛ ማረጋገጫ → Firestore |
 | **sync status** | ክፍያው ወደ server ደርሷል ወይስ አልደረሰም የሚል ምልክት | `pending` በስልክ ብቻ · `synced` Firestore ደርሷል · `failed`/`dead_letter` አልተሳካም |
 | **truncated preview (የተቆረጠ ቅጂ)** | ስልኩ notification ላይ ለማሳየት መልዕክቱን ቆርጦ `…` የሚጨምርበት አጭር ቅጂ። ሙሉው ለብቻው ይመጣል | የላኪ ስም `"A…"` ሆኖ የቀረው ከዚህ ነው — አሁን እነዚህ መስመሮች ይጣላሉ |
+| **steering / `inclusion: always`** | በ `.kiro/steering/` ስር ያሉ ፋይሎች ራስ ላይ `inclusion: always` config ካላቸው **በየ session በራሳቸው** ወደ AI አውድ ይካተታሉ | `.kiro/steering/task-registries.md` — ⚠️ የ Kiro ብቻ ባህሪ፤ Copilot/Claude/Cursor አያነቡትም |
+| **auto-read (በራሱ የሚነበብ)** | ባለቤቱ ሳይነግረው AI በራሱ የሚያነበው ፋይል | `AGENTS.md` (Codex/Cursor/Jules) · `.github/copilot-instructions.md` (Copilot) · `CLAUDE.md` (Claude Code) · `.kiro/steering/*` (Kiro ብቻ) |
+| **notify-before-register (ከመመዝገብ በፊት ማሳወቅ)** | ከ task ውጭ ጉዳይ ሲገኝ **በጸጥታ ከመመዝገብ በፊት** ባለቤቱን ማሳወቅ፣ ከዚያ መዝገብ፣ ከዚያ የተመዘገበውን ማሳየት | 🔎 ረድፍ በ `SIDE_TASKS.md` · `QUICK_TASKS.md` — ህጉ 2026-10-11 |
 | **fail-safe** | ማስተካከያው እርግጠኛ ካልሆነ **ወደ ነባሩ ባህሪ** ይመለሳል (ይልቅ ምንም አያጠፋም) | ellipsis ከተጣለ በኋላ ሙሉ ግጥጥሞሽ ከጠፋ ጽሑፉ እንዳለ ይቀራል |
 | **Remote Config** | የ regex ፊርማዎችን ከ Firebase ላይ ያለ app-update መቀየር የሚያስችል | ⚠️ አሁን **አይሰራም** — fetch የለም፤ Task 9 ላይ ይነቃል (ፊርማ ማረጋገጫ ጋር) |
 | **segment (ክፍል)** | አንድ notification ውስጥ ያለ **አንድ** መልዕክት። የስልክ notification ብዙ SMS አንድ ላይ ያጠቃልላል | "ተልኳል" እና "ገብቷል" አንድ ላይ ሲመጡ እያንዳንዱ ለብቻው ይነበባል — አለበለዚያ ገቢው ይጠፋ ነበር |

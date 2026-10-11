@@ -15,9 +15,17 @@
 ➕ **Required for every session — the task registries:** read [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) and [`.kiro/work/QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md).
 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
-> If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
-> 🛑 **Before working a QUICK_TASKS batch (3–5 items) — do NOT start.** 1. Notify the owner with the list. 2. Wait for approval. 3. Only then work the batch.
+
+📢 **Owner approval — mandatory, for ANY task** (owner-stated 2026-10-11): **not a single task may be worked without telling the owner first.** This is **not limited to a 3–5 item batch** — one registry row, one QUICK_TASKS item, or one MASTER_GUIDE Step/Task all need the same approval.
+1. **Notify the owner and show the full list / plan** — give enough detail for the owner to decide. 🚫 Do **not** compress it to one line.
+2. **Wait for explicit approval.**
+3. Only then start work.
+
+🔎 **Out-of-scope finding while working a task (MASTER_GUIDE / Step / any task):** do **not** fix it now, and do **not** record it silently.
+1. **Tell the owner first, with the full detail** (what · where · why it matters) — 🚫 do **not** compress it to one line.
+2. **Then register it** in [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) or [`.kiro/work/QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md) — next free ID, never renumber/merge/delete.
+3. **Show the owner exactly what you registered** (the ID and the row text you wrote) — nothing is ever filed behind the owner's back.
 
 ➕ **Required for every Step 2 session:** read [`.kiro/work/STEP2-OPEN_ISSUES.md`](.kiro/work/STEP2-OPEN_ISSUES.md) (🧊 frozen 2026-10-11 — active items are in the registries above), including [the latest owner G1 decision](.kiro/work/STEP2-OPEN_ISSUES.md#g1-owner-decision). Owner decision dated 2026-10-10: **App Lock is NOT Logout** (keep authenticated owner/business binding and authorized capture; PIN-gated UI). **Full Sign out IS Logout** (Firebase signOut; revoke active native/in-memory capture/sync scope; preserve tenant-scoped local payment records).
 

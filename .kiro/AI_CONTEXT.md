@@ -44,11 +44,19 @@
 🗂️ **የስራ መዝገቦች — ግዴታ፦**
 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
-> If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
-> 🛑 3–5 QUICK_TASKS ሲደርሱ — ወዲያው አትስራ። 1. ባለቤቱን አሳውቅ (ዝርዝሩን አሳየው) 2. ፈቃድ ጠብቅ 3. ከዚያ ብቻ ስራ።
 
-> 🇪🇹 ማንኛውንም task ከመጀመር በፊት [`work/SIDE_TASKS.md`](work/SIDE_TASKS.md) እና [`work/QUICK_TASKS.md`](work/QUICK_TASKS.md) አንብብ፤ ከ task-ህ ውጭ ችግር ካገኘህ **እዚያ መዝግብ፣ አሁን አታስተካክል**፤ እነዚህን በፍጹም አትዝለል።
+> 📢 **የባለቤቱ ፈቃድ — ግዴታ፣ ለማንኛውም task** (የባለቤቱ ቃል 2026-10-11)፦ **አንድም task ባለቤቱን ሳያሳውቅ መስራት የለበትም።** ይህ **ለ3–5 ብቻ አይደለም** — አንድ የመዝገብ ጉዳይ፣ አንድ QUICK_TASKS item ወይም አንድ MASTER_GUIDE Step/Task ሁሉም ተመሳሳይ ፈቃድ ይፈልጋሉ።
+> 1. **ባለቤቱን አሳውቅ፤ ሙሉውን ዝርዝር/ዕቅድ አሳየው** — ባለቤቱ እንዲወስን የሚበቃ ዝርዝር ስጥ። 🚫 **በአንድ መስመር አታጥረው።**
+> 2. **ግልጽ ፈቃድ ጠብቅ።**
+> 3. ከዚያ ብቻ ጀምር።
+>
+> 🔎 **ከወሰን ውጭ ጉዳይ ካገኘህ፦** አሁን አታስተካክለው፤ በጸጥታም አትመዝግበው።
+> 1. **በመጀመሪያ ባለቤቱን ሙሉ በሙሉ አሳውቅ** (ምን · የት · ለምን አስፈለገ)። 🚫 **በአንድ መስመር አታጥረው።**
+> 2. **ከዚያ መዝግብ** — [`SIDE_TASKS.md`](work/SIDE_TASKS.md) ወይም [`QUICK_TASKS.md`](work/QUICK_TASKS.md) (ቀጣዩ ነፃ ID — አትቀይር/አታዋህድ/አትሰርዝ)።
+> 3. **ምን እንደመዘገብክ ለባለቤቱ አሳየው** (ID + የጻፍከው ረድፍ) — ያለባለቤቱ እውቀት ምንም አይመዘገብም።
+
+> 🇪🇹 ማንኛውንም task ከመጀመር በፊት [`work/SIDE_TASKS.md`](work/SIDE_TASKS.md) እና [`work/QUICK_TASKS.md`](work/QUICK_TASKS.md) አንብብ፤ እነዚህን በፍጹም አትዝለል።
 
 ---
 

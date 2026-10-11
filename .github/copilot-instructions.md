@@ -11,9 +11,17 @@ Plus `.kiro/RUNTIME_DATA_POLICY.md` if your task touches storage, sync, offline 
 **Task registries — mandatory every session:**
 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
-> If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
-> 🛑 **Before working a QUICK_TASKS batch (3–5 items) — do NOT start.** 1. Notify the owner with the list. 2. Wait for approval. 3. Only then work the batch.
+
+**Owner approval — mandatory, for ANY task** (owner-stated 2026-10-11): **no task may be worked without telling the owner first.** This is **not limited to a 3–5 item batch** — one registry row, one QUICK_TASKS item, or one MASTER_GUIDE Step/Task all need the same approval.
+1. **Notify the owner and show the full list / plan** — enough detail for the owner to decide. Never compress it to one line.
+2. **Wait for explicit approval.**
+3. Only then start work.
+
+**Out-of-scope finding while working a task:** do not fix it now and do not record it silently.
+1. **Tell the owner first, with the full detail** (what · where · why it matters) — never compress it to one line.
+2. **Then register it** in `.kiro/work/SIDE_TASKS.md` or `QUICK_TASKS.md` — next free ID, never renumber/merge/delete.
+3. **Show the owner exactly what you registered** (ID + the row text you wrote).
 
 ⚠️ `.kiro/` holds 110+ other `.md` files. They contradict each other and most are stale. **Do not trust them.**
 
