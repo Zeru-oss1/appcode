@@ -46,6 +46,7 @@
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
+> 🛑 3–5 QUICK_TASKS ሲደርሱ — ወዲያው አትስራ። 1. ባለቤቱን አሳውቅ (ዝርዝሩን አሳየው) 2. ፈቃድ ጠብቅ 3. ከዚያ ብቻ ስራ።
 
 > 🇪🇹 ማንኛውንም task ከመጀመር በፊት [`work/SIDE_TASKS.md`](work/SIDE_TASKS.md) እና [`work/QUICK_TASKS.md`](work/QUICK_TASKS.md) አንብብ፤ ከ task-ህ ውጭ ችግር ካገኘህ **እዚያ መዝግብ፣ አሁን አታስተካክል**፤ እነዚህን በፍጹም አትዝለል።
 

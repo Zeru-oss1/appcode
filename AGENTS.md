@@ -17,6 +17,7 @@
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
+> 🛑 **Before working a QUICK_TASKS batch (3–5 items) — do NOT start.** 1. Notify the owner with the list. 2. Wait for approval. 3. Only then work the batch.
 
 ➕ **Required for every Step 2 session:** read [`.kiro/work/STEP2-OPEN_ISSUES.md`](.kiro/work/STEP2-OPEN_ISSUES.md) (🧊 frozen 2026-10-11 — active items are in the registries above), including [the latest owner G1 decision](.kiro/work/STEP2-OPEN_ISSUES.md#g1-owner-decision). Owner decision dated 2026-10-10: **App Lock is NOT Logout** (keep authenticated owner/business binding and authorized capture; PIN-gated UI). **Full Sign out IS Logout** (Firebase signOut; revoke active native/in-memory capture/sync scope; preserve tenant-scoped local payment records).
 

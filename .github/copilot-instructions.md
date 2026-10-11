@@ -13,6 +13,7 @@ Plus `.kiro/RUNTIME_DATA_POLICY.md` if your task touches storage, sync, offline 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > If you find a problem outside your current task: register it there, do NOT fix it now.
 > Never skip these files.
+> 🛑 **Before working a QUICK_TASKS batch (3–5 items) — do NOT start.** 1. Notify the owner with the list. 2. Wait for approval. 3. Only then work the batch.
 
 ⚠️ `.kiro/` holds 110+ other `.md` files. They contradict each other and most are stale. **Do not trust them.**
 
