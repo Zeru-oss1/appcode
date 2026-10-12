@@ -44,6 +44,8 @@
       Amharic bank SMS is not read; the Amharic "ተልኳል" (sent) can be counted as income. Note: an Amharic sample is needed (Rule 5/6) → [RDP §10](../RUNTIME_DATA_POLICY.md) `G23`
 - [ ] **S2** 🔴 | Order: 5 | Found in: Step 2 / sync-hardening §6 | Date: 2026-10-07
       Phone tests remain: **offline→online worker** and **1-birr rejection**. Note: the logout part was tested on 2026-10-10; the two are **not tested** → [SYNC_HARDENING §6](STEP2-TASK_SYNC_HARDENING.md)
+- [ ] **O41** 🔴 | Order: 44 | Found in: Step 2 / Junk-SMS phone test | Date: 2026-10-12
+      **Fake payment accepted (owner's phone test, 2026-10-12):** the owner saved another phone's number in Contacts under the name `127`, sent a copied Telebirr payment text from it, and Paybirr **stored it as a payment**. Cause: `PaybirrNotificationListenerService.kt` takes the sender from the notification **title** (`EXTRA_TITLE`), which is the **contact name** when the number is saved — not the real SMS address. Title `127` → `providerHint = "telebirr"` → `NativePaymentParser.parseTelebirr` → `PARSED`. A contact name starting with `telebirr` has the same effect (`providerHint.startsWith("telebirr")`). Same test: "500 ብር አበድርኝ" from an ordinary number was **rejected** ✅; a number that only *contains* `127` is not parsed (`PROVIDER_UNSUPPORTED`). Note: **owner's decision 2026-10-12: only sender 127 is accepted; Telebirr app notifications and other names are not read for now** (the package gate already accepts only the default SMS app) → `O17`. The fix needs a real-sender check that a contact name cannot fake — a separate owner-approved 🔴 task. The test row may also be in the cloud because of `O3`; the local test row is not deleted without Rule 4 permission · `O40` · `O17` · `O4`
 
 ## 🟠 Next
 
