@@ -1,146 +1,154 @@
-# ከMASTER_GUIDE ውጭ የተገኙ ስራዎች
+# Work found outside MASTER_GUIDE
 
-> **ዓላማ፦** MASTER_GUIDE task እየተሰራ የተገኘ፣ ግን ከዚያ task **ውጭ** የሆነ ስራ መዝገብ።
-> **የተፈጠረ፦** 2026-10-11 (በባለቤቱ አንድ-ጊዜ ፈቃድ) · ምንጭ፦ [`STEP2-OPEN_ISSUES.md`](STEP2-OPEN_ISSUES.md) (frozen) + የባለቤቱ ዝርዝር 2026-10-11
-> ⚠️ ይህ **ስራ መከታተያ** ብቻ ነው። ህግ/ፖሊሲ ምንጭ **አይደለም**። ከታች ያለው አንዱም በዚህ ሰነድ አልተስተካከለም።
+> **Purpose:** A register of work found while doing a MASTER_GUIDE task that is **outside** that task.
+> **Created:** 2026-10-11 (with the owner's one-time permission) · Source: [`STEP2-OPEN_ISSUES.md`](STEP2-OPEN_ISSUES.md) (frozen) + the owner's list of 2026-10-11
+> ⚠️ This is a **work tracker** only. It is **not** a source of rules or policy. None of the items below was fixed by this document.
 
-## 🕐 መቼ ይሰራል (WHEN-TO-DO)
+## 🕐 When to do it (WHEN-TO-DO)
 
-| | ህግ |
+| | Rule |
 |---|---|
-| 🔴 | cross-account ውሂብ · ገንዘብ/ውሂብ መጥፋት · ደህንነት → **የአሁኑን task አቁም፤ አሁን በራሱ task ሁን** |
-| 🟠 | MASTER_GUIDE task merge ከተደረገ በኋላ፣ ቀጣዩ ከመጀመሩ **በፊት** — ባለቤቱ **ከአንድ ያልበለጠ** ይመርጣል (ወይም "አሁን የለም") |
-| QUICK | → [`QUICK_TASKS.md`](QUICK_TASKS.md)። 🛑 **ማንኛውም ቁጥር ሲደርስ — ወዲያው አትስራ።** (ከ2026-10-11፦ **ለ3–5 ብቻ አይደለም**) 1. ባለቤቱን አሳውቅ (ሙሉውን ዝርዝር አሳየው — 🚫 በአንድ መስመር አታጥረው) 2. ፈቃድ ጠብቅ 3. ከዚያ ብቻ ስራ። አንድ ጉዳይ = አንድ commit፤ ይፈተናል፤ merge |
-| 🔎 | ከወሰን ውጭ ጉዳይ ካገኘህ፦ **አሁን አታስተካክለው፣ በጸጥታም አትመዝግበው።** 1. በመጀመሪያ ባለቤቱን ሙሉ በሙሉ አሳውቅ (ምን · የት · ለምን — 🚫 በአንድ መስመር አታጥረው) 2. ከዚያ መዝግብ (ቀጣዩ ነፃ ID) 3. **ምን እንደመዘገብክ አሳየው** (ID + ረድፉ) |
-| Step | MASTER_GUIDE Step "አልቋል" የሚባለው የራሱ 🔴/🟠 ካለቁ **ወይም ባለቤቱ በግልጽ ካስተላለፋቸው** ብቻ |
-| Branch | **ባንድ ጊዜ አንድ ያልተ-merge branch ብቻ** (ከ2026-10-11 ጀምሮ፤ ነባሮቹ → `O30`) |
+| 🔴 | cross-account data · loss of money/data · security → **stop the current task; make this its own task now.** 🛑 Still tell the owner first (full detail) and wait for approval before starting work — the owner's rule of 2026-10-11 applies to ANY task |
+| 🟠 | After a MASTER_GUIDE task is merged, **before** the next one starts — the owner picks **at most one** (or "none right now") |
+| QUICK | → [`QUICK_TASKS.md`](QUICK_TASKS.md). 🛑 **At any count — do not work immediately.** (Since 2026-10-11: **not only for 3–5**) 1. Tell the owner (show the full list — 🚫 do not shorten it to one line) 2. Wait for approval 3. Only then work. One issue = one commit; it is tested; merge |
+| 🔎 | If you find an out-of-scope issue: **do not fix it now, and do not record it silently either.** 1. First tell the owner everything (what · where · why — 🚫 do not shorten it to one line) 2. Then register it (next free ID) 3. **Show what you registered** (the ID + the row) |
+| Step | A MASTER_GUIDE Step counts as "done" only if its own 🔴/🟠 items are finished **or the owner has explicitly delegated them** |
+| Branch | **Only one unmerged branch at a time** (since 2026-10-11; existing ones → `O30`) |
 
-## 📏 የ ID እና የረድፍ ህጎች
+## 📏 ID and row rules
 
-1. **ID በፍጹም አይቀየርም፣ አይሰረዝም፣ አይዋሃድም።** ሁለት ተመሳሳይ ጉዳይ ካሉ — ሁለቱም ይቀራሉ፣ በ `ማስታወሻ` ይገናኛሉ።
-2. አዲስ ጉዳይ → **ቀጣዩ ነፃ ቁጥር** (`O31`፣ `S8`፣ `R7` …)። ነባር ቁጥር አይደገምም።
-3. ☑ የሚሆነው **በባለቤቱ የስልክ ፈተና በኋላ ብቻ** ነው፣ **ከ commit hash ጋር**። ያለቀ ወደ **✅ የተጠናቀቁ** ይወርዳል — አይሰረዝም።
-4. ⚠️ የዚህ ሰነድ `S1`/`S2` ከ [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) `S1-1`…`S2-10` (= Stage 1/2) **ጋር አንድ አይደሉም**። global find-and-replace አታድርግ።
-5. `O24` **ጥቅም ላይ አልዋለም** (withdrawn 2026-10-11, unverified)።
+1. **An ID never changes, is never deleted, is never merged.** If two issues look alike — both stay, linked through `Note`.
+2. A new issue → **the next free number** (`O36`, `S8`, `R7` …). An existing number is never reused.
+3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
+4. ⚠️ `S1`/`S2` in this document are **not the same** as `S1-1`…`S2-10` (= Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md). Do not run a global find-and-replace.
+5. `O24` is **unused** (withdrawn 2026-10-11, unverified).
 
-### ቅርጸት
+### Format
 
 ```
-- [ ] **ID** ደረጃ | ተራ: N | የተገኘው: <Step/Task> | ቀን: YYYY-MM-DD
-      አንድ መስመር መግለጫ። ማስታወሻ: አጭር ማስታወሻ → ሊንክ
+- [ ] **ID** severity | Order: N | Found in: <Step/Task> | Date: YYYY-MM-DD
+      One-line description. Note: short note → link
 ```
 
 ---
 
-## 🔴 አስቸኳይ
+## 🔴 Urgent
 
-- [ ] **O1** 🔴 | ተራ: 1 | የተገኘው: Step 2 / session ጽዳት | ቀን: 2026-10-07
-      በ chat የተጋሩ GitHub tokens በሙሉ ይሻሩ። ማስታወሻ: ከ repo ውጭ የባለቤቱ እርምጃ — ወዲያው
-- [ ] **R1** 🔴 | ተራ: 2 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      `businesses/{id}` read፦ `isOwnerQuery()` ማንኛውም የገባ user `limit ≤ 10` query ካደረገ የ**ሌሎች** business documents ማንበብ ያስችላል። ማስታወሻ: የተለየ rules task · Rule 18 isolation → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
-- [ ] **R2** 🔴 | ተራ: 3 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      Owner የራሱን business document ሲያዘምን `isPremium` ብቻ ተጠብቋል፤ `subscriptionTier`፣ `todayEventCount`፣ `lastSyncTimestamp` መቀየር ይችላል → የቀን ገደብ ማለፍ + premium (50) ማስመሰል። ማስታወሻ: የተለየ rules task · ህግ 13
-- [ ] **O5** 🔴 | ተራ: 4 | የተገኘው: Step 2 / PROGRESS 2026-10-03 | ቀን: 2026-10-07
-      የአማርኛ የባንክ SMS አይነበብም፤ የአማርኛ "ተልኳል" እንደ ገቢ ሊቆጠር ይችላል። ማስታወሻ: የአማርኛ ናሙና ያስፈልጋል (ህግ 5/6) → [RDP §10](../RUNTIME_DATA_POLICY.md) `G23`
-- [ ] **S2** 🔴 | ተራ: 5 | የተገኘው: Step 2 / sync-hardening §6 | ቀን: 2026-10-07
-      የስልክ ሙከራ ይቀራል፦ **offline→online worker** እና **1 ብር rejection**። ማስታወሻ: የ logout ክፍል በ2026-10-10 ተፈትኗል፤ ሁለቱ **አልተፈተኑም** → [SYNC_HARDENING §6](STEP2-TASK_SYNC_HARDENING.md)
+- [ ] **O1** 🔴 | Order: 1 | Found in: Step 2 / session cleanup | Date: 2026-10-07
+      Revoke all GitHub tokens shared in chat. Note: owner action outside the repo — immediately
+- [ ] **R1** 🔴 | Order: 2 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      `businesses/{id}` read: `isOwnerQuery()` lets any signed-in user who runs a `limit ≤ 10` query read **other** businesses' documents. Note: separate rules task · Rule 18 isolation → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
+- [ ] **R2** 🔴 | Order: 3 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      When an owner updates his own business document, only `isPremium` is protected; he can change `subscriptionTier`, `todayEventCount` and `lastSyncTimestamp` → bypass the daily limit + pretend to be premium (50). Note: separate rules task · Rule 13
+- [ ] **O5** 🔴 | Order: 4 | Found in: Step 2 / PROGRESS 2026-10-03 | Date: 2026-10-07
+      Amharic bank SMS is not read; the Amharic "ተልኳል" (sent) can be counted as income. Note: an Amharic sample is needed (Rule 5/6) → [RDP §10](../RUNTIME_DATA_POLICY.md) `G23`
+- [ ] **S2** 🔴 | Order: 5 | Found in: Step 2 / sync-hardening §6 | Date: 2026-10-07
+      Phone tests remain: **offline→online worker** and **1-birr rejection**. Note: the logout part was tested on 2026-10-10; the two are **not tested** → [SYNC_HARDENING §6](STEP2-TASK_SYNC_HARDENING.md)
 
-## 🟠 ቀጣይ
+## 🟠 Next
 
-- [ ] **O28** 🟠 | ተራ: 6 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N12) | ቀን: 2026-10-11
-      የሰራተኛ logout (`clearSession`) — G1 ባለቤትን **ብቻ** ሸፍኗል። ማስታወሻ: **ከማንኛውም የሰራተኛ feature ፈተና ወይም release በፊት መሰራት አለበት።** `employee_more_dialogs.dart:92` `clearSession()` ይጠራል፤ የ G1 teardown ሽፋን አልተረጋገጠም
-- [ ] **R4** 🟠 | ተራ: 7 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      `connections` ማንኛውም የገባ user ያነባል (`employeePhoneNumber` ይዟል)። ማስታወሻ: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
-- [ ] **R3** 🟠 | ተራ: 8 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      `todayEventCount` በማን እንደሚጨመር አልተረጋገጠም፤ ማንም ካልጨመረው የቀን ገደቡ በጭራሽ አይሰራም። ማስታወሻ: መጀመሪያ ማረጋገጥ → [RDP §10](../RUNTIME_DATA_POLICY.md) `G2`
-- [ ] **R6** 🟠 | ተራ: 9 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      Rules Playground ሙከራ (owner allow / employee deny / cross-business deny)። ማስታወሻ: simulator error line 244 → [DEFERRED_TASKS](../DEFERRED_TASKS.md) #2
-- [ ] **O3** 🟠 | ተራ: 10 | የተገኘው: Step 2 / Task 6 ወሰን | ቀን: 2026-10-07
-      አሁን **ሁሉም** ክፍያ ይሰቀላል (`senderName` ጨምሮ)፤ `FirestoreSyncWorker` ውሳኔ **D27 ይጥሳል**። ማስታወሻ: ውሳኔው አለ (D27፣ 2026-10-01)፤ ጥገናው የተለየ በባለቤቱ የጸደቀ Task 6 → [MASTER_GUIDE §5.5.3](../MASTER_GUIDE.md)
-- [ ] **O17** 🟠 | ተራ: 11 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N1) | ቀን: 2026-10-11
-      Sender filter ወደ **127 ብቻ** ይጥበብ፤ የ Telebirr promo/PIN መልዕክት ይዘለል። ማስታወሻ: አሁን `TRUSTED_SENDERS` **8 ላኪ** ይቀበላል (`PaybirrNotificationListenerService.kt:41`)፤ **የ127 እውነተኛ ናሙና መጀመሪያ ያስፈልጋል** · `O4` · [RDP §10](../RUNTIME_DATA_POLICY.md) `G25`
-- [ ] **O11** 🟠 | ተራ: 12 | የተገኘው: Step 2 / DEFERRED_TASKS #1 | ቀን: 2026-10-07
-      Gradle heap + APK build። ማስታወሻ: የባለቤቱ build → [DEFERRED_TASKS](../DEFERRED_TASKS.md) #1
-- [ ] **O4** 🟠 | ተራ: 13 | የተገኘው: Step 2 / SMS-filter | ቀን: 2026-10-07
-      ያልተሞከሩ፦ default SMS app መቀየር፣ ስልክ restart፣ የTelebirr *መተግበሪያ* notification። ማስታወሻ: `O17` ጋር አንድ ላይ ይፈተን
-- [ ] **O7** 🟠 | ተራ: 14 | የተገኘው: Step 2 / PROGRESS D16 | ቀን: 2026-10-07
-      `clearSession()` callers `stop()` መጥራታቸው analyze/device test ይቀራል። ማስታወሻ: ኮድ ተጽፏል 2026-10-09 (choke point፣ try/catch) → [LOGOUT_LISTENER_STOP](STEP2-TASK_LOGOUT_LISTENER_STOP.md) · [RDP §10](../RUNTIME_DATA_POLICY.md) `G18`
-- [ ] **O13** 🟠 | ተራ: 15 | የተገኘው: Step 2 / G1 ግምገማ | ቀን: 2026-10-09
-      H1 — `[MANDATORY]` validation `businessId=""` መጻፉ በሎግ ታይቷል (`lib/services/global_error_handler.dart`፤ `primaryBusinessId` vs `businessId`)። ማስታወሻ: proposed diff አለ፣ መተግበሩና መፈተሹ አልተረጋገጠም። በራሱ ግምገማና ፈቃድ
-- [ ] **O14** 🟠 | ተራ: 16 | የተገኘው: Step 2 / የባለቤቱ ሪፖርት | ቀን: 2026-10-09
-      PIN reset፦ terminal `PIN saved securely` ይላል፣ UI ግን አይቀበልም፤ login/አዲስ PIN ላይ ረጅም spinner። ማስታወሻ: root cause ገና አልተረጋገጠም። የተለየ PIN/UX task
-- [ ] **O27** 🟠 | ተራ: 17 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N11) | ቀን: 2026-10-11
-      `FirestoreSyncManager.kt:239` → `"userUid" to resolvedBusinessId` — `userUid` የሚባል field ውስጥ **businessId** ይገባል። ማስታወሻ: በ repo **አንድ** ቦታ ብቻ፤ የ Firestore field ስለሆነ ከ rules/schema ጋር ይረጋገጥ (sync path)
-- [ ] **O23** 🟠 | ተራ: 18 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N7) | ቀን: 2026-10-11
-      owner scope የሌላቸው ሌሎች `NativePaymentDatabase` functions። ማስታወሻ: ምሳሌ፦ `getFailedEvents()` (`:768`) scope የለውም፤ `getFailedEventsForOwner(businessId, authUid, limit)` (`:529`) አለው · `O25` · [RDP §10](../RUNTIME_DATA_POLICY.md) `G8`
-- [ ] **O26** 🟠 | ተራ: 19 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N10) | ቀን: 2026-10-11
-      `notification_listener_service.dart` ውስጥ ያለው Dart foreground legacy save path (owner-only፤ scope ባዶ ሲሆን ይቆማል)። **ቦታ ይረጋገጥ** — ዝርዝሩ አልተረጋገጠም
-- [ ] **O22** 🟠 | ተራ: 20 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N6) | ቀን: 2026-10-11
-      LoginPage trusted-device OTP skip / ከ sign-out በኋላ ሊኖር የሚችል redirect loop። **ቦታ ይረጋገጥ** — በፈተና አልታየም
-- [ ] **O20** 🟠 | ተራ: 21 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N4) | ቀን: 2026-10-11
-      አዲስ build በኋላ ያለ ነባር ቁጥር **የመጀመሪያው** login ወደ profile setup ሄደ፤ ሁለተኛው ትክክል ነበር። **ቦታ ይረጋገጥ** — retest ያስፈልጋል
+- [ ] **O28** 🟠 | Order: 6 | Found in: Step 2 / owner's list (N12) | Date: 2026-10-11
+      Employee logout (`clearSession`) — G1 covered the owner **only**. Note: **must be done before any employee-feature testing or release.** `employee_more_dialogs.dart:92` calls `clearSession()`; coverage by G1's teardown is not confirmed
+- [ ] **R4** 🟠 | Order: 7 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      Any signed-in user can read `connections` (it contains `employeePhoneNumber`). Note: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
+- [ ] **R3** 🟠 | Order: 8 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      It is not confirmed who increments `todayEventCount`; if nobody does, the daily limit never works. Note: verify first → [RDP §10](../RUNTIME_DATA_POLICY.md) `G2`
+- [ ] **R6** 🟠 | Order: 9 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      Rules Playground test (owner allow / employee deny / cross-business deny). Note: simulator error line 244 → [DEFERRED_TASKS](../DEFERRED_TASKS.md) #2
+- [ ] **O3** 🟠 | Order: 10 | Found in: Step 2 / Task 6 scope | Date: 2026-10-07
+      Currently **every** payment is uploaded (including `senderName`); `FirestoreSyncWorker` **violates decision D27**. Note: the decision exists (D27, 2026-10-01); the fix is a separate, owner-approved Task 6 → [MASTER_GUIDE §5.5.3](../MASTER_GUIDE.md)
+- [ ] **O17** 🟠 | Order: 11 | Found in: Step 2 / owner's list (N1) | Date: 2026-10-11
+      Narrow the sender filter to **127 only**; skip Telebirr promo/PIN messages. Note: `TRUSTED_SENDERS` currently accepts **8 senders** (`PaybirrNotificationListenerService.kt:41`); **a real 127 sample is needed first** · `O4` · [RDP §10](../RUNTIME_DATA_POLICY.md) `G25`
+- [ ] **O11** 🟠 | Order: 12 | Found in: Step 2 / DEFERRED_TASKS #1 | Date: 2026-10-07
+      Gradle heap + APK build. Note: owner's build → [DEFERRED_TASKS](../DEFERRED_TASKS.md) #1
+- [ ] **O4** 🟠 | Order: 13 | Found in: Step 2 / SMS-filter | Date: 2026-10-07
+      Untested: changing the default SMS app, phone restart, the Telebirr *app* notification. Note: test together with `O17`
+- [ ] **O7** 🟠 | Order: 14 | Found in: Step 2 / PROGRESS D16 | Date: 2026-10-07
+      That `clearSession()` callers call `stop()` still needs an analyze/device test. Note: code written 2026-10-09 (choke point, try/catch) → [LOGOUT_LISTENER_STOP](STEP2-TASK_LOGOUT_LISTENER_STOP.md) · [RDP §10](../RUNTIME_DATA_POLICY.md) `G18`
+- [ ] **O13** 🟠 | Order: 15 | Found in: Step 2 / G1 review | Date: 2026-10-09
+      H1 — the `[MANDATORY]` validation was seen in the log writing `businessId=""` (`lib/services/global_error_handler.dart`; `primaryBusinessId` vs `businessId`). Note: a proposed diff exists; that it was applied and tested is not confirmed. Own review and approval
+- [ ] **O14** 🟠 | Order: 16 | Found in: Step 2 / owner's report | Date: 2026-10-09
+      PIN reset: the terminal says `PIN saved securely`, but the UI does not accept it; long spinner on login/new PIN. Note: root cause not yet confirmed. A separate PIN/UX task
+- [ ] **O27** 🟠 | Order: 17 | Found in: Step 2 / owner's list (N11) | Date: 2026-10-11
+      `FirestoreSyncManager.kt:239` → `"userUid" to resolvedBusinessId` — the **businessId** goes into a field named `userUid`. Note: in **one** place in the repo only; since it is a Firestore field, verify against rules/schema (sync path)
+- [ ] **O23** 🟠 | Order: 18 | Found in: Step 2 / owner's list (N7) | Date: 2026-10-11
+      Other `NativePaymentDatabase` functions that have no owner scope. Note: example: `getFailedEvents()` (`:768`) has no scope; `getFailedEventsForOwner(businessId, authUid, limit)` (`:529`) has · `O25` · [RDP §10](../RUNTIME_DATA_POLICY.md) `G8`
+- [ ] **O26** 🟠 | Order: 19 | Found in: Step 2 / owner's list (N10) | Date: 2026-10-11
+      The Dart foreground legacy save path in `notification_listener_service.dart` (owner-only; stops when the scope is empty). **Verify the location** — details not confirmed
+- [ ] **O22** 🟠 | Order: 20 | Found in: Step 2 / owner's list (N6) | Date: 2026-10-11
+      LoginPage trusted-device OTP skip / a possible redirect loop after sign-out. **Verify the location** — not seen in testing
+- [ ] **O20** 🟠 | Order: 21 | Found in: Step 2 / owner's list (N4) | Date: 2026-10-11
+      After the new build, the **first** login with an existing number went to profile setup; the second was correct. **Verify the location** — a retest is needed
+- [ ] **O33** 🟠 | Order: 36 | Found in: Step 2 / documentation review | Date: 2026-10-12
+      The 🔴 rule (in the WHEN-TO-DO table above and its copy in `QUICK_TASKS.md`) said "stop the current task and handle it now" but did not say the owner must be told first and must approve. That conflicted with the owner's rule of 2026-10-11 "owner approval for ANY task". Note: the wording was fixed in both places in the 2026-10-12 documentation-fix change (stop → tell the owner in full → wait for approval → then work). A search of `AGENTS.md`, `CLAUDE.md`, `AI_CONTEXT.md`, `copilot-instructions.md` and the steering file found no other copy of the 🔴 rule. Stays open until the owner confirms the wording after merge · documentation only
+- [ ] **O34** 🟠 | Order: 37 | Found in: Step 2 / documentation review | Date: 2026-10-12
+      The 2026-10-10 G1 owner decision (Lock app ≠ Logout, full sign-out rules, acceptance tests) is written only in the frozen `STEP2-OPEN_ISSUES.md` (`## G1 owner decision`), with a summary in `AGENTS.md`. It is not in `MASTER_GUIDE.md` or `RUNTIME_DATA_POLICY.md` (§10 still lists `G1` as an open gap), and `AGENTS.md` still tells every Step 2 session to read the frozen file. Note: the owner decides where the decision should live long-term · related `O29` · documentation only
 
-## 🟡 ዝቅተኛ
+## 🟡 Low
 
-- [ ] **O8** 🟡 | ተራ: 22 | የተገኘው: Step 2 / PROGRESS B1 | ቀን: 2026-10-07
-      Notification insert main thread ላይ ነው። ማስታወሻ: ፍጥነት — ህግ 9 / C2
-- [ ] **S3** 🟡 | ተራ: 23 | የተገኘው: Step 2 / sync-recovery | ቀን: 2026-10-07
-      `failed` የሆኑ ክፍያዎችን እንደገና የመላኪያ መንገድ የለም (ለምሳሌ በቀን ገደብ የተከለከሉ)። ማስታወሻ: የባለቤቱ ውሳኔ፤ **አይሰረዙም** (ህግ 6)
-- [ ] **O15** 🟡 | ተራ: 24 | የተገኘው: Step 2 / የውጭ audit | ቀን: 2026-10-09
-      የሌላ AI 29-ችግር audit — ሙሉ ዝርዝሩ ከ `fcb6399` ጋር አልተረጋገጠም። ማስታወሻ: 29ቱ **በተናጠል** መመዝገብና መረጋገጥ ይቀራል። የታወቀ mapping ብቻ፦ 1→`O13` · 16→`O12` · 7→`G9` (ተስተካክሏል) · 15→RDP-50። 🚫 `E1–E29` አትፍጠር
-- [ ] **O18** 🟡 | ተራ: 25 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N2) | ቀን: 2026-10-11
-      ክፍያ ያልሆኑ መልዕክቶች ይቀመጣሉ፦ የተሳሳተ-PIN መልዕክት በ SQLite `dead_letter` (`AMOUNT_MISSING`) ተቀምጧል፤ አይታይም፣ አይሰቀልም። ማስታወሻ: `NativePaymentDatabase.kt:246,311` · `FirestoreSyncManager.kt:128`። **የባለቤቱ ውሳኔ፦ ይቀመጥ ወይስ ይጣል?** በ`O17` በአብዛኛው ይፈታል
-- [ ] **O19** 🟡 | ተራ: 26 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N3) | ቀን: 2026-10-11
-      በጋራ ስልክ ላይ የሌሎች account local ክፍያዎች **ያለ ጊዜ ገደብ** ተደብቀው ይቀራሉ። ማስታወሻ: **የባለቤቱ ውሳኔ ያስፈልጋል**። የቀድሞ handoff "ቢያንስ 7 ቀን" ብሏል። retention ህጉ → [RDP §7](../RUNTIME_DATA_POLICY.md) (D26)
+- [ ] **O8** 🟡 | Order: 22 | Found in: Step 2 / PROGRESS B1 | Date: 2026-10-07
+      Notification insert runs on the main thread. Note: speed — Rule 9 / C2
+- [ ] **S3** 🟡 | Order: 23 | Found in: Step 2 / sync-recovery | Date: 2026-10-07
+      There is no way to resend payments that are `failed` (for example blocked by the daily limit). Note: owner's decision; they are **not deleted** (Rule 6)
+- [ ] **O15** 🟡 | Order: 24 | Found in: Step 2 / external audit | Date: 2026-10-09
+      Another AI's 29-issue audit — the full list is not verified against `fcb6399`. Note: the 29 still need to be registered and verified **individually**. Known mapping only: 1→`O13` · 16→`O12` · 7→`G9` (fixed) · 15→RDP-50. 🚫 Do not create `E1–E29`
+- [ ] **O18** 🟡 | Order: 25 | Found in: Step 2 / owner's list (N2) | Date: 2026-10-11
+      Non-payment messages are stored: a wrong-PIN message is stored in SQLite `dead_letter` (`AMOUNT_MISSING`); it is not shown and not uploaded. Note: `NativePaymentDatabase.kt:246,311` · `FirestoreSyncManager.kt:128`. **Owner's decision: keep or discard?** Mostly solved by `O17`
+- [ ] **O19** 🟡 | Order: 26 | Found in: Step 2 / owner's list (N3) | Date: 2026-10-11
+      On a shared phone, the local payments of other accounts stay hidden **with no time limit**. Note: **owner's decision needed**. The earlier handoff said "at least 7 days". Retention rule → [RDP §7](../RUNTIME_DATA_POLICY.md) (D26)
+- [ ] **O35** 🟡 | Order: 38 | Found in: Step 2 / documentation review | Date: 2026-10-12
+      In `PROGRESS.md` the log table has its header at line 23, but only the first 9 rows (2026-09-22 … 2026-09-27 / 5.1.2, lines 25–33) sit under it. The other 31 rows (from 2026-09-27 / 5.1.3 at line 58 to the newest) come **after** the "## እንዴት ይሞላል" section with no table header, so a Markdown viewer shows them as plain text, not as a table (the raw text is unchanged, so AI readers are probably not affected). Note: no row was edited or moved (rows are append-only). **Owner's decision:** (a) leave it — new rows keep being appended at the end, as AGENTS.md says; or (b) a one-time layout repair that moves the "🐛" and "እንዴት ይሞላል" sections **above** `## መዝገብ`, changing no row text — but it shifts line numbers that older work docs cite · documentation only
 
-## 🟢 አነስተኛ
+## 🟢 Minor
 
-- [ ] **O6** 🟢 | ተራ: 27 | የተገኘው: Step 2 / Task 9 | ቀን: 2026-10-07
-      Remote Config `regex_telebirr_received` የለም። ማስታወሻ: አፑ የራሱን regex ይጠቀማል። Task 9 → [RDP §10](../RUNTIME_DATA_POLICY.md) `G20`
-- [ ] **R5** 🟢 | ተራ: 28 | የተገኘው: Step 2 / `firestore.rules` ንባብ | ቀን: 2026-10-07
-      `paymentEvents` comment "Owner and employees" ይላል፤ rule ግን owner ብቻ። ማስታወሻ: ሰነድ/comment ብቻ፤ ግን ፋይሉ security ነው → QUICK አይደለም
-- [ ] **O25** 🟢 | ተራ: 29 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N9) | ቀን: 2026-10-11
-      ጥቅም ላይ ያልዋለ legacy `getFailedEvents()` (`NativePaymentDatabase.kt:768`)። ማስታወሻ: `MainActivity.kt:137` **scoped**-ኛውን ይጠቀማል። **መሰረዝ ህግ 4 ፈቃድ ይፈልጋል** · `O23`
-- [ ] **O21** 🟢 | ተራ: 30 | የተገኘው: Step 2 / የባለቤቱ ዝርዝር (N5) | ቀን: 2026-10-11
-      ሰራተኞች የሚዘረዘሩት ክፍያ ሲኖር ብቻ ነው። **ቦታ ይረጋገጥ** — የሰራተኛ ስራ ሲጀመር ይፈተሽ
-- [ ] **O29** 🟢 | ተራ: 31 | የተገኘው: Step 2 / G1 ሰነድ follow-up | ቀን: 2026-10-11
-      G1 ሰነድ follow-up፦ RDP-25a (Lock ≠ Logout) · RDP-28 ማስተካከያ (full sign-out → OTP ግዴታ) · RDP-30/`G8` ማካተት · replay ህግ (`postTime` ከ binding በፊት → drop + log) · §4.1 ማስታወሻ · `work/STEP2-TASK_G1_CAPTURE_SCOPE.md`። ማስታወሻ: **መመዝገብ ብቻ** — በዚህ task አልተሰራም። `RUNTIME_DATA_POLICY.md` አልተነካም
-- [ ] **O30** 🟢 | ተራ: 32 | የተገኘው: Step 2 / branch ቆጠራ | ቀን: 2026-10-11
-      ነባር local branches፦ `backup-d16` · `g1-test` · `diag/step2-swipe-away-routing` · `feature/owner-local-totals` · `fix/step2-sms-source-filter` · `fix/step2-swipe-away-diagnostics` · `fix/step2-sync-hardening` (+ `cline/732e7`፣ `laser-air` በሌላ worktree)። ማስታወሻ: **የባለቤቱ ውሳኔ። አይሰረዙም።** "አንድ branch" ህግ ከ2026-10-11 ጀምሮ ይሰራል
-- [ ] **O31** 🟢 | ተራ: 34 | የተገኘው: Step 2 / ሰነድ ስራ (ጊት ማጽዳት) | ቀን: 2026-10-11
-      `paybirr-safe-diagnostics.txt` (159,853 byte · 3,480 መስመር) በ repo root ላይ **አልተጠቀለለም** (untracked)፤ `.gitignore` ደግሞ **አይይዘውም** (`git check-ignore` = exit 1)። ይዘቱ `PaybirrCaptureDiag` log ነው። ማስታወሻ: **ከወሰን ውጭ** (`O30` የ branch ጉዳይ አይደለም)። ⚠️ ጥሬ SMS/identity መሆኑ **አልተረጋገጠም** — መጀመሪያ ማረጋገጥ፤ በ `.gitignore` ከመጨመሩ በፊት የባለቤቱ ፈቃድ፤ **መሰረዝ ህግ 4 ፈቃድ ይፈልጋል** → [PRIVACY](STEP2-TASK_SWIPE_AWAY_ROUTING_DIAGNOSTICS.md)
+- [ ] **O6** 🟢 | Order: 27 | Found in: Step 2 / Task 9 | Date: 2026-10-07
+      Remote Config `regex_telebirr_received` does not exist. Note: the app uses its own regex. Task 9 → [RDP §10](../RUNTIME_DATA_POLICY.md) `G20`
+- [ ] **R5** 🟢 | Order: 28 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
+      The `paymentEvents` comment says "Owner and employees"; the rule allows the owner only. Note: document/comment only; but the file is security → not QUICK
+- [ ] **O25** 🟢 | Order: 29 | Found in: Step 2 / owner's list (N9) | Date: 2026-10-11
+      Unused legacy `getFailedEvents()` (`NativePaymentDatabase.kt:768`). Note: `MainActivity.kt:137` uses the **scoped** one. **Deleting needs Rule 4 permission** · `O23`
+- [ ] **O21** 🟢 | Order: 30 | Found in: Step 2 / owner's list (N5) | Date: 2026-10-11
+      Employees are listed only when a payment exists. **Verify the location** — check when employee work starts
+- [ ] **O29** 🟢 | Order: 31 | Found in: Step 2 / G1 documentation follow-up | Date: 2026-10-11
+      G1 documentation follow-up: RDP-25a (Lock ≠ Logout) · RDP-28 correction (full sign-out → OTP required) · include RDP-30/`G8` · replay rule (`postTime` before binding → drop + log) · §4.1 note · `work/STEP2-TASK_G1_CAPTURE_SCOPE.md`. Note: **registering only** — not done in this task. `RUNTIME_DATA_POLICY.md` was not touched
+- [ ] **O30** 🟢 | Order: 32 | Found in: Step 2 / branch count | Date: 2026-10-11
+      Existing local branches: `backup-d16` · `g1-test` · `diag/step2-swipe-away-routing` · `feature/owner-local-totals` · `fix/step2-sms-source-filter` · `fix/step2-swipe-away-diagnostics` · `fix/step2-sync-hardening` (+ `cline/732e7`, `laser-air` in another worktree). Note: **owner's decision. They are not deleted.** The "one branch" rule applies from 2026-10-11
+- [ ] **O31** 🟢 | Order: 34 | Found in: Step 2 / documentation work (git cleanup) | Date: 2026-10-11
+      `paybirr-safe-diagnostics.txt` (159,853 bytes · 3,480 lines) at the repo root is **not tracked** (untracked), and `.gitignore` **does not cover it** (`git check-ignore` = exit 1). The content is a `PaybirrCaptureDiag` log. Note: **out of scope** (not an `O30` branch matter). ⚠️ It is **not confirmed** whether it contains raw SMS/identity — verify first; the owner's permission is needed before adding it to `.gitignore`; **deleting needs Rule 4 permission** → [PRIVACY](STEP2-TASK_SWIPE_AWAY_ROUTING_DIAGNOSTICS.md)
+- [ ] **O32** 🟢 | Order: 35 | Found in: Step 2 / documentation review | Date: 2026-10-12
+      The "Where we are now" box in `PROGRESS.md` says the registry task is on branch `docs/side-and-quick-tasks` and is **not merged**, but those commits are already on `origin/main` (`61ef031` … `5dbf74b`). Note: the box text was corrected in the 2026-10-12 documentation-fix change (log rows are never edited). Stays open until the owner confirms after merge; then it moves to Completed with the commit hash · documentation only
 
-## ⏸️ የሚጠብቅ
+## ⏸️ Waiting
 
-- [ ] **O10** ⏸️ | ተራ: 33 | የተገኘው: Step 2 / merge to main | ቀን: 2026-10-07
-      `MASTER_GUIDE.md` §5 የ Step 2 checkbox ገና አልተነካም። ማስታወሻ: merge ተደርጓል 2026-10-08 (`8449b7e`)። 🚫 **`S2` ሳያልፍ checkbox አይነካም** → [MERGE_TO_MAIN](STEP2-TASK_MERGE_TO_MAIN.md)
-
----
-
-## ✅ የተጠናቀቁ
-
-> ረድፍ አይሰረዝም። ☑ የሆነው **በባለቤቱ የስልክ ፈተና** ነው፣ ከ commit hash ጋር።
-
-- [x] **S1** 🔴 | ተራ: — | የተገኘው: Step 2 / sync-hardening | ቀን: 2026-10-07 → **አለቀ 2026-10-10** · `7a2f01a`
-      Kotlin compile / Gradle / build። ✅ ባለቤቱ `7a2f01a` ን build አድርጎ በስልክ አሂዷል (2026-10-10)
-- [x] **O2** 🟠 | ተራ: — | የተገኘው: Step 2 / ledger signal | ቀን: 2026-10-07 → **አለቀ 2026-10-10** · `7a2f01a`
-      `packageName` shadowing — refresh broadcast ለSMS app ይላክ ነበር። ✅ የስልክ log (2026-10-10)፦ `UI_LEDGER_SIGNAL_SENT` **እና** `UI_LEDGER_SIGNAL_FORWARDED` ሁለቱም (`callback=210`) → [LEDGER_SIGNAL_PACKAGE_FIX](STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md)
-- [x] **O12** 🔴 | ተራ: — | የተገኘው: Step 2 / G1 ግምገማ | ቀን: 2026-10-09 → **አለቀ 2026-10-10** · `7a2f01a`
-      G1 — stale cross-account native scope። ✅ ባለቤቱ በስልክ ፈትኗል (2026-10-10)፦ lock capture ይቀጥላል · full sign-out capture ያቆማል · ከ sign-out በኋላ OTP ግዴታ · በአንድ ስልክ SIM1/SIM2 መቀያየር **cross-account ክፍያ አላሳየም**። ማስታወሻ: የ RDP ሰነድ ማስተካከያ → `O29`
-- [x] **O16** 🟠 | ተራ: — | የተገኘው: Step 2 / G1 ግምገማ | ቀን: 2026-10-09 → **አለቀ 2026-10-10** · `7a2f01a`
-      Drawer እና More logout — "አፑን ቆልፍ" ከ "ሙሉ Sign out" ተለይተዋል። ✅ ከ `O12` ጋር አንድ ላይ በስልክ ተፈትኗል (2026-10-10)
+- [ ] **O10** ⏸️ | Order: 33 | Found in: Step 2 / merge to main | Date: 2026-10-07
+      The Step 2 checkbox in `MASTER_GUIDE.md` §5 has not been touched yet. Note: merged 2026-10-08 (`8449b7e`). 🚫 **The checkbox is not touched until `S2` passes** → [MERGE_TO_MAIN](STEP2-TASK_MERGE_TO_MAIN.md)
 
 ---
 
-## 🔗 ሌሎች መዝገቦች — ሊንክ ብቻ
+## ✅ Completed
 
-> 🚫 **የእነዚህ ይዘት እዚህ አይገለበጥም።** ይጋጫሉ። ሊንክ ብቻ።
+> A row is never deleted. ☑ means **the owner's phone test passed**, with a commit hash.
 
-| መዝገብ | የሚይዘው |
+- [x] **S1** 🔴 | Order: — | Found in: Step 2 / sync-hardening | Date: 2026-10-07 → **done 2026-10-10** · `7a2f01a`
+      Kotlin compile / Gradle / build. ✅ The owner built `7a2f01a` and ran it on the phone (2026-10-10)
+- [x] **O2** 🟠 | Order: — | Found in: Step 2 / ledger signal | Date: 2026-10-07 → **done 2026-10-10** · `7a2f01a`
+      `packageName` shadowing — the refresh broadcast was sent to the SMS app. ✅ Phone log (2026-10-10): both `UI_LEDGER_SIGNAL_SENT` **and** `UI_LEDGER_SIGNAL_FORWARDED` (`callback=210`) → [LEDGER_SIGNAL_PACKAGE_FIX](STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md)
+- [x] **O12** 🔴 | Order: — | Found in: Step 2 / G1 review | Date: 2026-10-09 → **done 2026-10-10** · `7a2f01a`
+      G1 — stale cross-account native scope. ✅ The owner tested it on the phone (2026-10-10): lock — capture continues · full sign-out — capture stops · OTP is required after sign-out · switching SIM1/SIM2 on one phone **showed no cross-account payments**. Note: RDP document correction → `O29`
+- [x] **O16** 🟠 | Order: — | Found in: Step 2 / G1 review | Date: 2026-10-09 → **done 2026-10-10** · `7a2f01a`
+      Drawer and More logout — "Lock app" is separated from "Full sign out". ✅ Tested on the phone together with `O12` (2026-10-10)
+
+---
+
+## 🔗 Other registers — links only
+
+> 🚫 **The content of these is not copied here.** They conflict. Links only.
+
+| Register | What it holds |
 |---|---|
-| [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` current gaps · `Q-D1`–`Q-D11` ክፍት ፈቃዶች — **POLICY vs GAP** ስልጣን |
+| [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` current gaps · `Q-D1`–`Q-D11` open approvals — the authority on **POLICY vs GAP** |
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker verification |
-| [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — **የተለየ ID ስርዓት** |
-| [`STEP2-OPEN_ISSUES.md`](STEP2-OPEN_ISSUES.md) | 🧊 frozen 2026-10-11። `S4` `S5` `S6` `S7` `O9` (መረጃ — ስራ አይጠይቁም) + `## G1 owner decision` እዚያ ይቀራሉ |
-| [`PROGRESS.md`](../PROGRESS.md) | "የት ደረስን" **ብቸኛው** ስልጣን — የመጨረሻው ረድፍ |
-| [`MASTER_GUIDE.md`](../MASTER_GUIDE.md) §5.0 | ውሳኔዎች (`D1`–`D27`) — **ይህ ሰነድ ውሳኔ አያስተላልፍም** |
+| [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — a **separate ID system** |
+| [`STEP2-OPEN_ISSUES.md`](STEP2-OPEN_ISSUES.md) | 🧊 frozen 2026-10-11. `S4` `S5` `S6` `S7` `O9` (information — no work required) + `## G1 owner decision` remain there |
+| [`PROGRESS.md`](../PROGRESS.md) | **the only** authority for "where are we" — the last row |
+| [`MASTER_GUIDE.md`](../MASTER_GUIDE.md) §5.0 | decisions (`D1`–`D27`) — **this document does not carry decisions** |
