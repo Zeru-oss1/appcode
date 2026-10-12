@@ -9,7 +9,7 @@
 | | Rule |
 |---|---|
 | 🔴 | cross-account data · loss of money/data · security → **stop the current task; make this its own task now.** 🛑 Still tell the owner first (full detail) and wait for approval before starting work — the owner's rule of 2026-10-11 applies to ANY task |
-| 🟠 | After a MASTER_GUIDE task is merged, **before** the next one starts — the owner picks **at most one** (or "none right now") |
+| 🟠 | After **every 2 merged MASTER_GUIDE tasks (at the latest after 3)**, **before** the next one starts — the owner picks **at most one** (or "none right now"). (Owner's change of 2026-10-12; before: after every task) |
 | QUICK | → [`QUICK_TASKS.md`](QUICK_TASKS.md). 🛑 **At any count — do not work immediately.** (Since 2026-10-11: **not only for 3–5**) 1. Tell the owner (show the full list — 🚫 do not shorten it to one line) 2. Wait for approval 3. Only then work. One issue = one commit; it is tested; merge |
 | 🔎 | If you find an out-of-scope issue: **do not fix it now, and do not record it silently either.** 1. First tell the owner everything (what · where · why — 🚫 do not shorten it to one line) 2. Then register it (next free ID) 3. **Show what you registered** (the ID + the row) |
 | Step | A MASTER_GUIDE Step counts as "done" only if its own 🔴/🟠 items are finished **or the owner has explicitly delegated them** |
@@ -85,6 +85,8 @@
       The 2026-10-10 G1 owner decision (Lock app ≠ Logout, full sign-out rules, acceptance tests) is written only in the frozen `STEP2-OPEN_ISSUES.md` (`## G1 owner decision`), with a summary in `AGENTS.md`. It is not in `MASTER_GUIDE.md` or `RUNTIME_DATA_POLICY.md` (§10 still lists `G1` as an open gap), and `AGENTS.md` still tells every Step 2 session to read the frozen file. Note: the owner decides where the decision should live long-term · related `O29` · documentation only
 - [ ] **O37** 🟠 | Order: 40 | Found in: Step 2 / R1+R2 code reading | Date: 2026-10-12
       `firestore.rules` `users/{userId}` update rule does **not** protect `isPremium`, `premiumPlan` or `premiumExpiresAt`. `lib/services/payment_limit_service.dart` reads premium from `users/{uid}` (`_checkPremiumValid`), so an owner could switch on premium features in the app himself (e.g. premium banks in `bank_filter_service.dart`). Note: the server daily limit uses the **business** document (`R2`), not this one. A separate rules task after `R1`+`R2`; **owner decides 🟠 or 🔴** · `O36`
+- [ ] **O40** 🟠 | Order: 43 | Found in: Step 2 / Junk-SMS test preparation (code reading at `8319015`) | Date: 2026-10-12
+      `PaybirrNotificationListenerService.kt` `isTrustedSender()` accepts a sender when its normalized title **contains** any of `127`, `8432`, `telebirr`, `cbe`, `awash`, `abyssinia`, `boa`, `dashen` (`clean.contains(it)`), not an exact match. So a private number such as `0912 70…` (contains `127`) or a contact saved under a name containing `cbe`/`boa` passes the sender gate, and its text reaches the parser. `MASTER_GUIDE.md` §3.4.2 says this was fixed with a strict `^127…$` regex — the current code does not do that (code vs document conflict; code is trusted, the conflict is registered). Note: whether a fake text from such a sender can be parsed as income (`PARSED`) is **not confirmed**; a non-parsed message is stored locally as dead-letter and not uploaded (`O18`). Measured by the Step 2 "Junk SMS rejection" phone test. **Owner decides 🟠 or 🔴** · `O17` · `O4`
 
 ## 🟡 Low
 
