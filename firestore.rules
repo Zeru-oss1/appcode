@@ -244,18 +244,6 @@ service cloud.firestore {
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
       }
       
-      // Helper: Check if user is querying their own businesses
-      // Note: For queries, we check request.query filters, not resource.data
-      // resource.data is only available AFTER documents are read, not during query evaluation
-      function isOwnerQuery() {
-        return isSignedIn() && 
-               request.query.limit <= 10;
-        // We cannot check ownerId in query filter here because Firestore
-        // evaluates this BEFORE reading documents. The where clause itself
-        // filters by ownerId, and we trust that the client query is correct.
-        // Individual document reads will be validated by list permission below.
-      }
-      
       // Helper: Check daily limit (SERVER-SIDE ENFORCEMENT)
       // This prevents clock manipulation, DB tampering, and modded APKs
       // Uses lastSyncTimestamp (timestamp) and todayEventCount (number)
@@ -276,8 +264,18 @@ service cloud.firestore {
         return isSameDay && (todayCount >= dailyLimit);
       }
       
-      // Allow read: Only business owner (supports both document reads and queries)
-      allow read: if isBusinessOwner() || isOwnerQuery();
+      // Allow read (R1 - Rule 18 business isolation):
+      //   get  -> only the owner of THIS business document. A missing document
+      //           is denied (fail closed, same as before) so no signed-in user
+      //           can probe whether a business ID exists.
+      //   list -> only queries Firestore can prove return the caller's OWN
+      //           businesses, i.e. where('ownerId', isEqualTo: uid), max 10 docs.
+      //           Any other query (another owner, no filter) is denied.
+      allow get: if isSignedIn() &&
+                    resource.data.ownerId == request.auth.uid;
+      allow list: if isSignedIn() &&
+                     request.query.limit <= 10 &&
+                     resource.data.ownerId == request.auth.uid;
       
       // Allow create: Owner creating their business profile
       // DIRECTIVE 4: STRICT isPremium enforcement (MUST exist AND be false)
@@ -287,15 +285,21 @@ service cloud.firestore {
                        request.resource.data.keys().hasAll(['ownerId', 'businessId', 'isPremium', 'createdAt']) &&
                        request.resource.data.createdAt == request.time &&
                        // DIRECTIVE 4: isPremium MUST exist AND equal false (no bypass)
-                       request.resource.data.isPremium == false;
+                       request.resource.data.isPremium == false &&
+                       // R2: the client cannot pre-set the server-only limit fields
+                       !request.resource.data.keys().hasAny(['subscriptionTier', 'lastSyncTimestamp']) &&
+                       request.resource.data.get('todayEventCount', 0) == 0;
       
       // Allow update: Only owner can update their business
-      // DIRECTIVE 4: Client CANNOT change isPremium field AT ALL
-      allow update: if isBusinessOwner() &&
-                       request.resource.data.ownerId == resource.data.ownerId &&
-                       // DIRECTIVE 4: isPremium field CANNOT be modified by client
-                       // Only server/admin can change it (via Cloud Functions or Admin SDK)
-                       request.resource.data.isPremium == resource.data.isPremium;
+      // DIRECTIVE 4 + R2: the client can NEVER change (or remove) identity,
+      // premium or daily-limit fields. Only server/admin can (Admin SDK).
+      // Uses resource.data directly (same document) - no extra get() read.
+      allow update: if isSignedIn() &&
+                       resource.data.ownerId == request.auth.uid &&
+                       !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                         'ownerId', 'businessId', 'createdAt', 'isPremium',
+                         'subscriptionTier', 'todayEventCount', 'lastSyncTimestamp'
+                       ]);
       
       // Allow delete: Never (keep business data for audit)
       allow delete: if false;
