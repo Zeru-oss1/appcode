@@ -1,73 +1,75 @@
-# ትናንሽ ስራዎች — ርካሽ AI ሊሰራቸው ይችላል
+# Small tasks — a cheap AI can do them
 
-> **ዓላማ፦** አነስተኛ፣ ገለልተኛ፣ ውሳኔ የማይፈልጉ ስራዎች መዝገብ።
-> **የተፈጠረ፦** 2026-10-11 (በባለቤቱ አንድ-ጊዜ ፈቃድ)
-> ⚠️ ይህ **ስራ መከታተያ** ብቻ ነው። ህግ/ፖሊሲ ምንጭ **አይደለም**።
+> **Purpose:** A register of small, self-contained pieces of work.
+> **Created:** 2026-10-11 (with the owner's one-time permission)
+> ⚠️ This is a **work tracker** only. It is **not** a source of rules or policy.
 
-## ✅ የሚፈቀድበት ሁኔታ — **አራቱም** መሟላት አለባቸው
+## ✅ When it is allowed — **all four** must be true
 
-| | መስፈርት |
+| | Criterion |
 |---|---|
-| 1 | **≤2 ፋይል** ይነካል |
-| 2 | **የባለቤት ውሳኔ አያስፈልግም** (መሰረዝ ህግ 4 ፈቃድ ይፈልጋል → ውሳኔ ነው) |
-| 3 | **auth** · **payment storage/scope** · **sync** · **security** **አይነካም** |
-| 4 | የስልክ ፈተና ውጤት ወይም ናሙና **አይጠብቅም** |
+| 1 | Touches **≤2 files** |
+| 2 | **Needs no owner decision** — nothing to choose, nothing to weigh up. (Deleting needs Rule 4 permission → that is a decision.) ⚠️ This is **not** the same as approval: since 2026-10-11 **every** task still needs the owner's approval before work starts |
+| 3 | Does **not** touch **auth** · **payment storage/scope** · **sync** · **security** |
+| 4 | Does **not** wait on a phone-test result or a sample |
 
-🔴 **አንዱም ካልተሟላ → [`SIDE_TASKS.md`](SIDE_TASKS.md)።** እርግጠኛ ካልሆንክ → `SIDE_TASKS` + "ቦታ ይረጋገጥ"።
+🔴 **If even one is not met → [`SIDE_TASKS.md`](SIDE_TASKS.md).** If you are not sure → `SIDE_TASKS` + "Verify the location".
 
-## 🕐 መቼ ይሰራል (WHEN-TO-DO)
+## 🕐 When to do it (WHEN-TO-DO)
 
-| | ህግ |
+| | Rule |
 |---|---|
-| 🔴 | cross-account ውሂብ · ገንዘብ/ውሂብ መጥፋት · ደህንነት → **የአሁኑን task አቁም፤ አሁን በራሱ task ሁን** — 🛑 ግን መጀመሪያ ባለቤቱን ሙሉ በሙሉ አሳውቅ፣ ፈቃዱን ጠብቅ፤ ከዚያ ብቻ ስራ (የ2026-10-11 ህግ ለማንኛውም task ይሰራል) (እንደዚህ ያለ ጉዳይ በዚህ ፋይል **መሆን አይችልም** — ወደ `SIDE_TASKS` ይሂድ) |
-| 🟠 | → [`SIDE_TASKS.md`](SIDE_TASKS.md)። MASTER_GUIDE task merge ከተደረገ በኋላ ባለቤቱ **ከአንድ ያልበለጠ** ይመርጣል |
-| QUICK | 🛑 **ማንኛውም ቁጥር ሲደርስ — ወዲያው አትስራ።** (ከ2026-10-11 የባለቤቱ ቃል፦ **ለ3–5 ብቻ አይደለም**) 1. ባለቤቱን አሳውቅ (ሙሉውን ዝርዝር/ዕቅድ አሳየው — 🚫 በአንድ መስመር አታጥረው) 2. ፈቃድ ጠብቅ 3. ከዚያ ብቻ ስራ። **አንድ ጉዳይ = አንድ commit**፤ ይፈተናል፤ merge |
-| 🔎 | ከወሰን ውጭ ጉዳይ ካገኘህ፦ **አሁን አታስተካክለው፣ በጸጥታም አትመዝግበው።** 1. በመጀመሪያ ባለቤቱን ሙሉ በሙሉ አሳውቅ (ምን · የት · ለምን — 🚫 በአንድ መስመር አታጥረው) 2. ከዚያ `SIDE_TASKS`/`QUICK_TASKS` **መዝግብ** (ቀጣዩ ነፃ ID) 3. **ምን እንደመዘገብክ አሳየው** (ID + ረድፉ) |
-| Step | MASTER_GUIDE Step "አልቋል" የሚባለው የራሱ 🔴/🟠 ካለቁ **ወይም ባለቤቱ በግልጽ ካስተላለፋቸው** ብቻ |
-| Branch | **ባንድ ጊዜ አንድ ያልተ-merge branch ብቻ** (ከ2026-10-11 ጀምሮ) |
+| 🔴 | cross-account data · loss of money/data · security → **stop the current task; make this its own task now.** 🛑 Still tell the owner first (full detail) and wait for approval before starting work — the owner's rule of 2026-10-11 applies to ANY task. (Such an issue **cannot** live in this file — it goes to `SIDE_TASKS`) |
+| 🟠 | → [`SIDE_TASKS.md`](SIDE_TASKS.md). After a MASTER_GUIDE task is merged, the owner picks **at most one** |
+| QUICK | 🛑 **At any count — do not work immediately.** (The owner's word of 2026-10-11: **not only for 3–5**) 1. Tell the owner (show the full list / plan — 🚫 do not shorten it to one line) 2. Wait for approval 3. Only then work. **One issue = one commit**; it is tested; merge |
+| 🔎 | If you find an out-of-scope issue: **do not fix it now, and do not record it silently either.** 1. First tell the owner everything (what · where · why — 🚫 do not shorten it to one line) 2. Then register it in `SIDE_TASKS`/`QUICK_TASKS` (next free ID) 3. **Show what you registered** (the ID + the row) |
+| Step | A MASTER_GUIDE Step counts as "done" only if its own 🔴/🟠 items are finished **or the owner has explicitly delegated them** |
+| Branch | **Only one unmerged branch at a time** (since 2026-10-11) |
 
-## 📏 የ ID እና የረድፍ ህጎች
+## 📏 ID and row rules
 
-1. **ID በፍጹም አይቀየርም፣ አይሰረዝም፣ አይዋሃድም።**
-2. አዲስ ጉዳይ → **ቀጣዩ ነፃ ቁጥር** በ `SIDE_TASKS`/`QUICK_TASKS` **በጋራ** ተከታታይ (`O31`፣ `O32` …)። ነባር ቁጥር አይደገምም።
-3. ☑ የሚሆነው **በባለቤቱ የስልክ ፈተና በኋላ ብቻ** ነው፣ **ከ commit hash ጋር**። ያለቀ ወደ **✅ የተጠናቀቁ** ይወርዳል — አይሰረዝም።
-4. ⚠️ `S1`/`S2` ከ [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) `S1-1`…`S2-10` (Stage 1/2) **ጋር አንድ አይደሉም**።
+1. **An ID never changes, is never deleted, is never merged.**
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS` (`O36`, `O37` …). An existing number is never reused.
+3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
+4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
-### ቅርጸት
+### Format
 
 ```
-- [ ] **ID** ደረጃ | ተራ: N | የተገኘው: <Step/Task> | ቀን: YYYY-MM-DD
-      አንድ መስመር መግለጫ። ማስታወሻ: አጭር ማስታወሻ → ሊንክ
+- [ ] **ID** severity | Order: N | Found in: <Step/Task> | Date: YYYY-MM-DD
+      One-line description. Note: short note → link
 ```
 
 ---
 
-## 📋 ዝርዝር
+## 📋 List
 
-> 🈳 **አሁን ባዶ ነው (2026-10-11)።**
+> 🈳 **Empty right now.**
 >
-> በ `STEP2-OPEN_ISSUES.md` እና በባለቤቱ 2026-10-11 ዝርዝር ውስጥ ያሉት **43ቱም** ጉዳይ በአራቱ መስፈርት ላይ ተፈትነዋል፤ **አንዱም አላለፈም** — ሁሉም auth · payment storage/scope · sync · security ይነካሉ፣ ወይም የባለቤት ውሳኔ/ናሙና/የስልክ ፈተና ይጠብቃሉ። ስለዚህ ሁሉም [`SIDE_TASKS.md`](SIDE_TASKS.md) ላይ ናቸው።
+> All **43 items that were known on 2026-10-11** — those in `STEP2-OPEN_ISSUES.md` plus the owner's list of 2026-10-11 — were tested against the four criteria above, and **none passed**: each one touches auth · payment storage/scope · sync · security, or waits on an owner decision, a sample, or a phone test. So they all live in [`SIDE_TASKS.md`](SIDE_TASKS.md).
 >
-> **ባዶ መዝገብ ህጋዊ ነው**። አዲስ ትንሽ ጉዳይ ሲገኝ እዚህ ይጨመራል። ማንኛውም ጉዳይ **ተራ በተራ፣ አንድ በአንድ** ይሰራል፤ ከመጀመሩ በፊት ባለቤቱ ይነገራል፣ ፈቃዱንም ይጠብቃል (ለ3–5 ብቻ አይደለም — ለአንድ ጉዳይም ያው ነው)።
+> (`O31`–`O35`, registered on 2026-10-11/12, are documentation items and also live in `SIDE_TASKS`. For the current totals see the table at the bottom of this file.)
+>
+> **An empty register is valid.** A new small issue gets added here. Every issue is done **one at a time, in order**; before work starts the owner is told and their approval is awaited (not only for 3–5 — the same holds for a single item).
 
 ---
 
-## ✅ የተጠናቀቁ
+## ✅ Completed
 
-> ረድፍ አይሰረዝም። ☑ የሆነው **በባለቤቱ የስልክ ፈተና** ነው፣ ከ commit hash ጋር።
+> A row is never deleted. ☑ means **the owner's phone test passed**, with a commit hash.
 
-*(ገና የለም)*
+*(none yet)*
 
 ---
 
-## 🔗 ሌሎች መዝገቦች — ሊንክ ብቻ
+## 🔗 Other registers — links only
 
-> 🚫 **የእነዚህ ይዘት እዚህ አይገለበጥም።**
+> 🚫 **The content of these is not copied here.**
 
-| መዝገብ | የሚይዘው |
+| Register | What it holds |
 |---|---|
-| [`SIDE_TASKS.md`](SIDE_TASKS.md) | ከMASTER_GUIDE ውጭ የተገኙ ስራዎች — 38 ንቁ · 4 ያለቀ |
-| [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` gaps · `Q-D1`–`Q-D11` — **POLICY vs GAP** ስልጣን |
+| [`SIDE_TASKS.md`](SIDE_TASKS.md) | Work found outside MASTER_GUIDE — 38 active · 4 done |
+| [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` gaps · `Q-D1`–`Q-D11` — the authority on **POLICY vs GAP** |
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker |
-| [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — **የተለየ ID ስርዓት** |
-| [`PROGRESS.md`](../PROGRESS.md) | "የት ደረስን" **ብቸኛው** ስልጣን |
+| [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — a **separate ID system** |
+| [`PROGRESS.md`](../PROGRESS.md) | **the only** authority for "where are we" |
