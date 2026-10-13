@@ -2,7 +2,10 @@ package com.example.paybirr
 
 import android.app.Notification
 import android.content.Intent
+import android.app.Person
 import android.content.pm.ApplicationInfo
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.Telephony
@@ -38,8 +41,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val TAG = "PaybirrNotifListener"
 
-        private val TRUSTED_SENDERS = setOf("127", "8432", "telebirr", "cbe", "awash", "abyssinia", "boa", "dashen")
-        private val TRUSTED_NAMES = setOf("telebirr", "commercial bank of ethiopia", "awash bank", "dashen bank")
+        // O41 / O17 (owner's decision 2026-10-12): a sender is trusted ONLY by an EXACT
+        // match in this table (real SMS sender ID -> provider). No "contains", no names.
+        // To add a bank later: add ONE line with its real sender ID, verified from a real
+        // SMS sample (Rule 2 - never guessed), plus its parser in NativePaymentParser.
+        private val PROVIDER_BY_SENDER_ID = mapOf(
+            "127" to "telebirr",
+        )
 
         // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS
         // app IDs, consulted only when Android cannot report a default SMS app.
@@ -260,11 +268,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             logNotificationShape(notification)
         }
         
-        if (!isTrustedSender(sender)) {
+        val provider = providerForSender(sender)
+        if (provider == null) {
             diagnostic("CAPTURE_SENDER_REJECTED")
             return
         }
         diagnostic("CAPTURE_SENDER_GATE_PASSED")
+        if (verboseDiagnostics) logRealSenderShape(notification, provider)
 
         // ── 3. Deep Extraction ──
         // One notification can carry SEVERAL SMS bodies, so each is kept separate.
@@ -281,12 +291,9 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
         // ── 4. PARSE + STORE under the scope resolved in 1b (Rule 2: Fail-Closed) ──
         try {
-            // SMS sender 127 is Telebirr. Samsung wraps sender titles in invisible
-            // Unicode format marks, so normalize before choosing the parser.
-            val providerHint = when (normalizeSender(sender)) {
-                "127" -> "telebirr"
-                else -> normalizeSender(sender)
-            }
+            // The provider comes ONLY from the exact sender table (O41); normalizeSender
+            // already removed Samsung's invisible Unicode format marks.
+            val providerHint = provider
             diagnostic("CAPTURE_PROVIDER_ROUTE route=${providerRoute(providerHint)}")
             // Each segment is judged on its own. Judging the whole notification as one
             // blob meant a single "you have transferred" line rejected an incoming
@@ -415,8 +422,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         clean == "8432" -> "EXACT_8432"
         clean.contains("8432") -> "CONTAINS_8432"
         clean.contains("cbe") || clean.contains("commercial bank of ethiopia") -> "CBE"
-        TRUSTED_SENDERS.any { clean.contains(it) } ||
-            TRUSTED_NAMES.any { clean.contains(it) } -> "OTHER_TRUSTED"
+        PROVIDER_BY_SENDER_ID.containsKey(clean) -> "EXACT_TRUSTED"
         else -> "UNTRUSTED"
     }
 
@@ -487,11 +493,58 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             .lowercase()
     }
 
-    private fun isTrustedSender(sender: String): Boolean {
-        if (sender.isBlank()) return false
-        val clean = normalizeSender(sender)
-        return TRUSTED_SENDERS.any { clean.contains(it) } ||
-               TRUSTED_NAMES.any { clean.contains(it) }
+    /** O41: provider for an EXACT trusted sender ID, else null. Never "contains". */
+    private fun providerForSender(sender: String): String? {
+        if (sender.isBlank()) return null
+        return PROVIDER_BY_SENDER_ID[normalizeSender(sender)]
+    }
+
+    /**
+     * O41 step 2 - DIAGNOSTIC ONLY, decides nothing. The title is the CONTACT NAME when
+     * the number is saved, so a contact named "127" can fake the sender. This checks
+     * whether the SMS app also puts the REAL address in the notification (Person URI),
+     * so a later, separately approved fix can require it - for every bank in the table.
+     * Logs fixed enums/booleans only: never the URI, number or name.
+     */
+    @Suppress("DEPRECATION")
+    private fun logRealSenderShape(notification: Notification, provider: String) {
+        try {
+            val extras = notification.extras
+            val uris = ArrayList<String>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                extras.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST)
+                    ?.forEach { person -> person?.uri?.let { uris.add(it) } }
+                val lastMessage = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                    ?.lastOrNull() as? Bundle
+                lastMessage?.getParcelable<Person>("sender_person")?.uri?.let { uris.add(it) }
+            }
+            extras.getStringArray(Notification.EXTRA_PEOPLE)?.forEach { if (it != null) uris.add(it) }
+
+            val kinds = uris.map { uriKind(it) }.distinct().sorted().joinToString("+").ifEmpty { "NONE" }
+            val expectedId = PROVIDER_BY_SENDER_ID.entries.firstOrNull { it.value == provider }?.key
+            val telMatchesTrusted = expectedId != null && uris.any { telDigits(it) == expectedId }
+            val telOtherNumber = uris.any { uri -> telDigits(uri).let { it != null && it != expectedId } }
+            diagnostic(
+                "CAPTURE_REAL_SENDER_SHAPE uriCount=${uris.size} kinds=$kinds" +
+                    " telMatchesTrusted=$telMatchesTrusted telOtherNumber=$telOtherNumber"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_REAL_SENDER_SHAPE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun uriKind(uri: String): String = when {
+        uri.startsWith("tel:", ignoreCase = true) -> "TEL"
+        uri.startsWith("content://", ignoreCase = true) -> "CONTACT"
+        uri.startsWith("mailto:", ignoreCase = true) -> "MAIL"
+        else -> "OTHER"
+    }
+
+    /** Digits of a tel: URI ("tel:127" -> "127"), else null. In memory only; never logged. */
+    private fun telDigits(uri: String): String? {
+        if (!uri.startsWith("tel:", ignoreCase = true)) return null
+        val digits = Uri.decode(uri.substring(4)).filter { it.isDigit() }
+        return digits.ifEmpty { null }
     }
 
     /**
