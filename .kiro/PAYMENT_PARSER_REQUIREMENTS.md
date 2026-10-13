@@ -1,4 +1,6 @@
-# 🛑 PayBirr Payment Parser - Pre-Task 1.4 Requirements
+የባንክ ሚሴጆች እዚህ ይገኛሉ [orignal_sample_bank_message](bank_message_sample.md)
+
+#🛑 PayBirr Payment Parser - Pre-Task 1.4 Requirements
 
 **Created:** 2026-08-22  
 **Status:** 🔴 MANDATORY - Read before Task 1.4  
