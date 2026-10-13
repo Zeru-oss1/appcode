@@ -482,19 +482,23 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 > ተጠርጣሪዎች፦ `NotificationListenerService.onNotificationPosted()` · WorkManager `doWork()` · background isolate entry · Firestore listener ያለ `onError`።
 > ህጉ፦ §6.1.1 **C1** — ሁሉም background callback try/catch ውስጥ፣ ባዶ catch ግን አይሁን።
 
-- [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል)
-- [ ] **Firestore path fix** — [.kiro/work/STEP2-TASK_FIRESTORE_PATH.md](work/STEP2-TASK_FIRESTORE_PATH.md) (📋 ኮድ ተጽፏል፣ በስልክ ገና አልተፈተነም)
-- [ ] **Owner local ledger** (ባለቤቱ የገባ ክፍያ ከስልክ ያያል) — [work/STEP2-TASK_OWNER_LOCAL_TOTALS.md](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md) (📋 ኮድ ተጽፏል፣ branch `feature/owner-local-totals`፣ ሥራ A ማስተካከያ 2 — የላኪ ስም ፈተና ይቀራል)
-- [ ] **Logout listener stop (G18)** — [work/STEP2-TASK_LOGOUT_LISTENER_STOP.md](work/STEP2-TASK_LOGOUT_LISTENER_STOP.md) (📋 ኮድ ተጽፏል፣ analyze/በስልክ አልተፈተነም። G1 — `signOut()`/native businessId — **አልተዘጋም**)
-- [ ] **Ledger signal package fix (O2)** — [work/STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md](work/STEP2-TASK_LEDGER_SIGNAL_PACKAGE_FIX.md) (📋 ኮድ ተጽፏል፣ **አልተcompile ተደረገም**። "ወዲያው አድስ" ምልክት ወደ SMS አፑ ይላክ ነበር)
-- [ ] Foreground SMS → Firestore (ቀደም ብሎ ተረጋግጧል፣ regression ፈትሽ)
-- [ ] **App killed** → SMS capture (በፍጹም አልተፈተነም)
-- [ ] Screen off / Doze survival
-- [ ] Offline SMS → online sync
-- [ ] Junk SMS rejection ("500 ብር አበድረኝ")
-- [ ] Dead-letter queue (3 retries)
-- [ ] Duplicate reference-ID collision
-- [ ] Battery drain በ 24 ሰዓት
+- [~] ⏸️ **ክራሽ loop — በአሁኑ build አልተደገመም** (13 ደቂቃ logcat፤ NotificationListenerService ሲሠራ ታይቷል፤ FirestoreSyncWorker path ገና አልተፈተነም። Crash ተመልሶ ከመጣ ምርመራው ይቀጥላል) → [DEFERRED_TASKS](DEFERRED_TASKS.md) #3
+- ✅ **Removed from Recent apps (swipe-away)** → new real Telebirr SMS captured; payment displayed after reopening → [device results](work/STEP2-TASK_DEVICE_VERIFICATION_SUMMARY.md). Recorded 2026-10-06; owner reconfirmed 2026-10-13. Not Android Force stop
+- ✅ **Offline SMS → LOCAL capture/display** → [source-filter work](work/STEP2-TASK_SMS_SOURCE_FILTER_PRIVACY.md) §6. Recorded 2026-10-07. Separate from offline→online worker test
+- ✅ **Phone restart → LOCAL capture/display** → same source-filter work document §6
+- ✅ **Screen off → LOCAL capture/display** — owner explicitly confirmed 2026-10-13 at 15:27
+- [ ] **Doze survival** — screen-off capture passed; controlled Doze test deferred → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
+- ✅ **Ordinary junk SMS rejection** ("500 አበድረኝ" not counted as payment) — owner report 2026-10-12. Scoped junk-text test only; not proof of all sender-spoofing protection
+- ✅ **Missing-reference test** — reference-less copied payment text not counted as valid income; locally stored with MISSING_REFERENCE. Owner log 2026-10-13 callback 103. Not full dead-letter/retry lifecycle PASS
+- ✅ **O2 — Ledger signal package fix** → [SIDE_TASKS Completed](work/SIDE_TASKS.md) and PROGRESS 2026-10-11. Owner build/device result at 7a2f01a: UI_LEDGER_SIGNAL_SENT + UI_LEDGER_SIGNAL_FORWARDED, callback=210
+- [ ] **Offline → online worker execution** — deferred to Task 6 matching/authorized publication; owner decision 2026-10-13 at 15:45 → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5
+- [ ] **1 ETB rejection + local retention** — deferred with online sync tests → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5
+- [ ] **Mixed valid/rejected queue** — deferred → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
+- [ ] **Duplicate reference collision** and grouped/reposted-notification dedup — not established by latest tests → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
+- [ ] **24-hour battery measurement** — not measured → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
+- [ ] **Outstanding Firestore path/cloud and logout listener/default-SMS-app regressions** — scoped gaps remain; local capture PASS does not verify them → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
+
+> **Confirmed local device results reconciled into MASTER_GUIDE.** Remaining Step 2 tests owner-deferred; no full Step 2 PASS or release readiness. Next authorized work: §5.4 Step 3 — Parser Truth (read existing samples/parsers; request missing Amharic outgoing sample only; do not repeat completed local tests). O3/D27 unmatched-payment upload gap not fixed. Owner authorized continuing to §5.4 on 2026-10-13.
 
 #### 5.3.1 ከስልክ ፈተና የተገኙ ጥገናዎች (ባለቤቱ 2026-10-03/04)
 

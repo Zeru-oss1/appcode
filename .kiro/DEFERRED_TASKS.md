@@ -74,8 +74,8 @@
 
 ### 7. Current local branch and checklist/progress reconciliation
 
-**ሁኔታ:** Current listener diagnostic diff is applied locally and built/launched; commit/merge/push of `fix/o41-exact-sender` is unconfirmed. Do not discard it or open another code branch without resolving it with the owner.
-**ሰነድ:** The results report records confirmed tests and today's deferrals. MASTER_GUIDE checkbox edits and a new append-only PROGRESS row are still required; owner was given manual checkbox instructions/a swipe-away-only diff, but application is not confirmed. Do not mistake old empty checkboxes for missing tests, or report that they were edited remotely.
+**ሁኔታ:** ✅ **Reconciliation completed 2026-10-13.** MASTER_GUIDE §5.3 checkboxes updated with confirmed local device results and deferral links; PROGRESS.md new row appended. Current listener diagnostic diff (`fix/o41-exact-sender`) applied locally and built/launched; commit/merge/push still unconfirmed — do not discard or open another code branch without owner resolution.
+**ሰነድ:** [Device results summary](work/STEP2-TASK_DEVICE_VERIFICATION_SUMMARY.md) documents confirmed tests and deferrals. Owner authorized continuing to Step 3.
 **ቀጣይ:** Step 3 Parser Truth — read-only sample/parser review first; no new code branch required for that review.
 
 ---
