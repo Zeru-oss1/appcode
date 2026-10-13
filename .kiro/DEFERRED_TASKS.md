@@ -51,7 +51,32 @@
 
 **መመለሻ ሁኔታ:** Revisit with owner approval before enabling additional bank senders or releasing the sender-verification feature; also revisit if abuse appears. Validate per-message sender evidence, conflicting/missing metadata, grouped notifications, default-SMS-app/device variants, privacy and fail-closed handling. The observed TEL metadata is evidence on this phone, not cryptographic authentication or a verified universal Android contract. No READ_SMS permission added.
 
-**ወሰን:** No code/rules/data deletion in this deferral. O3/D27 upload-scope fix remains separate Task 6; diagnostic/exact-title work is not marked merged or complete. Next Step 2 activity: app removed from recents -> new real SMS -> local capture/display regression on the current build; not Android Force stop and not proof of worker/cloud success.
+**ወሰን:** No code/rules/data deletion in this deferral. O3/D27 upload-scope fix remains separate Task 6; diagnostic/exact-title work is not marked merged or complete. The subsequent swipe-away regression was owner-confirmed on 2026-10-13; do not repeat it just because the old checklist is empty. See [device results](work/STEP2-TASK_DEVICE_VERIFICATION_SUMMARY.md).
+
+### 5. S2 / O3 — Online sync verification with employee matching
+
+**ውሳኔ:** Owner explicitly deferred online-sync testing on 2026-10-13 at 15:45 to employee request matching/sharing. Proceed to MASTER_GUIDE §5.4 Step 3 now, not directly to Task 6.
+**ሁኔታ:** ⏸️ Deferred, not passed. Local capture/display already confirmed; pending-work enqueue is not proof of worker execution or cloud publication.
+**መመለሻ:** Task 6 matching/authorized atomic publication and Task 8 employee-safe status/delivery verification, after their prerequisites (Task 2 models/entitlements and Task 4 requests).
+**የቀሩ ፈተናዎች:** Offline -> online worker execution; eligible matched publication; low-amount rejection with local retention; mixed valid/rejected queue; bounded retry/auth recovery; no payment loss; server acknowledgement versus actual employee visibility. Revisit the existing sync-hardening test plan against the new contract rather than blindly uploading unmatched payments.
+**ድንበር:** D27 remains in force: unmatched owner payments should stay local; this deferral does not authorize the current all-payment upload behavior, loosen rules, delete records, or claim employee delivery.
+**ሊንኮች:** [S2 plan](work/STEP2-TASK_SYNC_HARDENING.md#6-owner-device-test-debug-build-of-this-branch) · [O3/S2 registry](work/SIDE_TASKS.md) · MASTER_GUIDE §5.5.3 / §5.5.5.
+
+### 6. Remaining Step 2 checks — deferred, not completed
+
+**ውሳኔ:** Owner requested recording remaining/skipped checks and continuing on 2026-10-13. Completed capture tests are separately listed in [device results](work/STEP2-TASK_DEVICE_VERIFICATION_SUMMARY.md).
+- Doze survival: screen-off capture passed, but controlled Doze evidence is absent.
+- Battery drain over 24 hours: not measured.
+- Duplicate reference-ID collision and grouped/reposted-notification dedup regression: not established by the latest tests.
+- Dead-letter/retry exhaustion: MISSING_REFERENCE local storage is observed, not proof of the full bounded-retry/dead-letter lifecycle. Coordinate with #5.
+- Outstanding Firestore path/cloud and logout listener/default-SMS-app regressions remain scoped gaps; local capture PASS does not verify them or employee logout coverage.
+**መመለሻ:** Sync-related checks with #5; device robustness/default-SMS/Doze/battery/duplicate checks in the pre-release regression pass, with owner approval. No full Step 2 or release-readiness PASS is claimed. Existing SIDE_TASKS IDs remain unchanged.
+
+### 7. Current local branch and checklist/progress reconciliation
+
+**ሁኔታ:** Current listener diagnostic diff is applied locally and built/launched; commit/merge/push of `fix/o41-exact-sender` is unconfirmed. Do not discard it or open another code branch without resolving it with the owner.
+**ሰነድ:** The results report records confirmed tests and today's deferrals. MASTER_GUIDE checkbox edits and a new append-only PROGRESS row are still required; owner was given manual checkbox instructions/a swipe-away-only diff, but application is not confirmed. Do not mistake old empty checkboxes for missing tests, or report that they were edited remotely.
+**ቀጣይ:** Step 3 Parser Truth — read-only sample/parser review first; no new code branch required for that review.
 
 ---
 
