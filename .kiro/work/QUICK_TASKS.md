@@ -44,7 +44,10 @@
 
 ## 📋 List
 
-> 🈳 **Empty right now.**
+- [ ] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14
+      `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but other docs still cite their old root paths: `MASTER_GUIDE.md` lines 5, 54, 55, 213, 283, 295, 757; `reviews/*.md`; `WHERE_WE_ARE.md` itself. Mostly names or history only. Note: MASTER_GUIDE only (leave historical `reviews/*` alone); `.kiro/README.md` FCM wording is separate (MASTER_GUIDE "Remaining cleanup") → not registered.
+
+> ℹ️ Before 2026-10-14 this register was empty:
 >
 > All **43 items that were known on 2026-10-11** — those in `STEP2-OPEN_ISSUES.md` plus the owner's list of 2026-10-11 — were tested against the four criteria above, and **none passed**: each one touches auth · payment storage/scope · sync · security, or waits on an owner decision, a sample, or a phone test. So they all live in [`SIDE_TASKS.md`](SIDE_TASKS.md).
 >

@@ -6,13 +6,22 @@
 
 ---
 
-## 🛑 STOP — read these 3 files BEFORE touching any code
+## 🛑 STOP — read these BEFORE starting any work (only what is listed — do not read all 110+ `.md` files)
 
-1. **`.kiro/PROGRESS.md`** — read the **last row**. It tells you where the work stands.
-2. **`CLAUDE.md`** — the full, authoritative rulebook (Amharic). **Read it.**
-3. **`.kiro/MASTER_GUIDE.md` §5** — only the section for the Step/Task you were asked to do.
+1. **`.kiro/PROGRESS.md`** — the **last row only**. It tells you where the work stands.
+2. **`.kiro/work/SIDE_TASKS.md` + [`QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md)** — read both in full (they are short). Never skip them.
+3. **`.kiro/MASTER_GUIDE.md` §5** — only the Step/Task you were asked to do. §0.2 is the authority order if documents conflict.
+4. **`.kiro/RUNTIME_DATA_POLICY.md`** (§0.2 + §10) — **only if** the task touches storage, sync, offline, logout, clear-data or retention.
+5. **`CLAUDE.md`** — the full rulebook (Amharic).
+6. **`.kiro/PREMIUM_SPEC.md`** (§4) — **only if** the task touches premium, `entitlements`, or the 20/50/7/14 limits. Skip otherwise.
+7. **`.kiro/AI_CONTEXT.md`** — **do not read it whole** (356 lines, mostly repeats this file). Read **§5** (report format) when you finish a task, **§7** when you hand off, and **§7.4** (three golden rules: never two AIs on one task · never work without reading `PROGRESS.md` · reject new ideas/refactors outside the task) always. Read other sections only if they agree with `MASTER_GUIDE.md` and the last `PROGRESS.md` row; if they disagree, `MASTER_GUIDE.md` §0.2 wins.
+   ⚠️ **Stale in `AI_CONTEXT.md`:** the "current status" (§8) says there is a background crash loop and nothing was tested on a real device — both are out of date (see `PROGRESS.md`). Its prices (299/2,999 birr) are mock and not final. Never copy status or numbers from it.
+8. **`.kiro/README.md`** — if you are a new AI, read it once to understand the app's purpose (what PayBirr is and is not).
+   ⚠️ Known error: it says FCM. V1 uses **Firestore listeners**; FCM is V2. Where it conflicts with `MASTER_GUIDE.md` or `PREMIUM_SPEC.md`, those win. Take no limits or plan numbers from it.
 
-➕ **Required for every session — the task registries:** read [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) and [`.kiro/work/QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md).
+Only after reading these, start work.
+
+⚠️ `.kiro/archive/COMPLETE_PROJECT_STATUS.md` and `.kiro/archive/WHERE_WE_ARE.md` are stale (archived 2026-10-14). Do not trust them.
 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > Never skip these files.

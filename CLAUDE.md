@@ -2,10 +2,24 @@
 
 > ይህ ፋይል **በራሱ** ይነበባል። ባለቤቱ መንገር አያስፈልገውም።
 
+## 🛑 STOP — ይህን ሳታነብ ስራ አትጀምር
+
+**የተዘረዘሩትን ብቻ አንብብ — 110+ ሌሎች `.md` ፋይሎችን በሙሉ አታንብብ (context ይጨርሳል):**
+
+1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻው ረድፍ ብቻ**
+2. [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) + [`QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md) — ሙሉ ዝርዝር (አጫጭር ናቸው)
+3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 (የዚያ Step/Task ብቻ) + [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) (storage/sync/offline/logout ከነካ ብቻ)
+4. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — premium · `entitlements` · 20/50/7/14 ከነካ **ብቻ**፤ ካልሆነ እለፈው
+5. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — **ሙሉውን አታንብብ** (356 መስመር፣ አብዛኛው ከዚህ ፋይል ጋር ተደጋግሟል)። **§5** (የሪፖርት ቅርጸት) ስራ ሲያልቅ፣ **§7** handoff ሲደረግ፣ **§7.4** (ሶስቱ የወርቅ ህጎች) ሁሌም አንብብ። ሌሎቹን ከ MASTER_GUIDE እና ከ PROGRESS የመጨረሻ ረድፍ ጋር ከተስማሙ ብቻ አንብብ፤ ከተጋጩ MASTER_GUIDE §0.2 ያሸንፋል።
+   ⚠️ **በ `AI_CONTEXT.md` ውስጥ ጊዜ ያለፈበት፦** §8 "የአሁኑ ሁኔታ" background crash loop እንዳለ እና በመሳሪያ ምንም እንዳልተሞከረ ይላል — ሁለቱም ያለፈባቸው ናቸው (PROGRESS ይመልከት)። ዋጋዎቹ (299/2,999 ብር) mock ናቸው። ሁኔታም ሆነ ቁጥር ከዚያ አትቅዳ።
+6. [`.kiro/README.md`](.kiro/README.md) — **አዲስ AI ከሆንክ** የአፑን አላማ (PayBirr ምን እንደሆነና ምን እንዳልሆነ) ለመረዳት አንድ ጊዜ አንብብ። ⚠️ **የታወቀ ስህተት፦** FCM ይላል — V1 የሚጠቀመው **Firestore listeners** ነው፤ FCM ለ V2 ነው። ከ MASTER_GUIDE / PREMIUM_SPEC ጋር ሲጋጭ እነሱ ያሸንፋሉ፤ ቁጥሮችን ከዚህ አትውሰድ።
+
+አንብበህ ከጨረስክ ብቻ ስራ ጀምር። ⚠️ `COMPLETE_PROJECT_STATUS.md` እና `WHERE_WE_ARE.md` ጊዜ ያለፈባቸው ናቸው (ወደ `.kiro/archive/` ተዛውረዋል) — አትመናቸው።
+
 ## 🧭 መጀመሪያ ይህን አድርግ (በየ session)
 
 1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻውን ረድፍ** አንብብ። የት እንዳለን ያ ይነግርሃል
-2. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — ሙሉ ማዘዣ (ፕሮጀክቱ፣ ቁጥሮች፣ ህጎች፣ ሪፖርት ቅርጸት)
+2. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — ማዘዣ (ፕሮጀክቱ፣ ቁጥሮች፣ ህጎች፣ ሪፖርት ቅርጸት) — ⚠️ ሙሉ አይነበብ፤ ከላይ ባለው 🛑 STOP ነጥብ 5 መሰረት ብቻ
 3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 — የዚያ Step/Task ክፍል **ብቻ**
 4. [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) — ⚙️ task-ው **storage · sync · offline · logout · clear-data · retention** ከነካ **ግዴታ**። §10 CURRENT GAPS ያሉት የታወቁ ጉድለቶች ናቸው — 🚫 **አትቅዳቸው**
 5. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — የዚያ task premium contract

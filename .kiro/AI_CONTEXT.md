@@ -329,7 +329,7 @@ PROGRESS.md የመጨረሻውን ረድፍ አንብብ። ከዚያ ብቻ ቀ
 ያ AI **ፋይሎቹን አያይም።** ስለዚህ በዚህ ቅደም ተከተል፦
 
 1. **ይህ ፋይል በሙሉ** ይለጠፍለት (`AI_CONTEXT.md`)
-2. የ **7.1 handoff ማስታወሻ** ይለጠፍለት — የደረስንበት
+2. የ **7.1 handoff ማስታወሻ** + **`PROGRESS.md` የመጨረሻ ረድፍ** + **`SIDE_TASKS.md` / `QUICK_TASKS.md`** ዝርዝር ይለጠፍለት — የደረስንበት
 3. የሚሰራበት ፋይል **ሙሉ ይዘት** ይለጠፍለት (ቁራጭ አይሁን)
 4. ይህ ይባል፦ **"ሙሉ ፋይሉን መልሰህ ስጠኝ፣ ቁራጭ አይደለም። §5 ሪፖርት ጨምር።"**
 5. የመለሰውን ኮድ ባለቤቱ ወደ VS Code ይለጥፋል
@@ -348,9 +348,6 @@ PROGRESS.md የመጨረሻውን ረድፍ አንብብ። ከዚያ ብቻ ቀ
 
 | | |
 |---|---|
-| ✅ የተሰራ | Auth · security hardening · Telebirr/CBE parsers · local SQLite · notification capture |
-| ❌ ያልተሰራ | **ዋናው ምርት** — ሰራተኛ ጥያቄ ↔ ክፍያ matching · owner verification UI · status updates |
-| 🔴 ያልተረጋገጠ | በእውነተኛ መሳሪያ ላይ አልተሞከረም። parser regex በእውነተኛ SMS አልተረጋገጠም |
-| 🔴 አሁን ያለ ችግር | **background ክራሽ loop** — clear data/uninstall ካልተደረገ አይቆምም |
+| ⚠️ ማስታወሻ | የቀድሞው ሁኔታ ሰንጠረዥ (crash loop · "በመሳሪያ አልተሞከረም") ጊዜ አልፎበታል፤ ተወግዷል (2026-10-14)። **ሁኔታ ከ `PROGRESS.md` የመጨረሻ ረድፍ ብቻ ይወሰድ** — ለውጭ AI ያንን ረድፍ ለጥፍ |
 
 **ትክክለኛው የአሁኑ ቦታ፦ [`PROGRESS.md`](PROGRESS.md) — የመጨረሻው ረድፍ።**
