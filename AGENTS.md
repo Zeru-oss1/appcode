@@ -6,7 +6,7 @@
 
 ---
 
-## 🛑 STOP — read these BEFORE starting any work (only what is listed — do not read all 110+ `.md` files)
+## 🛑 STOP — read these BEFORE starting any work (only what is listed — do not read all 110+ `.md` files)  before anything do not work more than one branch firstly check it.
 
 1. **`.kiro/PROGRESS.md`** — the **last row only**. It tells you where the work stands.
 2. **`.kiro/work/SIDE_TASKS.md` + [`QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md)** — read both in full (they are short). Never skip them.
