@@ -15,7 +15,7 @@
 > | 📍 **[`PROGRESS.md`](PROGRESS.md)** | **የት ደረስን።** የመጨረሻው ረድፍ = አሁን ያለንበት |
 > | 📘 **`MASTER_GUIDE.md`** (ይህ) | ሁኔታ · ቅደም ተከተል · ውሳኔዎች · ህጎች |
 > | ⚙️ **[`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md)** | **runtime · storage · sync · online/offline · identity · clear-data · recovery · retention** |
-> | 💎 **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም በየ task እንዴት እንደሚሰራ |
+> | 💎 **[`PREMIUM_SPEC.md`](PREMIUM_SPEC.md)** | ፕሪሚየም በየ task ውስጥ የሚሰራ |
 > | 📁 **[`work/`](work/)** | የየ task ዝርዝር ሪፖርት — አንድ task = አንድ ፋይል |
 
 ---
@@ -270,7 +270,7 @@ Owner→employee invitation flow (Xender-አይነት)፣ realtime stream listen
 | Pointer architecture | 📋 "100% implementation" — device-test checkbox **ሁሉም ባዶ** |
 | Headless isolate | 📋 ~600 መስመር ተጽፎ **በፍጹም አልተሄደም** (Gradle timeout) |
 | PIN PBKDF2 | 📋 "COMPLETE (pending production testing)" |
-| Daily limits (server-side) | 📋 deployed ተብሏል፤ 100-sync load test **አልተሰራም** |
+| Daily limits (server-side) | 📋 deployed ተብሏል፤ 100-sync load test **አልተፈተነም** |
 
 **ማጠቃለያ:** የተጻፈው ኮድ ብዙ ነው። የተረጋገጠው በጣም ትንሽ ነው።
 
@@ -521,6 +521,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 ### 5.4 Step 3 — Parser Truth (½ ቀን)
 
 > 💎 **Premium:** እዚህ የምታገኘው regex ወደ Task 9 (Remote Config) ይሄዳል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6
+
+- [x] **Task 0 — የአማርኛ Telebirr ገቢ ጥገና (ይህ ክፍል ብቻ)** → [ዝርዝር](work/STEP3-TASK0.md)
 
 0. 🔴 **አማርኛ** — ቴሌብር በተጠቃሚው ቋንቋ ይልካል። ሁሉም regex እንግሊዝኛ ብቻ ነበር። ገቢ ተጨምሯል (ናሙና 2026-10-04)፤ **የአማርኛ "ተልኳል" ናሙና ገና የለም** → ያ እስኪገኝ outgoing ማወቂያ እንግሊዝኛ ብቻ ነው
 1. **እውነተኛ Telebirr SMS ናሙናዎች ሰብስብ** (ቢያንስ 5፣ የተለያዩ ቅርጾች፣ አማርኛ + እንግሊዝኛ)
