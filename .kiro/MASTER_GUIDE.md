@@ -437,6 +437,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 #### 5.0.F ከውሳኔ በኋላ የሚደረግ ጽዳት
 
 - [x] `KOTLIN_SYNC_ARCHITECTURE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md` → `archive/`
+- [x] `COMPLETE_PROJECT_STATUS.md`, `WHERE_WE_ARE.md` → `archive/` (2026-10-14፣ `git mv` — አልተሰረዙም) → [work/STEP2-TASK_KIRO_ROOT_CLEANUP.md](work/STEP2-TASK_KIRO_ROOT_CLEANUP.md)
 - [ ] `TEST_SCENARIOS.md` — 8ቱ scenarios አሻሽል (3ቱ በ D1 ምክንያት ትርጉም የላቸውም)
 - [ ] `README.md` — FCM ቃል አስተካክል (V1 = Firestore listeners)
 - [x] `lib/examples/` (ባዶ) ሰርዝ፣ `hs_err_pid*.log` + `firebase-debug.log` → `.gitignore`

@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS` (`O36`, `O37` …). An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-14** the highest used is `O42` (below), so the next free is **`O43`**, then `O44` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
@@ -45,7 +45,7 @@
 ## 📋 List
 
 - [ ] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14
-      `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but other docs still cite their old root paths: `MASTER_GUIDE.md` lines 5, 54, 55, 213, 283, 295, 757; `reviews/*.md`; `WHERE_WE_ARE.md` itself. Mostly names or history only. Note: MASTER_GUIDE only (leave historical `reviews/*` alone); `.kiro/README.md` FCM wording is separate (MASTER_GUIDE "Remaining cleanup") → not registered.
+      `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but `MASTER_GUIDE.md` still cites their **old root paths in 8 places**. Listed by section, because line numbers shift (numbers valid 2026-10-14): header "የሚተካቸው" (5) · §0.3 stale table (54, 55) · §2.3.1 (154) · §3.3.1 (213) · §4.1 (283) · §4.2 (295) · §8.2 "⚠️ ታሪክ ብቻ" (758). Mostly names or history only — fix the path, never rewrite the history. Note: **`MASTER_GUIDE.md` only** — leave the historical `reviews/*.md` and `archive/WHERE_WE_ARE.md` itself untouched. The `.kiro/README.md` FCM wording is a separate open item in [MASTER_GUIDE §5.0.F](../MASTER_GUIDE.md) → not registered here.
 
 > ℹ️ Before 2026-10-14 this register was empty:
 >
@@ -71,7 +71,7 @@
 
 | Register | What it holds |
 |---|---|
-| [`SIDE_TASKS.md`](SIDE_TASKS.md) | Work found outside MASTER_GUIDE — 38 active · 4 done |
+| [`SIDE_TASKS.md`](SIDE_TASKS.md) | Work found outside MASTER_GUIDE — **44 active · 4 done** (counted 2026-10-14: 36 `O` · 6 `R` · 2 `S` open; done = `S1` `O2` `O12` `O16`) |
 | [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` gaps · `Q-D1`–`Q-D11` — the authority on **POLICY vs GAP** |
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker |
 | [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — a **separate ID system** |

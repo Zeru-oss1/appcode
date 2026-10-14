@@ -8,27 +8,25 @@
 
 1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻው ረድፍ ብቻ**
 2. [`.kiro/work/SIDE_TASKS.md`](.kiro/work/SIDE_TASKS.md) + [`QUICK_TASKS.md`](.kiro/work/QUICK_TASKS.md) — ሙሉ ዝርዝር (አጫጭር ናቸው)
-3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 (የዚያ Step/Task ብቻ) + [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) (storage/sync/offline/logout ከነካ ብቻ)
+3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 (የዚያ Step/Task ብቻ) + [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) (storage · sync · offline · logout · clear-data · retention ከነካ **ግዴታ**)
+   ⚠️ የ RUNTIME_DATA_POLICY **§10 CURRENT GAPS** ያሉት በአሁኑ ኮድ ያሉ የታወቁ **ጉድለቶች** ናቸው — 🚫 **አትቅዳቸው**፤ የአሁኑን bug ህግ አታድርገው
 4. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — premium · `entitlements` · 20/50/7/14 ከነካ **ብቻ**፤ ካልሆነ እለፈው
 5. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — **ሙሉውን አታንብብ** (356 መስመር፣ አብዛኛው ከዚህ ፋይል ጋር ተደጋግሟል)። **§5** (የሪፖርት ቅርጸት) ስራ ሲያልቅ፣ **§7** handoff ሲደረግ፣ **§7.4** (ሶስቱ የወርቅ ህጎች) ሁሌም አንብብ። ሌሎቹን ከ MASTER_GUIDE እና ከ PROGRESS የመጨረሻ ረድፍ ጋር ከተስማሙ ብቻ አንብብ፤ ከተጋጩ MASTER_GUIDE §0.2 ያሸንፋል።
-   ⚠️ **በ `AI_CONTEXT.md` ውስጥ ጊዜ ያለፈበት፦** §8 "የአሁኑ ሁኔታ" background crash loop እንዳለ እና በመሳሪያ ምንም እንዳልተሞከረ ይላል — ሁለቱም ያለፈባቸው ናቸው (PROGRESS ይመልከት)። ዋጋዎቹ (299/2,999 ብር) mock ናቸው። ሁኔታም ሆነ ቁጥር ከዚያ አትቅዳ።
+   ⚠️ **ሁኔታ በ `AI_CONTEXT.md` ውስጥ የለም፦** §8 ከዚህ በኋላ የሁኔታ ሰንጠረዥ **አይዝም** — ጊዜ ያለፈበት (background crash loop · "በመሳሪያ አልተሞከረም") 2026-10-14 ተወግዷል። **ሁኔታ ከ [`PROGRESS.md`](.kiro/PROGRESS.md) የመጨረሻ ረድፍ ብቻ ይወሰድ።** በ **§3** ያሉት ዋጋዎች (299/2,999 ብር) mock ናቸው፣ አልተወሰኑም። ሁኔታም ሆነ ቁጥር ከዚህ ፋይል አትቅዳ።
 6. [`.kiro/README.md`](.kiro/README.md) — **አዲስ AI ከሆንክ** የአፑን አላማ (PayBirr ምን እንደሆነና ምን እንዳልሆነ) ለመረዳት አንድ ጊዜ አንብብ። ⚠️ **የታወቀ ስህተት፦** FCM ይላል — V1 የሚጠቀመው **Firestore listeners** ነው፤ FCM ለ V2 ነው። ከ MASTER_GUIDE / PREMIUM_SPEC ጋር ሲጋጭ እነሱ ያሸንፋሉ፤ ቁጥሮችን ከዚህ አትውሰድ።
 
 አንብበህ ከጨረስክ ብቻ ስራ ጀምር። ⚠️ `COMPLETE_PROJECT_STATUS.md` እና `WHERE_WE_ARE.md` ጊዜ ያለፈባቸው ናቸው (ወደ `.kiro/archive/` ተዛውረዋል) — አትመናቸው።
 
-## 🧭 መጀመሪያ ይህን አድርግ (በየ session)
+## 🧭 ከ STOP ሳጥኑ በተጨማሪ
 
-1. [`.kiro/PROGRESS.md`](.kiro/PROGRESS.md) — **የመጨረሻውን ረድፍ** አንብብ። የት እንዳለን ያ ይነግርሃል
-2. [`.kiro/AI_CONTEXT.md`](.kiro/AI_CONTEXT.md) — ማዘዣ (ፕሮጀክቱ፣ ቁጥሮች፣ ህጎች፣ ሪፖርት ቅርጸት) — ⚠️ ሙሉ አይነበብ፤ ከላይ ባለው 🛑 STOP ነጥብ 5 መሰረት ብቻ
-3. [`.kiro/MASTER_GUIDE.md`](.kiro/MASTER_GUIDE.md) §5 — የዚያ Step/Task ክፍል **ብቻ**
-4. [`.kiro/RUNTIME_DATA_POLICY.md`](.kiro/RUNTIME_DATA_POLICY.md) — ⚙️ task-ው **storage · sync · offline · logout · clear-data · retention** ከነካ **ግዴታ**። §10 CURRENT GAPS ያሉት የታወቁ ጉድለቶች ናቸው — 🚫 **አትቅዳቸው**
-5. [`.kiro/PREMIUM_SPEC.md`](.kiro/PREMIUM_SPEC.md) §4 — የዚያ task premium contract
-6. የ task ዝርዝር requirements → [`.kiro/task_specs/`](.kiro/task_specs/)
-7. ስራ ሲያልቅ → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ አዲስ ቃላት ጨምር (ህግ 16)
+> ☝️ የ**ንባብ ዝርዝሩ ከላይ ባለው 🛑 STOP ሳጥን ውስጥ ብቻ ነው** — እዚህ አይደገምም። ሁለት ዝርዝር ካለ አንዱ ሲዘምን ሌላው ይቀራል (drift)።
+
+- 📄 የ task ዝርዝር requirements → [`.kiro/task_specs/`](.kiro/task_specs/)
+- 📚 **ስራ ሲያልቅ** → [`.kiro/GLOSSARY.md`](.kiro/GLOSSARY.md) ላይ አዲስ ቃላት ጨምር (ህግ 16)
 
 ⚠️ በ `.kiro/` ውስጥ 110+ ሌሎች `.md` አሉ። **ይቃረናሉ። አትመናቸው።** ስልጣኑ MASTER_GUIDE §0.2 ላይ ነው።
 
-🗂️ **የስራ መዝገቦች — ግዴታ፦**
+🗂️ **የስራ መዝገቦች — ግዴታ፦** (ከላይ ባለው 🛑 STOP ነጥብ 2 ጋር **አንድ ነው** — የባለቤቱ ቃል እንዳለ ተጠብቋል፤ ሁለተኛ ዝርዝር አይደለም)
 
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > Never skip these files.

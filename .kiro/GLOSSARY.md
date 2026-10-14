@@ -69,6 +69,9 @@
 | **commit ሳይደረግ የቀረ (uncommitted)** | የተሰራ ግን ያልተመዘገበ ስራ | አደገኛ — ሊጠፋ ይችላል |
 | **local ledger** | የባለቤቱ ገቢ ክፍያ መዝገብ **በስልኩ SQLite** ውስጥ። internet ባይኖርም ይታያል፤ Firestore አያነብም (ወጪ 0) | Home ላይ ያለው ጠቅላላ ብዛት እና ብር ድምር |
 | **source of truth** | ሁለት ቦታ ሲኖር "የቱን ነው የምናምነው" የሚለው አንድ ቦታ | ባለቤቱ ገቢ → ስልክ SQLite · ለሰራተኛ ማረጋገጫ → Firestore |
+| **`git mv`** | ፋይል ሲዛወር git "ያው ፋይል ነው፣ ቦታው ተቀየረ" ብሎ እንዲረዳ ማድረግ። ታሪኩ አይጠፋም፤ አዲስ ፈጥሮ ነባሩን መሰረዝ **አይደለም** | `COMPLETE_PROJECT_STATUS.md` ወደ `.kiro/archive/` ሲዛወር (2026-10-14) diffstat `{ => archive}/… \| 0` አሳየ — `\| 0` = አንድም መስመር አልተቀየረም |
+| **three-dot diff (`...`)** | `git diff main...branch` = "ከተለያዩበት ጊዜ ጀምሮ **ብራንቹ ላይ** ምን ተጨመረ"። ሁለት ነጥብ (`..`) ግን `main` ላይ ያለውን አዲስ ስራም እንደ "ተቀነሰ" ያሳያል | `docs-cleanup` ን ለመገምገም ተጠቅሟል — በሁለት ነጥብ ቢሆን የ `main` አዲስ commit-ቹ እንደ ጥፋት ይታዩ ነበር |
+| **drift (መንሸራተት)** | አንድ እውነት በሁለት ቦታ ከተጻፈ አንዱ ሲዘምን ሌላው ይቀራል። መድሃኒቱ፦ **አንድ ቦታ** እውነቱ ይኑር፣ ሌሎቹ ሊንክ ብቻ | `CLAUDE.md` ሁለት "አንብብ" ዝርዝር ነበረው → አንዱ ተወገደ። `.github/copilot-instructions.md` መዘመን ስለቀረ አሁን ተንሸራቷል |
 | **sync status** | ክፍያው ወደ server ደርሷል ወይስ አልደረሰም የሚል ምልክት | `pending` በስልክ ብቻ · `synced` Firestore ደርሷል · `failed`/`dead_letter` አልተሳካም |
 | **truncated preview (የተቆረጠ ቅጂ)** | ስልኩ notification ላይ ለማሳየት መልዕክቱን ቆርጦ `…` የሚጨምርበት አጭር ቅጂ። ሙሉው ለብቻው ይመጣል | የላኪ ስም `"A…"` ሆኖ የቀረው ከዚህ ነው — አሁን እነዚህ መስመሮች ይጣላሉ |
 | **steering / `inclusion: always`** | በ `.kiro/steering/` ስር ያሉ ፋይሎች ራስ ላይ `inclusion: always` config ካላቸው **በየ session በራሳቸው** ወደ AI አውድ ይካተታሉ | `.kiro/steering/task-registries.md` — ⚠️ የ Kiro ብቻ ባህሪ፤ Copilot/Claude/Cursor አያነቡትም |

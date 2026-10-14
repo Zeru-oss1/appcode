@@ -15,7 +15,7 @@
 5. **`CLAUDE.md`** — the full rulebook (Amharic).
 6. **`.kiro/PREMIUM_SPEC.md`** (§4) — **only if** the task touches premium, `entitlements`, or the 20/50/7/14 limits. Skip otherwise.
 7. **`.kiro/AI_CONTEXT.md`** — **do not read it whole** (356 lines, mostly repeats this file). Read **§5** (report format) when you finish a task, **§7** when you hand off, and **§7.4** (three golden rules: never two AIs on one task · never work without reading `PROGRESS.md` · reject new ideas/refactors outside the task) always. Read other sections only if they agree with `MASTER_GUIDE.md` and the last `PROGRESS.md` row; if they disagree, `MASTER_GUIDE.md` §0.2 wins.
-   ⚠️ **Stale in `AI_CONTEXT.md`:** the "current status" (§8) says there is a background crash loop and nothing was tested on a real device — both are out of date (see `PROGRESS.md`). Its prices (299/2,999 birr) are mock and not final. Never copy status or numbers from it.
+   ⚠️ **No status in `AI_CONTEXT.md`:** §8 no longer carries a status table — the stale one (background crash loop, "never tested on a device") was removed on 2026-10-14. Take the current status **only** from the last [`PROGRESS.md`](.kiro/PROGRESS.md) row. The prices in **§3** (299/2,999 birr) are mock, not decided. Never copy status or numbers from this file.
 8. **`.kiro/README.md`** — if you are a new AI, read it once to understand the app's purpose (what PayBirr is and is not).
    ⚠️ Known error: it says FCM. V1 uses **Firestore listeners**; FCM is V2. Where it conflicts with `MASTER_GUIDE.md` or `PREMIUM_SPEC.md`, those win. Take no limits or plan numbers from it.
 
@@ -23,6 +23,8 @@ Only after reading these, start work.
 
 ⚠️ `.kiro/archive/COMPLETE_PROJECT_STATUS.md` and `.kiro/archive/WHERE_WE_ARE.md` are stale (archived 2026-10-14). Do not trust them.
 
+> 🗂️ **The owner's own wording, kept verbatim** (same requirement as item 2 above — not a second list):
+>
 > Before starting any task, read .kiro/work/SIDE_TASKS.md and QUICK_TASKS.md.
 > Never skip these files.
 
