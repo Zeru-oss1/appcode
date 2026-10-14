@@ -21,6 +21,8 @@ object NativePaymentParser {
 
     private const val TAG = "PaybirrParser"
     private const val MAX_AMOUNT_ETB = 50_000.0 // 50,000 ETB max for retail
+    private val AMHARIC_MONEY_TEXT =
+        Regex("""(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?""")
 
     // Invisible Unicode format marks (bidi/zero-width) that Samsung and other OEMs
     // wrap notification strings in. They are not part of the bank text.
@@ -212,8 +214,18 @@ object NativePaymentParser {
         // Extract masked account (optional — does not fail the payment if absent)
         val senderAccount = extractTelebirrAccount(normalized, senderName)
 
-        // Extract transaction ID
+        // Amharic fields are eligible only with an explicit incoming sentence.
+        // A balance/reference alone must never turn an unknown message into income.
+        val hasAmharicIncoming = getRegex(
+            "regex_telebirr_am_received", FALLBACK_AM_RECEIVED
+        ).containsMatchIn(normalized)
+
+        // Keep English extraction first; use the existing Amharic pattern only
+        // after the received-amount and mandatory-sender checks above passed.
         val txnId = regexTxnId.find(normalized)?.groupValues?.get(1)
+            ?: if (hasAmharicIncoming) getRegex(
+                "regex_telebirr_am_txnid", FALLBACK_AM_TXN_ID
+            ).find(normalized)?.groupValues?.getOrNull(1) else null
         if (txnId.isNullOrBlank()) {
             Log.w(TAG, "⚠️ Telebirr transaction ID (Reference ID) missing. Rejecting per Rule 2.")
             return ParseResult(
@@ -228,9 +240,14 @@ object NativePaymentParser {
             )
         }
 
-        // Extract balance
+        // Keep the English balance path unchanged. Amharic balance is optional
+        // and uses its own exact conversion; never use it as payment amount.
         val balanceMinor = regexBalance.find(normalized)?.groupValues?.get(1)
             ?.let { parseAmountToMinor(it) }
+            ?: if (hasAmharicIncoming) getRegex(
+                "regex_telebirr_am_balance", FALLBACK_AM_BALANCE
+            ).find(normalized)?.groupValues?.getOrNull(1)
+                ?.let { parseAmharicAmountToMinor(it) } else null
 
         Log.d(TAG, "PARSE_TELEBIRR_PARSED balancePresent=${balanceMinor != null} accountPresent=${senderAccount != null}")
 
@@ -255,7 +272,7 @@ object NativePaymentParser {
         // so any match whose digits run into an ellipsis is skipped, not rounded.
         firstUntruncatedAmount(regexReceived, text)?.let { return parseAmountToMinor(it) }
         // Amharic keeps the amount in group 2, because the sender comes first.
-        firstUntruncatedAmount(regexAmReceived, text, group = 2)?.let { return parseAmountToMinor(it) }
+        firstUntruncatedAmount(regexAmReceived, text, group = 2)?.let { return parseAmharicAmountToMinor(it) }
         firstUntruncatedAmount(regexReceivedAlt, text)?.let { return parseAmountToMinor(it) }
 
         return null
@@ -280,6 +297,20 @@ object NativePaymentParser {
             .mapNotNull { cleanSenderCandidate(it.groupValues.getOrNull(2)) }
             .maxByOrNull { it.length }
         if (primary != null) return primary
+
+        // Reuse the same incoming sentence as amount extraction: group 1 is
+        // the payer, not the greeting/owner name or a standalone "from" phrase.
+        val amharic = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
+            .findAll(text)
+            .mapNotNull {
+                val raw = it.groupValues.getOrNull(1)?.trimEnd()
+                // Without a masked account, the permissive existing pattern can
+                // absorb an amount's sign into the name. Reject, never erase it.
+                if (raw == null || raw.endsWith('-') || raw.endsWith('+')) null
+                else cleanSenderCandidate(raw)
+            }
+            .maxByOrNull { it.length }
+        if (amharic != null) return amharic
 
         // Hardcoded generic fallback: "from <Name>" (allows masked names like "A****e")
         return Regex("""(?i)from\s+([A-Za-z\u00C0-\u024F\u1200-\u137F\s*'\u2019-]+?)(?:\s*\(|\.|\n|$)""")
@@ -330,7 +361,7 @@ object NativePaymentParser {
 
     /**
      * Drops notification preview lines (those carrying an ellipsis) and keeps the
-     * result only if a complete "received ETB <amount>" match survives. Fail-safe:
+     * result only if a complete English/Amharic incoming match survives. Fail-safe:
      * when nothing survives, the untouched text is returned and the normal
      * AMOUNT_MISSING / SENDER_MISSING checks apply.
      */
@@ -348,9 +379,24 @@ object NativePaymentParser {
 
         val hasFullMatch =
             getRegex("regex_telebirr_received", FALLBACK_RECEIVED).containsMatchIn(kept) ||
-                getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT).containsMatchIn(kept)
+                getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT).containsMatchIn(kept) ||
+                getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED).containsMatchIn(kept)
 
         return if (hasFullMatch) kept else text
+    }
+
+    // Amharic-only conversion; keep the existing English conversion unchanged.
+    private fun parseAmharicAmountToMinor(raw: String): Long? {
+        val cleaned = raw.trim()
+        if (!AMHARIC_MONEY_TEXT.matches(cleaned)) return null
+        val parts = cleaned.replace(",", "").split('.')
+        val whole = parts[0].toLongOrNull() ?: return null
+        val maxWhole = MAX_AMOUNT_ETB.toLong()
+        // Bound before multiplication: invalid/oversized input cannot overflow.
+        if (whole > maxWhole) return null
+        val fraction = parts.getOrNull(1)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
+        val minor = whole * 100L + fraction
+        return minor.takeIf { it > 0L && it <= maxWhole * 100L }
     }
 
     private fun parseAmountToMinor(raw: String): Long? {
