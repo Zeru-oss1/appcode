@@ -2,7 +2,7 @@
 
 **ተዘጋጀበት ቀን:** 2026-09-21
 **ሁኔታ:** ACTIVE — ይህ ከዚህ ቀን በኋላ **ብቸኛው** የፕሮጀክት መመሪያ ነው
-**የሚተካቸው:** `COMPLETE_PROJECT_STATUS.md`, `WHERE_WE_ARE.md` (ሁለቱም 2026-09-12 ላይ ቆመዋል)
+**የሚተካቸው:** `archive/COMPLETE_PROJECT_STATUS.md`, `archive/WHERE_WE_ARE.md` (ሁለቱም 2026-09-12 ላይ ቆመዋል)
 **ምንጭ:** 114 `.md` ፋይሎች በ `.kiro/` + የ codebase ቀጥተኛ ምርመራ
 
 ---
@@ -51,8 +51,8 @@
 
 | ፋይል | ችግሩ |
 |---|---|
-| `COMPLETE_PROJECT_STATUS.md` | "98%" ይላል፤ የሚገልጸው pointer/offline-first አርክቴክቸር ተትቷል |
-| `WHERE_WE_ARE.md` | ተመሳሳይ፤ ደግሞ የፋይል መንገዶቹ ተሳስተዋል (`reviews/` ይላል፣ በ`completed/` ነው) |
+| `archive/COMPLETE_PROJECT_STATUS.md` | "98%" ይላል፤ የሚገልጸው pointer/offline-first አርክቴክቸር ተትቷል |
+| `archive/WHERE_WE_ARE.md` | ተመሳሳይ፤ ደግሞ የፋይል መንገዶቹ ተሳስተዋል (`reviews/` ይላል፣ በ`completed/` ነው) |
 | `README.md` | FCM push ለ V1 ቃል ይገባል — አርክቴክቸሩ ግን FCM ወደ V2 አስተላልፎታል |
 | `rejected_attempts/*` | በስሙ እንደሚያሳየው — የተጣሉ ሙከራዎች |
 | `archive/*` | ታሪክ ብቻ |
@@ -151,7 +151,7 @@ PayBirr ያንን የመገናኛ ችግር ይፈታል፦ የባለቤቱ ስ�
 
 `ONLINE_GATED_IMPLEMENTATION_SUMMARY.md` እንደሚለው ~280 መስመር (65%) ተሰርዟል — `businessIdConfirmed` flag እና አምስት sync_queue handlers። **ስለዚህ የ Sep 12 "Pointer Architecture 100% COMPLETE" ብስራት ጊዜው አልፎበታል።**
 
-**ውጤት:** `WHERE_WE_ARE.md` የሚዘረዝራቸው 8 test scenarios ውስጥ ብዙዎቹ (offline registration + rollback፣ pointer crash recovery፣ reconciliation) አሁን **ትርጉም የላቸውም**።
+**ውጤት:** `archive/WHERE_WE_ARE.md` የሚዘረዝራቸው 8 test scenarios ውስጥ ብዙዎቹ (offline registration + rollback፣ pointer crash recovery፣ reconciliation) አሁን **ትርጉም የላቸውም**።
 
 #### 2.3.2 የ Firestore path
 
@@ -210,7 +210,7 @@ Owner→employee invitation flow (Xender-አይነት)፣ realtime stream listen
 | ምንጭ | Telebirr | CBE |
 |---|---|---|
 | `SUB_TASK_1.4.8_SESSION_2026-09-05.md` | ✅ በእውነተኛ SMS ተረጋግጧል | 🟡 በከፊል |
-| `COMPLETE_PROJECT_STATUS.md` | 🟡 በከፊል | 🟡 በከፊል |
+| `archive/COMPLETE_PROJECT_STATUS.md` | 🟡 በከፊል | 🟡 በከፊል |
 | **የኮዱ header (`telebirr_parser.dart`)** | ❌ **"NOT verified against real samples"** | 🟡 "2 real samples" |
 
 **ኮዱን እመን።** Telebirr regex በእውነተኛ SMS አልተረጋገጠም ወይም header ጊዜው አልፎበታል — በእጅ ማረጋገጥ ያስፈልጋል። ይህ የጠፉ ክፍያዎች ~90% ተጠርጣሪ ምክንያት ነው (`TELEBIRR_SMS_SAMPLE_NEEDED.md`)።
@@ -280,7 +280,7 @@ Owner→employee invitation flow (Xender-አይነት)፣ realtime stream listen
 
 ### 4.1 እውነተኛው ሁኔታ
 
-`COMPLETE_PROJECT_STATUS.md` **98%** ይላል። ያ አሳሳች ነው። ትክክለኛው ምስል፦
+`archive/COMPLETE_PROJECT_STATUS.md` **98%** ይላል። ያ አሳሳች ነው። ትክክለኛው ምስል፦
 
 ```
 Infrastructure (capture → parse → queue → sync)   ████████████████░░░░  ~80% ተጽፎ፣ ~35% ተረጋግጦ
@@ -292,7 +292,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 ### 4.2 🔴 ያልተሰራው ዋናው ነገር
 
-> `COMPLETE_PROJECT_STATUS.md` በትክክል "NOT STARTED" ይላቸዋል — ግን እነሱ **ምርቱ እራሱ** መሆናቸውን አያጎላም።
+> `archive/COMPLETE_PROJECT_STATUS.md` በትክክል "NOT STARTED" ይላቸዋል — ግን እነሱ **ምርቱ እራሱ** መሆናቸውን አያጎላም።
 
 | Task | ምን | ለምን ወሳኝ |
 |---|---|---|
@@ -760,7 +760,7 @@ Rule 3 "✅ GOOD" ምሳሌ `timestamp.millisecondsSinceEpoch` በ composite ID 
 - `MISSING_FEATURES.md` — launch checklist
 
 #### ⚠️ ታሪክ ብቻ
-`COMPLETE_PROJECT_STATUS.md`, `WHERE_WE_ARE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `KOTLIN_SYNC_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md`, `rejected_attempts/*`, `archive/*`, `STEP1_TEST_RESULTS.md`
+`archive/COMPLETE_PROJECT_STATUS.md`, `archive/WHERE_WE_ARE.md`, `POINTER_DOCUMENT_ARCHITECTURE.md`, `KOTLIN_SYNC_ARCHITECTURE.md`, `FINAL_ARCHITECTURE.md`, `rejected_attempts/*`, `archive/*`, `STEP1_TEST_RESULTS.md`
 
 ---
 
