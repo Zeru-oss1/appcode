@@ -4,7 +4,7 @@
 |---|---|
 | **Step / Task** | Step 4 / Task 4 — MASTER_GUIDE §5.5.2 · PREMIUM_SPEC §4.2 & §9 P7/P8 |
 | **ቀን** | 2026-10-15 |
-| **ሁኔታ** | 📋 ኮድ እና unit test ተጽፈዋል (የባለቤቱ `flutter test` ማረጋገጫ ይጠበቃል) |
+| **ሁኔታ** | ✅ ባለቤቱ 2026-10-15 ሪፖርት አድርጓል፦ `flutter analyze` እና `flutter test` ተካሂደዋል፣ ሁሉም ሰርተዋል (የ test ብዛት/ጽሑፍ አልተያያዘም) · commit `3b96e59` |
 | **የሰራው** | ClickUp Brain (Gemini 4 Argon) |
 
 ---
@@ -56,8 +56,9 @@
 | | ምን |
 |---|---|
 | ✅ **በእውነት ተፈትኗል** | Static code & rule check፦ Free=1 / Premium=2 ከ `Entitlements` ብቻ መነበቡ፣ 10–50,000 ብር (`amountMinor` 1,000–5,000,000)፣ 30-ደቂቃ TTL፣ max 3 concurrent requests፣ XSS sanitization፣ Owner Verification Dialog |
-| 📋 **ኮድ ተጽፏል ብቻ** | `flutter test` እና `flutter analyze` አልተሄዱም (ህግ 14 — ባለቤቱ በ VS Code ያስኬዳል) |
-| 🧪 **ባለቤቱ የሚሞክረው** | 1. `git apply step4_task4_employee_form_and_limits.patch`<br>2. `flutter test test/task4_employee_request_form_test.dart`<br>3. `flutter analyze lib/owner_screens/manage_employees_page.dart lib/employee_screens/employee_main_screen/` |
+| ✅ **ባለቤቱ ሪፖርት አደረገ (2026-10-15)** | `flutter analyze` እና `flutter test test/task4_employee_request_form_test.dart` ተካሂደው ሰርተዋል። ዝርዝር ውጤት አልተለጠፈም |
+| 📋 **አልተረጋገጠም** | በስልክ ላይ የ Task 4 ሙሉ ፍሰት (ባለቤቱ "ሁሉንም ሞክሬ ሰርቷል" ብሏል፤ ዝርዝር አልተመዘገበም) · ተመሳሳዩ 2/4 ገደብ በ `owner_dashboard_page` · `today_payments_page` (`O43`) |
+| 🧪 **ባለቤቱ የሚሞክረው** | 1. `flutter test test/task4_employee_request_form_test.dart`<br>2. `flutter analyze` (ስራው ቀድሞ በ `3b96e59` ተቀምጧል) |
 
 ---
 

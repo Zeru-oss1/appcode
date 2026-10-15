@@ -547,7 +547,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium:** `dailyPaymentLimit` ያንብብ — ቀሪ ቦታ አመልካች + ገደብ ሲደርስ submit መዝጋት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2
 Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ owner-confirm dialog (`EMPLOYEE_VERIFICATION_UX.md`)።
-- [x] **Task 4 — Employee request form + P7/P8 employee limit (Free=1, Premium=2) fix (📋 ኮድ ተጽፏል፤ `flutter test` ገና አልተሄደም)** → [ዝርዝር](work/STEP4-TASK4.md)  ·  ⚠️ **ክፍት ዕዳ፦** ተመሳሳዩ 2/4 ገደብ በ `owner_dashboard_page` · `today_payments_page` እንዳለ ነው = D9 መታለፊያ (`O43`)
+- [x] **Task 4 — Employee request form + P7/P8 employee limit (Free=1, Premium=2) fix (✅ ባለቤቱ አረጋግጧል 2026-10-15፦ `flutter analyze` + `flutter test` ሰርተዋል)** → [ዝርዝር](work/STEP4-TASK4.md)  ·  ⚠️ **ክፍት ዕዳ፦** ተመሳሳዩ 2/4 ገደብ በ `owner_dashboard_page` · `today_payments_page` እንዳለ ነው = D9 መታለፊያ (`O43`)
 - [ ] **የዕለት ገደቡ ቆጣሪ (የዚህ task ሁለተኛ አጋማሽ — ገና አይሰራም):** ቁጥሩ ከ `Entitlements` (20/50) ይነበባል ✅ ግን የተጠቀመው ቁጥር ከ `PaymentLimitService.activeCount` ይመጣል፣ እና `initialize()` ከየትም አይጠራም → `used` **ሁሌም 0** → ገደብ ሲደርስ submit አይዘጋም፣ "14/20 ዛሬ" banner አይታይም። ደግሞ ሁለት የተለያዩ ቁጥሮች በአንድ ጊዜ ይሰራሉ (`Entitlements` 20/50 vs `PaymentLimitService` 25/60) → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2 "ገደብ ሲደርስ submit መዝጋት" ይጠይቃል · `O36` · `R3` · `O38`. **Task 6 ይህን ይወርሳል** — ሳይስተካከል "client limit = server rule limit" (§4.3) አይሳካም።
 > **LATEST OWNER DECISION:** max 3 concurrent active PaymentRequests per employee (both tiers); a fourth needs an authorized slot release, not deletion of a real payment. Backend-enforced state/cancellation contract → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7; deferred implementation.
 
