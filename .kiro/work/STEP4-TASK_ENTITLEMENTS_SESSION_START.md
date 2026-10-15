@@ -4,7 +4,7 @@
 |---|---|
 | **Step / Task** | Step 4 side task — [`SIDE_TASKS.md`](SIDE_TASKS.md) `O44` (🟠 በር ምርጫ፣ ከ Task 2 + Task 4 በኋላ) |
 | **ቀን** | 2026-10-15 |
-| **ሁኔታ** | 📋 ኮድ ተጽፏል — `flutter analyze` እና የስልክ ፈተና **ይጠበቃሉ** |
+| **ሁኔታ** | ✅ ባለቤቱ 2026-10-15 ሪፖርት አድርጓል፦ `flutter analyze` ተካሂዷል እና የስልክ ፈተናዎች (ደረጃ 2–5) ሁሉም ሰርተዋል · commit `1c836c3` |
 | **ፈቃድ** | ባለቤቱ 2026-10-15፦ "እሺ አንድ ታስክ ስራ" (ዕቅዱ ቀድሞ ታይቶ ተቀብሏል) |
 
 ---
@@ -52,7 +52,8 @@
 | | ምን |
 |---|---|
 | ✅ **Static ብቻ ተረጋግጧል** | `git diff --numstat` = **1 ፋይል · 37+ · 0−** (ጨምሮ ብቻ) · `_startPaymentListeners` ↔ `_stopPaymentListeners` ጥንድ በ `grep` ተረጋግጧል (1 start · 5 stop) · የ `init()` idempotency ከ [`entitlements_service.dart:57-59`](../../lib/services/entitlements_service.dart#L57-L59) ተነቧል · ባዶ `businessId` → `init()` ራሱ `stop()` ይጠራል ([:50-55](../../lib/services/entitlements_service.dart#L50-L55)) · log ላይ `businessId`/payload **አይገባም** (RDP-21) · ባዶ `catch` **የለም** (ህግ 8) |
-| 📋 **ኮድ ተጽፏል ብቻ** | `flutter analyze` **አልተሄደም** (ህግ 14 — ባለቤቱ ያስኬዳል)። Unit test **አልተጨመረም** — Firestore listener wiring በ unit test አይረጋገጥም፤ መለኪያው የስልክ ፈተና ነው |
+| ✅ **ባለቤቱ ሪፖርት አደረገ (2026-10-15)** | `flutter analyze` ተካሂዶ ሰርቷል፤ ከታች የተዘረዘሩት የስልክ ፈተናዎች ሁሉም ሰርተዋል። ዝርዝር log/ቁጥር አልተለጠፈም |
+| 📋 **ማስታወሻ** | Unit test **አልተጨመረም** — Firestore listener wiring በ unit test አይረጋገጥም፤ መለኪያው የስልክ ፈተና ነው |
 | 🧪 **ባለቤቱ የሚፈትነው** | 1. `flutter analyze lib/services/app_session.dart`<br>2. **ፕሪሚየም ሱቅ** ገብተህ "ሰራተኞች አስተዳድር" **ሳትከፍት** በቀጥታ ወደ Dashboard/የዛሬ ክፍያዎች ሂድ → ገደቡ **50** መሆኑን አረጋግጥ (ከዚህ በፊት 20 ነበር)<br>3. log ላይ `ENTITLEMENTS_LISTENER_STARTED` ይታይ<br>4. **ሙሉ ውጣ** → log ላይ `Firestore payment listener stopped` ይታይ፣ ከዚያ ዳግም ግባ → እንደገና `STARTED` ይታይ<br>5. **app-lock** → ከፈታ በኋላ ገደቡ 50 እንደቀጠለ አረጋግጥ |
 
 ---
