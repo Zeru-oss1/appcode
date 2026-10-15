@@ -270,7 +270,7 @@ Owner→employee invitation flow (Xender-አይነት)፣ realtime stream listen
 | Pointer architecture | 📋 "100% implementation" — device-test checkbox **ሁሉም ባዶ** |
 | Headless isolate | 📋 ~600 መስመር ተጽፎ **በፍጹም አልተሄደም** (Gradle timeout) |
 | PIN PBKDF2 | 📋 "COMPLETE (pending production testing)" |
-| Daily limits (server-side) | 📋 deployed ተብሏል፤ 100-sync load test **አልተፈተነም** |
+| Daily limits (server-side) | 📋 deployed ተብሏል፤ 100-sync load test **አልተሰራም** |
 
 **ማጠቃለያ:** የተጻፈው ኮድ ብዙ ነው። የተረጋገጠው በጣም ትንሽ ነው።
 
