@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-14** the highest used is `O42` (below), so the next free is **`O43`**, then `O44` …. An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-15** the highest used is `O44` (in [`SIDE_TASKS.md`](SIDE_TASKS.md)), so the next free is **`O45`**, then `O46` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
@@ -71,7 +71,7 @@
 
 | Register | What it holds |
 |---|---|
-| [`SIDE_TASKS.md`](SIDE_TASKS.md) | Work found outside MASTER_GUIDE — **44 active · 4 done** (counted 2026-10-14: 36 `O` · 6 `R` · 2 `S` open; done = `S1` `O2` `O12` `O16`) |
+| [`SIDE_TASKS.md`](SIDE_TASKS.md) | Work found outside MASTER_GUIDE — **46 active · 4 done** (counted 2026-10-15: 38 `O` · 6 `R` · 2 `S` open; done = `S1` `O2` `O12` `O16`) |
 | [`RUNTIME_DATA_POLICY.md`](../RUNTIME_DATA_POLICY.md) §10 · §11 | `G1`–`G27` gaps · `Q-D1`–`Q-D11` — the authority on **POLICY vs GAP** |
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker |
 | [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — a **separate ID system** |
