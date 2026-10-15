@@ -44,9 +44,9 @@
 
 ## 📋 List
 
-- [ ] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14
+- [x] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14 → **done 2026-10-15** · `ec42ad3` (docs only — 8 references now `archive/…`; history text unchanged; no phone test applies)
       `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but `MASTER_GUIDE.md` still cites their **old root paths in 8 places**. Listed by section, because line numbers shift (numbers valid 2026-10-14): header "የሚተካቸው" (5) · §0.3 stale table (54, 55) · §2.3.1 (154) · §3.3.1 (213) · §4.1 (283) · §4.2 (295) · §8.2 "⚠️ ታሪክ ብቻ" (758). Mostly names or history only — fix the path, never rewrite the history. Note: **`MASTER_GUIDE.md` only** — leave the historical `reviews/*.md` and `archive/WHERE_WE_ARE.md` itself untouched. The `.kiro/README.md` FCM wording is a separate open item in [MASTER_GUIDE §5.0.F](../MASTER_GUIDE.md) → not registered here.
-- [ ] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15
+- [x] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15 → **done 2026-10-15** · `e3798d3` (merged in PR #4; docs only — no phone test applies)
       [`STEP4-TASK4.md`](STEP4-TASK4.md) §4 (row 🧪) tells the owner to run `git apply step4_task4_employee_form_and_limits.patch`, but **no patch by that name ever existed** — the file that was briefly at the repo root was `step4_task4_employee_form_and_limits_numbers_fixed.patch`, and it is gone as of 2026-10-15. The work is already committed (`3b96e59`), so the instruction should just say so and keep only the two verification commands (`flutter test test/task4_employee_request_form_test.dart` · `flutter analyze`). Note: **one file**, wording only — no ID, no result claim and no other row is changed; the ✅/📋 verification split stays exactly as written.
 
 > ℹ️ Before 2026-10-14 this register was empty:
