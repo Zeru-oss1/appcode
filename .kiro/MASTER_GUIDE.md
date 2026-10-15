@@ -538,6 +538,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium — ፕሪሚየም እዚህ ይወለዳል 🔴** `Entitlements` model + `EntitlementsService` እዚህ ይገንባ። ከዚህ በኋላ ያለው **ሁሉም** task ይህን ያነባል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.1
 `lib/models/` ባዶ ነው። `PaymentRequest`, `PaymentEvent`, `Claim` ፍጠር። Money = `int` minor units። Doc ID = `referenceId` (idempotency)። 30-ደቂቃ TTL።
+- [x] **Models & EntitlementsService (`Entitlements`, `PaymentRequest`, `PaymentEvent`, `Claim` + unit tests — ኮድ ተጽፏል፣ `flutter test` ይጠበቃል)** → [ዝርዝር](work/STEP4-TASK2.md)
 - [ ] **Persistence/retention prerequisites:** Entitlements-driven Free 7/Premium 14 all-status local deletion, D26 cap/VACUUM, bounded owner-client Firestore cleanup and safe sync/expiry coordination — [runtime contract](RUNTIME_DATA_POLICY.md) §7 · §8.6 · §8.7; no TTL/Functions/Blaze.
 - [ ] **History data prerequisites before Task 10:** scoped native range/cursor reads, full-range integer aggregates, validity/direction/dedup, canonical time and separate matching/sharing/review fields — [exact UI data blockers and phases](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) §12 · §14 · §20–22. Backend prerequisites only; do not start the future UI early.
 - [ ] **Separate clocks:** PaymentRequest 30-minute expiry is not PaymentEvent sharing expiry; active-request admission/cancellation state contract must support the owner-set 3-request cap — [request contract](RUNTIME_DATA_POLICY.md) §8.7.

@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'entitlements_service.dart';
 import 'firebase_service.dart' as fb;
 import 'payment_limit_service.dart';
 import 'payment_messages_service.dart';
@@ -157,6 +158,7 @@ class AppSession {
   static void _stopPaymentListeners(String reason) {
     try {
       PaymentMessagesService().stop();
+      EntitlementsService().stop();
       debugPrint('[AppSession] Firestore payment listener stopped — $reason');
     } catch (e) {
       debugPrint(
