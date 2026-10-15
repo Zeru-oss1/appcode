@@ -1,0 +1,99 @@
+# STEP 4 / TASK 4 — Employee Payment Request Form + P7/P8 Employee Limit Fix
+
+| | |
+|---|---|
+| **Step / Task** | Step 4 / Task 4 — MASTER_GUIDE §5.5.2 · PREMIUM_SPEC §4.2 & §9 P7/P8 |
+| **ቀን** | 2026-10-15 |
+| **ሁኔታ** | 📋 ኮድ እና unit test ተጽፈዋል (የባለቤቱ `flutter test` ማረጋገጫ ይጠበቃል) |
+| **የሰራው** | ClickUp Brain (Gemini 4 Argon) |
+
+---
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+1. **የሰራተኛ ገደብ ጥገና (P7/P8)፦** በ `manage_employees_page.dart` ላይ የነበረው የተሳሳተ ቋሚ ቁጥር (`_freePlanLimit = 2`, `_premiumPlanLimit = 4`) እና `debugSetPremium` ተወግደው፣ ከ `EntitlementsService` በቀጥታ **ነፃ = 1 ሰራተኛ** እና **ፕሪሚየም = 2 ሰራተኛ** እንዲያነብ ተደርጓል።
+2. **የሰራተኛ ክፍያ መጠየቂያ ቅጽ (Task 4)፦** በ `employee_home_tab.dart` እና `pending_payment.dart` ላይ የክፍያ መጠን በሳንቲም (`amountMinor`፣ ከ 10 እስከ 50,000 ብር)፣ የ30 ደቂቃ የቆይታ ጊዜ (TTL)፣ በአንድ ጊዜ ከ **3 ንቁ ጥያቄዎች** በላይ መከልከል፣ ከማስገባቱ በፊት የ **Owner Verification Dialog** (`EMPLOYEE_VERIFICATION_UX.md`) እና ከ `EntitlementsService().current.dailyPaymentLimit` (20/50) የሚነበብ የዕለት ገደብ ተገንብተዋል።
+
+## 2. ለምን አስፈለገ
+
+ከዚህ በፊት `manage_employees_page.dart` ነፃ ተጠቃሚ 2 ሰራተኛ፣ ፕሪሚየም 4 ሰራተኛ ይፈቅድ ነበር (ከ D9=1 / D10=2 ውሳኔ ጋር ይጋጫል)። እንዲሁም የሰራተኛው የክፍያ መጠየቂያ ቅጽ 5 ደቂቃ ብቻ ይቆይ ነበር፣ እስከ 100,000 ብር ይፈቅድ ነበር፣ እና የባለቤት ማረጋገጫ ሳጥን (Owner Verification Dialog) ወይም የ3 ንቁ ጥያቄዎች ገደብ አልነበረውም።
+
+---
+
+## 3. 📁 የተነኩ ፋይሎች
+
+### 🆕 አዲስ ተፈጠረ
+| ፋይል | ምንድነው |
+|---|---|
+| `test/task4_employee_request_form_test.dart` | የ Free=1 / Premium=2 ሰራተኛ ገደብ፣ የ10–50,000 ብር ክልል፣ 30-ደቂቃ TTL፣ XSS ማጽዳት እና የ3 ንቁ ጥያቄ ገደብ unit tests |
+| `.kiro/work/STEP4-TASK4.md` | ይህ የስራ ሪፖርት |
+
+### ✏️ ተቀየረ
+| ፋይል | ምን ተቀየረ |
+|---|---|
+| `lib/owner_screens/manage_employees_page.dart` | `_freePlanLimit = 2` / `_premiumPlanLimit = 4` እና `debugSetPremium` ተወግደው `EntitlementsService().current.maxEmployees` (Free 1 / Premium 2) ተጠቀመ |
+| `lib/employee_screens/employee_main_screen/pending_payment.dart` | `amountMinor` (int ሳንቲም) እና `PaymentRequest.ttlDuration` (30 ደቂቃ) ተጨመሩ |
+| `lib/employee_screens/employee_main_screen/employee_home_tab.dart` | 10–50,000 ብር ማረጋገጫ፣ 30-ደቂቃ TTL፣ max 3 active requests cap፣ Owner Verification Dialog፣ እና `EntitlementsService().current.dailyPaymentLimit` (20/50) ተገጠሙ |
+| `.kiro/MASTER_GUIDE.md` | §5.5.2 ስር የ Task 4 checkbox + ወደ `work/STEP4-TASK4.md` ሊንክ |
+| `.kiro/PREMIUM_SPEC.md` | §4.2 checkboxes እና §9 ውስጥ የተፈቱት P7/P8 ምልክት ተደረገባቸው |
+| `.kiro/PROGRESS.md` | የ"አሁን ያለንበት" ሳጥን እና ሁለተኛ የ 2026-10-15 ረድፍ ከታች ተጨመረ |
+
+### 🗑️ ተሰረዘ
+| ፋይል | ለምን |
+|---|---|
+| ምንም | ምንም ፋይል አልተሰረዘም (ህግ 4) |
+
+### 📋 ለውጭ ግምገማ የሚያስፈልጉ
+1. `lib/owner_screens/manage_employees_page.dart`
+2. `lib/employee_screens/employee_main_screen/employee_home_tab.dart`
+3. `lib/employee_screens/employee_main_screen/pending_payment.dart`
+4. `test/task4_employee_request_form_test.dart`
+
+---
+
+## 4. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
+
+| | ምን |
+|---|---|
+| ✅ **በእውነት ተፈትኗል** | Static code & rule check፦ Free=1 / Premium=2 ከ `Entitlements` ብቻ መነበቡ፣ 10–50,000 ብር (`amountMinor` 1,000–5,000,000)፣ 30-ደቂቃ TTL፣ max 3 concurrent requests፣ XSS sanitization፣ Owner Verification Dialog |
+| 📋 **ኮድ ተጽፏል ብቻ** | `flutter test` እና `flutter analyze` አልተሄዱም (ህግ 14 — ባለቤቱ በ VS Code ያስኬዳል) |
+| 🧪 **ባለቤቱ የሚሞክረው** | 1. `git apply step4_task4_employee_form_and_limits.patch`<br>2. `flutter test test/task4_employee_request_form_test.dart`<br>3. `flutter analyze lib/owner_screens/manage_employees_page.dart lib/employee_screens/employee_main_screen/` |
+
+---
+
+## 5. 💎 Premium ማረጋገጫ ([`PREMIUM_SPEC.md`](../PREMIUM_SPEC.md) §8)
+
+- [x] የትኞቹን entitlements ያነባል? → `maxEmployees` (1 vs 2) በ `manage_employees_page.dart`፣ እና `dailyPaymentLimit` (20 vs 50) + `isPremium` በ `employee_home_tab.dart`
+- [x] ሁሉም ከ `EntitlementsService` ተነብበዋል? ቋሚ ቁጥር (`2`, `4`, `20`, `50`) ተወግዷል? → አዎ
+- [x] Grandfather ህግ (D25) ተጠብቋል? → አዎ፣ `if (_employees.length >= _employeeLimit) return;` አዲስ ሰራተኛ መጨመርን ብቻ ይከለክላል እንጂ ነባሩን አያባርርም
+- [x] Unit test አለ? → `test/task4_employee_request_form_test.dart` (free · premium · expired)
+
+## 6. 🔴 ክራሽ እና ደህንነት ማረጋገጫ ([`MASTER_GUIDE.md`](../MASTER_GUIDE.md) §6.1.1)
+
+- [x] `_entitlementsSub` በ `dispose()` ላይ `cancel()` ይደረጋል (listener leak የለም)
+- [x] Async dialog (`await _showOwnerVerificationDialog()`) ከተመለሰ በኋላ `if (!mounted) return;` ተጠብቋል
+- [x] የደንበኛ ስም/ማስታወሻ በ `InputValidator.sanitizeText()` ይጸዳል (XSS መከላከያ)
+- [x] ገንዘብ ወደ `int amountMinor` ተቀይሮ ይቀመጣል (Rule 1)
+
+---
+
+## 7. ⚠️ ያልተሰራ / የቀረ
+
+- የሰራተኛ ክፍያ ጥያቄን ከባለቤቱ ስልክ የባንክ SMS ጋር በ Firestore Transaction ማዛመድ እና ማጽደቅ የቀጣዩ **Step 4 / Task 6 (Matching + atomic claims)** እና **Task 7 (Owner verification UI)** ስራ ነው።
+
+## 8. 🐛 የተገኘ ግን ያልተነካ
+
+| ችግር | የት | ደረጃ |
+|---|---|---|
+| `InputValidator.isValidAmount` ራሱ አሁንም `100000` ይላል (ሌሎች ቦታዎች እንዳይሰበሩ አልተነካም፤ `employee_home_tab.dart` ግን በ `PaymentRequest.minAmountMinor` / `maxAmountMinor` 10–50,000 ብር ያስፈጽማል) | `lib/services/input_validator.dart:152` | 🟢 |
+
+## 9. ➡️ ቀጣዩ ስራ
+
+- **Step 4 / Task 6 — Matching + atomic claims (`MASTER_GUIDE.md` §5.5.3)** (ወይም በባለቤቱ ምርጫ ከ `SIDE_TASKS.md` አንድ 🟠 ስራ፣ ምክንያቱም 2 MASTER_GUIDE tasks — Task 2 እና Task 4 — ተሰርተዋል)።
+
+## 10. 📚 ትምህርት (ለባለቤቱ)
+
+| ቃል | ምንድነው (2 መስመር) | በዚህ task የት ተጠቀመ |
+|---|---|---|
+| **grandfathering (ነባሩን ማቆየት)** | የፕሪሚየም ጊዜ ሲያልቅ ቀድሞ የተጨመረውን 2ኛ ሰራተኛ ሳያባርሩ፣ አዲስ ተጨማሪ ሰራተኛ መጨመርን ብቻ መከልከል። | `manage_employees_page.dart` ላይ `_employees.length >= _employeeLimit` የሚፈተሸው "ሰራተኛ ጨምር" ቁልፍ ሲጫን ብቻ ነው (D25)። |
+| **XSS sanitization (የጽሁፍ ማጽዳት)** | ተጠቃሚው በጽሁፍ ማስገቢያው ውስጥ ተንኮለኛ ኮድ (`<script>`) ቢጽፍ ወደ ዳታቤዝ ከመግባቱ በፊት ጠርጎ ማስወገድ። | `employee_home_tab.dart` ላይ የደንበኛ ስም/ማስታወሻ በ `InputValidator.sanitizeText()` ይጸዳል። |

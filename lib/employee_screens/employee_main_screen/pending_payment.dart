@@ -1,10 +1,12 @@
+import '../../models/payment_request.dart';
+
 enum PendingPaymentStatus { waiting, expired, confirmed }
 
 /// PayBirr - Pending Payment Model
 /// Firebase ሲገባ Firestore document ጋር mirror የሚያደርግ ውሂብ
 class PendingPayment {
   final String id;
-  final double amount;
+  final int amountMinor; // Rule 1: integer minor units (cents)
   final String note;
   final int queueNumber;
   final DateTime createdAt;
@@ -17,15 +19,20 @@ class PendingPayment {
 
   PendingPayment({
     required this.id,
-    required this.amount,
+    double? amount,
+    int? amountMinor,
     required this.note,
     required this.queueNumber,
     required this.createdAt,
-    required this.expiresAt,
+    DateTime? expiresAt,
     required this.cashierId,
     required this.cashierName,
     this.status = PendingPaymentStatus.waiting,
-  });
+  }) : amountMinor = amountMinor ?? ((amount ?? 0.0) * 100).round(),
+       expiresAt = expiresAt ?? createdAt.add(PaymentRequest.ttlDuration);
+
+  /// Display-only ETB conversion (Rule 1: never use double for money math).
+  double get amount => amountMinor / 100.0;
 
   Duration get remaining {
     final diff = expiresAt.difference(DateTime.now());

@@ -547,6 +547,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium:** `dailyPaymentLimit` ያንብብ — ቀሪ ቦታ አመልካች + ገደብ ሲደርስ submit መዝጋት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2
 Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ owner-confirm dialog (`EMPLOYEE_VERIFICATION_UX.md`)።
+- [x] **Task 4 — Employee request form + P7/P8 employee limit (Free=1, Premium=2) fix** → [ዝርዝር](work/STEP4-TASK4.md)
 > **LATEST OWNER DECISION:** max 3 concurrent active PaymentRequests per employee (both tiers); a fourth needs an authorized slot release, not deletion of a real payment. Backend-enforced state/cancellation contract → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7; deferred implementation.
 
 #### 5.5.3 Task 6 — Matching + atomic claims

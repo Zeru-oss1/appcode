@@ -125,17 +125,17 @@ class Entitlements {
 | **ያነባል** | `businesses/{businessId}` |
 | **ለምን እዚህ** | ከዚህ በኋላ ያለው **ሁሉም** task ይህን ያነባል። እዚህ ካልተሰራ፣ እያንዳንዱ task የራሱን premium check ይጽፋል → ትርምስ |
 
-- [ ] `Entitlements` model (immutable፣ `fromBusinessDoc`)
-- [ ] `Entitlements.free` fail-closed default
-- [ ] `EntitlementsService` singleton + `Stream<Entitlements>`
-- [ ] `premiumExpiresAt` ማረጋገጫ (ያለፈ = free)
-- [ ] Unit tests: free default, premium valid, premium expired, doc missing, field missing
+- [x] `Entitlements` model (immutable፣ `fromBusinessDoc`) → [work/STEP4-TASK2.md](work/STEP4-TASK2.md)
+- [x] `Entitlements.free` fail-closed default
+- [x] `EntitlementsService` singleton + `Stream<Entitlements>`
+- [x] `premiumExpiresAt` ማረጋገጫ (ያለፈ = free)
+- [x] Unit tests: free default, premium valid, premium expired, doc missing, field missing
 
 ### 4.2 Task 4 — Employee payment request form
 
 | | |
 |---|---|
-| **ያነባል** | `dailyPaymentLimit` |
+| **ያነባል** | `dailyPaymentLimit` · `maxEmployees` (P7/P8 fix) → [work/STEP4-TASK4.md](work/STEP4-TASK4.md) |
 | **አብሮ ይሰራል** | ቀሪ ቦታ አመልካች ("14/20 ዛሬ")፣ ገደብ ሲደርስ submit መዝጋት |
 | **⚠️ ወጥመድ** | `20` ብለው አይጻፉ። `e.dailyPaymentLimit` ይጠቀሙ |
 

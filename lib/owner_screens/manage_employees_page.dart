@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../core/core/app_colors.dart';
+import '../models/entitlements.dart';
 import '../services/app_session.dart';
-import '../services/payment_limit_service.dart';
+import '../services/entitlements_service.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
 import 'employee_settings_page.dart';
@@ -28,35 +29,41 @@ class ManageEmployeesPage extends StatefulWidget {
 }
 
 class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
-  // ── Employee plan limits ───────────────────────────────────
-  static const int _freePlanLimit = 2;
-  static const int _premiumPlanLimit = 4;
-
-  // ── PaymentLimitService ────────────────────────────────────
-  final _limitService = PaymentLimitService();
-  StreamSubscription<bool>? _premiumSub;
+  // ── EntitlementsService (PREMIUM_SPEC §1, §3, §9 P7/P8) ───
+  // Never hardcode 1 / 2 / 4 in widgets: read maxEmployees from Entitlements.
+  // Free = 1 employee (D9), Premium = 2 employees (D10), Grandfather on downgrade (D25).
+  final _entitlementsService = EntitlementsService();
+  StreamSubscription<Entitlements>? _entitlementsSub;
+  Entitlements _entitlements = Entitlements.free;
   bool _isPremiumUser = false;
 
   final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
 
   List<Map<String, dynamic>> get _employees => widget.employees;
-  int get _employeeLimit => _isPremiumUser ? _premiumPlanLimit : _freePlanLimit;
+  int get _employeeLimit => _entitlements.maxEmployees;
   bool get isAmharic => widget.isAmharic;
 
   @override
   void initState() {
     super.initState();
-    // Re-sync premium on every init. TODO: Remove when Firebase is connected.
-    PaymentLimitService().debugSetPremium(AppSession.isPremium);
-    _isPremiumUser = _limitService.isPremium;
-    _premiumSub = _limitService.isPremiumStream.listen((val) {
-      if (mounted) setState(() => _isPremiumUser = val);
+    if (AppSession.businessId.isNotEmpty) {
+      _entitlementsService.init(AppSession.businessId);
+    }
+    _entitlements = _entitlementsService.current;
+    _isPremiumUser = _entitlements.isPremium;
+    _entitlementsSub = _entitlementsService.stream.listen((ent) {
+      if (mounted) {
+        setState(() {
+          _entitlements = ent;
+          _isPremiumUser = ent.isPremium;
+        });
+      }
     });
   }
 
   @override
   void dispose() {
-    _premiumSub?.cancel();
+    _entitlementsSub?.cancel();
     super.dispose();
   }
 
@@ -205,9 +212,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 Row(
                   children: [
                     Text(
-                      _isPremiumUser
-                          ? '$count / $_premiumPlanLimit'
-                          : '$count / $_freePlanLimit',
+                      '$count / $_employeeLimit',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -234,11 +239,11 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 Text(
                   _isPremiumUser
                       ? (isAmharic
-                            ? 'ፕሪሚየም — እስከ አራት ሰራተኞች መጨመር ይችላሉ።'
-                            : 'Premium — you can add four employees.')
+                            ? 'ፕሪሚየም — እስከ $_employeeLimit ሰራተኞች መጨመር ይችላሉ።'
+                            : 'Premium — you can add up to $_employeeLimit employees.')
                       : (isAmharic
-                            ? 'ነፃ ተጠቃሚ $_freePlanLimit ሰራተኞች ብቻ ማስገባት ይችላል።'
-                            : 'Free plan allows up to $_freePlanLimit employees.'),
+                            ? 'ነፃ ተጠቃሚ $_employeeLimit ሰራተኛ ብቻ ማስገባት ይችላል።'
+                            : 'Free plan allows up to $_employeeLimit employee.'),
                   style: const TextStyle(
                     fontSize: 11,
                     color: AppColors.greyDark,

@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../models/entitlements.dart';
+import '../../models/payment_request.dart';
 import '../../owner_screens/payment_premium_page.dart';
+import '../../services/app_session.dart';
+import '../../services/entitlements_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/payment_limit_exceeded_sheet.dart';
 import '../history/transaction_model.dart';
@@ -40,19 +44,31 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       GlobalKey<AnimatedListState>();
   final List<PendingPayment> _pendingQueue = [];
   int _queueCounter = 0;
-  static const Duration _pendingTimeout = Duration(minutes: 5);
+  // Rule 11 / MASTER_GUIDE §5.5.1: 30-minute TTL for employee PaymentRequests
+  static const Duration _pendingTimeout = PaymentRequest.ttlDuration;
   Timer? _ticker;
 
   // Limit stream subscription — UI ዝናብ ለ count changes
   StreamSubscription<int>? _countSub;
   StreamSubscription<bool>? _premiumSub;
+  StreamSubscription<Entitlements>? _entitlementsSub;
 
   final _transactionService = SharedTransactionService();
+  final _entitlementsService = EntitlementsService();
+
+  int get _dailyLimit => _entitlementsService.current.dailyPaymentLimit;
+  bool get _isPremium => _entitlementsService.current.isPremium;
+  int get _activePendingCount => _pendingQueue
+      .where((p) => p.status == PendingPaymentStatus.waiting && !p.isExpired)
+      .length;
 
   @override
   void initState() {
     super.initState();
     _transactionService.seedDemoData(widget.employeeName, widget.employeePhone);
+    if (AppSession.businessId.isNotEmpty) {
+      _entitlementsService.init(AppSession.businessId);
+    }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
@@ -62,6 +78,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     _premiumSub = _transactionService.isPremiumStream.listen((_) {
       if (mounted) setState(() {});
     });
+    _entitlementsSub = _entitlementsService.stream.listen((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -69,6 +88,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     _ticker?.cancel();
     _countSub?.cancel();
     _premiumSub?.cancel();
+    _entitlementsSub?.cancel();
     _amountController.dispose();
     _noteController.dispose();
     super.dispose();
@@ -105,9 +125,152 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   }
 
   // ══════════════════════════════════════════════════════════════
+  // Pre-Submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md)
+  // ══════════════════════════════════════════════════════════════
+  Future<bool> _showOwnerVerificationDialog() async {
+    final shopName = AppSession.businessName.trim().isNotEmpty
+        ? AppSession.businessName.trim()
+        : (widget.isAmharic ? 'የሱቅ ስም' : 'Shop');
+    final ownerName = AppSession.fullName.trim().isNotEmpty
+        ? AppSession.fullName.trim()
+        : (widget.isAmharic ? 'የሱቅ ባለቤት' : 'Shop Owner');
+    final ownerPhone = AppSession.phoneNumber.trim().isNotEmpty
+        ? AppSession.phoneNumber.trim()
+        : '—';
+
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            const Icon(Icons.info_outline, color: Colors.orange),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.isAmharic ? 'Owner ማረጋገጫ' : 'Owner Verification',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.isAmharic
+                  ? 'የክፍያ ማሳወቂያ የሚደርስበት owner:'
+                  : 'Payment request will be sent to owner:',
+              style: TextStyle(fontSize: 13.5, color: Colors.grey[700]),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.greyBackground,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.greyLight),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: AppColors.blue.withValues(alpha: 0.12),
+                        child: const Icon(
+                          Icons.business,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              shopName,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              ownerName,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey[700],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  Row(
+                    children: [
+                      const Icon(Icons.phone, size: 15, color: Colors.grey),
+                      const SizedBox(width: 8),
+                      Text(
+                        ownerPhone,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              widget.isAmharic
+                  ? 'ይህ ትክክለኛው owner ነው?'
+                  : 'Is this the correct owner?',
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              widget.isAmharic ? 'አይ' : 'No',
+              style: const TextStyle(color: AppColors.error),
+            ),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.check_circle, size: 18),
+            label: Text(
+              widget.isAmharic ? 'አዎ አረጋግጫለሁ' : 'Yes, Confirm',
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.blue,
+              foregroundColor: AppColors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  // ══════════════════════════════════════════════════════════════
   // Payment Input submit
   // ══════════════════════════════════════════════════════════════
-  void _submitPayment() {
+  Future<void> _submitPayment() async {
     final amountStr = _amountController.text.trim();
 
     // Parse amount
@@ -128,17 +291,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       return;
     }
 
-    // Validate amount using InputValidator
-    if (!InputValidator.isValidAmount(amount)) {
+    final int amountMinor = (amount * 100).round();
+
+    // Validate amount against MASTER_GUIDE §5.5.2 & D7 (10 ETB .. 50,000 ETB)
+    if (!InputValidator.isValidAmount(amount) ||
+        amountMinor < PaymentRequest.minAmountMinor ||
+        amountMinor > PaymentRequest.maxAmountMinor) {
       String errorMsg;
-      if (amount <= 0) {
+      if (amountMinor < PaymentRequest.minAmountMinor) {
         errorMsg = widget.isAmharic
-            ? 'የክፍያ መጠን ከ 0 በላይ መሆን አለበት'
-            : 'Amount must be greater than 0';
-      } else if (amount > 100000) {
+            ? 'የክፍያ መጠን ቢያንስ 10 ብር መሆን አለበት'
+            : 'Amount must be at least 10 ETB';
+      } else if (amountMinor > PaymentRequest.maxAmountMinor) {
         errorMsg = widget.isAmharic
-            ? 'የክፍያ መጠን ከ 100,000 ብር በላይ ሊሆን አይችልም'
-            : 'Amount cannot exceed 100,000 ETB';
+            ? 'የክፍያ መጠን ከ 50,000 ብር በላይ ሊሆን አይችልም'
+            : 'Amount cannot exceed 50,000 ETB';
       } else {
         errorMsg = widget.isAmharic
             ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'
@@ -159,14 +326,33 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     final rawNote = _noteController.text.trim();
     final note = InputValidator.sanitizeText(rawNote);
 
+    // ── Max 3 concurrent active PaymentRequests per employee (RDP §8.7) ──
+    if (_activePendingCount >=
+        Entitlements.maxConcurrentActiveRequestsPerEmployee) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(
+            widget.isAmharic
+                ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
+                : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+          ),
+        ),
+      );
+      return;
+    }
+
     // ── Hard block — limit ሙሉ ────────────────────────────────
-    if (_transactionService.isLimitReached) {
+    final usedCount = _transactionService.usedCount;
+    final limitCount = _dailyLimit;
+    if (usedCount >= limitCount) {
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: widget.isAmharic,
-        usedCount: _transactionService.usedCount,
-        limitCount: _transactionService.currentLimit,
-        isPremium: _transactionService.isPremium,
+        usedCount: usedCount,
+        limitCount: limitCount,
+        isPremium: _isPremium,
         onSeePlans: _openPremiumFlow,
         isHardBlock: true,
       );
@@ -174,28 +360,46 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     }
 
     // ── Soft warning — ከ 3 ቀሪ ሲቀር አስጠንቅቃ (ክፍያ ግን ይሄዳል) ──
-    if (_transactionService.isLimitWarning) {
+    final remainingSlots = limitCount - usedCount;
+    if (remainingSlots <= 3) {
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: widget.isAmharic,
-        usedCount: _transactionService.usedCount,
-        limitCount: _transactionService.currentLimit,
-        isPremium: _transactionService.isPremium,
+        usedCount: usedCount,
+        limitCount: limitCount,
+        isPremium: _isPremium,
         onSeePlans: _openPremiumFlow,
         isHardBlock: false,
       );
       // Soft warning ላይ ክፍያ ይቀጥላል — return የለም
     }
 
+    // ── Pre-submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md) ──
+    final confirmed = await _showOwnerVerificationDialog();
+    if (!mounted) return;
+    if (!confirmed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.orange,
+          content: Text(
+            widget.isAmharic ? 'ክፍያ አልተመዘገበም' : 'Payment request cancelled',
+          ),
+        ),
+      );
+      return;
+    }
+
     // ── ወረፋ ላይ ጨምር ──────────────────────────────────────────
     _queueCounter += 1;
+    final now = DateTime.now();
     final payment = PendingPayment(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      amount: amount,
+      id: now.millisecondsSinceEpoch.toString(),
+      amountMinor: amountMinor,
       note: note, // Sanitized note
       queueNumber: _queueCounter,
-      createdAt: DateTime.now(),
-      expiresAt: DateTime.now().add(_pendingTimeout),
+      createdAt: now,
+      expiresAt: now.add(_pendingTimeout),
       // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
       cashierId: widget.employeePhone,
       cashierName: widget.employeeName,
@@ -306,13 +510,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     if (payment.status == PendingPaymentStatus.confirmed) return;
 
     // ── Limit re-check — ክፍያ ለማረጋገጥ ሲሞከር limit ደርሷል ──────
-    if (_transactionService.isLimitReached) {
+    if (_transactionService.usedCount >= _dailyLimit) {
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: widget.isAmharic,
         usedCount: _transactionService.usedCount,
-        limitCount: _transactionService.currentLimit,
-        isPremium: _transactionService.isPremium,
+        limitCount: _dailyLimit,
+        isPremium: _isPremium,
         onSeePlans: _openPremiumFlow,
         isHardBlock: true,
       );
@@ -355,8 +559,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         context: context,
         isAmharic: widget.isAmharic,
         usedCount: _transactionService.usedCount,
-        limitCount: _transactionService.currentLimit,
-        isPremium: _transactionService.isPremium,
+        limitCount: _dailyLimit,
+        isPremium: _isPremium,
         onSeePlans: _openPremiumFlow,
         isHardBlock: true,
       );
@@ -444,10 +648,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // ── Limit banner — ከ PaymentInputSection በላይ ──────────────────
   Widget _buildLimitBanner() {
     final used = _transactionService.usedCount;
-    final limit = _transactionService.currentLimit;
-    final remaining = _transactionService.remainingSlots;
-    final isReached = _transactionService.isLimitReached;
-    final isWarning = _transactionService.isLimitWarning;
+    final limit = _dailyLimit;
+    final remaining = (limit - used).clamp(0, limit);
+    final isReached = used >= limit;
+    final isWarning = !isReached && remaining <= 3;
 
     // Limit ሩቅ ከሆነ banner አያሳይ
     if (!isReached && !isWarning) return const SizedBox.shrink();
@@ -473,7 +677,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           isAmharic: widget.isAmharic,
           usedCount: used,
           limitCount: limit,
-          isPremium: _transactionService.isPremium,
+          isPremium: _isPremium,
           onSeePlans: _openPremiumFlow,
           isHardBlock: isReached,
         ),
