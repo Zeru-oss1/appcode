@@ -167,6 +167,37 @@ class AppSession {
     }
   }
 
+  // ─── _startPaymentListeners ───────────────────────────────────────────────
+  /// የ `_stopPaymentListeners` **ነጸብራቅ**፦ ማንነት ሲረጋገጥ (app start · login ·
+  /// app-lock re-bind) የንግዱ entitlements listener ይጀምር — `O44`።
+  ///
+  /// ለምን አስፈለገ፦ `EntitlementsService` ከዚህ በፊት የሚጀምረው ከሁለት ገጽ `initState`
+  /// ብቻ ነበር (`manage_employees_page` · `employee_home_tab`)። ስለዚህ ባለቤቱ
+  /// "ሰራተኞች አስተዳድር" **ሳይከፍት** ሌሎቹ ገጾች ሁሉ `Entitlements.free` (20/1/7)
+  /// ያነቡ ነበር — የከፈለ premium ባለቤት የ Free ቁጥር ያይ ነበር። `stop()` አንድ መውጫ
+  /// አስቀድሞ ነበረው፤ የሚጎድለው **የመግቢያው ጎን** ነው።
+  ///
+  /// `init()` idempotent ነው — ተመሳሳይ businessId ላይ ወዲያው ይመለሳል፣ ስለዚህ የሁለቱ
+  /// ገጾች ጥሪዎች እንዳሉ ይቀራሉ (ህግ 3፦ የሚሰራ ኮድ አይፈርስም)። businessId ባዶ ከሆነ
+  /// `init()` ራሱ `stop()` ይጠራል (fail-closed · ህግ 13)።
+  ///
+  /// ⚠️ `PaymentMessagesService()` እዚህ **አልተጨመረም** — ያ አሁንም ከገጾቹ
+  /// `initState` ይጀምራል፤ መቀየሩ ከዚህ task ወሰን ውጭ ነው (ህግ 2)።
+  ///
+  /// try/catch ግዴታ፦ listener መጀመር ቢወድቅ login መቆም የለበትም። ባዶ catch
+  /// የተከለከለ — ሁሌም log (ህግ 8)። log ላይ businessId/payload አይገባም (RDP-21)።
+  static void _startPaymentListeners(String reason) {
+    try {
+      EntitlementsService().init(businessId);
+      debugPrint('[AppSession] ENTITLEMENTS_LISTENER_STARTED — $reason');
+    } catch (e) {
+      debugPrint(
+        '[AppSession] entitlements listener start failed ($reason): '
+        '${e.runtimeType}',
+      );
+    }
+  }
+
   // ─── _clearNativeCaptureScope ────────────────────────────────────────────
   /// G1: cancels native sync work and removes the uid-bound native scope
   /// (business_id + business_owner_uid + scope_established_at) in one commit.
@@ -255,6 +286,12 @@ class AppSession {
       debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=BEFORE_NATIVE');
       return false;
     }
+
+    // O44: owner · uid · businessId · generation ሁሉም ተረጋግጠዋል → የ entitlements
+    // listener ይጀምር። ከ native bind **ነጻ** ነው — entitlements የ Firestore ጉዳይ
+    // ነው፣ native capture ቢወድቅም ባለቤቱ የከፈለው ገደብ መታየት አለበት።
+    _startPaymentListeners('ensureOwnerCaptureScope()');
+
     try {
       final bound = await _nativeChannel.invokeMethod<bool>('setBusinessId', {
         'businessId': businessId,

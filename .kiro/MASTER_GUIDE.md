@@ -538,7 +538,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium — ፕሪሚየም እዚህ ይወለዳል 🔴** `Entitlements` model + `EntitlementsService` እዚህ ይገንባ። ከዚህ በኋላ ያለው **ሁሉም** task ይህን ያነባል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.1
 `lib/models/` ባዶ ነው። `PaymentRequest`, `PaymentEvent`, `Claim` ፍጠር። Money = `int` minor units። Doc ID = `referenceId` (idempotency)። 30-ደቂቃ TTL።
-- [x] **Models & EntitlementsService (`Entitlements`, `PaymentRequest`, `PaymentEvent`, `Claim` + unit tests — ኮድ ተጽፏል፣ `flutter test` ይጠበቃል)** → [ዝርዝር](work/STEP4-TASK2.md)
+- [x] **Models & EntitlementsService (`Entitlements`, `PaymentRequest`, `PaymentEvent`, `Claim` + unit tests — ✅ ባለቤቱ አረጋግጧል 2026-10-15፦ `flutter test` 9/9 · `flutter analyze` 0 issues)** → [ዝርዝር](work/STEP4-TASK2.md)  ·  ⚠️ **ክፍት ዕዳ፦** `EntitlementsService.init()` ሲገባ አይጠራም → 📋 ኮድ ተጽፏል 2026-10-15፣ የስልክ ፈተና ይጠበቃል (`O44` → [ዝርዝር](work/STEP4-TASK_ENTITLEMENTS_SESSION_START.md)) · የ model parse ውድቀት ያለ log ይጠፋል (`O45`) → [SIDE_TASKS](work/SIDE_TASKS.md)
 - [ ] **Persistence/retention prerequisites:** Entitlements-driven Free 7/Premium 14 all-status local deletion, D26 cap/VACUUM, bounded owner-client Firestore cleanup and safe sync/expiry coordination — [runtime contract](RUNTIME_DATA_POLICY.md) §7 · §8.6 · §8.7; no TTL/Functions/Blaze.
 - [ ] **History data prerequisites before Task 10:** scoped native range/cursor reads, full-range integer aggregates, validity/direction/dedup, canonical time and separate matching/sharing/review fields — [exact UI data blockers and phases](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) §12 · §14 · §20–22. Backend prerequisites only; do not start the future UI early.
 - [ ] **Separate clocks:** PaymentRequest 30-minute expiry is not PaymentEvent sharing expiry; active-request admission/cancellation state contract must support the owner-set 3-request cap — [request contract](RUNTIME_DATA_POLICY.md) §8.7.
@@ -547,7 +547,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 
 > 💎 **Premium:** `dailyPaymentLimit` ያንብብ — ቀሪ ቦታ አመልካች + ገደብ ሲደርስ submit መዝጋት → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2
 Amount ግዴታ (10–50K)፣ customer name አማራጭ፣ XSS sanitize፣ owner-confirm dialog (`EMPLOYEE_VERIFICATION_UX.md`)።
-- [x] **Task 4 — Employee request form + P7/P8 employee limit (Free=1, Premium=2) fix** → [ዝርዝር](work/STEP4-TASK4.md)
+- [x] **Task 4 — Employee request form + P7/P8 employee limit (Free=1, Premium=2) fix (📋 ኮድ ተጽፏል፤ `flutter test` ገና አልተሄደም)** → [ዝርዝር](work/STEP4-TASK4.md)  ·  ⚠️ **ክፍት ዕዳ፦** ተመሳሳዩ 2/4 ገደብ በ `owner_dashboard_page` · `today_payments_page` እንዳለ ነው = D9 መታለፊያ (`O43`)
+- [ ] **የዕለት ገደቡ ቆጣሪ (የዚህ task ሁለተኛ አጋማሽ — ገና አይሰራም):** ቁጥሩ ከ `Entitlements` (20/50) ይነበባል ✅ ግን የተጠቀመው ቁጥር ከ `PaymentLimitService.activeCount` ይመጣል፣ እና `initialize()` ከየትም አይጠራም → `used` **ሁሌም 0** → ገደብ ሲደርስ submit አይዘጋም፣ "14/20 ዛሬ" banner አይታይም። ደግሞ ሁለት የተለያዩ ቁጥሮች በአንድ ጊዜ ይሰራሉ (`Entitlements` 20/50 vs `PaymentLimitService` 25/60) → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.2 "ገደብ ሲደርስ submit መዝጋት" ይጠይቃል · `O36` · `R3` · `O38`. **Task 6 ይህን ይወርሳል** — ሳይስተካከል "client limit = server rule limit" (§4.3) አይሳካም።
 > **LATEST OWNER DECISION:** max 3 concurrent active PaymentRequests per employee (both tiers); a fourth needs an authorized slot release, not deletion of a real payment. Backend-enforced state/cancellation contract → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7; deferred implementation.
 
 #### 5.5.3 Task 6 — Matching + atomic claims
