@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-16** the highest used is `O54` (in [`SIDE_TASKS.md`](SIDE_TASKS.md)), so the next free is **`O55`**, then `O56` …. An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-16** the highest used is `O55` (in this file), so the next free is **`O56`**, then `O57` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
@@ -48,6 +48,9 @@
       `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but `MASTER_GUIDE.md` still cites their **old root paths in 8 places**. Listed by section, because line numbers shift (numbers valid 2026-10-14): header "የሚተካቸው" (5) · §0.3 stale table (54, 55) · §2.3.1 (154) · §3.3.1 (213) · §4.1 (283) · §4.2 (295) · §8.2 "⚠️ ታሪክ ብቻ" (758). Mostly names or history only — fix the path, never rewrite the history. Note: **`MASTER_GUIDE.md` only** — leave the historical `reviews/*.md` and `archive/WHERE_WE_ARE.md` itself untouched. The `.kiro/README.md` FCM wording is a separate open item in [MASTER_GUIDE §5.0.F](../MASTER_GUIDE.md) → not registered here.
 - [x] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15 → **done 2026-10-15** · `e3798d3` (merged in PR #4; docs only — no phone test applies)
       [`STEP4-TASK4.md`](STEP4-TASK4.md) §4 (row 🧪) tells the owner to run `git apply step4_task4_employee_form_and_limits.patch`, but **no patch by that name ever existed** — the file that was briefly at the repo root was `step4_task4_employee_form_and_limits_numbers_fixed.patch`, and it is gone as of 2026-10-15. The work is already committed (`3b96e59`), so the instruction should just say so and keep only the two verification commands (`flutter test test/task4_employee_request_form_test.dart` · `flutter analyze`). Note: **one file**, wording only — no ID, no result claim and no other row is changed; the ✅/📋 verification split stays exactly as written.
+
+- [ ] **O55** 🟠 | Order: 3 | Found in: owner phone test of `O43` (PR #7) | Date: 2026-10-16
+      `lib/owner_screens/manage_employees_page.dart` `_onAddEmployeePressed()` (:76-78) does `if (_employees.length >= _employeeLimit) return;` — at the limit the "ሰራተኛ ጨምር" button only turns grey with a 🔒 and **does nothing**; it never offers Premium. Dashboard (`showPremiumDialog`) and Home (`showPaymentLimitExceededSheet`) already show the upgrade prompt. Fix: at the limit call `showPaymentLimitExceededSheet(... usedCount: _employees.length, limitCount: _employeeLimit, isPremium: _isPremiumUser, isHardBlock: true, onSeePlans: → PaymentPremiumPage)`, same as `today_payments_page.dart` `_onAddEmployeeFromHome()`. 1 file, no rules/auth/payment change; numbers from Entitlements (Rule 13). Not started
 
 > ℹ️ Before 2026-10-14 this register was empty:
 >
