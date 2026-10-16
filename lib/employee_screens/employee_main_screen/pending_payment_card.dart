@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../../core/core/app_colors.dart';
 import 'pending_payment.dart';
 
@@ -7,6 +8,7 @@ class PendingPaymentCard extends StatelessWidget {
   final PendingPayment payment;
   final bool isAmharic;
   final VoidCallback onCancel;
+  final VoidCallback? onExtendWait;
 
   /// ⚠️ DEMO/TEST ONLY — Firebase ሲገናኝ ማስወገድ ተገቢ ነው
   final VoidCallback? onDemoConfirm;
@@ -16,6 +18,7 @@ class PendingPaymentCard extends StatelessWidget {
     required this.payment,
     required this.isAmharic,
     required this.onCancel,
+    this.onExtendWait,
     this.onDemoConfirm,
   });
 
@@ -29,6 +32,7 @@ class PendingPaymentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isExpired = payment.status == PendingPaymentStatus.expired;
     final isConfirmed = payment.status == PendingPaymentStatus.confirmed;
+    final isSilent = payment.status == PendingPaymentStatus.waitingSilently;
 
     Color bgColor;
     Color borderColor;
@@ -172,19 +176,40 @@ class PendingPaymentCard extends StatelessWidget {
                 ),
               ],
             )
+          else if (isSilent)
+            Row(
+              children: [
+                Icon(Icons.schedule_rounded, size: 16, color: accentColor),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    isAmharic ? 'በጸጥታ እየጠበቀ' : 'Waiting quietly',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
+                  ),
+                ),
+              ],
+            )
           else
             Row(
               children: [
                 Icon(Icons.timer_outlined, size: 16, color: accentColor),
                 const SizedBox(width: 4),
                 Text(
-                  _formatTimer(payment.remaining),
+                  _formatTimer(payment.waitRemaining),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                     color: accentColor,
                   ),
                 ),
+                const Spacer(),
+                _buildExtendButton(accentColor),
               ],
             ),
         ],
@@ -193,5 +218,40 @@ class PendingPaymentCard extends StatelessWidget {
 
     if (onDemoConfirm == null || isConfirmed) return card;
     return GestureDetector(onLongPress: onDemoConfirm, child: card);
+  }
+
+  /// "+5" — disabled once the wait would pass the 30-minute request life.
+  Widget _buildExtendButton(Color accentColor) {
+    final enabled = onExtendWait != null && payment.canExtendWait;
+    final color = enabled ? accentColor : AppColors.greyMedium;
+    return GestureDetector(
+      key: ValueKey('extend_wait_${payment.id}'),
+      onTap: enabled ? onExtendWait : null,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.4,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_rounded, size: 13, color: color),
+              Text(
+                isAmharic ? '5 ደቂቃ' : '5 min',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

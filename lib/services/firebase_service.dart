@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart'; // For MethodChannel
+
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
 
 /// Firebase Service - የFirebase operations ሁሉ እዚህ ይገኛሉ
@@ -966,6 +967,40 @@ class FirebaseService {
             return data;
           }).toList();
         });
+  }
+
+  /// Owner name/phone/shop from the invitation this employee accepted.
+  /// The owner's `users` doc is not readable by employees, so the accepted
+  /// `connections` doc is the source. Server-only on purpose: it doubles as
+  /// the "is there real internet?" check before an employee request is queued.
+  /// Returns null on any failure, including offline (fail closed).
+  static Future<Map<String, String>?> getAcceptedOwnerContact(
+    String employeeUid,
+  ) async {
+    if (employeeUid.isEmpty) return null;
+    try {
+      final snapshot = await _firestore
+          .collection('connections')
+          .where('employeeUid', isEqualTo: employeeUid)
+          .where('status', isEqualTo: 'accepted')
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      if (snapshot.docs.isEmpty) return null;
+      final data = snapshot.docs.first.data();
+      final ownerName = (data['ownerName'] as String? ?? '').trim();
+      final ownerPhone = (data['ownerPhoneNumber'] as String? ?? '').trim();
+      if (ownerName.isEmpty && ownerPhone.isEmpty) return null;
+      return {
+        'ownerName': ownerName,
+        'ownerPhoneNumber': ownerPhone,
+        'ownerBusinessName': (data['ownerBusinessName'] as String? ?? '')
+            .trim(),
+      };
+    } catch (e) {
+      print('❌ [getAcceptedOwnerContact] failed: ${e.runtimeType}');
+      return null;
+    }
   }
 
   /// Get employee's connected owner info
