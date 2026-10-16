@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../owner_screens/widgets/premium/premium_models.dart';
-import 'payment_limit_service.dart';
+import '../models/entitlements.dart';
 
 // ─────────────────────────────────────────────────────────────────
 /// showPaymentLimitExceededSheet
@@ -10,8 +10,9 @@ import 'payment_limit_service.dart';
 ///   2. Limit ቅርብ ሲሆን (soft warning — ከ 3 ቀሪ ክፍያዎች)
 ///
 /// [usedCount]    — አሁን ስንት ጥቅም ላይ ዋሏል
-/// [limitCount]   — ከፍተኛው ቁጥር (25 ወይም 60)
+/// [limitCount]   — the current limit from Entitlements
 /// [isPremium]    — ፕሪሚየም ነው ወይ (ለ copy text ብቻ)
+/// [isEmployeeLimit] — employee wording; defaults to payment wording
 /// [onSeePlans]   — "ፕላን ይምረጡ" ሲነካ
 /// [isHardBlock]  — true = limit ሙሉ (አስፈላጊ)
 ///                  false = soft warning (ትንሽ ቀሪ አለ)
@@ -24,6 +25,7 @@ Future<void> showPaymentLimitExceededSheet({
   required bool isPremium,
   required VoidCallback onSeePlans,
   bool isHardBlock = true,
+  bool isEmployeeLimit = false,
 }) {
   return showModalBottomSheet(
     context: context,
@@ -36,6 +38,7 @@ Future<void> showPaymentLimitExceededSheet({
       isPremium: isPremium,
       onSeePlans: onSeePlans,
       isHardBlock: isHardBlock,
+      isEmployeeLimit: isEmployeeLimit,
     ),
   );
 }
@@ -48,6 +51,7 @@ class _LimitExceededSheet extends StatelessWidget {
   final bool isPremium;
   final VoidCallback onSeePlans;
   final bool isHardBlock;
+  final bool isEmployeeLimit;
 
   const _LimitExceededSheet({
     required this.isAmharic,
@@ -56,12 +60,29 @@ class _LimitExceededSheet extends StatelessWidget {
     required this.isPremium,
     required this.onSeePlans,
     required this.isHardBlock,
+    required this.isEmployeeLimit,
   });
 
   @override
   Widget build(BuildContext context) {
     final double progress = (usedCount / limitCount).clamp(0.0, 1.0);
     final int remaining = (limitCount - usedCount).clamp(0, limitCount);
+    const free = Entitlements.free;
+    final premium = Entitlements.premium();
+    final title = isEmployeeLimit
+        ? (isAmharic ? 'ተጨማሪ ሰራተኞችን ማከል' : 'Add more employees')
+        : isHardBlock
+        ? (isAmharic ? 'የክፍያ ገደብ ላይ ደርሷል' : 'Payment Limit Reached')
+        : (isAmharic ? 'ጥቂት ክፍያዎች ብቻ ቀርተዋል' : 'Almost at your limit');
+    final subtitle = isEmployeeLimit
+        ? (isAmharic
+              ? 'ተጨማሪ ሰራተኛ ለመጨመር ያሳድጉ'
+              : 'Upgrade to add more employees')
+        : isHardBlock
+        ? (isAmharic ? 'ተጨማሪ ቀናት ለማግኘት ያሳድጉ' : 'Upgrade to get more capacity')
+        : (isAmharic
+              ? '$remaining ክፍያ ብቻ ይቀራል'
+              : '$remaining payments remaining');
 
     return Container(
       decoration: const BoxDecoration(
@@ -118,13 +139,7 @@ class _LimitExceededSheet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isHardBlock
-                          ? (isAmharic
-                                ? 'የክፍያ ገደብ ላይ ደርሷል'
-                                : 'Payment Limit Reached')
-                          : (isAmharic
-                                ? 'ጥቂት ክፍያዎች ብቻ ቀርተዋል'
-                                : 'Almost at your limit'),
+                      title,
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -133,13 +148,7 @@ class _LimitExceededSheet extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      isHardBlock
-                          ? (isAmharic
-                                ? 'ተጨማሪ ቀናት ለማግኘት ያሳድጉ'
-                                : 'Upgrade to get more capacity')
-                          : (isAmharic
-                                ? '$remaining ክፍያ ብቻ ይቀራል'
-                                : '$remaining payments remaining'),
+                      subtitle,
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: Color(0xFF6B7280),
@@ -161,6 +170,7 @@ class _LimitExceededSheet extends StatelessWidget {
             progress: progress,
             isAmharic: isAmharic,
             isPremium: isPremium,
+            isEmployeeLimit: isEmployeeLimit,
           ),
 
           const SizedBox(height: 20),
@@ -183,25 +193,27 @@ class _LimitExceededSheet extends StatelessWidget {
             icon: Icons.receipt_long_rounded,
             color: PremiumColors.primary,
             text: isAmharic
-                ? 'እስከ ${PaymentLimitService.kPremiumLimit} ክፍያ (ነጻ: ${PaymentLimitService.kFreeLimit})'
-                : 'Up to ${PaymentLimitService.kPremiumLimit} payments (free: ${PaymentLimitService.kFreeLimit})',
+                ? 'በቀን እስከ ${premium.dailyPaymentLimit} ክፍያ (ነፃ: ${free.dailyPaymentLimit})'
+                : 'Up to ${premium.dailyPaymentLimit} payments/day (free: ${free.dailyPaymentLimit})',
           ),
           _benefitRow(
             icon: Icons.history_rounded,
             color: PremiumColors.primary,
             text: isAmharic
-                ? '${PaymentLimitService.kPremiumRetentionDays} ቀን ታሪክ (ነጻ: ${PaymentLimitService.kFreeRetentionDays} ቀን)'
-                : '${PaymentLimitService.kPremiumRetentionDays}-day history (free: ${PaymentLimitService.kFreeRetentionDays} days)',
+                ? '${premium.retentionDays} ቀን ታሪክ (ነፃ: ${free.retentionDays} ቀን)'
+                : '${premium.retentionDays}-day history (free: ${free.retentionDays} days)',
           ),
           _benefitRow(
             icon: Icons.group_rounded,
             color: PremiumColors.primary,
-            text: isAmharic ? 'እስከ 4 ሰራተኞች ጨምሩ' : 'Add up to 4 employees',
+            text: isAmharic ? 'ተጨማሪ ሰራተኞች' : 'More employees',
           ),
           _benefitRow(
             icon: Icons.account_balance_rounded,
             color: PremiumColors.primary,
-            text: isAmharic ? 'ሁሉም ባንኮች' : 'All supported banks',
+            text: isAmharic
+                ? '${premium.allowedBanks.length} ባንኮች (ነፃ: ${free.allowedBanks.length})'
+                : '${premium.allowedBanks.length} banks (free: ${free.allowedBanks.length})',
           ),
 
           const SizedBox(height: 20),
@@ -298,6 +310,7 @@ class _ProgressBar extends StatelessWidget {
   final double progress;
   final bool isAmharic;
   final bool isPremium;
+  final bool isEmployeeLimit;
 
   const _ProgressBar({
     required this.usedCount,
@@ -305,6 +318,7 @@ class _ProgressBar extends StatelessWidget {
     required this.progress,
     required this.isAmharic,
     required this.isPremium,
+    required this.isEmployeeLimit,
   });
 
   @override
@@ -323,14 +337,20 @@ class _ProgressBar extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              isAmharic
-                  ? '$usedCount / $limitCount ክፍያዎች ጥቅም ላይ ዋለዋል'
-                  : '$usedCount / $limitCount payments used',
-              style: const TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF374151),
+            Flexible(
+              child: Text(
+                isEmployeeLimit
+                    ? (isAmharic
+                          ? '$usedCount / $limitCount የሰራተኛ ቦታዎች ተጠቅመዋል'
+                          : '$usedCount / $limitCount employee slots used')
+                    : (isAmharic
+                          ? '$usedCount / $limitCount ክፍያዎች ጥቅም ላይ ዋለዋል'
+                          : '$usedCount / $limitCount payments used'),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF374151),
+                ),
               ),
             ),
             Container(

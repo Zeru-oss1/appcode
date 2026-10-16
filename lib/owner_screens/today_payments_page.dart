@@ -215,13 +215,15 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     final bool limitReached = employeeCount >= employeeLimit;
 
     if (limitReached) {
-      // Limit ሞልቷል — upgrade sheet ይከፈታል
+      if (isPremium) return;
+      // Free employee limit reached — open the employee upgrade sheet.
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: widget.isAmharic,
         usedCount: employeeCount,
         limitCount: employeeLimit,
         isPremium: isPremium,
+        isEmployeeLimit: true,
         onSeePlans: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => PaymentPremiumPage(

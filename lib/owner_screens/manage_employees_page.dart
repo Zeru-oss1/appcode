@@ -76,14 +76,16 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   // ── Add employee ─────────────────────────────────────────────────────────────
   void _onAddEmployeePressed() {
-    // Hard block — show the upgrade sheet when the employee limit is reached.
+    // Premium stays blocked at capacity; Free can open the employee upgrade sheet.
     if (_employees.length >= _employeeLimit) {
+      if (_isPremiumUser) return;
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: isAmharic,
         usedCount: _employees.length,
         limitCount: _employeeLimit,
         isPremium: _isPremiumUser,
+        isEmployeeLimit: true,
         onSeePlans: () => Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => PaymentPremiumPage(
@@ -350,17 +352,18 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   // ─── Add button ───────────────────────────────────────────────────────────────
   Widget _buildAddButton() {
-    final bool limitReached = _employees.length >= _employeeLimit;
+    final bool premiumLimitReached =
+        _isPremiumUser && _employees.length >= _employeeLimit;
 
     return GestureDetector(
-      onTap: _onAddEmployeePressed,
+      onTap: premiumLimitReached ? null : _onAddEmployeePressed,
       child: Container(
         width: double.infinity,
         height: 48,
         decoration: BoxDecoration(
-          color: limitReached ? AppColors.greyLight : AppColors.blue,
+          color: premiumLimitReached ? AppColors.greyLight : AppColors.blue,
           borderRadius: BorderRadius.circular(16),
-          boxShadow: limitReached
+          boxShadow: premiumLimitReached
               ? null
               : [
                   BoxShadow(
@@ -374,8 +377,8 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              limitReached ? Icons.lock_outline_rounded : Icons.add_rounded,
-              color: limitReached ? AppColors.greyDark : AppColors.white,
+              premiumLimitReached ? Icons.lock_outline_rounded : Icons.add_rounded,
+              color: premiumLimitReached ? AppColors.greyDark : AppColors.white,
               size: 20,
             ),
             const SizedBox(width: 8),
@@ -384,7 +387,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
               style: TextStyle(
                 fontSize: 14.5,
                 fontWeight: FontWeight.bold,
-                color: limitReached ? AppColors.greyDark : AppColors.white,
+                color: premiumLimitReached ? AppColors.greyDark : AppColors.white,
               ),
             ),
           ],
