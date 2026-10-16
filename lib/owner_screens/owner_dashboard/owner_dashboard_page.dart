@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
@@ -7,9 +8,9 @@ import '../owner_main_screen.dart';
 import '../payment_premium_page.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
+import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
-import '../../services/payment_limit_service.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/employee_section.dart';
 import 'widgets/business_name_card.dart';
@@ -344,12 +345,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
   }
 
-  static const int _freePlanLimit = 2;
-  static const int _premiumPlanLimit = 4;
-
+  // O43 / D9: employee limit comes from Entitlements (Free 1 · Premium 2),
+  // never from hardcoded numbers or the legacy PaymentLimitService flag.
   void _addEmployeeSlot() {
-    final isPremium = PaymentLimitService().isPremium;
-    final limit = isPremium ? _premiumPlanLimit : _freePlanLimit;
+    final limit = EntitlementsService().current.maxEmployees;
 
     if (_employees.length < limit) {
       setState(() {

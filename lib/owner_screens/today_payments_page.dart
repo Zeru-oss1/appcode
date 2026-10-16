@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../core/core/app_colors.dart';
 import '../services/payment_limit_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
@@ -13,6 +15,7 @@ import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
 import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
+import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
@@ -52,8 +55,6 @@ class TodayPaymentsPage extends StatefulWidget {
 class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Color textColor = AppColors.black;
-  static const int _freePlanLimit = 2;
-  static const int _premiumPlanLimit = 4;
 
   // ── PaymentLimitService — "ሰራተኛ ይመዝግቡ" limit check ────────
   final _limitService = PaymentLimitService();
@@ -207,9 +208,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
   void _onAddEmployeeFromHome() {
     final int employeeCount = widget.employees.length;
-    final bool isPremium = _limitService.isPremium;
-    final bool limitReached =
-        employeeCount >= (isPremium ? _premiumPlanLimit : _freePlanLimit);
+    // O43 / D9: Free 1 · Premium 2 from Entitlements (legacy flag not used here).
+    final entitlements = EntitlementsService().current;
+    final bool isPremium = entitlements.isPremium;
+    final int employeeLimit = entitlements.maxEmployees;
+    final bool limitReached = employeeCount >= employeeLimit;
 
     if (limitReached) {
       // Limit ሞልቷል — upgrade sheet ይከፈታል
@@ -217,7 +220,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         context: context,
         isAmharic: widget.isAmharic,
         usedCount: employeeCount,
-        limitCount: isPremium ? _premiumPlanLimit : _freePlanLimit,
+        limitCount: employeeLimit,
         isPremium: isPremium,
         onSeePlans: () => Navigator.of(context).push(
           MaterialPageRoute(

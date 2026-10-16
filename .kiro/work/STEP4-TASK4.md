@@ -132,3 +132,23 @@
 - ⚠️ ኢንተርኔት ቢኖርም ጥያቄው ዛሬም ወደ ባለቤቱ አይላክም (Task 6 · `O52`)። አፑ ተዘግቶ ማሳወቂያ = `O53` (የባለቤቱ ውሳኔ)።
 - 🧪 ተጨማሪ ፈተና፦ ኢንተርኔት አጥፋ → 500 ላክ → "ኢንተርኔት የለም… ጥያቄው አልተላከም" ይውጣ፣ ካርድ አይፈጠር። ኢንተርኔት አብራ → ይሰራ። ካርዱ ከ10 ሰከንድ በኋላ ሳጥኑን ያሳይ።
 
+---
+
+<a id="o43"></a>
+## `O43` — የሰራተኛ ገደብ በ Dashboard እና Home (2026-10-16)
+
+**ምን ተሰራ (📋 ኮድ ብቻ — አልተሞከረም)፦** "ሌላ ሰራተኛ ጨምር" (የምዝገባው Dashboard) እና "ሰራተኛ ይመዝግቡ" (Home) ገደቡን አሁን ከ `EntitlementsService().current.maxEmployees` ያነባሉ፦ ነፃ **1** · ፕሪሚየም **2** · ጊዜው ያለፈ ፕሪሚየም **1**። የተሳሳቱት ቋሚዎች `_freePlanLimit = 2` / `_premiumPlanLimit = 4` ተወግደዋል። ከዚህ በፊት የድሮውን `PaymentLimitService().isPremium` (ሁሌም "አዎ" — `O49`) ይጠቀሙ ስለነበር ማንም እስከ 4 ሰራተኛ ይጨምር ነበር።
+
+**ውሳኔ፦** የቀደመው AI ሁለት አማራጭ አቀረበ (ሀ `O43` ብቻ / ለ `O43`+`O49`)፤ ባለቤቱ "ካቆመበት ቀጥል" ብሎ የሚመከረውን **ሀ** ተከትያለሁ፣ እና PR #6 መጀመሪያ merge ተደርጓል (`82ca28e`)። `O49` ክፍት ነው፦ መወገዱ ፕሪሚየም ሱቆችን በ Home/Drawer/More/ባንኮች ላይ "ነፃ" ያሳይ ነበር።
+
+**ፋይሎች፦** `lib/owner_screens/owner_dashboard/owner_dashboard_page.dart` · `lib/owner_screens/today_payments_page.dart`
+
+**💎/🔴፦** ቋሚ ቁጥር የለም (ህግ 13)። አዲስ listener ወይም Firestore read የለም (`O44` session listener የያዘውን ዋጋ ያነባል)። Entitlements ካልተጫነ ነባሪው ነፃ (1) ነው = fail closed። D25 grandfather፦ ገደቡ "አዲስ ጨምር" ላይ ብቻ፤ ያለ ሰራተኛ አይወጣም። የባንክ ቺፖች (`today_payments_page.dart` `_limitService.isPremium`) አልተነኩም።
+
+**🧪 የባለቤቱ ፈተና፦**
+1. `flutter analyze`
+2. ነፃ ሱቅ፣ 1 ሰራተኛ → Home → "ሰራተኛ ይመዝግቡ" → "1/1" ሳጥን ይውጣ
+3. ሱቁን ፕሪሚየም አድርግ (`subscriptionTier = premium` + `premiumExpiresAt` የወደፊት ቀን) → 2ኛ ሰራተኛ መጨመር ይቻል፤ 3ኛ አይቻል
+4. `premiumExpiresAt` ያለፈ ቀን → ገደቡ 1፣ 2ኛው ሰራተኛ ግን ይቆያል
+5. አዲስ ባለቤት በምዝገባው Dashboard ላይ 2ኛ ቦታ ለመጨመር ሲሞክር የፕሪሚየም ሳጥን ይውጣ
+
