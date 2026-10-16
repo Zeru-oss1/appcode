@@ -140,6 +140,28 @@ void main() {
         );
       });
 
+      test('Short test wait (debug) still caps +5 at the 30-minute life', () {
+        final p = PendingPayment(
+          id: 'req_short',
+          amountMinor: 50000,
+          note: '',
+          queueNumber: 1,
+          createdAt: created,
+          cashierId: 'emp_uid_1',
+          cashierName: 'ሰራተኛ 1',
+          initialWait: const Duration(seconds: 10),
+        );
+        expect(p.waitRemainingAt(created), const Duration(seconds: 10));
+        expect(p.isWaitWindowOverAt(created.add(const Duration(seconds: 10))), isTrue);
+        var taps = 0;
+        while (p.extendWait()) {
+          taps++;
+        }
+        expect(taps, 5);
+        expect(p.waitUntil.isAfter(p.expiresAt), isFalse);
+        expect(p.expiresAt, created.add(const Duration(minutes: 30)));
+      });
+
       test('Cancelled request never comes back and frees its slot', () {
         final p = newRequest();
         p.status = PendingPaymentStatus.awaitingDecision;

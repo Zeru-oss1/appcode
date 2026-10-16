@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/core/app_colors.dart';
@@ -54,9 +56,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   Timer? _ticker;
   bool _waitDecisionDialogOpen = false;
 
-  // Owner contact from the accepted invitation (not the employee's own profile).
-  Map<String, String>? _ownerContact;
-  Future<Map<String, String>?>? _ownerContactLoad;
+  // Owner request: in debug builds the first wait is seconds so the
+  // OK/Cancel dialog can be tested quickly. Release builds keep 5 minutes.
+  static const Duration _debugFirstWait = Duration(seconds: 10);
+  Duration get _firstWait =>
+      kDebugMode ? _debugFirstWait : PendingPayment.initialWaitWindow;
 
   // Limit stream subscription — UI ዝናብ ለ count changes
   StreamSubscription<int>? _countSub;
@@ -80,7 +84,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     if (AppSession.businessId.isNotEmpty) {
       _entitlementsService.init(AppSession.businessId);
     }
-    _loadOwnerContact();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
@@ -200,29 +203,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     setState(() => payment.extendWait());
   }
 
-  Future<Map<String, String>?> _loadOwnerContact() {
-    final cached = _ownerContact;
-    if (cached != null) return Future.value(cached);
-    final inFlight = _ownerContactLoad;
-    if (inFlight != null) return inFlight;
-    final load = _fetchOwnerContact();
-    _ownerContactLoad = load;
-    load.whenComplete(() {
-      if (identical(_ownerContactLoad, load)) _ownerContactLoad = null;
-    });
-    return load;
-  }
-
-  Future<Map<String, String>?> _fetchOwnerContact() async {
-    Map<String, String>? contact;
+  /// Real-internet gate before a request is queued: network check first,
+  /// then a server-only read of the accepted invitation (owner name/phone).
+  /// Null = offline or owner unknown → the request is not created.
+  Future<Map<String, String>?> _fetchOwnerContactOnline() async {
     try {
+      final results = await Connectivity().checkConnectivity();
+      if (results.every((r) => r == ConnectivityResult.none)) return null;
       final uid = FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-      contact = await FirebaseService.getAcceptedOwnerContact(uid);
+      return await FirebaseService.getAcceptedOwnerContact(uid);
     } catch (e) {
-      debugPrint('⚠️ [EmployeeHomeTab] owner contact load failed: $e');
+      debugPrint('⚠️ [EmployeeHomeTab] online/owner check failed: $e');
+      return null;
     }
-    if (contact != null && mounted) setState(() => _ownerContact = contact);
-    return contact;
   }
 
   Future<void> _onRefresh() async {
@@ -247,23 +240,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // ══════════════════════════════════════════════════════════════
   // Pre-Submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md)
   // ══════════════════════════════════════════════════════════════
-  Future<bool> _showOwnerVerificationDialog() async {
+  Future<bool> _showOwnerVerificationDialog(Map<String, String> contact) async {
     // AppSession.fullName/phoneNumber are the EMPLOYEE's own profile —
-    // never show them as the owner. Fail closed when the owner is unknown.
-    final contact = await _loadOwnerContact();
-    if (!mounted) return false;
-    final ownerKnown = contact != null;
-    final invitedShop = contact?['ownerBusinessName'] ?? '';
+    // never show them as the owner; the invitation is the source.
+    final invitedShop = contact['ownerBusinessName'] ?? '';
     final shopName = invitedShop.isNotEmpty
         ? invitedShop
         : (AppSession.businessName.trim().isNotEmpty
               ? AppSession.businessName.trim()
               : (widget.isAmharic ? 'የሱቅ ስም' : 'Shop'));
-    final ownerName = (contact?['ownerName'] ?? '').isNotEmpty
-        ? contact!['ownerName']!
+    final ownerName = (contact['ownerName'] ?? '').isNotEmpty
+        ? contact['ownerName']!
         : (widget.isAmharic ? 'የሱቅ ባለቤት' : 'Shop Owner');
-    final ownerPhone = (contact?['ownerPhoneNumber'] ?? '').isNotEmpty
-        ? contact!['ownerPhoneNumber']!
+    final ownerPhone = (contact['ownerPhoneNumber'] ?? '').isNotEmpty
+        ? contact['ownerPhoneNumber']!
         : '—';
 
     final result = await showDialog<bool>(
@@ -360,17 +350,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             ),
             const SizedBox(height: 12),
             Text(
-              ownerKnown
-                  ? (widget.isAmharic
-                        ? 'ይህ ትክክለኛው owner ነው?'
-                        : 'Is this the correct owner?')
-                  : (widget.isAmharic
-                        ? 'የባለቤቱን መረጃ ማግኘት አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                        : 'Could not load the owner details. Check the internet and try again.'),
-              style: TextStyle(
+              widget.isAmharic
+                  ? 'ይህ ትክክለኛው owner ነው?'
+                  : 'Is this the correct owner?',
+              style: const TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-                color: ownerKnown ? null : AppColors.error,
               ),
             ),
           ],
@@ -384,7 +369,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             ),
           ),
           ElevatedButton.icon(
-            onPressed: ownerKnown ? () => Navigator.pop(ctx, true) : null,
+            onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.check_circle, size: 18),
             label: Text(widget.isAmharic ? 'አዎ አረጋግጫለሁ' : 'Yes, Confirm'),
             style: ElevatedButton.styleFrom(
@@ -506,7 +491,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     }
 
     // ── Pre-submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md) ──
-    final confirmed = await _showOwnerVerificationDialog();
+    // ── Online only: offline must not create a request that goes nowhere ──
+    final ownerContact = await _fetchOwnerContactOnline();
+    if (!mounted) return;
+    if (ownerContact == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(
+            widget.isAmharic
+                ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await _showOwnerVerificationDialog(ownerContact);
     if (!mounted) return;
     if (!confirmed) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -531,6 +534,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       queueNumber: _queueCounter,
       createdAt: now,
       expiresAt: now.add(_pendingTimeout),
+      initialWait: _firstWait,
       // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
       cashierId: widget.employeePhone,
       cashierName: widget.employeeName,

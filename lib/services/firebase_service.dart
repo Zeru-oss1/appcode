@@ -971,7 +971,9 @@ class FirebaseService {
 
   /// Owner name/phone/shop from the invitation this employee accepted.
   /// The owner's `users` doc is not readable by employees, so the accepted
-  /// `connections` doc is the source. Returns null on any failure (fail closed).
+  /// `connections` doc is the source. Server-only on purpose: it doubles as
+  /// the "is there real internet?" check before an employee request is queued.
+  /// Returns null on any failure, including offline (fail closed).
   static Future<Map<String, String>?> getAcceptedOwnerContact(
     String employeeUid,
   ) async {
@@ -982,7 +984,8 @@ class FirebaseService {
           .where('employeeUid', isEqualTo: employeeUid)
           .where('status', isEqualTo: 'accepted')
           .limit(1)
-          .get();
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
       if (snapshot.docs.isEmpty) return null;
       final data = snapshot.docs.first.data();
       final ownerName = (data['ownerName'] as String? ?? '').trim();

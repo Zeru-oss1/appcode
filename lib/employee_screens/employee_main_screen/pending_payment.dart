@@ -46,7 +46,8 @@ class PendingPayment {
     required this.cashierId,
     required this.cashierName,
     required this.status,
-  }) : _waitUntil = _minDate(createdAt.add(initialWaitWindow), expiresAt);
+    required Duration initialWait,
+  }) : _waitUntil = _minDate(createdAt.add(initialWait), expiresAt);
 
   factory PendingPayment({
     required String id,
@@ -59,6 +60,7 @@ class PendingPayment {
     required String cashierId,
     required String cashierName,
     PendingPaymentStatus status = PendingPaymentStatus.waiting,
+    Duration initialWait = initialWaitWindow,
   }) {
     return PendingPayment._(
       id: id,
@@ -70,6 +72,7 @@ class PendingPayment {
       cashierId: cashierId,
       cashierName: cashierName,
       status: status,
+      initialWait: initialWait,
     );
   }
 
