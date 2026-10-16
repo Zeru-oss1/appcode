@@ -4,9 +4,11 @@ import '../core/core/app_colors.dart';
 import '../models/entitlements.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
+import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
 import 'employee_settings_page.dart';
+import 'payment_premium_page.dart';
 
 class ManageEmployeesPage extends StatefulWidget {
   final bool isAmharic;
@@ -74,8 +76,26 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   // ── Add employee ─────────────────────────────────────────────────────────────
   void _onAddEmployeePressed() {
-    // Hard block — limit ደርሶ ምንም አይሆንም
-    if (_employees.length >= _employeeLimit) return;
+    // Hard block — show the upgrade sheet when the employee limit is reached.
+    if (_employees.length >= _employeeLimit) {
+      showPaymentLimitExceededSheet(
+        context: context,
+        isAmharic: isAmharic,
+        usedCount: _employees.length,
+        limitCount: _employeeLimit,
+        isPremium: _isPremiumUser,
+        onSeePlans: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PaymentPremiumPage(
+              isAmharic: isAmharic,
+              onFinished: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+        isHardBlock: true,
+      );
+      return;
+    }
 
     Navigator.push(
       context,
