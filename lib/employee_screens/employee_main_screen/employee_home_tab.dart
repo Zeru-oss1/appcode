@@ -1,11 +1,15 @@
 import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
 import '../../core/core/app_colors.dart';
 import '../../models/entitlements.dart';
 import '../../models/payment_request.dart';
 import '../../owner_screens/payment_premium_page.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
+import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/payment_limit_exceeded_sheet.dart';
 import '../history/transaction_model.dart';
@@ -44,9 +48,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       GlobalKey<AnimatedListState>();
   final List<PendingPayment> _pendingQueue = [];
   int _queueCounter = 0;
-  // Rule 11 / MASTER_GUIDE §5.5.1: 30-minute TTL for employee PaymentRequests
+  // Rule 11 / MASTER_GUIDE §5.5.1: 30-minute TTL for employee PaymentRequests.
+  // The on-screen 5-minute wait (+5) lives in PendingPayment (§5.5.2 owner decision).
   static const Duration _pendingTimeout = PaymentRequest.ttlDuration;
   Timer? _ticker;
+  bool _waitDecisionDialogOpen = false;
+
+  // Owner contact from the accepted invitation (not the employee's own profile).
+  Map<String, String>? _ownerContact;
+  Future<Map<String, String>?>? _ownerContactLoad;
 
   // Limit stream subscription — UI ዝናብ ለ count changes
   StreamSubscription<int>? _countSub;
@@ -58,9 +68,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   int get _dailyLimit => _entitlementsService.current.dailyPaymentLimit;
   bool get _isPremium => _entitlementsService.current.isPremium;
-  int get _activePendingCount => _pendingQueue
-      .where((p) => p.status == PendingPaymentStatus.waiting && !p.isExpired)
-      .length;
+  int get _activePendingCount {
+    final now = DateTime.now();
+    return _pendingQueue.where((p) => p.holdsActiveSlotAt(now)).length;
+  }
 
   @override
   void initState() {
@@ -69,6 +80,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     if (AppSession.businessId.isNotEmpty) {
       _entitlementsService.init(AppSession.businessId);
     }
+    _loadOwnerContact();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
@@ -96,13 +108,121 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   void _tick() {
     if (!mounted) return;
+    final now = DateTime.now();
+    PendingPayment? timedOut;
     setState(() {
       for (final p in _pendingQueue) {
-        if (p.status == PendingPaymentStatus.waiting && p.isExpired) {
+        final isOpen =
+            p.status == PendingPaymentStatus.waiting ||
+            p.status == PendingPaymentStatus.awaitingDecision ||
+            p.status == PendingPaymentStatus.waitingSilently;
+        if (isOpen && p.isExpiredAt(now)) {
           p.status = PendingPaymentStatus.expired;
         }
       }
+      if (!_waitDecisionDialogOpen) {
+        for (final p in _pendingQueue) {
+          if (p.isWaitWindowOverAt(now)) {
+            p.status = PendingPaymentStatus.awaitingDecision;
+            timedOut = p;
+            break;
+          }
+        }
+      }
     });
+    final payment = timedOut;
+    if (payment != null) _showWaitDecisionDialog(payment);
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // Wait timer ran out — [እሺ] keeps waiting quietly, [ይቅር] cancels for good
+  // ══════════════════════════════════════════════════════════════
+  Future<void> _showWaitDecisionDialog(PendingPayment payment) async {
+    _waitDecisionDialogOpen = true;
+    bool? keepWaiting;
+    try {
+      keepWaiting = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            backgroundColor: AppColors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            content: Text(
+              widget.isAmharic
+                  ? 'ክፍያውን ማረጋገጥ አልተቻለም። በ30 ደቂቃ ውስጥ ከተረጋገጠ እናሳውቆታለን።'
+                  : 'The payment could not be verified. We will let you know if it is confirmed within 30 minutes.',
+              style: const TextStyle(fontSize: 14.5, height: 1.4),
+            ),
+            actions: [
+              ElevatedButton(
+                key: const ValueKey('wait_decision_ok'),
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.blue,
+                  foregroundColor: AppColors.white,
+                ),
+                child: Text(widget.isAmharic ? 'እሺ' : 'OK'),
+              ),
+              TextButton(
+                key: const ValueKey('wait_decision_cancel'),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(
+                  widget.isAmharic ? 'ይቅር' : 'Cancel',
+                  style: const TextStyle(color: AppColors.error),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      // Keeping the request is the safe default; it still ends at 30 minutes.
+      debugPrint('⚠️ [EmployeeHomeTab] wait-decision dialog failed: $e');
+    } finally {
+      _waitDecisionDialogOpen = false;
+    }
+    if (!mounted) return;
+    // The 30-minute life may have ended while the dialog was open.
+    if (payment.status != PendingPaymentStatus.awaitingDecision) return;
+
+    if (keepWaiting == false) {
+      _cancelPendingPermanently(payment);
+    } else {
+      setState(() => payment.continueSilently());
+    }
+  }
+
+  void _extendWait(PendingPayment payment) {
+    setState(() => payment.extendWait());
+  }
+
+  Future<Map<String, String>?> _loadOwnerContact() {
+    final cached = _ownerContact;
+    if (cached != null) return Future.value(cached);
+    final inFlight = _ownerContactLoad;
+    if (inFlight != null) return inFlight;
+    final load = _fetchOwnerContact();
+    _ownerContactLoad = load;
+    load.whenComplete(() {
+      if (identical(_ownerContactLoad, load)) _ownerContactLoad = null;
+    });
+    return load;
+  }
+
+  Future<Map<String, String>?> _fetchOwnerContact() async {
+    Map<String, String>? contact;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+      contact = await FirebaseService.getAcceptedOwnerContact(uid);
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] owner contact load failed: $e');
+    }
+    if (contact != null && mounted) setState(() => _ownerContact = contact);
+    return contact;
   }
 
   Future<void> _onRefresh() async {
@@ -128,14 +248,22 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // Pre-Submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md)
   // ══════════════════════════════════════════════════════════════
   Future<bool> _showOwnerVerificationDialog() async {
-    final shopName = AppSession.businessName.trim().isNotEmpty
-        ? AppSession.businessName.trim()
-        : (widget.isAmharic ? 'የሱቅ ስም' : 'Shop');
-    final ownerName = AppSession.fullName.trim().isNotEmpty
-        ? AppSession.fullName.trim()
+    // AppSession.fullName/phoneNumber are the EMPLOYEE's own profile —
+    // never show them as the owner. Fail closed when the owner is unknown.
+    final contact = await _loadOwnerContact();
+    if (!mounted) return false;
+    final ownerKnown = contact != null;
+    final invitedShop = contact?['ownerBusinessName'] ?? '';
+    final shopName = invitedShop.isNotEmpty
+        ? invitedShop
+        : (AppSession.businessName.trim().isNotEmpty
+              ? AppSession.businessName.trim()
+              : (widget.isAmharic ? 'የሱቅ ስም' : 'Shop'));
+    final ownerName = (contact?['ownerName'] ?? '').isNotEmpty
+        ? contact!['ownerName']!
         : (widget.isAmharic ? 'የሱቅ ባለቤት' : 'Shop Owner');
-    final ownerPhone = AppSession.phoneNumber.trim().isNotEmpty
-        ? AppSession.phoneNumber.trim()
+    final ownerPhone = (contact?['ownerPhoneNumber'] ?? '').isNotEmpty
+        ? contact!['ownerPhoneNumber']!
         : '—';
 
     final result = await showDialog<bool>(
@@ -232,12 +360,17 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             ),
             const SizedBox(height: 12),
             Text(
-              widget.isAmharic
-                  ? 'ይህ ትክክለኛው owner ነው?'
-                  : 'Is this the correct owner?',
-              style: const TextStyle(
+              ownerKnown
+                  ? (widget.isAmharic
+                        ? 'ይህ ትክክለኛው owner ነው?'
+                        : 'Is this the correct owner?')
+                  : (widget.isAmharic
+                        ? 'የባለቤቱን መረጃ ማግኘት አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                        : 'Could not load the owner details. Check the internet and try again.'),
+              style: TextStyle(
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
+                color: ownerKnown ? null : AppColors.error,
               ),
             ),
           ],
@@ -251,11 +384,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
             ),
           ),
           ElevatedButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: ownerKnown ? () => Navigator.pop(ctx, true) : null,
             icon: const Icon(Icons.check_circle, size: 18),
-            label: Text(
-              widget.isAmharic ? 'አዎ አረጋግጫለሁ' : 'Yes, Confirm',
-            ),
+            label: Text(widget.isAmharic ? 'አዎ አረጋግጫለሁ' : 'Yes, Confirm'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.blue,
               foregroundColor: AppColors.white,
@@ -452,6 +583,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           payment: payment,
           isAmharic: widget.isAmharic,
           onCancel: () => _cancelPending(index),
+          onExtendWait: () => _extendWait(payment),
           // ⚠️ DEMO/TEST ONLY: Firebase ገና ስላልገባ ካርዱን በረዥም ንክኪ ለሙከራ
           onDemoConfirm: () => _confirmPayment(
             index,
@@ -495,6 +627,31 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     );
   }
 
+  /// [ይቅር] — removes the request for good: no Undo, never matched later.
+  /// Only the employee's request is dropped; any real payment record stays
+  /// on the owner's phone (Rule 6).
+  void _cancelPendingPermanently(PendingPayment payment) {
+    final index = _pendingQueue.indexOf(payment);
+    payment.cancelByEmployee();
+    if (index == -1) return;
+    setState(() => _pendingQueue.removeAt(index));
+    _pendingListKey.currentState?.removeItem(
+      index,
+      (context, animation) => _buildPendingCardAnimated(payment, animation),
+      duration: const Duration(milliseconds: 250),
+    );
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+        content: Text(widget.isAmharic ? 'ጥያቄው ተሰርዟል' : 'Request cancelled'),
+      ),
+    );
+  }
+
   // ══════════════════════════════════════════════════════════════
   /// ክፍያ ሲረጋገጥ — limit check ካለፈ Firestore ይጽፋል
   /// TODO(Firebase): Firestore snapshot listener ሲጨመር
@@ -507,7 +664,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   }) async {
     if (index < 0 || index >= _pendingQueue.length) return;
     final payment = _pendingQueue[index];
-    if (payment.status == PendingPaymentStatus.confirmed) return;
+    if (payment.status == PendingPaymentStatus.confirmed ||
+        payment.status == PendingPaymentStatus.cancelled) {
+      return;
+    }
+    final statusBeforeConfirm = payment.status;
 
     // ── Limit re-check — ክፍያ ለማረጋገጥ ሲሞከር limit ደርሷል ──────
     if (_transactionService.usedCount >= _dailyLimit) {
@@ -554,7 +715,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
     if (result == TransactionAddResult.limitReached) {
       // ሁኔታ: confirm እና add መካከል limit ሞላ (edge case)
-      setState(() => payment.status = PendingPaymentStatus.waiting);
+      setState(() => payment.status = statusBeforeConfirm);
       showPaymentLimitExceededSheet(
         context: context,
         isAmharic: widget.isAmharic,

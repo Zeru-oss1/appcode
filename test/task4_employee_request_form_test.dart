@@ -84,4 +84,76 @@ void main() {
       expect(Entitlements.maxConcurrentActiveRequestsPerEmployee, 3);
     });
   });
+
+  group(
+    'Task 4 fix — 5-minute wait, +5, OK/Cancel (owner decision 2026-10-16)',
+    () {
+      final created = DateTime.utc(2026, 10, 16, 9, 0, 0);
+
+      PendingPayment newRequest() => PendingPayment(
+        id: 'req_wait',
+        amountMinor: 50000, // 500 ETB
+        note: '',
+        queueNumber: 1,
+        createdAt: created,
+        cashierId: 'emp_uid_1',
+        cashierName: 'ሰራተኛ 1',
+      );
+
+      test(
+        'Visible timer starts at 5:00 while the request life stays 30 min',
+        () {
+          final p = newRequest();
+          expect(p.waitRemainingAt(created), const Duration(minutes: 5));
+          expect(p.remainingAt(created), const Duration(minutes: 30));
+        },
+      );
+
+      test('+5 never passes the 30-minute request life (max 5 taps)', () {
+        final p = newRequest();
+        var taps = 0;
+        while (p.extendWait()) {
+          taps++;
+        }
+        expect(taps, 5);
+        expect(p.waitUntil, p.expiresAt);
+        expect(p.waitRemainingAt(created), const Duration(minutes: 30));
+        expect(p.canExtendWait, isFalse);
+        expect(p.expiresAt, created.add(const Duration(minutes: 30)));
+      });
+
+      test('Wait timer over → OK keeps the slot quietly until minute 30', () {
+        final p = newRequest();
+        final atFive = created.add(const Duration(minutes: 5));
+        expect(p.isWaitWindowOverAt(atFive), isTrue);
+        p.status = PendingPaymentStatus.awaitingDecision;
+        expect(p.continueSilently(), isTrue);
+        expect(p.status, PendingPaymentStatus.waitingSilently);
+        expect(p.canExtendWait, isFalse);
+        expect(
+          p.holdsActiveSlotAt(created.add(const Duration(minutes: 29))),
+          isTrue,
+        );
+        expect(
+          p.holdsActiveSlotAt(created.add(const Duration(minutes: 31))),
+          isFalse,
+        );
+      });
+
+      test('Cancelled request never comes back and frees its slot', () {
+        final p = newRequest();
+        p.status = PendingPaymentStatus.awaitingDecision;
+        p.cancelByEmployee();
+        expect(p.status, PendingPaymentStatus.cancelled);
+        expect(p.continueSilently(), isFalse);
+        expect(p.extendWait(), isFalse);
+        expect(
+          p.isWaitWindowOverAt(created.add(const Duration(minutes: 6))),
+          isFalse,
+        );
+        expect(p.holdsActiveSlotAt(created), isFalse);
+        expect(p.status, PendingPaymentStatus.cancelled);
+      });
+    },
+  );
 }
