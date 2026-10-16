@@ -272,6 +272,8 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 
 `premiumExpiresAt` ሲያልፍ `EntitlementsService` **በራሱ** ወደ free ይመለሳል — `subscriptionTier` ን መቀየር አያስፈልግም። ግን፦
 
+> 🔁 **የባለቤቱ አዲስ ውሳኔ (2026-10-16) — የ D25 "2ኛው ሰራተኛ ይቆያል" ረድፍን ይተካል፦** ፕሪሚየም ሲያልቅ **መጀመሪያ የተገናኘው ሰራተኛ ይቆያል፣ 2ኛው ይወጣል**፤ ባለቤቱ "ወደ ነፃ ተመልሰዋል" + የነፃ/ፕሪሚየም ልዩነት ካርድ ያያል። ገና አልተተገበረም → `SIDE_TASKS.md` `O54`። ሌሎቹ የ D25 ረድፎች (ታሪክ · 20 · ባንኮች) እንዳሉ ናቸው።
+>
 > ✅ **ተወስኗል (D25 — 2026-09-23):** ወደ free ሲወርድ፦
 >
 > | ጉዳይ | ባህሪ |
