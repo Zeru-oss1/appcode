@@ -139,6 +139,8 @@ PayBirr ያንን የመገናኛ ችግር ይፈታል፦ የባለቤቱ ስ�
 | **Explicit Claim flow** | amount+time matching | concurrency ውስጥ ambiguous ነው |
 | **No Cloud Functions in V1** | — | Spark (free) tier ላይ መቆየት |
 
+> 🔒 **የባለቤቱ ውሳኔ (2026-10-16) — ከላይ ያሉትን "FCM → V2" እና "No Cloud Functions in V1" ይቀይራል፦** V1 ላይ **Blaze + Cloud Functions + FCM** አፑ ተዘግቶ ሳለ ለሰራተኛው ማሳወቂያ ለመላክ ብቻ፣ እና **(ሐ)** አፑ ሲከፈት ያመለጡ ውጤቶችን ማሳየት። Firestore realtime የ V1 ዋና transport ሆኖ ይቀራል። ቅድመ ሁኔታ፦ Blaze ምዝገባ በባለቤቱ · spend cap + $1 budget alert + maxInstances ከመጀመሪያው ቀን። ጥሬ SMS በ push በፍጹም አይላክም (ህግ 11)። ከ Task 6 በኋላ ይሰራል → `O53` · `O52`
+
 ### 2.3 🔴 ያልተፈቱ አርክቴክቸር ግጭቶች
 
 > እነዚህ **ከማንኛውም አዲስ ኮድ በፊት** መፈታት አለባቸው። አሁን ሁለት ተቃራኒ አርክቴክቸሮች በአንድ ጊዜ በሰነድ ውስጥ አሉ።
