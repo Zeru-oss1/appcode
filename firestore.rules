@@ -174,7 +174,10 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        (
                          // Employee accepting/rejecting
+                         // R7: only the invited phone number (OTP-verified token claim)
+                         // may answer; any other signed-in user is denied.
                          (request.auth.uid == request.resource.data.employeeUid &&
+                          request.auth.token.phone_number == resource.data.employeePhoneNumber &&
                           request.resource.data.status in ['accepted', 'rejected'] &&
                           resource.data.status == 'pending') ||
                          
