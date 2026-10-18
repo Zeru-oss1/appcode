@@ -57,9 +57,8 @@ class AppSession {
   static String businessId = ''; // NEW: Cached business_id from Firestore
   static String employeeName = '';
 
-  // TODO: Restore to false when Firebase is connected.
-  // For local testing only — set true to see premium UI.
-  static bool isPremium = true;
+  // Legacy default only; owner premium UI reads EntitlementsService.
+  static bool isPremium = false;
 
   // ─── G1 / O12 capture scope ────────────────────────────────────────────────────
   /// Incremented on every identity teardown (full sign-out, account switch,
@@ -158,11 +157,18 @@ class AppSession {
   static void _stopPaymentListeners(String reason) {
     try {
       PaymentMessagesService().stop();
-      EntitlementsService().stop();
       debugPrint('[AppSession] Firestore payment listener stopped — $reason');
     } catch (e) {
       debugPrint(
         '[AppSession] payment listener stop failed ($reason): ${e.runtimeType}',
+      );
+    }
+    // A payment-message teardown failure must never skip entitlement reset.
+    try {
+      EntitlementsService().stop();
+    } catch (e) {
+      debugPrint(
+        '[AppSession] entitlements stop failed ($reason): ${e.runtimeType}',
       );
     }
   }
@@ -329,8 +335,8 @@ class AppSession {
   ///
   /// 1. FirebaseAuth.signOut(). If it throws, NOTHING else changes.
   /// 2. scopeGeneration++ → in-flight binds become stale.
-  /// 3. Native: sync worker cancelled + uid-bound scope cleared (bounded retry).
-  /// 4. Dart Firestore listener stopped.
+  /// 3. Dart Firestore listeners stopped and entitlements reset immediately.
+  /// 4. Native: sync worker cancelled + uid-bound scope cleared (bounded retry).
   /// 5. In-memory + persisted businessId cleared. role / authUid / name / phone /
   ///    PIN are kept for same-uid routing after the next OTP.
   /// Local payment rows are never deleted, rewritten or uploaded here.
@@ -346,8 +352,9 @@ class AppSession {
     }
 
     scopeGeneration++;
-    final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
+    // Clear shared premium state before waiting for native cleanup.
     _stopPaymentListeners('signOutFully()');
+    final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
 
     var prefsCleared = true;
     try {

@@ -76,7 +76,10 @@ void main() {
     test('EntitlementsService stop() resets to free fail-closed', () {
       final service = EntitlementsService();
       service.applyBusinessMapForTest(
-        <String, dynamic>{'subscriptionTier': 'premium'},
+        <String, dynamic>{
+          'subscriptionTier': 'premium',
+          'premiumExpiresAt': null, // Explicit no-expiry plan; not a missing field.
+        },
         now: fixedNow,
       );
       expect(service.current.isPremium, isTrue);
