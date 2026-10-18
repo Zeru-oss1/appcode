@@ -168,7 +168,11 @@ service cloud.firestore {
       allow create: if hasRole('owner') &&
                        request.auth.uid == request.resource.data.ownerUid &&
                        isValidPhone(request.resource.data.employeePhoneNumber) &&
-                       request.resource.data.status == 'pending';
+                       request.resource.data.status == 'pending' &&
+                       // O52: shop pointer for the employee; must be the caller's own business
+                       request.resource.data.ownerBusinessId is string &&
+                       request.resource.data.ownerBusinessId.size() > 0 &&
+                       get(/databases/$(database)/documents/businesses/$(request.resource.data.ownerBusinessId)).data.ownerId == request.auth.uid;
       
       // Allow update: Employee accepting/rejecting, owner canceling
       allow update: if isSignedIn() &&
@@ -189,7 +193,9 @@ service cloud.firestore {
                        // Cannot change IDs after creation
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll([
                          'ownerUid', 'employeePhoneNumber'
-                       ]);
+                       ]) &&
+                       // O52: the shop pointer is fixed at invitation time
+                       !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerBusinessId']);
       
       // Allow delete: Owner can delete accepted/rejected connections
       allow delete: if isOwner(resource.data.ownerUid) &&
@@ -352,6 +358,69 @@ service cloud.firestore {
         allow update: if false;
         
         // Allow delete: Never (financial records must be preserved)
+        allow delete: if false;
+      }
+
+      // PAYMENT REQUESTS SUB-COLLECTION - O52 (employee request persistence)
+      // A request is written only by an employee whose accepted invitation
+      // (connections/{connectionId}) belongs to THIS business's owner and to the
+      // caller's OTP-verified phone. Removing/cancelling the connection revokes
+      // the right to create new requests. Expiry is createdAt + 30 min (client
+      // computes it; no client clock is stored).
+      match /paymentRequests/{requestId} {
+        function isActiveEmployee(connectionId, ownerUid) {
+          let conn = get(/databases/$(database)/documents/connections/$(connectionId)).data;
+          return conn.status == 'accepted' &&
+                 conn.employeeUid == request.auth.uid &&
+                 conn.employeePhoneNumber == request.auth.token.phone_number &&
+                 conn.ownerUid == ownerUid &&
+                 get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid;
+        }
+
+        allow get: if isSignedIn() &&
+                      (resource.data.employeeId == request.auth.uid || isBusinessOwner());
+        // Employee lists must filter employeeId == own uid; bounded page.
+        allow list: if isSignedIn() &&
+                       request.query.limit <= 10 &&
+                       (resource.data.employeeId == request.auth.uid || isBusinessOwner());
+
+        allow create: if isSignedIn() &&
+                         request.resource.data.keys().hasAll([
+                           'requestId', 'businessId', 'employeeId', 'ownerId',
+                           'connectionId', 'amountMinor', 'status', 'createdAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'requestId', 'businessId', 'employeeId', 'ownerId',
+                           'connectionId', 'amountMinor', 'senderName', 'note',
+                           'status', 'createdAt'
+                         ]) &&
+                         request.resource.data.requestId == requestId &&
+                         request.resource.data.businessId == businessId &&
+                         request.resource.data.employeeId == request.auth.uid &&
+                         request.resource.data.status == 'pending' &&
+                         request.resource.data.createdAt == request.time &&
+                         request.resource.data.amountMinor is int &&
+                         request.resource.data.amountMinor >= 1000 &&
+                         request.resource.data.amountMinor <= 5000000 &&
+                         (!('senderName' in request.resource.data) ||
+                          (request.resource.data.senderName is string &&
+                           request.resource.data.senderName.size() <= 60)) &&
+                         (!('note' in request.resource.data) ||
+                          (request.resource.data.note is string &&
+                           request.resource.data.note.size() <= 200)) &&
+                         request.resource.data.connectionId is string &&
+                         isActiveEmployee(request.resource.data.connectionId,
+                                          request.resource.data.ownerId);
+
+        // Employee may only cancel his own pending request. Owner-side status
+        // changes (matched/confirmed/rejected) arrive with Task 6/7.
+        allow update: if isSignedIn() &&
+                         resource.data.employeeId == request.auth.uid &&
+                         resource.data.status == 'pending' &&
+                         request.resource.data.status == 'cancelled' &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                         request.resource.data.updatedAt == request.time;
+
         allow delete: if false;
       }
     }

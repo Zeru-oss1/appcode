@@ -665,6 +665,14 @@ class FirebaseService {
         return 'SELF_CONNECTION';
       }
 
+      // O52: an invitation without the shop id would leave the employee
+      // unable to send payment requests, so fail before any write.
+      final ownerBusinessId = AppSession.businessId.trim();
+      if (ownerBusinessId.isEmpty) {
+        print('   ❌ No businessId in session - invitation not created');
+        return null;
+      }
+
       // ════════════════════════════════════════════════════
       // CRITICAL CHECK #1: Employee already connected to ANY owner?
       // ══════════════════════════════════════════════════════════════
@@ -761,6 +769,9 @@ class FirebaseService {
         'ownerPhoneNumber':
             ownerPhoneNumber, // Display only (NOT used for auth)
         'employeePhoneNumber': employeePhoneNumber,
+        // O52: lets the employee address this shop's paymentRequests;
+        // firestore.rules requires it and verifies the caller owns it.
+        'ownerBusinessId': ownerBusinessId,
         'employeeUid': null,
         'employeeName': null,
         'status': 'pending',
@@ -996,6 +1007,11 @@ class FirebaseService {
         'ownerPhoneNumber': ownerPhone,
         'ownerBusinessName': (data['ownerBusinessName'] as String? ?? '')
             .trim(),
+        // O52: needed to create/restore paymentRequests. Empty for invitations
+        // sent before O52 (owner must re-invite).
+        'connectionId': snapshot.docs.first.id,
+        'ownerUid': (data['ownerUid'] as String? ?? '').trim(),
+        'ownerBusinessId': (data['ownerBusinessId'] as String? ?? '').trim(),
       };
     } catch (e) {
       print('❌ [getAcceptedOwnerContact] failed: ${e.runtimeType}');
