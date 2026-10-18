@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
-import '../services/payment_limit_service.dart';
+import '../models/entitlements.dart';
+import '../services/entitlements_service.dart';
 import '../shared/more/help/shared_help_support_card.dart';
 import '../shared/more/about/shared_about_legal_card.dart';
 import '../shared/more/security/shared_security_settings_card.dart';
@@ -40,13 +42,19 @@ class OwnerMorePage extends StatefulWidget {
   State<OwnerMorePage> createState() => _OwnerMorePageState();
 }
 
-class _OwnerMorePageState extends State<OwnerMorePage> {
-  // ── PaymentLimitService ──────────────────────────────────────
-  final _limitService = PaymentLimitService();
-  StreamSubscription<bool>? _premiumSub;
+class _OwnerMorePageState extends State<OwnerMorePage>
+    with WidgetsBindingObserver {
+  // ── EntitlementsService ──────────────────────────────────────
+  final _entitlementsService = EntitlementsService();
+  StreamSubscription<Entitlements>? _premiumSub;
+  StreamSubscription<User?>? _premiumAuthSub;
+  late final int _premiumSessionGeneration;
+  late final String _premiumSessionUid;
 
   bool _isPremiumUser = false;
-  int _premiumDaysLeft = 0;
+  int? _premiumDaysLeft;
+  Timer? _countdownTimer;
+  bool _premiumForeground = true;
 
   // TODO: Replace with Firebase Auth / Firestore.
   // Phone number sourced from AppSession.
@@ -68,35 +76,124 @@ class _OwnerMorePageState extends State<OwnerMorePage> {
         ? AppSession.phoneNumber
         : '+251 91 234 5678';
 
-    // ── የፕሪሚየም ሁኔታ ከ PaymentLimitService ያንብብ ──────────────
-    // Re-sync on every init to handle logout/login within same session.
-    // TODO: Remove when Firebase is connected.
-    PaymentLimitService().debugSetPremium(AppSession.isPremium);
-    _isPremiumUser = _limitService.isPremium;
-    _premiumDaysLeft = _calcDaysLeft();
-
-    // Real-time stream — ፕሪሚየም ሲቀየር UI ወዲያውኑ ይዘምናል
-    _premiumSub = _limitService.isPremiumStream.listen((isPremium) {
-      if (mounted) {
-        setState(() {
-          _isPremiumUser = isPremium;
-          _premiumDaysLeft = _calcDaysLeft();
-        });
+    _premiumSessionGeneration = AppSession.scopeGeneration;
+    _premiumSessionUid =
+        FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    WidgetsBinding.instance.addObserver(this);
+    try {
+      if (_hasCurrentPremiumSession && AppSession.businessId.trim().isNotEmpty) {
+        _entitlementsService.init(AppSession.businessId);
       }
-    });
+      _refreshPremium(rebuild: false);
+      // Never trust a queued payload: re-read the latest business-scoped value.
+      // Keep listening while same-session business recovery is pending.
+      _premiumSub = _entitlementsService.stream.listen(
+        (_) => _refreshPremium(),
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint('[OwnerMorePage] entitlements error: ${error.runtimeType}');
+          _applyPremium(Entitlements.free);
+        },
+      );
+      _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
+        (_) => _refreshPremium(),
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint('[OwnerMorePage] auth error: ${error.runtimeType}');
+          _applyPremium(Entitlements.free);
+        },
+      );
+    } catch (e) {
+      debugPrint('[OwnerMorePage] premium init failed: ${e.runtimeType}');
+      _applyPremium(Entitlements.free, rebuild: false);
+    }
   }
 
-  /// Firestore ላይ premiumExpiresAt ካለ ቀሪ ቀናት ያሰላል
-  int _calcDaysLeft() {
-    // TODO(Firebase): premiumExpiresAt ቀጥታ ከ Firestore doc ማንበብ ሲታከል
-    // ዋጋውን ከ PaymentLimitService expose አድርጎ ማምጣት ይቻላል።
-    // አሁን: isPremium = true ከሆነ 30 ቀን placeholder፣ false ከሆነ 0
-    return _limitService.isPremium ? 30 : 0;
+  // A surviving route must never adopt a different account/session's grant.
+  bool get _hasCurrentPremiumSession =>
+      _premiumSessionUid.isNotEmpty &&
+      _premiumSessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'owner' &&
+      AppSession.authUid == _premiumSessionUid &&
+      FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  void _refreshPremium({bool rebuild = true}) {
+    if (!mounted) return;
+    try {
+      final value = _hasCurrentPremiumSession
+          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          : Entitlements.free;
+      _applyPremium(value, rebuild: rebuild);
+    } catch (e) {
+      debugPrint('[OwnerMorePage] premium refresh failed: ${e.runtimeType}');
+      _applyPremium(Entitlements.free, rebuild: rebuild);
+    }
+  }
+
+  void _applyPremium(Entitlements value, {bool rebuild = true}) {
+    if (!mounted) return;
+    final premium = value.isPremium;
+    final days = _calcDaysLeft(value);
+    final changed = premium != _isPremiumUser || days != _premiumDaysLeft;
+    void update() {
+      _isPremiumUser = premium;
+      _premiumDaysLeft = days;
+    }
+    if (rebuild && changed) {
+      setState(update);
+    } else {
+      update();
+    }
+    _scheduleCountdown(value);
+  }
+
+  /// Display only. This count never grants or revokes an entitlement.
+  int? _calcDaysLeft(Entitlements value) {
+    final expiry = value.premiumExpiresAt;
+    if (!value.isPremium || expiry == null) return null;
+    final remaining = expiry.difference(DateTime.now());
+    if (remaining <= Duration.zero) return 0;
+    return (remaining.inMicroseconds / Duration.microsecondsPerDay).ceil();
+  }
+
+  void _scheduleCountdown(Entitlements value) {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    final expiry = value.premiumExpiresAt;
+    if (!_premiumForeground || !value.isPremium || expiry == null) return;
+    final micros = expiry.difference(DateTime.now()).inMicroseconds;
+    if (micros <= 0) return;
+    // Wake only at the next displayed-day boundary (or expiry), not every tick.
+    final remainder = micros % Duration.microsecondsPerDay;
+    final delay = remainder == 0 ? Duration.microsecondsPerDay : remainder;
+    _countdownTimer = Timer(Duration(microseconds: delay), _refreshPremium);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _premiumForeground = state == AppLifecycleState.resumed;
+    if (_premiumForeground) {
+      _refreshPremium();
+    } else {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+    }
+  }
+
+  Future<void> _cancelPremiumSubscription(
+    StreamSubscription<dynamic>? subscription,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } catch (e) {
+      debugPrint('[OwnerMorePage] premium cancel failed: ${e.runtimeType}');
+    }
   }
 
   @override
   void dispose() {
-    _premiumSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _countdownTimer?.cancel();
+    unawaited(_cancelPremiumSubscription(_premiumAuthSub));
+    unawaited(_cancelPremiumSubscription(_premiumSub));
     super.dispose();
   }
 

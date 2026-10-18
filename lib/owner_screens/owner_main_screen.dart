@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
-import '../services/payment_limit_service.dart';
+import '../models/entitlements.dart';
+import '../services/entitlements_service.dart';
 import 'today_payments_page.dart';
 import 'manage_employees_page.dart';
 import 'payment_premium_page.dart';
@@ -30,7 +32,8 @@ class OwnerMainScreen extends StatefulWidget {
   State<OwnerMainScreen> createState() => _OwnerMainScreenState();
 }
 
-class _OwnerMainScreenState extends State<OwnerMainScreen> {
+class _OwnerMainScreenState extends State<OwnerMainScreen>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
   late String _currentLanguage;
 
@@ -42,9 +45,12 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
   // ✅ GlobalKey for Scaffold to properly open drawer
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  // ── PaymentLimitService ─────────────────────────────────────
-  final _limitService = PaymentLimitService();
-  StreamSubscription<bool>? _premiumSub;
+  // ── EntitlementsService ─────────────────────────────────────
+  final _entitlementsService = EntitlementsService();
+  StreamSubscription<Entitlements>? _premiumSub;
+  StreamSubscription<User?>? _premiumAuthSub;
+  late final int _premiumSessionGeneration;
+  late final String _premiumSessionUid;
   bool _isPremium = false;
 
   // ── Real employees from Firebase (replaced mock data) ─────────
@@ -58,14 +64,35 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
         ? AppSession.language
         : widget.language;
 
-    // ── PaymentLimitService ─────────────────────────────────────
-    // Re-sync premium state on every screen init
-    PaymentLimitService().debugSetPremium(AppSession.isPremium);
-    _isPremium = _limitService.isPremium;
-    _premiumSub = _limitService.isPremiumStream.listen((val) {
-      if (mounted) setState(() => _isPremium = val);
-    });
-
+    _premiumSessionGeneration = AppSession.scopeGeneration;
+    _premiumSessionUid =
+        FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    WidgetsBinding.instance.addObserver(this);
+    try {
+      if (_hasCurrentPremiumSession && AppSession.businessId.trim().isNotEmpty) {
+        _entitlementsService.init(AppSession.businessId);
+      }
+      _refreshPremium(rebuild: false);
+      // Never trust a queued payload: re-read the latest business-scoped value.
+      // Keep listening while same-session business recovery is pending.
+      _premiumSub = _entitlementsService.stream.listen(
+        (_) => _refreshPremium(),
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint('[OwnerMainScreen] entitlements error: ${error.runtimeType}');
+          _applyPremium(Entitlements.free);
+        },
+      );
+      _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
+        (_) => _refreshPremium(),
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint('[OwnerMainScreen] auth error: ${error.runtimeType}');
+          _applyPremium(Entitlements.free);
+        },
+      );
+    } catch (e) {
+      debugPrint('[OwnerMainScreen] premium init failed: ${e.runtimeType}');
+      _applyPremium(Entitlements.free, rebuild: false);
+    }
     // ── Load real employees from Firebase ───────────────────────
     _loadConnectedEmployees();
   }
@@ -171,9 +198,56 @@ class _OwnerMainScreenState extends State<OwnerMainScreen> {
         );
   }
 
+  // A surviving route must never adopt a different account/session's grant.
+  bool get _hasCurrentPremiumSession =>
+      _premiumSessionUid.isNotEmpty &&
+      _premiumSessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'owner' &&
+      AppSession.authUid == _premiumSessionUid &&
+      FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  void _refreshPremium({bool rebuild = true}) {
+    if (!mounted) return;
+    try {
+      final value = _hasCurrentPremiumSession
+          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          : Entitlements.free;
+      _applyPremium(value, rebuild: rebuild);
+    } catch (e) {
+      debugPrint('[OwnerMainScreen] premium refresh failed: ${e.runtimeType}');
+      _applyPremium(Entitlements.free, rebuild: rebuild);
+    }
+  }
+
+  void _applyPremium(Entitlements value, {bool rebuild = true}) {
+    if (!mounted) return;
+    if (rebuild && _isPremium != value.isPremium) {
+      setState(() => _isPremium = value.isPremium);
+    } else {
+      _isPremium = value.isPremium;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshPremium();
+  }
+
+  Future<void> _cancelPremiumSubscription(
+    StreamSubscription<dynamic>? subscription,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } catch (e) {
+      debugPrint('[OwnerMainScreen] premium cancel failed: ${e.runtimeType}');
+    }
+  }
+
   @override
   void dispose() {
-    _premiumSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_cancelPremiumSubscription(_premiumAuthSub));
+    unawaited(_cancelPremiumSubscription(_premiumSub));
     _connectionsSubscription?.cancel(); // ✅ Clean up stream
     super.dispose();
   }

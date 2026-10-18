@@ -36,10 +36,6 @@
 
 - [ ] **O1** 🔴 | Order: 1 | Found in: Step 2 / session cleanup | Date: 2026-10-07
       Revoke all GitHub tokens shared in chat. Note: owner action outside the repo — immediately
-- [ ] **R1** 🔴 | Order: 2 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
-      `businesses/{id}` read: `isOwnerQuery()` lets any signed-in user who runs a `limit ≤ 10` query read **other** businesses' documents. Note: separate rules task · Rule 18 isolation → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
-- [ ] **R2** 🔴 | Order: 3 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
-      When an owner updates his own business document, only `isPremium` is protected; he can change `subscriptionTier`, `todayEventCount` and `lastSyncTimestamp` → bypass the daily limit + pretend to be premium (50). Note: separate rules task · Rule 13
 - [ ] **O5** 🔴 | Order: 4 | Found in: Step 2 / PROGRESS 2026-10-03 | Date: 2026-10-07
       Amharic bank SMS is not read; the Amharic "ተልኳል" (sent) can be counted as income. Note: an Amharic sample is needed (Rule 5/6) → [RDP §10](../RUNTIME_DATA_POLICY.md) `G23`
 - [ ] **S2** 🔴 | Order: 5 | Found in: Step 2 / sync-hardening §6 | Date: 2026-10-07
@@ -173,6 +169,12 @@
       Drawer and More logout — "Lock app" is separated from "Full sign out". ✅ Tested on the phone together with `O12` (2026-10-10)
 - [x] **O44** 🟡 | Order: 46 | Found in: Step 4 / Task 2 review | Date: 2026-10-15 → **done 2026-10-15** · `1c836c3`
       `EntitlementsService.init()` now starts at session confirmation (`AppSession._startPaymentListeners` from `ensureOwnerCaptureScope()`), so premium limits load without opening Manage Employees. ✅ Owner reported `flutter analyze` and the phone tests all worked (2026-10-15; no log excerpt attached) → [work doc](STEP4-TASK_ENTITLEMENTS_SESSION_START.md)
+- [x] **R1** 🔴 | Order: 2 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07 → **closed 2026-10-18** · registry reconciliation
+      `businesses/{id}` read: `isOwnerQuery()` lets any signed-in user who runs a `limit ≤ 10` query read **other** businesses' documents. Note: separate rules task · Rule 18 isolation → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
+      **Closed by explicit owner instruction on 2026-10-18 as registry reconciliation. Fix present in commit 00f7166 and current source (firestore.rules lines 283-288: get/list require resource.data.ownerId == request.auth.uid, list limited to 10 docs, old permissive isOwnerQuery() path absent). Source inspection only; this documentation update does not establish deployment, emulator-test or phone-test success.**
+- [x] **R2** 🔴 | Order: 3 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07 → **closed 2026-10-18** · registry reconciliation
+      When an owner updates his own business document, only `isPremium` is protected; he can change `subscriptionTier`, `todayEventCount` and `lastSyncTimestamp` → bypass the daily limit + pretend to be premium (50). Note: separate rules task · Rule 13
+      **Closed by explicit owner instruction on 2026-10-18 as registry reconciliation. Fix present in commit 00f7166 and current source (firestore.rules lines 293-306: create rule prevents pre-setting subscriptionTier/lastSyncTimestamp/todayEventCount; update rule protects these three plus ownerId/businessId/createdAt/isPremium via affectedKeys() check). Source inspection only; this documentation update does not establish deployment, emulator-test or phone-test success.**
 
 ---
 

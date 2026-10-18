@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
 
 /// Singleton service providing real-time business [Entitlements] (`PREMIUM_SPEC.md` §2.3, §4.1).
@@ -16,111 +17,221 @@ import '../models/entitlements.dart';
 /// - Mandatory `onError` handler and `try/catch` inside snapshot listener (Rule 8 / C1):
 ///   logs sanitized `runtimeType` only (never raw payload or sensitive IDs, RDP-21)
 ///   and fails closed to [Entitlements.free] (Rule 2 / RDP-47).
-class EntitlementsService {
+/// Server rules remain the authorization boundary; UI countdown is display only.
+class EntitlementsService with WidgetsBindingObserver {
   static final EntitlementsService _instance = EntitlementsService._internal();
 
   factory EntitlementsService() => _instance;
 
-  EntitlementsService._internal();
+  EntitlementsService._internal() : _now = DateTime.now, _sourceForTest = null;
 
+  /// Isolated service for regression tests; no Firebase or new dependency needed.
+  @visibleForTesting
+  EntitlementsService.forTesting({
+    required Stream<Map<String, dynamic>?> Function(String) source,
+    required DateTime Function() now,
+  }) : _now = now,
+       _sourceForTest = source;
+
+  final DateTime Function() _now;
+  final Stream<Map<String, dynamic>?> Function(String)? _sourceForTest;
   final StreamController<Entitlements> _controller =
       StreamController<Entitlements>.broadcast();
 
-  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _subscription;
+  StreamSubscription<Map<String, dynamic>?>? _subscription;
   Entitlements _current = Entitlements.free;
   String? _currentBusinessId;
   int _generation = 0;
+  Timer? _expiryTimer;
+  Stopwatch? _expiryWatch;
+  Duration? _validFor;
+  bool _observingLifecycle = false;
 
-  /// Current fail-closed entitlements snapshot (defaults to [Entitlements.free]).
-  Entitlements get current => _current;
+  /// Re-check on reads as timers can be delayed while the app is suspended.
+  Entitlements get current {
+    _revalidate();
+    return _current;
+  }
 
-  /// Broadcast stream of entitlement updates.
   Stream<Entitlements> get stream => _controller.stream;
+
+  /// Widgets must read the latest scoped value, not a queued stream payload.
+  /// Session/auth validation remains the caller's responsibility.
+  Entitlements currentForBusiness(String businessId) {
+    final trimmed = businessId.trim();
+    if (trimmed.isEmpty || trimmed != _currentBusinessId) {
+      return Entitlements.free;
+    }
+    return current;
+  }
 
   void _emit(Entitlements value) {
     _current = value;
-    if (!_controller.isClosed) {
-      _controller.add(value);
+    if (!_controller.isClosed) _controller.add(value);
+  }
+
+  void _cancelExpiry() {
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
+    _expiryWatch?.stop();
+    _expiryWatch = null;
+    _validFor = null;
+  }
+
+  void _failClosed() {
+    _cancelExpiry();
+    _emit(Entitlements.free);
+  }
+
+  void _revalidate() {
+    if (!_current.isPremium) return;
+    final expiry = _current.premiumExpiresAt;
+    // Explicit null is a no-expiry plan (PREMIUM_SPEC §2.2).
+    if (expiry == null) return;
+    try {
+      final elapsed = _expiryWatch?.elapsed;
+      final validFor = _validFor;
+      if (!expiry.isAfter(_now()) ||
+          (elapsed != null && validFor != null && elapsed >= validFor)) {
+        _failClosed();
+      }
+    } catch (e) {
+      debugPrint('[EntitlementsService] expiry check failed: ${e.runtimeType}');
+      _failClosed();
     }
   }
 
-  /// Starts or switches the single `businesses/{businessId}` document listener.
-  ///
-  /// Empty [businessId] fails closed via [stop()].
+  void _publishMap(Map<String, dynamic>? data, {DateTime? referenceNow}) {
+    _cancelExpiry();
+    // Missing expiry != explicit null. Do not guess a plan from partial data.
+    if (data == null || !data.containsKey('premiumExpiresAt')) {
+      _emit(Entitlements.free);
+      return;
+    }
+    final now = referenceNow ?? _now();
+    final resolved = Entitlements.fromBusinessMap(data, now: now);
+    final expiry = resolved.premiumExpiresAt;
+    if (resolved.isPremium && expiry != null) {
+      final remaining = expiry.difference(now);
+      if (remaining <= Duration.zero) {
+        _emit(Entitlements.free);
+        return;
+      }
+      _validFor = remaining;
+      _expiryWatch = Stopwatch()..start();
+      final capturedGeneration = _generation;
+      // One expiry timer. Wall-clock rollback cannot extend this loaded grant.
+      _expiryTimer = Timer(remaining, () {
+        if (capturedGeneration != _generation) return;
+        _failClosed();
+      });
+    }
+    _emit(resolved);
+  }
+
+  Future<void> _cancelSubscription(
+    StreamSubscription<Map<String, dynamic>?> subscription,
+  ) async {
+    try {
+      await subscription.cancel();
+    } catch (e) {
+      debugPrint('[EntitlementsService] cancel error: ${e.runtimeType}');
+    }
+  }
+
+  void _detachSubscription() {
+    final previous = _subscription;
+    _subscription = null;
+    if (previous != null) unawaited(_cancelSubscription(previous));
+  }
+
+  /// Idempotent for the same active business. No polling or extra document read.
   void init(String businessId, {FirebaseFirestore? firestore}) {
     final trimmed = businessId.trim();
     if (trimmed.isEmpty) {
       stop();
       return;
     }
-
     if (_currentBusinessId == trimmed && _subscription != null) {
+      _revalidate();
       return;
     }
 
     _generation++;
-    final int capturedGeneration = _generation;
-    _subscription?.cancel();
-    _subscription = null;
+    final capturedGeneration = _generation;
+    _detachSubscription();
     _currentBusinessId = trimmed;
-
-    // Reset to fail-closed Free immediately while waiting for the new business doc
-    _emit(Entitlements.free);
+    _failClosed();
 
     try {
-      final db = firestore ?? FirebaseFirestore.instance;
-      _subscription = db
-          .collection('businesses')
-          .doc(trimmed)
-          .snapshots()
-          .listen(
-            (DocumentSnapshot<Map<String, dynamic>> snap) {
-              if (capturedGeneration != _generation) return;
-              try {
-                final resolved = Entitlements.fromBusinessDoc(snap);
-                _emit(resolved);
-              } catch (e) {
-                debugPrint(
-                  '[EntitlementsService] mapping error: ${e.runtimeType}',
-                );
-                _emit(Entitlements.free);
-              }
-            },
-            onError: (Object error, StackTrace stackTrace) {
-              if (capturedGeneration != _generation) return;
-              debugPrint(
-                '[EntitlementsService] listener error: ${error.runtimeType}',
-              );
-              _emit(Entitlements.free);
-            },
+      if (!_observingLifecycle) {
+        WidgetsBinding.instance.addObserver(this);
+        _observingLifecycle = true;
+      }
+      final source = _sourceForTest != null
+          ? _sourceForTest(trimmed)
+          : (firestore ?? FirebaseFirestore.instance)
+                .collection('businesses')
+                .doc(trimmed)
+                .snapshots()
+                .map((snap) => snap.exists ? snap.data() : null);
+      _subscription = source.listen(
+        (data) {
+          if (capturedGeneration != _generation) return;
+          try {
+            _publishMap(data);
+          } catch (e) {
+            debugPrint('[EntitlementsService] mapping error: ${e.runtimeType}');
+            _failClosed();
+          }
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (capturedGeneration != _generation) return;
+          debugPrint(
+            '[EntitlementsService] listener error: ${error.runtimeType}',
           );
+          _failClosed();
+        },
+        onDone: () {
+          if (capturedGeneration != _generation) return;
+          _subscription = null;
+          _failClosed();
+        },
+      );
     } catch (e) {
       debugPrint('[EntitlementsService] init failed: ${e.runtimeType}');
-      _emit(Entitlements.free);
+      _failClosed();
     }
   }
 
-  /// Cancels active Firestore listener, invalidates in-flight callbacks, and resets
-  /// to [Entitlements.free]. Does not close the broadcast stream controller.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    _revalidate();
+    // Also refresh display-only countdowns after suspension, without a read.
+    _emit(_current);
+  }
+
+  /// Invalidate queued callbacks before cancellation; never close shared stream.
   void stop() {
     _generation++;
-    try {
-      _subscription?.cancel();
-    } catch (e) {
-      debugPrint('[EntitlementsService] cancel error: ${e.runtimeType}');
-    }
-    _subscription = null;
     _currentBusinessId = null;
-    _emit(Entitlements.free);
+    _failClosed();
+    if (_observingLifecycle) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingLifecycle = false;
+    }
+    _detachSubscription();
   }
 
-  /// Synchronous evaluation helper for unit tests or pre-fetched maps.
   @visibleForTesting
-  void applyBusinessMapForTest(
-    Map<String, dynamic>? data, {
-    DateTime? now,
-  }) {
-    _generation++;
-    _emit(Entitlements.fromBusinessMap(data, now: now));
+  void applyBusinessMapForTest(Map<String, dynamic>? data, {DateTime? now}) {
+    stop();
+    try {
+      _publishMap(data, referenceNow: now);
+    } catch (e) {
+      debugPrint('[EntitlementsService] test mapping error: ${e.runtimeType}');
+      _failClosed();
+    }
   }
 }

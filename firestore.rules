@@ -70,16 +70,26 @@ service cloud.firestore {
       allow read: if isOwner(userId);
       
       // Allow create: Only during registration with valid data
+      // O37: premium fields are server-only - a new account cannot be born premium
       allow create: if isOwner(userId) &&
                        isValidPhone(request.resource.data.phoneNumber) &&
                        isValidName(request.resource.data.fullName) &&
                        request.resource.data.role in ['owner', 'employee', 'pending'] &&
-                       request.resource.data.createdAt == request.time;
+                       request.resource.data.createdAt == request.time &&
+                       !request.resource.data.keys().hasAny([
+                         'isPremium', 'premiumPlan', 'premiumExpiresAt'
+                       ]);
       
       // Allow update: Only own profile with valid fields
+      // O37: the client can NEVER set, change or remove the premium fields
+      // (same shape as R2 on businesses). Only Admin SDK / Firebase Console can.
       allow update: if isOwner(userId) &&
                        // Cannot change userId or phoneNumber
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll(['phoneNumber', 'createdAt']) &&
+                       // O37: premium fields are server-only
+                       !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                         'isPremium', 'premiumPlan', 'premiumExpiresAt'
+                       ]) &&
                        // Business name validation (if present)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['businessName']) ||
                         isValidBusinessName(request.resource.data.businessName)) &&

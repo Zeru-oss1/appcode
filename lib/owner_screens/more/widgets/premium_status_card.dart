@@ -4,7 +4,8 @@ import '../../../core/core/app_colors.dart';
 class PremiumStatusCard extends StatelessWidget {
   final bool isAmharic;
   final bool isPremium;
-  final int daysLeft;
+  // Null represents an explicit no-expiry plan, never an authorization flag.
+  final int? daysLeft;
   final VoidCallback? onTap;
 
   const PremiumStatusCard({
@@ -43,7 +44,11 @@ class PremiumStatusCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    isAmharic ? 'ቀሪ $daysLeft ቀናት' : '$daysLeft days remaining',
+                    daysLeft == null
+                        ? (isAmharic ? 'የማብቂያ ቀን የለውም' : 'No expiry date')
+                        : (isAmharic
+                              ? 'ቀሪ $daysLeft ቀናት'
+                              : '$daysLeft days remaining'),
                     style: TextStyle(
                       color: AppColors.white.withValues(alpha: 0.85),
                       fontSize: 12,
