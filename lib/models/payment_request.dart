@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 /// Lifecycle states of an employee payment request (`MASTER_GUIDE.md` §5.5.1, `RUNTIME_DATA_POLICY.md` §8.7).
 enum PaymentRequestStatus {
@@ -192,7 +193,8 @@ class PaymentRequest {
       );
 
       return req.isValid ? req : null;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[PaymentRequest] parse failed: ${e.runtimeType}');
       return null;
     }
   }

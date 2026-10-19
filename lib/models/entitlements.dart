@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 /// Reporting tier level (V1 always uses [ReportsLevel.basic] per D23).
 enum ReportsLevel {
@@ -119,7 +120,8 @@ class Entitlements {
       }
 
       return Entitlements.premium(expiresAt: expiresAt);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[Entitlements] parse failed: ${e.runtimeType}');
       return Entitlements.free;
     }
   }

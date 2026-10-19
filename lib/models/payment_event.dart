@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 /// Authoritative payment event model (`MASTER_GUIDE.md` §5.5.1, `RUNTIME_DATA_POLICY.md` §3.2, §6.1).
 ///
@@ -165,7 +166,8 @@ class PaymentEvent {
       );
 
       return event.isValid ? event : null;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[PaymentEvent] parse failed: ${e.runtimeType}');
       return null;
     }
   }

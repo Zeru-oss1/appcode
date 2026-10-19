@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 /// Status of a payment claim (`MASTER_GUIDE.md` §5.5.1, §5.5.3, §5.5.4).
 ///
@@ -130,7 +131,8 @@ class Claim {
       );
 
       return claim.isValid ? claim : null;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[Claim] parse failed: ${e.runtimeType}');
       return null;
     }
   }
