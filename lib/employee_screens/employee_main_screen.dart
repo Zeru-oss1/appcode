@@ -240,6 +240,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
           ownerPhone:
               '+251 91 123 4567', // TODO(Firebase): ከ Firestore ባለቤት ስልክ ጎትት
           onNavigateToMore: () => setState(() => _selectedIndex = 2),
+          isAmharic: isAmharic,
           onResync: () {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(

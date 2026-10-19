@@ -11,6 +11,8 @@ import 'package:paybirr/auth_screens/pin_login_screen.dart';
 //    payment capture stay active; only the UI is locked behind the PIN.
 // 2. Full sign out: real FirebaseAuth.signOut(), native + in-memory scope
 //    cleared, capture / listeners / sync worker stopped. Re-entry needs OTP.
+// O28: the employee uses the same two actions (forEmployee only changes the
+// dialog wording; employees never capture payments).
 
 /// 🔒 አፑን ቆልፍ — keeps session + capture, shows the PIN screen.
 Future<void> lockOwnerApp(BuildContext context) async {
@@ -38,6 +40,7 @@ Future<void> confirmFullSignOut(
   BuildContext context, {
   required bool isAmharic,
   VoidCallback? onSignedOut,
+  bool forEmployee = false,
 }) async {
   final confirmed = await showDialog<bool>(
     context: context,
@@ -48,9 +51,13 @@ Future<void> confirmFullSignOut(
         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
       ),
       content: Text(
-        isAmharic
-            ? 'ከወጡ በኋላ PayBirr በዚህ ስልክ አዲስ ክፍያዎችን አይመዘግብም።'
-            : 'After signing out, PayBirr will not record new payments on this phone.',
+        forEmployee
+            ? (isAmharic
+                  ? 'ከወጡ በኋላ የክፍያ ጥያቄ መላክም ሆነ ማረጋገጫ ማየት አይችሉም። ለመመለስ ስልክ ቁጥርዎ በ OTP እንደገና ይረጋገጣል።'
+                  : 'After signing out you cannot send payment requests or see confirmations. To return, your phone number is verified again by OTP.')
+            : (isAmharic
+                  ? 'ከወጡ በኋላ PayBirr በዚህ ስልክ አዲስ ክፍያዎችን አይመዘግብም።'
+                  : 'After signing out, PayBirr will not record new payments on this phone.'),
         style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
       ),
       actions: [

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import '../services/app_session.dart';
 import '../auth_screens/login/login_page.dart';
 
@@ -146,29 +145,28 @@ class OfflineGateScreen extends StatelessWidget {
     );
   }
 
+  // Same full sign-out as the More/drawer actions (G1/O28): native scope and
+  // businessId are cleared too. If Firebase sign-out fails the user stays here.
   Future<void> _handleLogout(BuildContext context) async {
-    try {
-      // Sign out from Firebase
-      await FirebaseAuth.instance.signOut();
-
-      // Clear local session
-      await AppSession.clearSession();
-
-      if (!context.mounted) return;
-
-      // Navigate to login
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
-        (route) => false,
+    final isAmharic = language == 'አማርኛ';
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await AppSession.signOutFully();
+    if (!result.firebaseSignedOut) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic
+                ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+                : 'Sign out failed. Please try again.',
+          ),
+        ),
       );
-    } catch (e) {
-      print('❌ Logout error: $e');
-      // Still navigate to login
-      if (!context.mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
-        (route) => false,
-      );
+      return;
     }
+    if (!context.mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (context) => const LoginPage()),
+      (route) => false,
+    );
   }
 }

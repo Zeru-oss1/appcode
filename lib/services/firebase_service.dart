@@ -723,35 +723,9 @@ class FirebaseService {
         }
       }
 
-      // ══════════════════════════════════════════════════════════════
-      // ADDITIONAL CHECK: Reuse cancelled request from SAME owner
-      // Allows owner to "resend" after accidental cancel
-      // ══════════════════════════════════════════════════════════════
-      print('   Check 3: Previous cancelled requests from this owner?');
-      final cancelledFromThisOwner = await _firestore
-          .collection('connections')
-          .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
-          .where('ownerUid', isEqualTo: ownerUid)
-          .where('status', isEqualTo: 'cancelled')
-          .orderBy('requestedAt', descending: true)
-          .limit(1)
-          .get();
-
-      if (cancelledFromThisOwner.docs.isNotEmpty) {
-        // Reactivate the cancelled request instead of creating duplicate
-        final cancelledDoc = cancelledFromThisOwner.docs.first;
-        print(
-          '   ♻️ Found cancelled request: ${cancelledDoc.id}, reactivating...',
-        );
-
-        await _firestore.collection('connections').doc(cancelledDoc.id).update({
-          'status': 'pending',
-          'requestedAt': FieldValue.serverTimestamp(), // Update timestamp
-        });
-
-        print('   ✅ Reactivated cancelled request: ${cancelledDoc.id}');
-        return cancelledDoc.id;
-      }
+      // O56: a cancelled invitation is never revived. firestore.rules lets
+      // the owner move it only pending → cancelled (terminal), so re-inviting
+      // after a cancel always creates a fresh invitation below.
 
       // ══════════════════════════════════════════════════════════════
       // All checks passed → Create new request

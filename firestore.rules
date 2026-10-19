@@ -263,6 +263,14 @@ service cloud.firestore {
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
       }
       
+      // Helper: one of the caller's three request slots (RDP §8.7)
+      function isOwnSlotId(slotId) {
+        return slotId is string &&
+               slotId in [request.auth.uid + '_1',
+                          request.auth.uid + '_2',
+                          request.auth.uid + '_3'];
+      }
+
       // Helper: Check daily limit (SERVER-SIDE ENFORCEMENT)
       // This prevents clock manipulation, DB tampering, and modded APKs
       // Uses lastSyncTimestamp (timestamp) and todayEventCount (number)
@@ -400,6 +408,9 @@ service cloud.firestore {
                  conn.employeeUid == request.auth.uid &&
                  conn.employeePhoneNumber == request.auth.token.phone_number &&
                  conn.ownerUid == ownerUid &&
+                 // Rule 18: the invitation's own shop, not another shop of
+                 // the same owner.
+                 conn.ownerBusinessId == businessId &&
                  get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid;
         }
 
@@ -413,12 +424,13 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          request.resource.data.keys().hasAll([
                            'requestId', 'businessId', 'employeeId', 'ownerId',
-                           'connectionId', 'amountMinor', 'status', 'createdAt'
+                           'connectionId', 'slotId', 'amountMinor', 'status',
+                           'createdAt'
                          ]) &&
                          request.resource.data.keys().hasOnly([
                            'requestId', 'businessId', 'employeeId', 'ownerId',
-                           'connectionId', 'amountMinor', 'senderName', 'note',
-                           'status', 'createdAt'
+                           'connectionId', 'slotId', 'amountMinor', 'senderName',
+                           'note', 'status', 'createdAt'
                          ]) &&
                          request.resource.data.requestId == requestId &&
                          request.resource.data.businessId == businessId &&
@@ -435,6 +447,11 @@ service cloud.firestore {
                           (request.resource.data.note is string &&
                            request.resource.data.note.size() <= 200)) &&
                          request.resource.data.connectionId is string &&
+                         // Separate clocks / 3-request cap: the same commit
+                         // must take one of the caller's slots for THIS request.
+                         isOwnSlotId(request.resource.data.slotId) &&
+                         getAfter(/databases/$(database)/documents/businesses/$(businessId)/requestSlots/$(request.resource.data.slotId)).data.requestId == requestId &&
+                         getAfter(/databases/$(database)/documents/businesses/$(businessId)/requestSlots/$(request.resource.data.slotId)).data.createdAt == request.time &&
                          isActiveEmployee(request.resource.data.connectionId,
                                           request.resource.data.ownerId);
 
@@ -447,6 +464,48 @@ service cloud.firestore {
                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                          request.resource.data.updatedAt == request.time;
 
+        allow delete: if false;
+      }
+
+      // REQUEST SLOTS - Separate clocks, server part (RDP §8.7)
+      // Max 3 active PaymentRequests per employee, both tiers. Rules cannot
+      // count documents, so each employee owns three fixed slot docs
+      // {uid}_1..{uid}_3. A request can only be created together with a slot
+      // (and a slot only together with a new request). A held slot is free
+      // again when its request is no longer pending (cancelled, or matched /
+      // confirmed / rejected — owner decision 2026-10-19; the request doc
+      // stays) or 30 min old by SERVER time (request.time), never by the
+      // phone clock. Two phones racing for one
+      // slot: the second write is an update of a held slot and is denied.
+      match /requestSlots/{slotId} {
+        function slotRequestPath(requestId) {
+          return /databases/$(database)/documents/businesses/$(businessId)/paymentRequests/$(requestId);
+        }
+        function isValidSlotWrite() {
+          let data = request.resource.data;
+          return data.keys().hasOnly(['employeeId', 'slot', 'requestId', 'createdAt']) &&
+                 data.keys().hasAll(['employeeId', 'slot', 'requestId', 'createdAt']) &&
+                 data.employeeId == request.auth.uid &&
+                 data.slot is int &&
+                 slotId == request.auth.uid + '_' + string(data.slot) &&
+                 data.createdAt == request.time &&
+                 data.requestId is string && data.requestId.size() > 0 &&
+                 !exists(slotRequestPath(data.requestId)) &&
+                 existsAfter(slotRequestPath(data.requestId)) &&
+                 getAfter(slotRequestPath(data.requestId)).data.slotId == slotId;
+        }
+        function isSlotReleased() {
+          return request.time > resource.data.createdAt + duration.value(30, 'm') ||
+                 get(slotRequestPath(resource.data.requestId)).data.status != 'pending';
+        }
+
+        allow get: if isSignedIn() && isOwnSlotId(slotId);
+        allow list: if false;
+        allow create: if isSignedIn() && isOwnSlotId(slotId) && isValidSlotWrite();
+        allow update: if isSignedIn() && isOwnSlotId(slotId) &&
+                         resource.data.employeeId == request.auth.uid &&
+                         isSlotReleased() &&
+                         isValidSlotWrite();
         allow delete: if false;
       }
     }

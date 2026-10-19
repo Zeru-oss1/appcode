@@ -4,7 +4,7 @@ import '../../services/account_switch_service.dart';
 import '../../auth_screens/login/login_page.dart';
 import 'profile/employee_profile_page.dart';
 import 'employee_drawer_dialogs.dart';
-import '../more/employee_more_dialogs.dart';
+import '../../owner_screens/widgets/owner_session_actions.dart';
 
 class EmployeeDrawer extends StatelessWidget {
   final String fullName;
@@ -15,6 +15,7 @@ class EmployeeDrawer extends StatelessWidget {
   final String? avatarUrl;
   final VoidCallback onNavigateToMore;
   final VoidCallback onResync;
+  final bool isAmharic;
 
   const EmployeeDrawer({
     super.key,
@@ -26,6 +27,7 @@ class EmployeeDrawer extends StatelessWidget {
     this.avatarUrl,
     required this.onNavigateToMore,
     required this.onResync,
+    required this.isAmharic,
   });
 
   @override
@@ -339,19 +341,48 @@ class EmployeeDrawer extends StatelessWidget {
                       },
                     ),
 
-                  // Logout
+                  // O28: Lock app (PIN to return) — same as the owner (G1)
                   ListTile(
-                    leading: const Icon(Icons.logout, color: AppColors.error),
-                    title: const Text(
-                      'ውጣ',
-                      style: TextStyle(
+                    leading: const Icon(
+                      Icons.lock_outline_rounded,
+                      color: AppColors.blue,
+                    ),
+                    title: Text(
+                      isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.blue,
+                      ),
+                    ),
+                    onTap: () async {
+                      Navigator.pop(context);
+                      await lockOwnerApp(context);
+                    },
+                  ),
+
+                  // O28: Full sign out (real Firebase sign-out, OTP to return)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.error,
+                    ),
+                    title: Text(
+                      isAmharic ? 'ከአካውንት ሙሉ በሙሉ ውጣ' : 'Sign out completely',
+                      style: const TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600,
                         color: AppColors.error,
                       ),
                     ),
-                    onTap: () =>
-                        showLogoutConfirmDialog(context, onConfirmed: () {}),
+                    onTap: () {
+                      Navigator.pop(context);
+                      confirmFullSignOut(
+                        context,
+                        isAmharic: isAmharic,
+                        forEmployee: true,
+                      );
+                    },
                   ),
                 ],
               ),

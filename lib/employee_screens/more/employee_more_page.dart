@@ -9,7 +9,7 @@ import '../../shared/more/language/shared_language_card.dart';
 import 'employee_more_profile_card.dart';
 import 'employee_more_section.dart';
 import 'employee_more_tile.dart';
-import 'employee_more_dialogs.dart';
+import '../../owner_screens/widgets/owner_session_actions.dart';
 import 'employee_more_sheets.dart';
 
 class EmployeeMorePage extends StatefulWidget {
@@ -176,16 +176,33 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
               ),
             ],
           ),
-          // መውጫ — logout is handled inside showLogoutConfirmDialog
+          // O28: same two session actions as the owner (G1)
           EmployeeMoreSection(
             tiles: [
               EmployeeMoreTile(
-                icon: Icons.logout,
-                title: widget.isAmharic ? 'ውጣ' : 'Logout',
+                icon: Icons.lock_outline_rounded,
+                title: widget.isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
+                subtitle: widget.isAmharic
+                    ? 'ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
+                    : 'Your PIN is needed to return.',
+                trailingType: EmployeeMoreTileTrailing.none,
+                onTap: () => lockOwnerApp(context),
+              ),
+              EmployeeMoreTile(
+                icon: Icons.logout_rounded,
+                title: widget.isAmharic
+                    ? 'ከአካውንት ሙሉ በሙሉ ውጣ'
+                    : 'Sign out completely',
+                subtitle: widget.isAmharic
+                    ? 'ለመመለስ OTP ያስፈልጋል።'
+                    : 'OTP is needed to return.',
                 isDanger: true,
                 trailingType: EmployeeMoreTileTrailing.none,
-                onTap: () =>
-                    showLogoutConfirmDialog(context, onConfirmed: () {}),
+                onTap: () => confirmFullSignOut(
+                  context,
+                  isAmharic: widget.isAmharic,
+                  forEmployee: true,
+                ),
               ),
             ],
           ),

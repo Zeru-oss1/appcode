@@ -18,6 +18,11 @@ import '../models/payment_request.dart';
 /// - `createdAt` is the server time; expiry = createdAt + 30 min.
 /// - firestore.rules is the authority: only an employee with an accepted
 ///   invitation for this shop's owner and his own verified phone can write.
+/// - Max 3 active requests per employee (RDP §8.7), enforced by the server:
+///   each request is written together with one of the employee's three slot
+///   docs `businesses/{businessId}/requestSlots/{uid}_{1..3}`. A slot can be
+///   re-taken only when its request is no longer pending or 30 min (server
+///   time) old.
 class PaymentRequestService {
   PaymentRequestService({FirebaseFirestore? firestore, FirebaseAuth? auth})
     : _firestore = firestore ?? FirebaseFirestore.instance,
@@ -32,6 +37,7 @@ class PaymentRequestService {
   static const int _restoreLimit = 10;
   static const int _maxNoteLength = 200;
   static const int _maxSenderNameLength = 60;
+  static const int _slotCount = 3;
 
   CollectionReference<Map<String, dynamic>> _requests(String businessId) =>
       _firestore
@@ -39,15 +45,22 @@ class PaymentRequestService {
           .doc(businessId)
           .collection('paymentRequests');
 
+  CollectionReference<Map<String, dynamic>> _slots(String businessId) =>
+      _firestore
+          .collection('businesses')
+          .doc(businessId)
+          .collection('requestSlots');
+
   static String _clip(String value, int max) {
     final trimmed = value.trim();
     return trimmed.length <= max ? trimmed : trimmed.substring(0, max);
   }
 
-  /// Writes a new pending request and returns its id, or null on any failure
-  /// (offline, denied, invalid input). The caller must not show the request as
-  /// sent when null is returned.
-  Future<String?> create({
+  /// Writes a new pending request and its slot in one transaction.
+  /// [PaymentRequestCreateResult.requestId] is null on any failure (offline,
+  /// denied, invalid input, no free slot); the caller must not show the
+  /// request as sent then.
+  Future<PaymentRequestCreateResult> create({
     required String businessId,
     required String connectionId,
     required String ownerUid,
@@ -63,38 +76,110 @@ class PaymentRequestService {
         amountMinor < PaymentRequest.minAmountMinor ||
         amountMinor > PaymentRequest.maxAmountMinor) {
       debugPrint('[PaymentRequestService] create rejected: invalid input');
-      return null;
+      return const PaymentRequestCreateResult.failed(
+        PaymentRequestCreateFailure.invalidInput,
+      );
     }
     try {
-      final ref = _requests(businessId.trim()).doc();
+      final shopId = businessId.trim();
+      final ref = _requests(shopId).doc();
       final cleanNote = _clip(note, _maxNoteLength);
       final cleanSender = _clip(senderName, _maxSenderNameLength);
-      final data = <String, dynamic>{
-        'requestId': ref.id,
-        'businessId': businessId.trim(),
-        'employeeId': uid,
-        'ownerId': ownerUid.trim(),
-        'connectionId': connectionId.trim(),
-        'amountMinor': amountMinor,
-        if (cleanSender.isNotEmpty) 'senderName': cleanSender,
-        if (cleanNote.isNotEmpty) 'note': cleanNote,
-        'status': PaymentRequestStatus.pending.value,
-        'createdAt': FieldValue.serverTimestamp(),
-      };
       // No outer .timeout(): abandoning a still-running commit could let it
-      // land after we reported failure.
-      await _firestore.runTransaction<void>(
+      // land after we reported failure. maxAttempts 1: a retry after a lost
+      // reply would see our own slot taken and write a second request.
+      var speculative = false;
+      final slotId = await _firestore.runTransaction<String?>(
         (tx) async {
-          tx.set(ref, data);
+          final pick = await _pickFreeSlot(tx, shopId, uid);
+          if (pick == null) return null;
+          final slotId = pick.slotId;
+          speculative = pick.speculative;
+          tx.set(_slots(shopId).doc(slotId), <String, dynamic>{
+            'employeeId': uid,
+            'slot': int.parse(slotId.split('_').last),
+            'requestId': ref.id,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+          tx.set(ref, <String, dynamic>{
+            'requestId': ref.id,
+            'businessId': shopId,
+            'employeeId': uid,
+            'ownerId': ownerUid.trim(),
+            'connectionId': connectionId.trim(),
+            'slotId': slotId,
+            'amountMinor': amountMinor,
+            if (cleanSender.isNotEmpty) 'senderName': cleanSender,
+            if (cleanNote.isNotEmpty) 'note': cleanNote,
+            'status': PaymentRequestStatus.pending.value,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+          return slotId;
         },
         timeout: _timeout,
         maxAttempts: 1,
       );
-      return ref.id;
+      if (slotId == null) {
+        debugPrint('[PaymentRequestService] create rejected: no free slot');
+        return const PaymentRequestCreateResult.failed(
+          PaymentRequestCreateFailure.noFreeSlot,
+        );
+      }
+      return PaymentRequestCreateResult.created(ref.id);
+    } on FirebaseException catch (e) {
+      debugPrint('[PaymentRequestService] create failed: ${e.code}');
+      // Denied on a slot we only guessed was expired = all 3 still held by
+      // server time (the invitation was re-checked online just before).
+      if (speculative && e.code == 'permission-denied') {
+        return const PaymentRequestCreateResult.failed(
+          PaymentRequestCreateFailure.noFreeSlot,
+        );
+      }
+      return const PaymentRequestCreateResult.failed(
+        PaymentRequestCreateFailure.failed,
+      );
     } catch (e) {
       debugPrint('[PaymentRequestService] create failed: ${e.runtimeType}');
-      return null;
+      return const PaymentRequestCreateResult.failed(
+        PaymentRequestCreateFailure.failed,
+      );
     }
+  }
+
+  /// Slot to try: empty, or its request no longer pending. Otherwise the
+  /// slot whose request is oldest (first to reach 30 min) is tried
+  /// speculatively — the phone clock is never trusted here; firestore.rules
+  /// decides with server time and denies the commit if it is still held.
+  Future<_SlotPick?> _pickFreeSlot(
+    Transaction tx,
+    String businessId,
+    String uid,
+  ) async {
+    String? oldestSlotId;
+    Timestamp? oldestCreatedAt;
+    for (var n = 1; n <= _slotCount; n++) {
+      final slotId = '${uid}_$n';
+      final snap = await tx.get(_slots(businessId).doc(slotId));
+      final data = snap.data();
+      if (!snap.exists || data == null) return _SlotPick(slotId);
+      final requestId = data['requestId'];
+      if (requestId is String && requestId.isNotEmpty) {
+        final request = await tx.get(_requests(businessId).doc(requestId));
+        if (request.data()?['status'] != PaymentRequestStatus.pending.value) {
+          return _SlotPick(slotId);
+        }
+      }
+      final createdAt = data['createdAt'];
+      if (createdAt is Timestamp &&
+          (oldestCreatedAt == null ||
+              createdAt.compareTo(oldestCreatedAt) < 0)) {
+        oldestCreatedAt = createdAt;
+        oldestSlotId = slotId;
+      }
+    }
+    return oldestSlotId == null
+        ? null
+        : _SlotPick(oldestSlotId, speculative: true);
   }
 
   /// Employee cancels his own pending request. Returns false on any failure.
@@ -130,11 +215,36 @@ class PaymentRequestService {
     }
   }
 
+  /// O59: server clock minus phone clock, or null (offline / failure).
+  /// A forced ID-token refresh returns the server's mint time (`iat`, whole
+  /// seconds) — no Firestore read or write, so no Spark quota is used.
+  Future<Duration?> serverClockOffset() async {
+    final user = _auth.currentUser;
+    if (user == null) return null;
+    try {
+      final before = DateTime.now();
+      final token = await user.getIdTokenResult(true).timeout(_timeout);
+      final after = DateTime.now();
+      final issuedAt = token.issuedAtTime;
+      if (issuedAt == null) return null;
+      final deviceMid = before.add(after.difference(before) ~/ 2);
+      return issuedAt.difference(deviceMid);
+    } catch (e) {
+      debugPrint(
+        '[PaymentRequestService] clock offset failed: ${e.runtimeType}',
+      );
+      return null;
+    }
+  }
+
   /// One bounded server read on reopen: this employee's newest pending
   /// requests that are still inside their 30-minute life, oldest first.
-  /// Empty on failure. No client-clock cutoff in the query; the device clock is
-  /// only used for the final display filter, like the on-screen timers.
-  Future<List<PaymentRequest>> loadActive({required String businessId}) async {
+  /// Empty on failure. No clock cutoff in the query; the final filter uses
+  /// phone time + [clockOffset] (O59: server time when the offset is known).
+  Future<List<PaymentRequest>> loadActive({
+    required String businessId,
+    Duration clockOffset = Duration.zero,
+  }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null || businessId.trim().isEmpty) return const [];
     try {
@@ -145,7 +255,7 @@ class PaymentRequestService {
           .limit(_restoreLimit)
           .get(const GetOptions(source: Source.server))
           .timeout(_timeout);
-      final now = DateTime.now();
+      final now = DateTime.now().add(clockOffset);
       final active = <PaymentRequest>[];
       for (final doc in snapshot.docs) {
         final request = PaymentRequest.fromFirestoreMap(doc.id, doc.data());
@@ -162,4 +272,23 @@ class PaymentRequestService {
       return const [];
     }
   }
+}
+
+class _SlotPick {
+  const _SlotPick(this.slotId, {this.speculative = false});
+  final String slotId;
+  final bool speculative;
+}
+
+enum PaymentRequestCreateFailure { invalidInput, noFreeSlot, failed }
+
+class PaymentRequestCreateResult {
+  const PaymentRequestCreateResult.created(String this.requestId)
+    : failure = null;
+  const PaymentRequestCreateResult.failed(
+    PaymentRequestCreateFailure this.failure,
+  ) : requestId = null;
+
+  final String? requestId;
+  final PaymentRequestCreateFailure? failure;
 }

@@ -14,6 +14,7 @@ import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/payment_limit_exceeded_sheet.dart';
+import '../../services/payment_request_service.dart';
 import '../history/transaction_model.dart';
 import '../history/transaction_detail_sheet.dart';
 import '../shared_transaction_service.dart';
@@ -69,6 +70,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   final _transactionService = SharedTransactionService();
   final _entitlementsService = EntitlementsService();
+  final _requestService = PaymentRequestService();
+  // Swiped away, Undo still possible: server cancel not sent yet.
+  final Set<PendingPayment> _undoPendingCancels = {};
 
   bool _submitting = false;
   bool _confirming = false;
@@ -116,6 +120,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     // Bind the accepted employee invitation; never initialize a cached scope.
     unawaited(_transactionService.prepareEntitlements());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    unawaited(_restorePendingRequests());
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
     _countSub = _transactionService.paymentCountStream.listen((_) {
@@ -131,6 +136,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   @override
   void dispose() {
+    // Undo is gone with the screen: free the server slots now.
+    for (final payment in _undoPendingCancels) {
+      unawaited(_cancelOnServer(payment));
+    }
+    _undoPendingCancels.clear();
     _ticker?.cancel();
     _countSub?.cancel();
     _premiumSub?.cancel();
@@ -228,6 +238,116 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     } else {
       setState(() => payment.continueSilently());
     }
+  }
+
+  /// O52: one bounded server read on open, so requests survive app close,
+  /// reboot and background kills. No listener.
+  Future<void> _restorePendingRequests() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final generation = AppSession.scopeGeneration;
+    if (uid == null) return;
+    try {
+      final contact = await FirebaseService.getAcceptedOwnerContact(uid);
+      final businessId = contact?['ownerBusinessId'] ?? '';
+      if (businessId.isEmpty) return;
+      // O59: server times are moved into the phone's clock frame, so every
+      // existing DateTime.now() timer stays correct on a wrong phone clock.
+      final offset = await _requestService.serverClockOffset();
+      if (offset == null) {
+        debugPrint(
+          '⚠️ [EmployeeHomeTab] server clock unknown; using phone clock',
+        );
+      }
+      final clockOffset = offset ?? Duration.zero;
+      final restored = await _requestService.loadActive(
+        businessId: businessId,
+        clockOffset: clockOffset,
+      );
+      if (!mounted ||
+          uid != FirebaseAuth.instance.currentUser?.uid ||
+          generation != AppSession.scopeGeneration) {
+        return;
+      }
+      final now = DateTime.now();
+      for (final request in restored) {
+        if (_pendingQueue.any((p) => p.id == request.requestId)) continue;
+        _queueCounter += 1;
+        final payment = PendingPayment(
+          id: request.requestId,
+          businessId: businessId,
+          amountMinor: request.amountMinor,
+          note: request.note,
+          queueNumber: _queueCounter,
+          createdAt: request.createdAt.subtract(clockOffset),
+          expiresAt: request.expiresAt.subtract(clockOffset),
+          initialWait: _firstWait,
+          cashierId: widget.employeePhone,
+          cashierName: widget.employeeName,
+        );
+        // Its first on-screen wait already ran out while the app was closed:
+        // keep waiting quietly instead of re-asking [እሺ]/[ይቅር].
+        if (!now.isBefore(payment.waitUntil)) {
+          payment.status = PendingPaymentStatus.waitingSilently;
+        }
+        setState(() => _pendingQueue.add(payment));
+        _pendingListKey.currentState?.insertItem(
+          _pendingQueue.length - 1,
+          duration: const Duration(milliseconds: 300),
+        );
+      }
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] restore failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Frees the server slot. On failure the employee is told; the request
+  /// still ends 30 min after creation (server time), so no retry loop.
+  Future<void> _cancelOnServer(PendingPayment payment) async {
+    if (payment.businessId.isEmpty) return;
+    final ok = await _requestService.cancel(
+      businessId: payment.businessId,
+      requestId: payment.id,
+    );
+    if (ok) return;
+    debugPrint(
+      '⚠️ [EmployeeHomeTab] server cancel failed; slot frees at 30 min',
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.error,
+        content: Text(
+          widget.isAmharic
+              ? 'ጥያቄውን ሰርቨር ላይ መሰረዝ አልተቻለም። ኢንተርኔት አረጋግጡ። ጥያቄው በ30 ደቂቃ ውስጥ በራሱ ያበቃል።'
+              : 'Could not cancel the request on the server. Check the internet. It ends by itself within 30 minutes.',
+        ),
+      ),
+    );
+  }
+
+  /// Sends every Undo-pending cancel now so its slot is free before a new
+  /// request is created.
+  Future<void> _flushUndoPendingCancels() async {
+    if (_undoPendingCancels.isEmpty) return;
+    final pending = _undoPendingCancels.toList();
+    _undoPendingCancels.clear();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    await Future.wait(pending.map(_cancelOnServer));
+  }
+
+  void _showMaxActiveRequests() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.error,
+        content: Text(
+          widget.isAmharic
+              ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
+              : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+        ),
+      ),
+    );
   }
 
   void _extendWait(PendingPayment payment) {
@@ -481,17 +601,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       // ── Max 3 concurrent active PaymentRequests per employee (RDP §8.7) ──
       if (_activePendingCount >=
           Entitlements.maxConcurrentActiveRequestsPerEmployee) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
-                  : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
-            ),
-          ),
-        );
+        _showMaxActiveRequests();
         return;
       }
 
@@ -546,6 +656,26 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         );
         return;
       }
+      final requestBusinessId = ownerContact['ownerBusinessId'] ?? '';
+      final requestConnectionId = ownerContact['connectionId'] ?? '';
+      final requestOwnerUid = ownerContact['ownerUid'] ?? '';
+      if (requestBusinessId.isEmpty ||
+          requestConnectionId.isEmpty ||
+          requestOwnerUid.isEmpty) {
+        // Invitation sent before O52 carries no shop id.
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(
+              widget.isAmharic
+                  ? 'የግብዣዎ መረጃ ያረጀ ነው። ባለቤቱ አስወግዶ እንደገና እንዲጋብዝዎ ይጠይቁ። ጥያቄው አልተላከም።'
+                  : 'Your invitation is outdated. Ask the owner to remove and re-invite you. Request not sent.',
+            ),
+          ),
+        );
+        return;
+      }
 
       final confirmed = await _showOwnerVerificationDialog(ownerContact);
       if (!mounted) return;
@@ -569,11 +699,48 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       }
       if (!mounted) return;
 
+      // ── O52: server first; only a saved request enters the queue ──
+      await _flushUndoPendingCancels();
+      if (!mounted) return;
+      final created = await _requestService.create(
+        businessId: requestBusinessId,
+        connectionId: requestConnectionId,
+        ownerUid: requestOwnerUid,
+        amountMinor: amountMinor,
+        note: note,
+      );
+      if (!mounted) return;
+      final requestId = created.requestId;
+      if (requestId == null) {
+        if (created.failure == PaymentRequestCreateFailure.noFreeSlot) {
+          _showMaxActiveRequests();
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.error,
+              content: Text(
+                widget.isAmharic
+                    ? 'ጥያቄው አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                    : 'Request not sent. Check the internet and try again.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      // Saved, but the session changed meanwhile: it restores for its owner.
+      if (submitUid != FirebaseAuth.instance.currentUser?.uid ||
+          submitGeneration != AppSession.scopeGeneration) {
+        return;
+      }
+
       // ── ወረፋ ላይ ጨምር ──────────────────────────────────────────
       _queueCounter += 1;
       final now = DateTime.now();
       final payment = PendingPayment(
-        id: now.millisecondsSinceEpoch.toString(),
+        id: requestId,
+        businessId: requestBusinessId,
         amountMinor: amountMinor,
         note: note, // Sanitized note
         queueNumber: _queueCounter,
@@ -651,6 +818,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   void _cancelPending(int index) {
     final removed = _pendingQueue[index];
+    _undoPendingCancels.add(removed);
     setState(() => _pendingQueue.removeAt(index));
     _pendingListKey.currentState?.removeItem(
       index,
@@ -660,7 +828,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
     final messenger = ScaffoldMessenger.of(context);
     messenger.clearSnackBars();
-    messenger.showSnackBar(
+    final controller = messenger.showSnackBar(
       SnackBar(
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
@@ -668,14 +836,28 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         action: SnackBarAction(
           label: widget.isAmharic ? 'መልስ' : 'Undo',
           onPressed: () {
-            setState(() => _pendingQueue.insert(index, removed));
+            if (!mounted || !_undoPendingCancels.remove(removed)) return;
+            final at = index <= _pendingQueue.length
+                ? index
+                : _pendingQueue.length;
+            setState(() => _pendingQueue.insert(at, removed));
             _pendingListKey.currentState?.insertItem(
-              index,
+              at,
               duration: const Duration(milliseconds: 250),
             );
           },
         ),
       ),
+    );
+    // Server cancel only once Undo is no longer possible (or earlier via
+    // dispose / next submit, which take it out of the set first).
+    unawaited(
+      controller.closed.then((reason) {
+        if (reason != SnackBarClosedReason.action &&
+            _undoPendingCancels.remove(removed)) {
+          return _cancelOnServer(removed);
+        }
+      }),
     );
   }
 
@@ -685,6 +867,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   void _cancelPendingPermanently(PendingPayment payment) {
     final index = _pendingQueue.indexOf(payment);
     payment.cancelByEmployee();
+    if (payment.status == PendingPaymentStatus.cancelled) {
+      unawaited(_cancelOnServer(payment));
+    }
     if (index == -1) return;
     setState(() => _pendingQueue.removeAt(index));
     _pendingListKey.currentState?.removeItem(

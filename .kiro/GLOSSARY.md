@@ -94,3 +94,4 @@
 | **grandfathering (ነባሩን ማቆየት)** | የፕሪሚየም ጊዜ ሲያልቅ ቀድሞ የተጨመረውን 2ኛ ሰራተኛ ሳያባርሩ፣ አዲስ ተጨማሪ ሰራተኛ መጨመርን ብቻ መከልከል | `manage_employees_page.dart` ላይ `_employees.length >= _employeeLimit` የሚፈተሸው "ሰራተኛ ጨምር" ቁልፍ ሲጫን ብቻ ነው (D25) |
 | **XSS sanitization (የጽሁፍ ማጽዳት)** | ተጠቃሚው በጽሁፍ ማስገቢያው ውስጥ ተንኮለኛ ኮድ (`<script>`) ቢጽፍ ወደ ዳታቤዝ ከመግባቱ በፊት ጠርጎ ማስወገድ | `employee_home_tab.dart` ላይ የደንበኛ ስም/ማስታወሻ በ `InputValidator.sanitizeText()` ይጸዳል |
 | **idempotent (ድግግሞሽ የማይጎዳው)** | አንድን ትዕዛዝ አንድ ጊዜ ወይም አስር ጊዜ ብትጠራው ተመሳሳይ ውጤት የሚሰጥ፤ ስለዚህ "ሁለቴ ተጠራ" ብሎ መፍራት አያስፈልግም | `EntitlementsService.init()` ተመሳሳይ `businessId` ላይ ወዲያው ይመለሳል — ስለዚህ የ`AppSession` ጥሪ ሲጨመር የሁለቱ ገጾች ጥሪዎች ሳይወገዱ ቀሩ (O44) |
+| **request slot (የጥያቄ ቦታ)** | Firestore rules ሰነዶችን መቁጠር ስለማይችሉ፣ "ቢበዛ 3" ለማስጠበቅ ለእያንዳንዱ ሰራተኛ የሚሰጡ ሶስት ቋሚ ሰነዶች፤ ጥያቄ የሚፈጠረው አንዱን ቦታ ይዞ ብቻ ነው | `businesses/{id}/requestSlots/{uid}_1..3`፤ 4ኛ ጥያቄ ነፃ ቦታ ስለሌለው ሰርቨሩ ይከለክለዋል |

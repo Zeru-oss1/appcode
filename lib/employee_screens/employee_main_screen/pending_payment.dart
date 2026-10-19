@@ -24,6 +24,8 @@ class PendingPayment {
   static const Duration waitExtensionStep = Duration(minutes: 5);
 
   final String id;
+  // O52: shop whose paymentRequests/{id} holds this request ('' = local only).
+  final String businessId;
   final int amountMinor; // Rule 1: integer minor units (cents)
   final String note;
   final int queueNumber;
@@ -38,6 +40,7 @@ class PendingPayment {
 
   PendingPayment._({
     required this.id,
+    required this.businessId,
     required this.amountMinor,
     required this.note,
     required this.queueNumber,
@@ -51,6 +54,7 @@ class PendingPayment {
 
   factory PendingPayment({
     required String id,
+    String businessId = '',
     double? amount,
     int? amountMinor,
     required String note,
@@ -64,6 +68,7 @@ class PendingPayment {
   }) {
     return PendingPayment._(
       id: id,
+      businessId: businessId,
       amountMinor: amountMinor ?? ((amount ?? 0.0) * 100).round(),
       note: note,
       queueNumber: queueNumber,
