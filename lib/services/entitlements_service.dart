@@ -46,6 +46,42 @@ class EntitlementsService with WidgetsBindingObserver {
   Stopwatch? _expiryWatch;
   Duration? _validFor;
   bool _observingLifecycle = false;
+  bool _snapshotReady = false;
+  Completer<bool>? _readiness;
+
+  /// Wait for a real snapshot, never the synthetic Free emitted by init().
+  /// Concurrent callers share the existing listener; timeout never grants a plan.
+  Future<bool> ensureReady(
+    String businessId, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final trimmed = businessId.trim();
+    if (trimmed.isEmpty || timeout <= Duration.zero) return false;
+    init(trimmed);
+    final generation = _generation;
+    if (_snapshotReady) return trimmed == _currentBusinessId;
+    final pending = _readiness;
+    if (pending == null) return false;
+    try {
+      final ready = await pending.future.timeout(
+        timeout,
+        onTimeout: () => false,
+      );
+      return ready &&
+          _snapshotReady &&
+          generation == _generation &&
+          trimmed == _currentBusinessId;
+    } catch (e) {
+      debugPrint('[EntitlementsService] readiness failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  void _resolveReadiness(bool ready) {
+    _snapshotReady = ready;
+    final pending = _readiness;
+    if (pending != null && !pending.isCompleted) pending.complete(ready);
+  }
 
   /// Re-check on reads as timers can be delayed while the app is suspended.
   Entitlements get current {
@@ -157,6 +193,8 @@ class EntitlementsService with WidgetsBindingObserver {
       return;
     }
 
+    _resolveReadiness(false);
+    _readiness = Completer<bool>();
     _generation++;
     final capturedGeneration = _generation;
     _detachSubscription();
@@ -173,15 +211,19 @@ class EntitlementsService with WidgetsBindingObserver {
           : (firestore ?? FirebaseFirestore.instance)
                 .collection('businesses')
                 .doc(trimmed)
-                .snapshots()
+                .snapshots(includeMetadataChanges: true)
+                // Cached membership/grants are not proof of current access.
+                .where((snap) => !snap.metadata.isFromCache)
                 .map((snap) => snap.exists ? snap.data() : null);
       _subscription = source.listen(
         (data) {
           if (capturedGeneration != _generation) return;
           try {
             _publishMap(data);
+            _resolveReadiness(data != null);
           } catch (e) {
             debugPrint('[EntitlementsService] mapping error: ${e.runtimeType}');
+            _resolveReadiness(false);
             _failClosed();
           }
         },
@@ -190,16 +232,19 @@ class EntitlementsService with WidgetsBindingObserver {
           debugPrint(
             '[EntitlementsService] listener error: ${error.runtimeType}',
           );
+          _resolveReadiness(false);
           _failClosed();
         },
         onDone: () {
           if (capturedGeneration != _generation) return;
           _subscription = null;
+          _resolveReadiness(false);
           _failClosed();
         },
       );
     } catch (e) {
       debugPrint('[EntitlementsService] init failed: ${e.runtimeType}');
+      _resolveReadiness(false);
       _failClosed();
     }
   }
@@ -214,6 +259,8 @@ class EntitlementsService with WidgetsBindingObserver {
 
   /// Invalidate queued callbacks before cancellation; never close shared stream.
   void stop() {
+    _resolveReadiness(false);
+    _readiness = null;
     _generation++;
     _currentBusinessId = null;
     _failClosed();

@@ -284,14 +284,40 @@ service cloud.firestore {
       }
       
       // Allow read (R1 - Rule 18 business isolation):
-      //   get  -> only the owner of THIS business document. A missing document
+      //   get  -> owner or the exact accepted/OTP-verified employee below. A missing document
       //           is denied (fail closed, same as before) so no signed-in user
       //           can probe whether a business ID exists.
       //   list -> only queries Firestore can prove return the caller's OWN
       //           businesses, i.e. where('ownerId', isEqualTo: uid), max 10 docs.
       //           Any other query (another owner, no filter) is denied.
+      // The profile field is an untrusted selector, not a membership grant.
+      // Every read revalidates the accepted invitation and OTP identity.
+      function acceptedEmployeeConnection(connectionId) {
+        let connection = get(/databases/$(database)/documents/connections/$(connectionId)).data;
+        return connection.status == 'accepted' &&
+               connection.employeeUid == request.auth.uid &&
+               connection.employeePhoneNumber == request.auth.token.phone_number &&
+               connection.ownerBusinessId == businessId &&
+               connection.ownerUid == resource.data.ownerId;
+      }
+      function isConnectedEmployee() {
+        let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        let connectionId = profile.get('entitlementConnectionId', '');
+        return profile.role == 'employee' &&
+               // Firestore cannot redact individual fields: do not expose a
+               // newly added/private business field through this GET grant.
+               resource.data.keys().hasOnly([
+                 'businessId', 'ownerId', 'ownerPhoneNumber', 'businessName',
+                 'isPremium', 'subscriptionTier', 'premiumPlan', 'premiumExpiresAt',
+                 'todayEventCount', 'todayEventDate', 'lastSyncTimestamp',
+                 'createdAt', 'updatedAt'
+               ]) &&
+               connectionId is string && connectionId.size() > 0 &&
+               acceptedEmployeeConnection(connectionId);
+      }
       allow get: if isSignedIn() &&
-                    resource.data.ownerId == request.auth.uid;
+                    (resource.data.ownerId == request.auth.uid ||
+                     isConnectedEmployee());
       allow list: if isSignedIn() &&
                      request.query.limit <= 10 &&
                      resource.data.ownerId == request.auth.uid;

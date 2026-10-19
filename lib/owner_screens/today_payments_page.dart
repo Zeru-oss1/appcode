@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../models/entitlements.dart';
 
 import '../core/core/app_colors.dart';
-import '../services/payment_limit_service.dart';
+
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
 import 'widgets/premium/upgrade_bottom_sheet.dart';
@@ -56,8 +58,91 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const Color textColor = AppColors.black;
 
-  // ── PaymentLimitService — "ሰራተኛ ይመዝግቡ" limit check ────────
-  final _limitService = PaymentLimitService();
+  final _entitlementsService = EntitlementsService();
+  late final int _premiumSessionGeneration;
+  late final String _premiumSessionUid;
+
+  bool get _hasCurrentPremiumSession =>
+      _premiumSessionUid.isNotEmpty &&
+      _premiumSessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'owner' &&
+      AppSession.authUid == _premiumSessionUid &&
+      FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  Entitlements get _scopedEntitlements {
+    try {
+      return _hasCurrentPremiumSession
+          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          : Entitlements.free;
+    } catch (e) {
+      debugPrint('[TodayPaymentsPage] entitlement read failed: ${e.runtimeType}');
+      return Entitlements.free;
+    }
+  }
+
+  void _initScopedEntitlements() {
+    try {
+      final businessId = AppSession.businessId.trim();
+      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
+        // Starts the shared listener; does not imply the grant has loaded.
+        _entitlementsService.init(businessId);
+      }
+    } catch (e) {
+      debugPrint('[TodayPaymentsPage] entitlement init failed: ${e.runtimeType}');
+    }
+  }
+
+  StreamSubscription<Entitlements>? _entitlementSub;
+  StreamSubscription<User?>? _premiumAuthSub;
+  bool _entitlementStreamFailed = false;
+
+  Entitlements get _entitlements => _entitlementStreamFailed
+      ? Entitlements.free
+      : _scopedEntitlements;
+
+  void _refreshEntitlements({bool failed = false}) {
+    if (!mounted) return;
+    setState(() {
+      _entitlementStreamFailed = failed;
+    });
+  }
+
+  void _listenToEntitlements() {
+    _premiumSessionGeneration = AppSession.scopeGeneration;
+    _premiumSessionUid =
+        FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    _initScopedEntitlements();
+    try {
+      _entitlementSub = _entitlementsService.stream.listen(
+        // Ignore queued payloads; render the current session-scoped value.
+        (_) => _refreshEntitlements(),
+        onError: (Object e) {
+          debugPrint('[TodayPaymentsPage] entitlement stream failed: ${e.runtimeType}');
+          _refreshEntitlements(failed: true);
+        },
+      );
+      _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
+        (_) => _refreshEntitlements(),
+        onError: (Object e) {
+          debugPrint('[TodayPaymentsPage] auth stream failed: ${e.runtimeType}');
+          _refreshEntitlements(failed: true);
+        },
+      );
+    } catch (e) {
+      debugPrint('[TodayPaymentsPage] entitlement setup failed: ${e.runtimeType}');
+      _entitlementStreamFailed = true;
+    }
+  }
+
+  Future<void> _cancelEntitlementSubscription(
+    StreamSubscription<dynamic>? subscription,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } catch (e) {
+      debugPrint('[TodayPaymentsPage] entitlement cancel failed: ${e.runtimeType}');
+    }
+  }
 
   final ScrollController _scrollController = ScrollController();
 
@@ -109,7 +194,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _reloadLedger();
+    if (state == AppLifecycleState.resumed) {
+      _initScopedEntitlements();
+      _refreshEntitlements();
+      _reloadLedger();
+    }
   }
 
   // 1,234.50 style; integer math only (Rule 5).
@@ -126,6 +215,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   @override
   void initState() {
     super.initState();
+    _listenToEntitlements();
     _successBannerController = AnimationController(
       duration: const Duration(milliseconds: 300),
       vsync: this,
@@ -166,6 +256,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_cancelEntitlementSubscription(_entitlementSub));
+    unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
+    // The shared EntitlementsService is owned by AppSession, not this route.
     _syncTickSub?.cancel();
     _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
@@ -209,7 +302,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   void _onAddEmployeeFromHome() {
     final int employeeCount = widget.employees.length;
     // O43 / D9: Free 1 · Premium 2 from Entitlements (legacy flag not used here).
-    final entitlements = EntitlementsService().current;
+    _initScopedEntitlements();
+    final entitlements = _entitlements;
     final bool isPremium = entitlements.isPremium;
     final int employeeLimit = entitlements.maxEmployees;
     final bool limitReached = employeeCount >= employeeLimit;
@@ -449,8 +543,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 300),
                             padding: EdgeInsets.symmetric(
-                              horizontal: widget.isPremium ? 10 : 12,
-                              vertical: widget.isPremium ? 8 : 8,
+                              horizontal: _entitlements.isPremium ? 10 : 12,
+                              vertical: _entitlements.isPremium ? 8 : 8,
                             ),
                             decoration: BoxDecoration(
                               color: AppColors.premium,
@@ -465,7 +559,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                                 ),
                               ],
                             ),
-                            child: widget.isPremium
+                            child: _entitlements.isPremium
                                 ? const Icon(
                                     Icons.star_rounded,
                                     color: AppColors.white,
@@ -621,7 +715,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: BankChipsSection(
                         isAmharic: isAmharic,
-                        isPremium: _limitService.isPremium,
+                        isPremium: _entitlements.isPremium,
                         onPremiumTap: () {
                           // Show bottom sheet instead of going to full page
                           showUpgradeBottomSheet(

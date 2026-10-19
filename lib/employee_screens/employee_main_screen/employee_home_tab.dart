@@ -70,8 +70,40 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   final _transactionService = SharedTransactionService();
   final _entitlementsService = EntitlementsService();
 
-  int get _dailyLimit => _entitlementsService.current.dailyPaymentLimit;
-  bool get _isPremium => _entitlementsService.current.isPremium;
+  bool _submitting = false;
+  bool _confirming = false;
+  int get _dailyLimit => _transactionService.currentLimit;
+  bool get _isPremium => _transactionService.isPremium;
+
+  void _showEntitlementsUnavailable() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          widget.isAmharic
+              ? 'የአገልግሎት መረጃ አልተጫነም። ኢንተርኔት አረጋግጠው ድጋሚ ይሞክሩ።'
+              : 'Plan unavailable. Check your connection and retry; pending requests are kept.',
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _prepareEntitlements() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final generation = AppSession.scopeGeneration;
+    final ready = await _transactionService.prepareEntitlements();
+    if (!mounted) return false;
+    if (!ready ||
+        uid == null ||
+        uid != FirebaseAuth.instance.currentUser?.uid ||
+        generation != AppSession.scopeGeneration) {
+      _showEntitlementsUnavailable();
+      return false;
+    }
+    setState(() {});
+    return true;
+  }
+
   int get _activePendingCount {
     final now = DateTime.now();
     return _pendingQueue.where((p) => p.holdsActiveSlotAt(now)).length;
@@ -81,9 +113,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   void initState() {
     super.initState();
     _transactionService.seedDemoData(widget.employeeName, widget.employeePhone);
-    if (AppSession.businessId.isNotEmpty) {
-      _entitlementsService.init(AppSession.businessId);
-    }
+    // Bind the accepted employee invitation; never initialize a cached scope.
+    unawaited(_transactionService.prepareEntitlements());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
@@ -387,168 +418,185 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // Payment Input submit
   // ══════════════════════════════════════════════════════════════
   Future<void> _submitPayment() async {
-    final amountStr = _amountController.text.trim();
+    if (_submitting) return;
+    _submitting = true;
+    final submitUid = FirebaseAuth.instance.currentUser?.uid;
+    final submitGeneration = AppSession.scopeGeneration;
+    try {
+      final amountStr = _amountController.text.trim();
 
-    // Parse amount
-    final amount = InputValidator.parseAmount(amountStr);
+      // Parse amount
+      final amount = InputValidator.parseAmount(amountStr);
 
-    if (amount == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(
-            widget.isAmharic
-                ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
-                : 'Please enter a valid number',
+      if (amount == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(
+              widget.isAmharic
+                  ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
+                  : 'Please enter a valid number',
+            ),
           ),
-        ),
-      );
-      return;
-    }
-
-    final int amountMinor = (amount * 100).round();
-
-    // Validate amount against MASTER_GUIDE §5.5.2 & D7 (10 ETB .. 50,000 ETB)
-    if (!InputValidator.isValidAmount(amount) ||
-        amountMinor < PaymentRequest.minAmountMinor ||
-        amountMinor > PaymentRequest.maxAmountMinor) {
-      String errorMsg;
-      if (amountMinor < PaymentRequest.minAmountMinor) {
-        errorMsg = widget.isAmharic
-            ? 'የክፍያ መጠን ቢያንስ 10 ብር መሆን አለበት'
-            : 'Amount must be at least 10 ETB';
-      } else if (amountMinor > PaymentRequest.maxAmountMinor) {
-        errorMsg = widget.isAmharic
-            ? 'የክፍያ መጠን ከ 50,000 ብር በላይ ሊሆን አይችልም'
-            : 'Amount cannot exceed 50,000 ETB';
-      } else {
-        errorMsg = widget.isAmharic
-            ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'
-            : 'Please enter a valid amount';
+        );
+        return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(errorMsg),
-        ),
-      );
-      return;
-    }
+      final int amountMinor = (amount * 100).round();
 
-    // Sanitize note (XSS prevention)
-    final rawNote = _noteController.text.trim();
-    final note = InputValidator.sanitizeText(rawNote);
+      // Validate amount against MASTER_GUIDE §5.5.2 & D7 (10 ETB .. 50,000 ETB)
+      if (!InputValidator.isValidAmount(amount) ||
+          amountMinor < PaymentRequest.minAmountMinor ||
+          amountMinor > PaymentRequest.maxAmountMinor) {
+        String errorMsg;
+        if (amountMinor < PaymentRequest.minAmountMinor) {
+          errorMsg = widget.isAmharic
+              ? 'የክፍያ መጠን ቢያንስ 10 ብር መሆን አለበት'
+              : 'Amount must be at least 10 ETB';
+        } else if (amountMinor > PaymentRequest.maxAmountMinor) {
+          errorMsg = widget.isAmharic
+              ? 'የክፍያ መጠን ከ 50,000 ብር በላይ ሊሆን አይችልም'
+              : 'Amount cannot exceed 50,000 ETB';
+        } else {
+          errorMsg = widget.isAmharic
+              ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'
+              : 'Please enter a valid amount';
+        }
 
-    // ── Max 3 concurrent active PaymentRequests per employee (RDP §8.7) ──
-    if (_activePendingCount >=
-        Entitlements.maxConcurrentActiveRequestsPerEmployee) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(
-            widget.isAmharic
-                ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
-                : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(errorMsg),
           ),
-        ),
-      );
-      return;
-    }
+        );
+        return;
+      }
 
-    // ── Hard block — limit ሙሉ ────────────────────────────────
-    final usedCount = _transactionService.usedCount;
-    final limitCount = _dailyLimit;
-    if (usedCount >= limitCount) {
-      showPaymentLimitExceededSheet(
-        context: context,
-        isAmharic: widget.isAmharic,
-        usedCount: usedCount,
-        limitCount: limitCount,
-        isPremium: _isPremium,
-        onSeePlans: _openPremiumFlow,
-        isHardBlock: true,
-      );
-      return;
-    }
+      // Sanitize note (XSS prevention)
+      final rawNote = _noteController.text.trim();
+      final note = InputValidator.sanitizeText(rawNote);
 
-    // ── Soft warning — ከ 3 ቀሪ ሲቀር አስጠንቅቃ (ክፍያ ግን ይሄዳል) ──
-    final remainingSlots = limitCount - usedCount;
-    if (remainingSlots <= 3) {
-      showPaymentLimitExceededSheet(
-        context: context,
-        isAmharic: widget.isAmharic,
-        usedCount: usedCount,
-        limitCount: limitCount,
-        isPremium: _isPremium,
-        onSeePlans: _openPremiumFlow,
-        isHardBlock: false,
-      );
-      // Soft warning ላይ ክፍያ ይቀጥላል — return የለም
-    }
-
-    // ── Pre-submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md) ──
-    // ── Online only: offline must not create a request that goes nowhere ──
-    final ownerContact = await _fetchOwnerContactOnline();
-    if (!mounted) return;
-    if (ownerContact == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(
-            widget.isAmharic
-                ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+      // ── Max 3 concurrent active PaymentRequests per employee (RDP §8.7) ──
+      if (_activePendingCount >=
+          Entitlements.maxConcurrentActiveRequestsPerEmployee) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(
+              widget.isAmharic
+                  ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
+                  : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+            ),
           ),
-        ),
-      );
-      return;
-    }
+        );
+        return;
+      }
 
-    final confirmed = await _showOwnerVerificationDialog(ownerContact);
-    if (!mounted) return;
-    if (!confirmed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: Colors.orange,
-          content: Text(
-            widget.isAmharic ? 'ክፍያ አልተመዘገበም' : 'Payment request cancelled',
+      if (!await _prepareEntitlements()) return;
+      if (!mounted) return;
+      // ── Hard block — limit ሙሉ ────────────────────────────────
+      final usedCount = _transactionService.usedCount;
+      final limitCount = _dailyLimit;
+      if (usedCount >= limitCount) {
+        showPaymentLimitExceededSheet(
+          context: context,
+          isAmharic: widget.isAmharic,
+          usedCount: usedCount,
+          limitCount: limitCount,
+          isPremium: _isPremium,
+          onSeePlans: _openPremiumFlow,
+          isHardBlock: true,
+        );
+        return;
+      }
+
+      // ── Soft warning — ከ 3 ቀሪ ሲቀር አስጠንቅቃ (ክፍያ ግን ይሄዳል) ──
+      final remainingSlots = limitCount - usedCount;
+      if (remainingSlots <= 3) {
+        showPaymentLimitExceededSheet(
+          context: context,
+          isAmharic: widget.isAmharic,
+          usedCount: usedCount,
+          limitCount: limitCount,
+          isPremium: _isPremium,
+          onSeePlans: _openPremiumFlow,
+          isHardBlock: false,
+        );
+        // Soft warning ላይ ክፍያ ይቀጥላል — return የለም
+      }
+
+      // ── Pre-submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md) ──
+      // ── Online only: offline must not create a request that goes nowhere ──
+      final ownerContact = await _fetchOwnerContactOnline();
+      if (!mounted) return;
+      if (ownerContact == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(
+              widget.isAmharic
+                  ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                  : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+            ),
           ),
-        ),
+        );
+        return;
+      }
+
+      final confirmed = await _showOwnerVerificationDialog(ownerContact);
+      if (!mounted) return;
+      if (!confirmed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Colors.orange,
+            content: Text(
+              widget.isAmharic ? 'ክፍያ አልተመዘገበም' : 'Payment request cancelled',
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (submitUid != FirebaseAuth.instance.currentUser?.uid ||
+          submitGeneration != AppSession.scopeGeneration ||
+          !await _prepareEntitlements()) {
+        return;
+      }
+      if (!mounted) return;
+
+      // ── ወረፋ ላይ ጨምር ──────────────────────────────────────────
+      _queueCounter += 1;
+      final now = DateTime.now();
+      final payment = PendingPayment(
+        id: now.millisecondsSinceEpoch.toString(),
+        amountMinor: amountMinor,
+        note: note, // Sanitized note
+        queueNumber: _queueCounter,
+        createdAt: now,
+        expiresAt: now.add(_pendingTimeout),
+        initialWait: _firstWait,
+        // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
+        cashierId: widget.employeePhone,
+        cashierName: widget.employeeName,
       );
-      return;
+
+      setState(() => _pendingQueue.add(payment));
+      _pendingListKey.currentState?.insertItem(
+        _pendingQueue.length - 1,
+        duration: const Duration(milliseconds: 300),
+      );
+
+      _amountController.clear();
+      _noteController.clear();
+      FocusScope.of(context).unfocus();
+    } finally {
+      _submitting = false;
     }
-
-    // ── ወረፋ ላይ ጨምር ──────────────────────────────────────────
-    _queueCounter += 1;
-    final now = DateTime.now();
-    final payment = PendingPayment(
-      id: now.millisecondsSinceEpoch.toString(),
-      amountMinor: amountMinor,
-      note: note, // Sanitized note
-      queueNumber: _queueCounter,
-      createdAt: now,
-      expiresAt: now.add(_pendingTimeout),
-      initialWait: _firstWait,
-      // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
-      cashierId: widget.employeePhone,
-      cashierName: widget.employeeName,
-    );
-
-    setState(() => _pendingQueue.add(payment));
-    _pendingListKey.currentState?.insertItem(
-      _pendingQueue.length - 1,
-      duration: const Duration(milliseconds: 300),
-    );
-
-    _amountController.clear();
-    _noteController.clear();
-    FocusScope.of(context).unfocus();
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -666,82 +714,117 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     required String senderName,
     required String bankTag,
   }) async {
-    if (index < 0 || index >= _pendingQueue.length) return;
-    final payment = _pendingQueue[index];
-    if (payment.status == PendingPaymentStatus.confirmed ||
-        payment.status == PendingPaymentStatus.cancelled) {
-      return;
-    }
-    final statusBeforeConfirm = payment.status;
+    if (_confirming) return;
+    _confirming = true;
+    final confirmUid = FirebaseAuth.instance.currentUser?.uid;
+    final confirmGeneration = AppSession.scopeGeneration;
+    try {
+      if (index < 0 || index >= _pendingQueue.length) return;
+      final payment = _pendingQueue[index];
+      if (payment.status == PendingPaymentStatus.confirmed ||
+          payment.status == PendingPaymentStatus.cancelled) {
+        return;
+      }
+      final statusBeforeConfirm = payment.status;
+      if (!await _prepareEntitlements()) return;
+      if (!mounted ||
+          !_pendingQueue.contains(payment) ||
+          payment.status != statusBeforeConfirm) {
+        return;
+      }
 
-    // ── Limit re-check — ክፍያ ለማረጋገጥ ሲሞከር limit ደርሷል ──────
-    if (_transactionService.usedCount >= _dailyLimit) {
-      showPaymentLimitExceededSheet(
-        context: context,
-        isAmharic: widget.isAmharic,
-        usedCount: _transactionService.usedCount,
-        limitCount: _dailyLimit,
-        isPremium: _isPremium,
-        onSeePlans: _openPremiumFlow,
-        isHardBlock: true,
+      // ── Limit re-check — ክፍያ ለማረጋገጥ ሲሞከር limit ደርሷል ──────
+      if (_transactionService.usedCount >= _dailyLimit) {
+        showPaymentLimitExceededSheet(
+          context: context,
+          isAmharic: widget.isAmharic,
+          usedCount: _transactionService.usedCount,
+          limitCount: _dailyLimit,
+          isPremium: _isPremium,
+          onSeePlans: _openPremiumFlow,
+          isHardBlock: true,
+        );
+        return;
+      }
+
+      setState(() => payment.status = PendingPaymentStatus.confirmed);
+
+      await Future.delayed(const Duration(milliseconds: 900));
+      if (!mounted) return;
+
+      if (confirmUid != FirebaseAuth.instance.currentUser?.uid ||
+          confirmGeneration != AppSession.scopeGeneration) {
+        if (_pendingQueue.contains(payment)) {
+          setState(() => payment.status = statusBeforeConfirm);
+        }
+        return;
+      }
+      if (!_pendingQueue.contains(payment)) return;
+
+      final transaction = CompletedTransaction(
+        id: payment.id,
+        senderName: senderName,
+        refNumber:
+            'REF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
+        bankTag: bankTag,
+        amount: payment.amount,
+        time: DateTime.now(),
+        cashierId: payment.cashierId,
+        cashierName: payment.cashierName,
       );
-      return;
-    }
 
-    setState(() => payment.status = PendingPaymentStatus.confirmed);
-
-    await Future.delayed(const Duration(milliseconds: 900));
-    if (!mounted) return;
-
-    final currentIndex = _pendingQueue.indexWhere((p) => p.id == payment.id);
-    if (currentIndex == -1) return;
-
-    final transaction = CompletedTransaction(
-      id: payment.id,
-      senderName: senderName,
-      refNumber:
-          'REF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-      bankTag: bankTag,
-      amount: payment.amount,
-      time: DateTime.now(),
-      cashierId: payment.cashierId,
-      cashierName: payment.cashierName,
-    );
-
-    // ── addTransaction — limit check + Firestore write ─────────
-    // ownerUid: TODO(Firebase) — Firebase Auth UID ሲያዝ ሙሌ
-    final result = await _transactionService.addTransaction(
-      transaction,
-      ownerUid: null, // null = demo mode, Firestore skip
-    );
-
-    if (!mounted) return;
-
-    if (result == TransactionAddResult.limitReached) {
-      // ሁኔታ: confirm እና add መካከል limit ሞላ (edge case)
-      setState(() => payment.status = statusBeforeConfirm);
-      showPaymentLimitExceededSheet(
-        context: context,
-        isAmharic: widget.isAmharic,
-        usedCount: _transactionService.usedCount,
-        limitCount: _dailyLimit,
-        isPremium: _isPremium,
-        onSeePlans: _openPremiumFlow,
-        isHardBlock: true,
+      // ── addTransaction — limit check + Firestore write ─────────
+      // ownerUid: TODO(Firebase) — Firebase Auth UID ሲያዝ ሙሌ
+      final result = await _transactionService.addTransaction(
+        transaction,
+        ownerUid: null, // null = demo mode, Firestore skip
       );
-      return;
+
+      if (!mounted) return;
+
+      if (result == TransactionAddResult.notReady ||
+          result == TransactionAddResult.firestoreError) {
+        if (_pendingQueue.contains(payment)) {
+          setState(() => payment.status = statusBeforeConfirm);
+        }
+        _showEntitlementsUnavailable();
+        return;
+      }
+      if (result == TransactionAddResult.limitReached) {
+        // ሁኔታ: confirm እና add መካከል limit ሞላ (edge case)
+        setState(() => payment.status = statusBeforeConfirm);
+        showPaymentLimitExceededSheet(
+          context: context,
+          isAmharic: widget.isAmharic,
+          usedCount: _transactionService.usedCount,
+          limitCount: _dailyLimit,
+          isPremium: _isPremium,
+          onSeePlans: _openPremiumFlow,
+          isHardBlock: true,
+        );
+        return;
+      }
+
+      // The queue may change while plan/payment preparation is awaited.
+      if (confirmUid != FirebaseAuth.instance.currentUser?.uid ||
+          confirmGeneration != AppSession.scopeGeneration) {
+        return;
+      }
+      final currentIndex = _pendingQueue.indexOf(payment);
+      if (currentIndex == -1) return;
+      // ── ስኬት — ከ pending ወረፋ አስወግድ ──────────────────────────
+      setState(() => _pendingQueue.removeAt(currentIndex));
+      _pendingListKey.currentState?.removeItem(
+        currentIndex,
+        (context, animation) => _buildPendingCardAnimated(payment, animation),
+        duration: const Duration(milliseconds: 300),
+      );
+
+      // UI ዝናብ (count badge ይዘምናል)
+      setState(() {});
+    } finally {
+      _confirming = false;
     }
-
-    // ── ስኬት — ከ pending ወረፋ አስወግድ ──────────────────────────
-    setState(() => _pendingQueue.removeAt(currentIndex));
-    _pendingListKey.currentState?.removeItem(
-      currentIndex,
-      (context, animation) => _buildPendingCardAnimated(payment, animation),
-      duration: const Duration(milliseconds: 300),
-    );
-
-    // UI ዝናብ (count badge ይዘምናል)
-    setState(() {});
   }
 
   // ══════════════════════════════════════════════════════════════

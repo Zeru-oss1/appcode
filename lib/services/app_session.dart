@@ -1,6 +1,9 @@
 // TODO: Replace SharedPreferences with Firebase Auth/Firestore later.
 
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'employee_entitlement_scope.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -71,6 +74,162 @@ class AppSession {
   );
   static const int _maxNativeCleanupAttempts = 3;
   static const Duration _scopeRecoveryTimeout = Duration(seconds: 10);
+
+  static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+  _employeeScopeSubscription;
+  static Future<bool>? _employeeScopeBinding;
+  static String? _employeeScopeUid;
+  static int _employeeScopeToken = 0;
+  static String? _employeeScopeBusinessId;
+  static int? _employeeScopeGeneration;
+
+  static void _stopEmployeeEntitlementScope() {
+    ++_employeeScopeToken;
+    _employeeScopeBinding = null;
+    _employeeScopeUid = null;
+    _employeeScopeBusinessId = null;
+    _employeeScopeGeneration = null;
+    final subscription = _employeeScopeSubscription;
+    _employeeScopeSubscription = null;
+    if (role == 'employee') businessId = '';
+    if (subscription != null) {
+      unawaited(_cancelEmployeeScopeSubscription(subscription));
+    }
+  }
+
+  static Future<void> _cancelEmployeeScopeSubscription(
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>> subscription,
+  ) async {
+    try {
+      await subscription.cancel();
+    } catch (e) {
+      debugPrint('[AppSession] employee scope cancel failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Server-confirm the current employee's invitation before reading a plan.
+  /// At most one bind is in flight; no payment polling or repeated profile writes.
+  static Future<bool> ensureEmployeeEntitlementScope() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || role != 'employee' || authUid != user.uid) {
+      return Future.value(false);
+    }
+    if (_employeeScopeUid == user.uid &&
+        _employeeScopeGeneration == scopeGeneration) {
+      final pending = _employeeScopeBinding;
+      if (pending != null) return pending;
+      if (_employeeScopeSubscription != null &&
+          _employeeScopeBusinessId == businessId &&
+          businessId.isNotEmpty) {
+        return Future.value(true);
+      }
+    }
+    _stopEmployeeEntitlementScope();
+    final token = _employeeScopeToken;
+    final generation = scopeGeneration;
+    final uid = user.uid;
+    final phone = user.phoneNumber ?? '';
+    _employeeScopeUid = uid;
+    _employeeScopeGeneration = generation;
+    bool isCurrent() =>
+        token == _employeeScopeToken &&
+        generation == scopeGeneration &&
+        role == 'employee' &&
+        authUid == uid &&
+        FirebaseAuth.instance.currentUser?.uid == uid;
+    final pending = _bindEmployeeEntitlementScope(uid, phone, isCurrent);
+    _employeeScopeBinding = pending;
+    // The implementation contains its failures; this continuation cannot throw.
+    unawaited(
+      pending.then((_) {
+        if (token == _employeeScopeToken) _employeeScopeBinding = null;
+      }),
+    );
+    return pending;
+  }
+
+  static Future<bool> _bindEmployeeEntitlementScope(
+    String uid,
+    String phone,
+    bool Function() isCurrent,
+  ) async {
+    try {
+      final db = FirebaseFirestore.instance;
+      final invitations = await db
+          .collection('connections')
+          .where('employeeUid', isEqualTo: uid)
+          .where('status', isEqualTo: 'accepted')
+          .limit(2)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_scopeRecoveryTimeout);
+      if (!isCurrent() || invitations.docs.length != 1) return false;
+      final doc = invitations.docs.single;
+      final scope = EmployeeEntitlementScope.fromConnection(
+        connectionId: doc.id,
+        data: doc.data(),
+        authUid: uid,
+        verifiedPhone: phone,
+      );
+      if (scope == null) return false;
+      // Only a selector. Rules independently validate the live connection,
+      // authenticated UID, OTP phone, business ID and actual business owner.
+      final profileRef = db.collection('users').doc(uid);
+      final profile = await profileRef
+          .get(const GetOptions(source: Source.server))
+          .timeout(_scopeRecoveryTimeout);
+      if (!isCurrent() || profile.data()?['role'] != 'employee') return false;
+      if (profile.data()?['entitlementConnectionId'] != scope.connectionId) {
+        await profileRef
+            .update({'entitlementConnectionId': scope.connectionId})
+            .timeout(_scopeRecoveryTimeout);
+      }
+      if (!isCurrent()) return false;
+      _employeeScopeBusinessId = scope.businessId;
+      businessId = scope.businessId;
+      // Memory-only: a restart must re-confirm the invitation, not trust prefs.
+      _employeeScopeSubscription = doc.reference
+          .snapshots(includeMetadataChanges: true)
+          .listen(
+            (snapshot) {
+              if (!isCurrent() || snapshot.metadata.isFromCache) return;
+              final current = EmployeeEntitlementScope.fromConnection(
+                connectionId: snapshot.id,
+                data: snapshot.data(),
+                authUid: uid,
+                verifiedPhone: phone,
+              );
+              if (current == null ||
+                  current.businessId != scope.businessId ||
+                  current.ownerUid != scope.ownerUid) {
+                _stopEmployeeEntitlementScope();
+                EntitlementsService().stop();
+              }
+            },
+            onError: (Object e) {
+              if (!isCurrent()) return;
+              debugPrint(
+                '[AppSession] employee scope listener failed: ${e.runtimeType}',
+              );
+              _stopEmployeeEntitlementScope();
+              EntitlementsService().stop();
+            },
+            onDone: () {
+              if (!isCurrent()) return;
+              _stopEmployeeEntitlementScope();
+              EntitlementsService().stop();
+            },
+          );
+      EntitlementsService().init(scope.businessId);
+      return isCurrent();
+    } catch (e) {
+      debugPrint('[AppSession] employee scope bind failed: ${e.runtimeType}');
+      if (isCurrent()) {
+        _stopEmployeeEntitlementScope();
+        EntitlementsService().stop();
+      }
+      return false;
+    }
+  }
 
   // ─── hasSavedUser ─────────────────────────────────────────────────────────
   /// true = PIN + phoneNumber ሁለቱም ተቀምጠዋል → PinLoginScreen አሳይ (FLOW B)
@@ -155,6 +314,7 @@ class AppSession {
   /// try/catch ግዴታ ነው፦ listener teardown ቢወድቅ logout መቆም የለበትም።
   /// ባዶ catch የተከለከለ — ሁሌም log (Rule 8)። log ላይ payload/raw SMS አይገባም።
   static void _stopPaymentListeners(String reason) {
+    _stopEmployeeEntitlementScope();
     try {
       PaymentMessagesService().stop();
       debugPrint('[AppSession] Firestore payment listener stopped — $reason');
@@ -255,11 +415,15 @@ class AppSession {
     final generation = scopeGeneration;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || role != 'owner') {
-      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NOT_OWNER_SESSION');
+      debugPrint(
+        '[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NOT_OWNER_SESSION',
+      );
       return false;
     }
     if (authUid.isNotEmpty && authUid != user.uid) {
-      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_REJECTED reason=AUTH_UID_MISMATCH');
+      debugPrint(
+        '[AppSession] CAPTURE_SCOPE_BIND_REJECTED reason=AUTH_UID_MISMATCH',
+      );
       return false;
     }
 
@@ -280,7 +444,9 @@ class AppSession {
         return false;
       }
       if (recovered == null || recovered.isEmpty) {
-        debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NO_BUSINESS');
+        debugPrint(
+          '[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=NO_BUSINESS',
+        );
         return false;
       }
       businessId = recovered;
@@ -316,7 +482,9 @@ class AppSession {
       debugPrint('[AppSession] CAPTURE_SCOPE_BIND_FAILED code=${e.code}');
       return false;
     } catch (e) {
-      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_FAILED error=${e.runtimeType}');
+      debugPrint(
+        '[AppSession] CAPTURE_SCOPE_BIND_FAILED error=${e.runtimeType}',
+      );
       return false;
     }
   }
@@ -344,7 +512,9 @@ class AppSession {
     try {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
-      debugPrint('[AppSession] SIGN_OUT_FIREBASE_FAILED error=${e.runtimeType}');
+      debugPrint(
+        '[AppSession] SIGN_OUT_FIREBASE_FAILED error=${e.runtimeType}',
+      );
       return const FullSignOutResult(
         firebaseSignedOut: false,
         localCleanupComplete: false,
@@ -362,7 +532,9 @@ class AppSession {
       prefsCleared = await prefs.remove(keyBusinessId);
     } catch (e) {
       prefsCleared = false;
-      debugPrint('[AppSession] SIGN_OUT_PREFS_CLEAR_FAILED error=${e.runtimeType}');
+      debugPrint(
+        '[AppSession] SIGN_OUT_PREFS_CLEAR_FAILED error=${e.runtimeType}',
+      );
     }
     businessId = '';
 
@@ -402,7 +574,9 @@ class AppSession {
     scopeGeneration++;
     final nativeCleared = await _clearNativeCaptureScope('deleteAccount()');
     if (!nativeCleared) {
-      debugPrint('[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE');
+      debugPrint(
+        '[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE',
+      );
     }
 
     final prefs = await SharedPreferences.getInstance();

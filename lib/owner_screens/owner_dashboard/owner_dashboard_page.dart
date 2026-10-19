@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../models/entitlements.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
@@ -44,6 +46,40 @@ class OwnerDashboardPage extends StatefulWidget {
 }
 
 class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
+  final _entitlementsService = EntitlementsService();
+  late final int _premiumSessionGeneration;
+  late final String _premiumSessionUid;
+
+  bool get _hasCurrentPremiumSession =>
+      _premiumSessionUid.isNotEmpty &&
+      _premiumSessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'owner' &&
+      AppSession.authUid == _premiumSessionUid &&
+      FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  Entitlements get _scopedEntitlements {
+    try {
+      return _hasCurrentPremiumSession
+          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          : Entitlements.free;
+    } catch (e) {
+      debugPrint('[OwnerDashboardPage] entitlement read failed: ${e.runtimeType}');
+      return Entitlements.free;
+    }
+  }
+
+  void _initScopedEntitlements() {
+    try {
+      final businessId = AppSession.businessId.trim();
+      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
+        // Starts the shared listener; does not imply the grant has loaded.
+        _entitlementsService.init(businessId);
+      }
+    } catch (e) {
+      debugPrint('[OwnerDashboardPage] entitlement init failed: ${e.runtimeType}');
+    }
+  }
+
   late final TextEditingController _businessNameController;
   final List<Map<String, dynamic>> _employees = [];
   StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
@@ -70,6 +106,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   @override
   void initState() {
     super.initState();
+    _premiumSessionGeneration = AppSession.scopeGeneration;
+    _premiumSessionUid =
+        FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    _initScopedEntitlements();
     _businessNameController = TextEditingController(text: widget.businessName);
     _employees.add({'controller': TextEditingController(), 'status': 'input'});
     _startListeningToConnections();
@@ -348,7 +388,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   // O43 / D9: employee limit comes from Entitlements (Free 1 · Premium 2),
   // never from hardcoded numbers or the legacy PaymentLimitService flag.
   void _addEmployeeSlot() {
-    final limit = EntitlementsService().current.maxEmployees;
+    _initScopedEntitlements();
+    final limit = _scopedEntitlements.maxEmployees;
 
     if (_employees.length < limit) {
       setState(() {

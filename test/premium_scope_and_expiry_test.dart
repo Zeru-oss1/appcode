@@ -139,6 +139,7 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     expect(service.currentForBusiness('B').isPremium, isTrue);
     expect(service.currentForBusiness('A').isPremium, isFalse);
+    service.stop(); // Dispose the new grant's timer before widget invariants.
   });
 
   testWidgets('synchronous source setup failure is contained and Free', (
@@ -176,7 +177,8 @@ void main() {
     await tester.pump();
     expect(observed, isNotEmpty);
     expect(observed.every((premium) => !premium), isTrue);
-    await listener.cancel();
+    await tester.runAsync(() => listener.cancel());
+    service.stop();
   });
 
   testWidgets('scope missing first can recover without remounting consumer', (
@@ -191,7 +193,8 @@ void main() {
     source.add('B', _premium(clock.now.add(const Duration(days: 2))));
     await tester.pump();
     expect(observed.last, isTrue);
-    await listener.cancel();
+    await tester.runAsync(() => listener.cancel());
+    service.stop();
   });
 
   testWidgets('upstream error clears Premium and cancels expiry work', (
@@ -210,9 +213,8 @@ void main() {
     service.init('A');
     source.add('A', _premium(clock.now.add(const Duration(days: 2))));
     await tester.pump();
-    final closed = source.controllers['A']!.close();
+    await tester.runAsync(() => source.controllers['A']!.close());
     await tester.pump();
-    await closed;
     expect(service.current.isPremium, isFalse);
   });
 

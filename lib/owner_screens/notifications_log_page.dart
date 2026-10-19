@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../models/entitlements.dart';
 
 import '../core/core/app_colors.dart';
 import '../services/bank_filter_service.dart';
@@ -8,9 +10,10 @@ import 'widgets/messages/messages_stats_strip.dart';
 import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
-import '../services/payment_limit_service.dart';
+
 import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
+import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
@@ -32,7 +35,114 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   final TextEditingController _searchController = TextEditingController();
   final _bankService = BankFilterService();
-  final _limitService = PaymentLimitService();
+  final _entitlementsService = EntitlementsService();
+  late final int _premiumSessionGeneration;
+  late final String _premiumSessionUid;
+
+  bool get _hasCurrentPremiumSession =>
+      _premiumSessionUid.isNotEmpty &&
+      _premiumSessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'owner' &&
+      AppSession.authUid == _premiumSessionUid &&
+      FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  Entitlements get _scopedEntitlements {
+    try {
+      return _hasCurrentPremiumSession
+          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          : Entitlements.free;
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] entitlement read failed: ${e.runtimeType}');
+      return Entitlements.free;
+    }
+  }
+
+  void _initScopedEntitlements() {
+    try {
+      final businessId = AppSession.businessId.trim();
+      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
+        // Starts the shared listener; does not imply the grant has loaded.
+        _entitlementsService.init(businessId);
+      }
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] entitlement init failed: ${e.runtimeType}');
+    }
+  }
+
+  StreamSubscription<Entitlements>? _entitlementSub;
+  StreamSubscription<User?>? _premiumAuthSub;
+  bool _entitlementStreamFailed = false;
+  bool _lastNotifiedPremium = false;
+
+  Entitlements get _entitlements => _entitlementStreamFailed
+      ? Entitlements.free
+      : _scopedEntitlements;
+
+  void _refreshEntitlements({bool failed = false}) {
+    if (!mounted) return;
+    setState(() {
+      _entitlementStreamFailed = failed;
+      if (_selectedFilter != 'all' &&
+          _selectedFilter != 'pending' &&
+          _selectedFilter != 'forwarded' &&
+          !_entitlements.isBankAllowed(_selectedFilter)) {
+        _selectedFilter = 'all';
+      }
+    });
+    final premium = _entitlements.isPremium;
+    final upgraded = !_lastNotifiedPremium && premium;
+    _lastNotifiedPremium = premium;
+    if (upgraded) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.isAmharic
+                ? '🎉 አገልግሎቱ ንቁ ነው! ባንኮቹን ያብሩ'
+                : '🎉 Premium active! Turn on banks',
+          ),
+          backgroundColor: AppColors.success,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _listenToEntitlements() {
+    _premiumSessionGeneration = AppSession.scopeGeneration;
+    _premiumSessionUid =
+        FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    _initScopedEntitlements();
+    try {
+      _entitlementSub = _entitlementsService.stream.listen(
+        // Ignore queued payloads; render the current session-scoped value.
+        (_) => _refreshEntitlements(),
+        onError: (Object e) {
+          debugPrint('[NotificationsLogPage] entitlement stream failed: ${e.runtimeType}');
+          _refreshEntitlements(failed: true);
+        },
+      );
+      _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
+        (_) => _refreshEntitlements(),
+        onError: (Object e) {
+          debugPrint('[NotificationsLogPage] auth stream failed: ${e.runtimeType}');
+          _refreshEntitlements(failed: true);
+        },
+      );
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] entitlement setup failed: ${e.runtimeType}');
+      _entitlementStreamFailed = true;
+    }
+  }
+
+  Future<void> _cancelEntitlementSubscription(
+    StreamSubscription<dynamic>? subscription,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] entitlement cancel failed: ${e.runtimeType}');
+    }
+  }
 
   // Owner income = LOCAL ledger (phone SQLite). Zero Firestore reads.
   final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
@@ -42,12 +152,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   StreamSubscription<void>? _ledgerChangeSub;
   Timer? _minuteTimer; // re-evaluates the pending window (pending -> not forwarded)
 
-  // ✅ Premium Stream
-  late final Stream<bool> _premiumSub; // keeping it simple since it's a broadcast or local state
-
   @override
   void initState() {
     super.initState();
+    _listenToEntitlements();
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
     _minuteTimer = Timer.periodic(
@@ -78,30 +186,15 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     // Fail-closed: if businessId is empty, emits [] and does nothing.
     PaymentMessagesService().init(AppSession.businessId);
 
-    // Listen to premium upgrades to auto-refresh UI
-    _limitService.isPremiumStream.listen((isPremium) {
-      if (mounted) {
-        setState(() {}); // refresh the UI (e.g. unlock banks)
-        if (isPremium) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                widget.isAmharic
-                    ? '🎉 አገልግሎቱ ንቁ ነው! ባንኮቹን ያብሩ'
-                    : '🎉 Premium active! Turn on banks',
-              ),
-              backgroundColor: AppColors.success,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      }
-    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _reloadLedger();
+    if (state == AppLifecycleState.resumed) {
+      _initScopedEntitlements();
+      _refreshEntitlements();
+      _reloadLedger();
+    }
   }
 
   Future<void> _reloadLedger() async {
@@ -122,6 +215,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_cancelEntitlementSubscription(_entitlementSub));
+    unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
+    // The shared EntitlementsService is owned by AppSession, not this route.
     _msgSub?.cancel();
     _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
@@ -222,7 +318,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   void _onBankFilterTap(String bankKey, bool isFree) {
-    final isPremium = _limitService.isPremium;
+    final isPremium = _entitlements.isPremium;
 
     // ── Premium bank ስለሆነ እና user premium ያልሆነ ከሆነ ──
     if (!isFree && !isPremium) {
@@ -385,7 +481,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                   bankFilters: bankFilters,
                   onFilterSelected: (f) => setState(() => _selectedFilter = f),
                   onBankFilterTap: _onBankFilterTap,
-                  isPremium: _limitService.isPremium,
+                  isPremium: _entitlements.isPremium,
                 );
               },
             ),

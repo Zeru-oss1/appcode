@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import '../models/entitlements.dart';
+import '../services/app_session.dart';
+import '../services/entitlements_service.dart';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
 import '../services/payment_limit_service.dart';
@@ -23,6 +28,31 @@ class SharedTransactionService {
   // PaymentLimitService singleton reference
   final _limitService = PaymentLimitService();
 
+  final _entitlementsService = EntitlementsService();
+
+  bool get _hasEntitlementSession {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null &&
+        uid.isNotEmpty &&
+        uid == AppSession.authUid &&
+        (AppSession.role == 'owner' || AppSession.role == 'employee') &&
+        AppSession.businessId.trim().isNotEmpty;
+  }
+
+  Entitlements get _entitlements {
+    try {
+      if (!_hasEntitlementSession) return Entitlements.free;
+      return _entitlementsService.currentForBusiness(AppSession.businessId);
+    } catch (e) {
+      debugPrint(
+        '[SharedTransactionService] entitlement read failed: ${e.runtimeType}',
+      );
+      return Entitlements.free;
+    }
+  }
+
+  Future<bool> prepareEntitlements() => _limitService.prepareEntitlements();
+
   // ─── Getters ───────────────────────────────────────────────────
   List<CompletedTransaction> get allTransactions =>
       List.unmodifiable(_transactions);
@@ -38,15 +68,15 @@ class SharedTransactionService {
 
   // ─── Limit delegation ──────────────────────────────────────────
   /// PaymentLimitService ላሉ properties shortcuts
-  bool get isPremium => _limitService.isPremium;
+  bool get isPremium => _entitlements.isPremium;
   int get usedCount => _limitService.activeCount;
-  int get currentLimit => _limitService.currentLimit;
-  int get remainingSlots => _limitService.remainingSlots;
-  bool get isLimitReached => _limitService.isLimitReached;
+  int get currentLimit => _entitlements.dailyPaymentLimit;
+  int get remainingSlots => (currentLimit - usedCount).clamp(0, currentLimit);
+  bool get isLimitReached => usedCount >= currentLimit;
 
   /// Limit ቅርብ ነው ወይ — ከ 3 ወይም ከ 5% ቀሪ ሲቀር soft warning
   bool get isLimitWarning {
-    final remaining = _limitService.remainingSlots;
+    final remaining = remainingSlots;
     return !isLimitReached && remaining <= 3;
   }
 
@@ -62,8 +92,18 @@ class SharedTransactionService {
     CompletedTransaction transaction, {
     String? ownerUid,
   }) async {
+    final startingUid = FirebaseAuth.instance.currentUser?.uid;
+    final startingGeneration = AppSession.scopeGeneration;
+    final startingRole = AppSession.role;
+    if (!await prepareEntitlements()) return TransactionAddResult.notReady;
+    if (startingUid != FirebaseAuth.instance.currentUser?.uid ||
+        startingUid != AppSession.authUid ||
+        startingGeneration != AppSession.scopeGeneration ||
+        startingRole != AppSession.role) {
+      return TransactionAddResult.notReady;
+    }
     // ── 1. Limit check ─────────────────────────────────────────
-    if (_limitService.isLimitReached) {
+    if (isLimitReached) {
       return TransactionAddResult.limitReached;
     }
 
@@ -82,6 +122,18 @@ class SharedTransactionService {
         cashierName: transaction.cashierName,
       );
 
+      if (result == PaymentAddResult.limitReached ||
+          result == PaymentAddResult.notReady) {
+        // The entitlement may have changed between the two checks.
+        // Remove only this optimistic insertion, not a same-id older record.
+        final index = _transactions.indexWhere(
+          (t) => identical(t, transaction),
+        );
+        if (index >= 0) _transactions.removeAt(index);
+        return result == PaymentAddResult.notReady
+            ? TransactionAddResult.notReady
+            : TransactionAddResult.limitReached;
+      }
       if (result == PaymentAddResult.error) {
         // Firestore write ቢሳካ — in-memory ውስጥ አለ፣ UI ይሰራል
         // ግን Firestore count ቆጠራ ላይ ስህተት ሊኖር ስለሚችል
@@ -166,6 +218,7 @@ class SharedTransactionService {
 /// addTransaction() ውጤት
 // ─────────────────────────────────────────────────────────────────
 enum TransactionAddResult {
+  notReady, // Retryable: do not consume or remove a pending request.
   success, // ሙሉ ስኬት
   limitReached, // Limit ደርሷል — ክፍያ አልተቀበለም
   firestoreError, // In-memory ተቀብሏል ግን Firestore write ሳይሳካ

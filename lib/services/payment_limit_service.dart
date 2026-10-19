@@ -2,52 +2,15 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'bank_filter_service.dart';
+import 'package:flutter/foundation.dart';
+import '../models/entitlements.dart';
+import 'app_session.dart';
+import 'entitlements_service.dart';
 
-/// ─────────────────────────────────────────────────────────────────
-/// PaymentLimitService
-/// ─────────────────────────────────────────────────────────────────
-///
-/// ዋና ሃላፊነቶቹ:
-///   1. ባለቤቱ ፕሪሚየም ነው ወይ — Firestore ከ users/{uid} ያነብባል
-///   2. ክፍያ ቆጠራ — payments/{uid}/records ሰብ-ኮሌክሽን ያነብባል
-///   3. Limit ደርሷል ወይ — Free: 25, Premium: 60
-///   4. አሮጌ ክፍያዎች ማጽዳት — Free: 7 ቀን፣ Premium: 14 ቀን
-///      (Client-side batch delete — Firebase Functions ሳያስፈልግ)
-///   5. Streams — UI Reactive update ለማድረግ
-///
-/// ─── Firestore Structure ────────────────────────────────────────
-///
-///  users/                          ← Collection
-///    {uid}/                        ← Document (ባለቤቱ UID)
-///      isPremium: bool             ← ፕሪሚየም ነው ወይ
-///      premiumPlan: String         ← "monthly" | "quarterly" | "yearly"
-///      premiumStartDate: Timestamp
-///      premiumExpiresAt: Timestamp ← ያለቀ ቀን (null = ያለቀ ጊዜ የለም)
-///      businessName: String
-///      ownerName: String
-///      phone: String
-///
-///      payments/                   ← Sub-Collection
-///        {paymentId}/              ← Document (auto-id)
-///          amount: double
-///          senderName: String
-///          bankTag: String         ← "ቴሌብር" | "CBE" | "Awash" ...
-///          refNumber: String
-///          cashierId: String       ← ሰራተኛ UID ወይም phone
-///          cashierName: String
-///          status: String          ← "success" | "pending" | "expired"
-///          createdAt: Timestamp    ← ለ cleanup ዋና key
-///          shopId: String          ← = owner UID (query ለማቀላጠፍ)
-///
-/// ─── Limit Rules ────────────────────────────────────────────────
-///
-///  | Plan     | Max Payments | Retention |
-///  |----------|-------------|-----------|
-///  | Free     | 25          | 7 days    |
-///  | Premium  | 60          | 14 days   |
-///
-/// ─────────────────────────────────────────────────────────────────
-
+/// Legacy payment count/storage adapter. EntitlementsService is the only
+/// premium and payment-limit authority. The existing retention-window count,
+/// users/{ownerUid}/payments path and cleanup algorithm are unchanged.
+/// This is NOT an authoritative daily counter.
 class PaymentLimitService {
   // ── Singleton ──────────────────────────────────────────────────
   static final PaymentLimitService _instance = PaymentLimitService._internal();
@@ -55,8 +18,9 @@ class PaymentLimitService {
   PaymentLimitService._internal();
 
   // ── Constants ──────────────────────────────────────────────────
-  static const int kFreeLimit = 25;
-  static const int kPremiumLimit = 60;
+  // Compatibility accessors, not an independent limit configuration.
+  static int get kFreeLimit => Entitlements.free.dailyPaymentLimit;
+  static int get kPremiumLimit => Entitlements.premium().dailyPaymentLimit;
   static const int kFreeRetentionDays = 7;
   static const int kPremiumRetentionDays = 14;
 
@@ -65,24 +29,122 @@ class PaymentLimitService {
   final _auth = FirebaseAuth.instance;
 
   // ── Internal state ─────────────────────────────────────────────
-  bool _isPremium = false;
+  final _entitlementsService = EntitlementsService();
+
+  bool get _hasEntitlementSession {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null &&
+        uid.isNotEmpty &&
+        uid == AppSession.authUid &&
+        (AppSession.role == 'owner' || AppSession.role == 'employee') &&
+        AppSession.businessId.trim().isNotEmpty;
+  }
+
+  Entitlements get _entitlements {
+    try {
+      if (!_hasEntitlementSession) return Entitlements.free;
+      return _entitlementsService.currentForBusiness(AppSession.businessId);
+    } catch (e) {
+      debugPrint(
+        '[PaymentLimitService] entitlement read failed: ${e.runtimeType}',
+      );
+      return Entitlements.free;
+    }
+  }
+
+  void _initEntitlements() {
+    try {
+      if (AppSession.role == 'owner' && _hasEntitlementSession) {
+        // Employees bind only after server-confirming their accepted connection.
+        // Idempotent. Payment writes separately await readiness.
+        _entitlementsService.init(AppSession.businessId.trim());
+      }
+    } catch (e) {
+      debugPrint(
+        '[PaymentLimitService] entitlement init failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  /// False means retryable/unavailable, NOT an exhausted Free quota.
+  Future<bool> prepareEntitlements() async {
+    try {
+      final uid = _auth.currentUser?.uid;
+      final generation = AppSession.scopeGeneration;
+      final role = AppSession.role;
+      if (uid == null ||
+          uid != AppSession.authUid ||
+          (role != 'owner' && role != 'employee')) {
+        return false;
+      }
+      if (role == 'employee' &&
+          !await AppSession.ensureEmployeeEntitlementScope()) {
+        return false;
+      }
+      final businessId = AppSession.businessId.trim();
+      if (businessId.isEmpty ||
+          uid != _auth.currentUser?.uid ||
+          generation != AppSession.scopeGeneration ||
+          role != AppSession.role) {
+        return false;
+      }
+      final ready = await _entitlementsService.ensureReady(businessId);
+      return ready &&
+          uid == _auth.currentUser?.uid &&
+          uid == AppSession.authUid &&
+          generation == AppSession.scopeGeneration &&
+          role == AppSession.role &&
+          businessId == AppSession.businessId.trim();
+    } catch (e) {
+      debugPrint(
+        '[PaymentLimitService] plan preparation failed: ${e.runtimeType}',
+      );
+      return false;
+    }
+  }
+
   int _activeCount = 0;
 
   // Stream controllers — UI ዝመና
-  final _premiumController = StreamController<bool>.broadcast();
+
   final _countController = StreamController<int>.broadcast();
 
-  Stream<bool> get isPremiumStream => _premiumController.stream;
+  // Each consumer owns its subscriptions. Never replay a queued premium grant.
+  Stream<bool> get isPremiumStream => Stream<bool>.multi((controller) {
+    void publish() => controller.add(isPremium);
+    final entitlementSub = _entitlementsService.stream.listen(
+      (_) => publish(),
+      onError: (Object e) {
+        debugPrint('[PaymentLimitService] entitlement error: ${e.runtimeType}');
+        controller.add(false);
+      },
+    );
+    final authSub = _auth.authStateChanges().listen(
+      (_) => publish(),
+      onError: (Object e) {
+        debugPrint('[PaymentLimitService] auth error: ${e.runtimeType}');
+        controller.add(false);
+      },
+    );
+    publish();
+    controller.onCancel = () async {
+      await _cancelSubscription(entitlementSub);
+      await _cancelSubscription(authSub);
+    };
+  }, isBroadcast: true).distinct();
   Stream<int> get paymentCountStream => _countController.stream;
 
-  bool get isPremium => _isPremium;
+  bool get isPremium => _entitlements.isPremium;
   int get activeCount => _activeCount;
-  int get currentLimit => _isPremium ? kPremiumLimit : kFreeLimit;
+  int get currentLimit => _entitlements.dailyPaymentLimit;
   bool get isLimitReached => _activeCount >= currentLimit;
   int get remainingSlots =>
       (currentLimit - _activeCount).clamp(0, currentLimit);
 
-  StreamSubscription<DocumentSnapshot>? _userSub;
+  StreamSubscription<bool>? _entitlementSub;
+  int _generation = 0;
+  // Notification deduplication only; never used to authorize a feature.
+  bool? _lastNotifiedPremium;
   StreamSubscription<QuerySnapshot>? _paymentSub;
 
   // ─────────────────────────────────────────────────────────────
@@ -90,33 +152,52 @@ class PaymentLimitService {
   /// Firestore streams ያስጀምራል — real-time updates ይሰጣል።
   // ─────────────────────────────────────────────────────────────
   Future<void> initialize({required String ownerUid}) async {
-    await _userSub?.cancel();
-    await _paymentSub?.cancel();
+    final generation = ++_generation;
+    // Capture before awaiting cancellation: an old request must not adopt a
+    // new login's session while retaining the old ownerUid.
+    final sessionGeneration = AppSession.scopeGeneration;
+    final sessionUid = AppSession.authUid;
+    final businessId = AppSession.businessId;
+    final previousEntitlement = _entitlementSub;
+    final previousPayments = _paymentSub;
+    _entitlementSub = null;
+    _paymentSub = null;
+    await _cancelSubscription(previousEntitlement);
+    await _cancelSubscription(previousPayments);
+    if (generation != _generation) return;
+    bool isCurrent() =>
+        generation == _generation &&
+        sessionGeneration == AppSession.scopeGeneration &&
+        sessionUid == AppSession.authUid &&
+        sessionUid == _auth.currentUser?.uid &&
+        businessId == AppSession.businessId;
+    if (ownerUid.trim().isEmpty || !isCurrent()) return;
+    _initEntitlements();
 
-    // 1. isPremium listener
-    _userSub = _db.collection('users').doc(ownerUid).snapshots().listen((snap) {
-      if (!snap.exists) return;
-      final data = snap.data() as Map<String, dynamic>;
-      final wasPremium = _isPremium;
-      _isPremium = _checkPremiumValid(data);
-      _premiumController.add(_isPremium);
-
-      // ── Bank filter sync — premium state ሲቀየር ──
-      if (wasPremium != _isPremium) {
-        final bankService = BankFilterService();
-        if (_isPremium) {
-          bankService.unlockPremiumBanks();
-        } else {
-          bankService.lockPremiumBanks();
+    // No users/{uid} premium listener or local premium override remains.
+    _entitlementSub = isPremiumStream.listen(
+      (notifiedPremium) {
+        if (generation != _generation) return;
+        // A false error signal must stay false; a queued true is revalidated.
+        final premium = notifiedPremium && isPremium;
+        if (_lastNotifiedPremium != premium) {
+          _lastNotifiedPremium = premium;
+          final bankService = BankFilterService();
+          if (premium) {
+            bankService.unlockPremiumBanks();
+          } else {
+            bankService.lockPremiumBanks();
+          }
         }
-      }
-
-      // Limit ቀንሷል ሊሆን ስለሚችል count ን ዳግም ምዝነው
-      _countController.add(_activeCount);
-    });
+        _countController.add(_activeCount);
+      },
+      onError: (Object e) {
+        debugPrint('[PaymentLimitService] premium listener: ${e.runtimeType}');
+      },
+    );
 
     // 2. Payment count listener (active = non-expired records only)
-    final retentionCutoff = _retentionCutoff(_isPremium);
+    final retentionCutoff = _retentionCutoff(isPremium);
     _paymentSub = _db
         .collection('users')
         .doc(ownerUid)
@@ -124,10 +205,19 @@ class PaymentLimitService {
         .where('createdAt', isGreaterThan: Timestamp.fromDate(retentionCutoff))
         .where('status', isEqualTo: 'success')
         .snapshots()
-        .listen((snap) {
-          _activeCount = snap.docs.length;
-          _countController.add(_activeCount);
-        });
+        .listen(
+          (snap) {
+            if (!isCurrent()) return;
+            _activeCount = snap.docs.length;
+            _countController.add(_activeCount);
+          },
+          onError: (Object e) {
+            if (!isCurrent()) return;
+            debugPrint(
+              '[PaymentLimitService] count listener: ${e.runtimeType}',
+            );
+          },
+        );
 
     // 3. አሮጌ ክፍያዎች አጽዳ (background — UI አይጠብቅም)
     _cleanOldPayments(ownerUid);
@@ -146,6 +236,16 @@ class PaymentLimitService {
     required String cashierId,
     required String cashierName,
   }) async {
+    final startingUid = _auth.currentUser?.uid;
+    final startingGeneration = AppSession.scopeGeneration;
+    final startingRole = AppSession.role;
+    if (!await prepareEntitlements()) return PaymentAddResult.notReady;
+    if (startingUid != _auth.currentUser?.uid ||
+        startingUid != AppSession.authUid ||
+        startingGeneration != AppSession.scopeGeneration ||
+        startingRole != AppSession.role) {
+      return PaymentAddResult.notReady;
+    }
     // Limit check
     if (isLimitReached) {
       return PaymentAddResult.limitReached;
@@ -165,6 +265,7 @@ class PaymentLimitService {
       });
       return PaymentAddResult.success;
     } catch (e) {
+      debugPrint('[PaymentLimitService] add failed: ${e.runtimeType}');
       return PaymentAddResult.error;
     }
   }
@@ -176,7 +277,7 @@ class PaymentLimitService {
   // ─────────────────────────────────────────────────────────────
   Future<void> _cleanOldPayments(String ownerUid) async {
     try {
-      final cutoff = _retentionCutoff(_isPremium);
+      final cutoff = _retentionCutoff(isPremium);
 
       final oldDocs = await _db
           .collection('users')
@@ -206,23 +307,9 @@ class PaymentLimitService {
       for (final b in batches) {
         await b.commit();
       }
-    } catch (_) {
-      // Cleanup fail ቢሆን App ላይ ምንም ተጽዕኖ የለውም
+    } catch (e) {
+      debugPrint('[PaymentLimitService] cleanup failed: ${e.runtimeType}');
     }
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  /// isPremium field ትክክለኛ ነው ወይ — expire date ያረጋግጣል
-  // ─────────────────────────────────────────────────────────────
-  bool _checkPremiumValid(Map<String, dynamic> data) {
-    final rawIsPremium = data['isPremium'];
-    if (rawIsPremium != true) return false;
-
-    final expireTs = data['premiumExpiresAt'];
-    if (expireTs == null) return true; // expire date ከሌለ ዘለዓለም premium
-
-    final expireDate = (expireTs as Timestamp).toDate();
-    return DateTime.now().isBefore(expireDate);
   }
 
   // ── Retention cutoff date ──────────────────────────────────────
@@ -231,20 +318,30 @@ class PaymentLimitService {
     return DateTime.now().subtract(Duration(days: days));
   }
 
-  // ─────────────────────────────────────────────────────────────
-  /// ፕሪሚየም ሲረጋገጥ (Admin ከ Console) ይህ automatically trigger ይሆናል
-  /// ምክንያቱም _userSub Firestore real-time stream ነው።
-  /// ተጨማሪ call አያስፈልግም።
-  // ─────────────────────────────────────────────────────────────
+  Future<void> _cancelSubscription(
+    StreamSubscription<dynamic>? subscription,
+  ) async {
+    try {
+      await subscription?.cancel();
+    } catch (e) {
+      debugPrint('[PaymentLimitService] cancel failed: ${e.runtimeType}');
+    }
+  }
 
   // ─────────────────────────────────────────────────────────────
   /// Resources ሲፈታ — dispose
   // ─────────────────────────────────────────────────────────────
   Future<void> dispose() async {
-    await _userSub?.cancel();
-    await _paymentSub?.cancel();
-    await _premiumController.close();
-    await _countController.close();
+    ++_generation;
+    final entitlementSub = _entitlementSub;
+    final paymentSub = _paymentSub;
+    _entitlementSub = null;
+    _paymentSub = null;
+    await _cancelSubscription(entitlementSub);
+    await _cancelSubscription(paymentSub);
+    _lastNotifiedPremium = null;
+    // Singleton broadcast controller stays usable on the next login/init.
+    // AppSession, not this adapter, owns EntitlementsService.stop().
   }
 
   // ─────────────────────────────────────────────────────────────
@@ -256,20 +353,9 @@ class PaymentLimitService {
     _countController.add(_activeCount);
   }
 
+  // Kept for AppSession/legacy callers; cached flags may never grant premium.
   void debugSetPremium(bool value) {
-    final wasPremium = _isPremium;
-    _isPremium = value;
-    _premiumController.add(_isPremium);
-
-    // ── Bank filter sync for debug/testing ──
-    if (wasPremium != _isPremium) {
-      final bankService = BankFilterService();
-      if (_isPremium) {
-        bankService.unlockPremiumBanks();
-      } else {
-        bankService.lockPremiumBanks();
-      }
-    }
+    debugPrint('[PaymentLimitService] ignored legacy premium override');
   }
 
   /// ወቅታዊ UID ያወጣል — null ከሆነ ተጠቃሚው Login አላደረገም
@@ -280,6 +366,7 @@ class PaymentLimitService {
 /// addPayment() ውጤት
 // ─────────────────────────────────────────────────────────────────
 enum PaymentAddResult {
+  notReady, // No resolved/current entitlement: retain the request and retry.
   success, // ተሳክቷል
   limitReached, // Limit ደርሷል
   error, // Firebase ስህተት
