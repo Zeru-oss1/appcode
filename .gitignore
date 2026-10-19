@@ -67,3 +67,6 @@ yarn-error.log*
 .env
 .env.local
 .env.*.local
+# Patches handed to the owner; never commit them
+/*.diff
+/*.patch
