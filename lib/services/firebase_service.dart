@@ -789,6 +789,94 @@ class FirebaseService {
     }
   }
 
+  /// O60: owner removes an accepted employee. The connection becomes
+  /// 'removed' (kept for history, never revived); the employee loses access
+  /// at once because every rule re-checks status == 'accepted'.
+  static Future<bool> removeEmployeeConnection(String connectionId) async {
+    if (connectionId.trim().isEmpty) return false;
+    try {
+      await _firestore
+          .collection('connections')
+          .doc(connectionId.trim())
+          .update({
+            'status': 'removed',
+            'removedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(const Duration(seconds: 8));
+      return true;
+    } catch (e) {
+      print('❌ [removeEmployeeConnection] failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// O60: is this employee still connected? Server-only reads.
+  /// [EmployeeConnectionState.removed] = was connected (profile still points
+  /// at an owner) but no accepted invitation exists any more.
+  /// Null on any failure, including offline: the caller changes nothing.
+  static Future<EmployeeConnectionCheck?> checkEmployeeConnection(
+    String employeeUid,
+  ) async {
+    if (employeeUid.isEmpty) return null;
+    try {
+      final snapshot = await _firestore
+          .collection('connections')
+          .where('employeeUid', isEqualTo: employeeUid)
+          .where('status', isEqualTo: 'accepted')
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      if (snapshot.docs.isNotEmpty) {
+        final data = snapshot.docs.first.data();
+        return EmployeeConnectionCheck(
+          EmployeeConnectionState.connected,
+          ownerName: (data['ownerName'] as String? ?? '').trim(),
+          ownerPhoneNumber: (data['ownerPhoneNumber'] as String? ?? '').trim(),
+          ownerBusinessName: (data['ownerBusinessName'] as String? ?? '')
+              .trim(),
+        );
+      }
+      final profile = await _firestore
+          .collection('users')
+          .doc(employeeUid)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      final ownerUid = (profile.data()?['connectedOwnerUid'] as String? ?? '')
+          .trim();
+      return EmployeeConnectionCheck(
+        ownerUid.isEmpty
+            ? EmployeeConnectionState.notConnected
+            : EmployeeConnectionState.removed,
+      );
+    } catch (e) {
+      print('❌ [checkEmployeeConnection] failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// O60: after the owner removed this employee, the account stays but its
+  /// role goes back to 'pending' and the shop pointers are dropped, so the
+  /// user picks a role again and can accept a new invitation later.
+  static Future<bool> leaveRemovedBusiness(String employeeUid) async {
+    if (employeeUid.isEmpty) return false;
+    try {
+      await _firestore
+          .collection('users')
+          .doc(employeeUid)
+          .update({
+            'role': 'pending',
+            'connectedOwnerUid': FieldValue.delete(),
+            'entitlementConnectionId': FieldValue.delete(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(const Duration(seconds: 8));
+      return true;
+    } catch (e) {
+      print('❌ [leaveRemovedBusiness] failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
   /// Listen to connection requests for employee (real-time)
   static Stream<List<Map<String, dynamic>>> listenToConnectionRequests(
     String employeePhoneNumber,
@@ -1026,4 +1114,20 @@ class FirebaseService {
       return null;
     }
   }
+}
+
+enum EmployeeConnectionState { connected, removed, notConnected }
+
+class EmployeeConnectionCheck {
+  const EmployeeConnectionCheck(
+    this.state, {
+    this.ownerName = '',
+    this.ownerPhoneNumber = '',
+    this.ownerBusinessName = '',
+  });
+
+  final EmployeeConnectionState state;
+  final String ownerName;
+  final String ownerPhoneNumber;
+  final String ownerBusinessName;
 }

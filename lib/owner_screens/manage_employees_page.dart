@@ -1,9 +1,13 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../core/core/app_colors.dart';
 import '../models/entitlements.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
+import '../services/firebase_service.dart';
+import '../services/input_validator.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
@@ -105,9 +109,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         builder: (_) => AddEmployeePage(
           isAmharic: isAmharic,
           ownerEnabledBanks: _ownerEnabledBanks,
-          onSave: (data) {
-            setState(() => _employees.add(data));
-          },
+          // O63: the invitation must be written to Firestore. The row appears
+          // through the owner's connections listener, not by a local add.
+          onSave: (data) => unawaited(_sendInvitation(data)),
         ),
       ),
     );
@@ -146,8 +150,8 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           ),
           TextButton(
             onPressed: () {
-              setState(() => _employees.remove(employee));
               Navigator.pop(context);
+              _removeOnServer(employee);
             },
             child: Text(
               isAmharic ? 'አስወግድ' : 'Remove',
@@ -158,6 +162,112 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showInviteSnack(String message, {Color color = AppColors.error}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: color,
+        content: Text(message),
+      ),
+    );
+  }
+
+  /// O63: this page used to add the employee to the on-screen list only —
+  /// no invitation was ever created, so the employee never received anything.
+  Future<void> _sendInvitation(Map<String, dynamic> data) async {
+    final user = FirebaseService.currentUser;
+    final nineDigits = (data['phone'] as String? ?? '').trim();
+    if (user == null) {
+      _showInviteSnack(isAmharic ? 'እባክዎ እንደገና ይግቡ' : 'Please login again');
+      return;
+    }
+    if (!InputValidator.isValidEthiopianPhone(nineDigits)) {
+      _showInviteSnack(
+        isAmharic ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ' : 'Please enter a valid phone number',
+      );
+      return;
+    }
+    final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
+    if (ownerPhone == null || ownerPhone.isEmpty) {
+      _showInviteSnack(
+        isAmharic ? 'የስልክ ቁጥር አልተገኘም' : 'Phone number not found',
+      );
+      return;
+    }
+    final shopName = AppSession.businessName.trim().isNotEmpty
+        ? AppSession.businessName.trim()
+        : widget.businessName;
+    final result = await FirebaseService.createConnectionRequest(
+      ownerUid: user.uid,
+      ownerName: AppSession.fullName,
+      ownerBusinessName: shopName,
+      ownerPhoneNumber: ownerPhone,
+      employeePhoneNumber: InputValidator.formatPhoneInternational(nineDigits),
+    );
+    switch (result) {
+      case null:
+        _showInviteSnack(
+          isAmharic
+              ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
+              : 'An error occurred, please try again',
+        );
+      case 'ALREADY_CONNECTED':
+        _showInviteSnack(
+          isAmharic
+              ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጋር ተገናኝቷል'
+              : 'This employee is already connected to another owner',
+        );
+      case 'PENDING_FROM_OTHER':
+        _showInviteSnack(
+          isAmharic
+              ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጥያቄ አለው'
+              : 'This employee has a pending request from another owner',
+        );
+      case 'SELF_CONNECTION':
+        _showInviteSnack(
+          isAmharic
+              ? 'የራስዎን ስልክ ቁጥር መጠቀም አይችሉም'
+              : 'You cannot invite your own phone number',
+        );
+      default:
+        _showInviteSnack(
+          isAmharic
+              ? 'ጥያቄዎ ተልኳል፣ ሰራተኛዎ እስኪቀበል ይጠብቁ'
+              : 'Request sent, waiting for employee to accept',
+          color: AppColors.success,
+        );
+    }
+  }
+
+  /// O60: removal/cancel must reach Firestore; before this it only changed
+  /// the on-screen list and the employee stayed connected.
+  Future<void> _removeOnServer(Map<String, dynamic> employee) async {
+    final connectionId = (employee['connectionId'] as String? ?? '').trim();
+    final isPending = employee['isPending'] == true;
+    final ok =
+        connectionId.isNotEmpty &&
+        (isPending
+            ? await FirebaseService.cancelConnectionRequest(connectionId)
+            : await FirebaseService.removeEmployeeConnection(connectionId));
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _employees.remove(employee));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.error,
+        content: Text(
+          isAmharic
+              ? 'ማስወገድ አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+              : 'Could not remove. Check the internet and try again.',
+        ),
       ),
     );
   }
@@ -174,7 +284,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           isPremiumUser: _isPremiumUser,
           onGoToMessages: widget.onGoToMessages,
           onUpdated: () => setState(() {}),
-          onRemoved: () => setState(() => _employees.remove(employee)),
+          onRemoved: () => _removeOnServer(employee),
         ),
       ),
     );

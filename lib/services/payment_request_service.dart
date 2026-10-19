@@ -80,6 +80,8 @@ class PaymentRequestService {
         PaymentRequestCreateFailure.invalidInput,
       );
     }
+    // Read in the catch below, so declared outside the try.
+    var speculative = false;
     try {
       final shopId = businessId.trim();
       final ref = _requests(shopId).doc();
@@ -88,7 +90,6 @@ class PaymentRequestService {
       // No outer .timeout(): abandoning a still-running commit could let it
       // land after we reported failure. maxAttempts 1: a retry after a lost
       // reply would see our own slot taken and write a second request.
-      var speculative = false;
       final slotId = await _firestore.runTransaction<String?>(
         (tx) async {
           final pick = await _pickFreeSlot(tx, shopId, uid);

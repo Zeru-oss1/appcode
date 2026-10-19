@@ -96,9 +96,15 @@ service cloud.firestore {
                        // Full name validation (if changed)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fullName']) ||
                         isValidName(request.resource.data.fullName)) &&
-                       // Role can only change: pending -> owner/employee
+                       // Role can only change: pending -> owner/employee,
+                       // or employee -> pending (O60: removed by the owner;
+                       // the shop pointers must be dropped in the same write)
                        (resource.data.role == 'pending' || 
-                        request.resource.data.role == resource.data.role);
+                        request.resource.data.role == resource.data.role ||
+                        (resource.data.role == 'employee' &&
+                         request.resource.data.role == 'pending' &&
+                         !('connectedOwnerUid' in request.resource.data) &&
+                         !('entitlementConnectionId' in request.resource.data)));
       
       // Allow delete: Never (keep data for audit)
       allow delete: if false;
@@ -188,7 +194,16 @@ service cloud.firestore {
                          // Owner canceling pending request
                          (request.auth.uid == resource.data.ownerUid &&
                           request.resource.data.status == 'cancelled' &&
-                          resource.data.status == 'pending')
+                          resource.data.status == 'pending') ||
+
+                         // O60: owner removing an accepted employee. Status
+                         // change instead of delete (Rule 4: history kept);
+                         // terminal - re-adding needs a new invitation.
+                         (request.auth.uid == resource.data.ownerUid &&
+                          request.resource.data.status == 'removed' &&
+                          resource.data.status == 'accepted' &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'removedAt']) &&
+                          request.resource.data.removedAt == request.time)
                        ) &&
                        // Cannot change IDs after creation
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll([
@@ -199,7 +214,7 @@ service cloud.firestore {
       
       // Allow delete: Owner can delete accepted/rejected connections
       allow delete: if isOwner(resource.data.ownerUid) &&
-                       resource.data.status in ['accepted', 'rejected', 'cancelled'];
+                       resource.data.status in ['accepted', 'rejected', 'cancelled', 'removed'];
     }
     
     // ========================================================================

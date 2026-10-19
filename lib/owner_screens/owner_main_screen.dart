@@ -151,7 +151,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 continue;
               }
 
-              if (employeeUid == null) continue;
+              // O60: removed / rejected / cancelled are not employees.
+              if (status != 'accepted' || employeeUid == null) continue;
 
               // ✅ FIX: Use data from the connection document instead of fetching from 'users' collection.
               // Firestore rules prevent owners from reading employee user profiles directly.

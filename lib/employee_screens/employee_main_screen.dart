@@ -1,5 +1,12 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
+import '../auth_screens/role_selection_page.dart';
 import '../core/core/app_colors.dart';
+import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import 'drawer/employee_drawer.dart';
 import 'employee_main_screen/employee_home_tab.dart';
 import 'history/employee_history_page.dart';
@@ -31,10 +38,129 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
   // TODO(Firebase): ይህን ከ Firestore/Connectivity listener ጋር አገናኝ
   final bool _isOnline = true;
 
+  // O60: from the accepted invitation; never placeholder names.
+  late String _shopName;
+  String _ownerName = '';
+  String _ownerPhone = '';
+  bool _leaving = false;
+
   @override
   void initState() {
     super.initState();
     _currentLanguage = widget.language;
+    _shopName = widget.businessName;
+    unawaited(_checkConnection());
+  }
+
+  /// O60: one server check on open. Removed by the owner → notice + role
+  /// selection. Offline / failure → nothing changes (rules still deny any
+  /// request without an accepted invitation).
+  Future<void> _checkConnection() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final check = await FirebaseService.checkEmployeeConnection(uid);
+    if (!mounted || check == null) return;
+    if (uid != FirebaseAuth.instance.currentUser?.uid) return;
+    switch (check.state) {
+      case EmployeeConnectionState.connected:
+        setState(() {
+          if (check.ownerBusinessName.isNotEmpty) {
+            _shopName = check.ownerBusinessName;
+          }
+          _ownerName = check.ownerName;
+          _ownerPhone = check.ownerPhoneNumber;
+        });
+      case EmployeeConnectionState.removed:
+        await _showRemovedNotice(uid);
+      case EmployeeConnectionState.notConnected:
+        break;
+    }
+  }
+
+  Future<void> _showRemovedNotice(String uid) async {
+    final isAmharic = _currentLanguage == 'አማርኛ';
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            backgroundColor: AppColors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            title: Text(
+              isAmharic
+                  ? 'ከንግዱ ጋር ያለዎት ግንኙነት ተቋርጧል'
+                  : 'Your connection to the business has ended',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+            ),
+            content: Text(
+              isAmharic
+                  ? 'የንግዱ ባለቤት ከሰራተኞች ዝርዝር አስወግደዎታል። እንደገና ለመስራት ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
+                  : 'The business owner has removed you from the team. To work again, ask the owner to send you a new invitation.',
+              style: const TextStyle(fontSize: 14, height: 1.45),
+            ),
+            actions: [
+              ElevatedButton(
+                key: const ValueKey('removed_notice_ok'),
+                onPressed: _leaving
+                    ? null
+                    : () async {
+                        setDialogState(() => _leaving = true);
+                        final left = await _leaveRemovedBusiness(uid);
+                        if (!left && ctx.mounted) {
+                          setDialogState(() => _leaving = false);
+                        }
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.blue,
+                  foregroundColor: AppColors.white,
+                ),
+                child: Text(isAmharic ? 'እሺ' : 'OK'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Firestore first (role → pending); local session only after it succeeds.
+  Future<bool> _leaveRemovedBusiness(String uid) async {
+    final isAmharic = _currentLanguage == 'አማርኛ';
+    final ok = await FirebaseService.leaveRemovedBusiness(uid);
+    if (!mounted) return false;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic
+                ? 'አልተሳካም። ኢንተርኔት አረጋግጠው እሺን እንደገና ይጫኑ።'
+                : 'Failed. Check the internet and tap OK again.',
+          ),
+        ),
+      );
+      return false;
+    }
+    await AppSession.leaveRemovedBusiness();
+    if (!mounted) return true;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => RoleSelectionPage(
+          language: _currentLanguage,
+          fullName: AppSession.fullName.isNotEmpty
+              ? AppSession.fullName
+              : widget.employeeName,
+          phoneNumber: AppSession.phoneNumber.isNotEmpty
+              ? AppSession.phoneNumber
+              : widget.employeePhone,
+        ),
+      ),
+      (route) => false,
+    );
+    return true;
   }
 
   Future<bool> _onWillPop() async {
@@ -189,7 +315,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
                   ),
                 ),
                 title: Text(
-                  widget.businessName,
+                  _shopName,
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     color: Colors.white,
@@ -216,8 +342,8 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
                         Text(
                           _isOnline
                               ? (isAmharic
-                                    ? 'ከ${widget.businessName} ጋር ተገናኝቷል'
-                                    : 'Connected with ${widget.businessName}')
+                                    ? 'ከ$_shopName ጋር ተገናኝቷል'
+                                    : 'Connected with $_shopName')
                               : (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...'),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
@@ -235,10 +361,9 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
         drawer: EmployeeDrawer(
           fullName: widget.employeeName,
           phoneNumber: widget.employeePhone,
-          shopName: widget.businessName,
-          ownerName: 'አለሙ ተስፋዬ', // TODO(Firebase): ከ Firestore ባለቤት ስም ጎትት
-          ownerPhone:
-              '+251 91 123 4567', // TODO(Firebase): ከ Firestore ባለቤት ስልክ ጎትት
+          shopName: _shopName,
+          ownerName: _ownerName.isNotEmpty ? _ownerName : '—',
+          ownerPhone: _ownerPhone.isNotEmpty ? _ownerPhone : '—',
           onNavigateToMore: () => setState(() => _selectedIndex = 2),
           isAmharic: isAmharic,
           onResync: () {

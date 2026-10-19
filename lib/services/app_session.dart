@@ -498,6 +498,25 @@ class AppSession {
     debugPrint('[AppSession.lockApp()] UI locked — session and capture kept');
   }
 
+  // ─── leaveRemovedBusiness ─────────────────────────────────────────────────
+  /// O60: the owner removed this employee. Firebase session, PIN and local
+  /// rows stay; shop scope is dropped and the role becomes 'pending' so the
+  /// next screen (and next login) is role selection.
+  static Future<void> leaveRemovedBusiness() async {
+    scopeGeneration++;
+    _stopPaymentListeners('leaveRemovedBusiness()');
+    role = 'pending';
+    businessId = '';
+    businessName = '';
+    try {
+      await save();
+    } catch (e) {
+      debugPrint(
+        '[AppSession] leaveRemovedBusiness save failed: ${e.runtimeType}',
+      );
+    }
+  }
+
   // ─── signOutFully ─────────────────────────────────────────────────────────
   /// G1 "🚪 ከአካውንት ሙሉ በሙሉ ውጣ" — real sign-out.
   ///
