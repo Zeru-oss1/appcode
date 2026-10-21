@@ -232,3 +232,9 @@
 **ውጤት (batch 1–3 ከተተገበሩ በኋላ):** 1–11 ✅ (2 = O71 ተስተካክሏል፤ 5 = ያለ ዳታ ቆጣሪ ትክክል)፤ 12 አልተዘገበም፤ 13 ✅ (አዲስ ሱቅ አልተፈጠረም) ግን መልዕክቱ ግልጽ አይደለም፤ 14 Premium ❌ — አፑ ላይ ምንም አይለወጥም (ምክንያቱ ገና አልታወቀም፤ የbusiness ሰነዱ ምስል ተጠይቋል)።
 **የተስተካከለ (የተቺ ግምገማ የለም — ባለቤቱ፦ ለትንንሾቹ አታስገምግም):** (1) "ከወረፋ ተወግዷል" snackbar ለረጅም ጊዜ ይቆይ ነበር → ከ3 ሰከንድ በኋላ ይዘጋል። (2) ሰራተኛ ሲወገድ/ግብዣ ሲሰረዝ "በማስወገድ ላይ…" → ሰርቨሩ ሲያረጋግጥ ብቻ "ተወግዷል"፤ ካልተሳካ ምክንያቱ (ኢንተርኔት የለም / ደካማ)። `cancelConnectionRequest` 8 s timeout አገኘ (ያለ ኢንተርኔት ለዘላለም ይጠብቅ ነበር)። ገደብ፦ timeout ከሆነ ጽሁፉ በFirestore ወረፋ ይቀራል እና ኢንተርኔት ሲመጣ ሊፈጸም ይችላል። (3) ግብዣ ሲከሽፍ "ንግድዎን ማግኘት አልተቻለም" ፋንታ "ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም" ወይም "…ኢንተርኔቱ ደካማ ነው"።
 **ፋይሎች:** `manage_employees_page.dart` · `employee_home_tab.dart` · `firebase_service.dart`። ✅ Dart parse · `git diff --check`። 📋 analyze/ስልክ።
+
+## 15. O72 — ከተወገደ በኋላ ወደ ስልክ ማስገቢያ መመለስ (2026-10-21)
+
+ባለቤቱ፦ ሰራተኛው ከተወገደ በኋላ role selection ላይ ይቀራል፤ back "ከአፑ ውጣ" ብቻ ይል ነበር። አሁን back (የስልኩ ወይም አዲሱ ከላይ ግራ ያለው ቀስት) → ስልክ ማስገቢያ (`LoginPage`)፤ Firebase sign-out አይደረግም። ያው ቁጥር በዚያው ስልክ → PIN ብቻ (ያለው የ"same trusted device" ፍተሻ) → role selection፤ ሌላ ቁጥር → OTP። ፋይል፦ `lib/auth_screens/role_selection_page.dart` (የማይጠቅመው exit dialog import እና `isAmharic` ተወግደዋል)። ✅ Dart parse። 📋 ስልክ። 🧪 32. ሰራተኛውን ያስወግዱ → role selection → back → ስልክ ማስገቢያ → ያው ቁጥር → PIN → role selection። 33. ሌላ ቁጥር → OTP ይጠየቃል።
+
+**የባለቤቱ ተቺ (O72፣ 2026-10-21):** (1) HIGH "ሌላ ቁጥር ሲገባ የድሮው መረጃ ይቀላቀላል" — አልተቀየረም፦ `otp_verification_screen.dart` (L177–183) OTP ሲሳካ `authUid` ከተለየ የድሮውን መለያ local መረጃ (`clearAccountScopedLocalState`) ቀድሞ ያጸዳል፤ OTP ካልተጠናቀቀ ምንም አይቀየርም — አፑ ሲከፈት ወደ ያው (A) PIN መመለሱ የታሰበ ነው (ባለቤቱ፦ "ያው ስልክ ከሆነ የኔ ፍሰት ይጠበቅ")። (2) MEDIUM ሚና እየተመዘገበ back — ተቀብያለሁ፦ `_saving` ሲሆን back እና ቀጥል ይቆለፋሉ። (3) LOW ቋንቋ — ተቀብያለሁ፦ `LoginPage` የ`AppSession.language` ይከተላል።
