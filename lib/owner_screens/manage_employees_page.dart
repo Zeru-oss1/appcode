@@ -18,6 +18,13 @@ class ManageEmployeesPage extends StatefulWidget {
   final bool isAmharic;
   final String businessName;
   final List<Map<String, dynamic>> employees; // shared from owner_main_screen
+
+  /// O66: true until the owner's connections listener delivered server data.
+  final bool isLoading;
+
+  /// O66: the list could not be confirmed (offline / listener error).
+  final bool loadFailed;
+  final VoidCallback? onRetryLoad;
   final VoidCallback? onGoToPremium;
   final VoidCallback? onGoToMessages;
 
@@ -26,6 +33,9 @@ class ManageEmployeesPage extends StatefulWidget {
     required this.isAmharic,
     required this.businessName,
     required this.employees,
+    this.isLoading = false,
+    this.loadFailed = false,
+    this.onRetryLoad,
     this.onGoToPremium,
     this.onGoToMessages,
   });
@@ -46,12 +56,20 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
 
   List<Map<String, dynamic>> get _employees => widget.employees;
+  // One invitation at a time. Static: switching tabs re-creates this page
+  // while an invitation may still be running.
+  static final ValueNotifier<bool> _inviteInFlight = ValueNotifier(false);
+  bool get _inviting => _inviteInFlight.value;
+  void _onInviteInFlightChanged() {
+    if (mounted) setState(() {});
+  }
   int get _employeeLimit => _entitlements.maxEmployees;
   bool get isAmharic => widget.isAmharic;
 
   @override
   void initState() {
     super.initState();
+    _inviteInFlight.addListener(_onInviteInFlightChanged);
     if (AppSession.businessId.isNotEmpty) {
       _entitlementsService.init(AppSession.businessId);
     }
@@ -69,17 +87,21 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   @override
   void dispose() {
+    _inviteInFlight.removeListener(_onInviteInFlightChanged);
     _entitlementsSub?.cancel();
     super.dispose();
   }
 
   Future<void> _onRefresh() async {
+    if (widget.loadFailed) widget.onRetryLoad?.call();
     await Future.delayed(const Duration(seconds: 1));
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   // ── Add employee ─────────────────────────────────────────────────────────────
   void _onAddEmployeePressed() {
+    // O66: a count from an unloaded list could wrongly allow or block.
+    if (widget.isLoading || widget.loadFailed || _inviting) return;
     // Premium stays blocked at capacity; Free can open the employee upgrade sheet.
     if (_employees.length >= _employeeLimit) {
       if (_isPremiumUser) return;
@@ -180,6 +202,23 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   /// O63: this page used to add the employee to the on-screen list only —
   /// no invitation was ever created, so the employee never received anything.
   Future<void> _sendInvitation(Map<String, dynamic> data) async {
+    if (_inviting) return;
+    _inviteInFlight.value = true;
+    try {
+      await _sendInvitationNow(data);
+    } catch (e) {
+      debugPrint('[ManageEmployees] invitation failed: ${e.runtimeType}');
+      _showInviteSnack(
+        isAmharic
+            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
+            : 'An error occurred, please try again',
+      );
+    } finally {
+      _inviteInFlight.value = false;
+    }
+  }
+
+  Future<void> _sendInvitationNow(Map<String, dynamic> data) async {
     final user = FirebaseService.currentUser;
     final nineDigits = (data['phone'] as String? ?? '').trim();
     if (user == null) {
@@ -204,25 +243,26 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           ? AppSession.businessName.trim()
           : widget.businessName,
     );
-    // The invitation needs this owner's real shop id. Resolve it from
-    // Firestore (same call the onboarding flow uses) instead of trusting the
-    // locally cached value, which can be empty or left over from another account.
-    try {
-      final businessId = await FirebaseService.createOwnerBusiness(
-        ownerUid: user.uid,
-        businessName: shopName,
-        ownerPhoneNumber: ownerPhone,
-      );
-      AppSession.businessId = businessId;
-      await AppSession.save();
-    } catch (e) {
-      debugPrint('[ManageEmployees] business resolve failed: ${e.runtimeType}');
+    // The invitation needs this owner's real shop id. Resolve it from the
+    // server instead of trusting the locally cached value, which can be
+    // empty or left over from another account. O69: read-only — creating a
+    // business here could split the shop in two when the cache is empty.
+    final businessId = await FirebaseService.findOwnerBusinessIdOnServer(
+      user.uid,
+    );
+    if (businessId == null) {
+      debugPrint('[ManageEmployees] business not resolved on server');
       _showInviteSnack(
         isAmharic
             ? 'ንግድዎን ማግኘት አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
             : 'Could not find your business. Check the internet and try again.',
       );
       return;
+    }
+    if (businessId != AppSession.businessId) {
+      debugPrint('⚠️ [ManageEmployees] cached business id differed; updated');
+      AppSession.businessId = businessId;
+      await AppSession.save();
     }
     final result = await FirebaseService.createConnectionRequest(
       ownerUid: user.uid,
@@ -508,14 +548,30 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              premiumLimitReached ? Icons.lock_outline_rounded : Icons.add_rounded,
-              color: premiumLimitReached ? AppColors.greyDark : AppColors.white,
-              size: 20,
-            ),
+            if (_inviting)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.white,
+                ),
+              )
+            else
+              Icon(
+                premiumLimitReached
+                    ? Icons.lock_outline_rounded
+                    : Icons.add_rounded,
+                color: premiumLimitReached
+                    ? AppColors.greyDark
+                    : AppColors.white,
+                size: 20,
+              ),
             const SizedBox(width: 8),
             Text(
-              isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee',
+              _inviting
+                  ? (isAmharic ? 'ግብዣ በመላክ ላይ…' : 'Sending invitation…')
+                  : (isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee'),
               style: TextStyle(
                 fontSize: 14.5,
                 fontWeight: FontWeight.bold,
@@ -524,6 +580,65 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  // ─── Loading state (O66) ──────────────────────────────────────────────────────
+  Widget _buildLoadingState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 36),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.greyLight),
+      ),
+      child: Column(
+        children: [
+          const SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.4,
+              color: AppColors.blue,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            isAmharic ? 'ሰራተኞችን በመጫን ላይ…' : 'Loading employees…',
+            style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoadFailedState() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 16),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.greyLight),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.cloud_off_rounded,
+            color: AppColors.greyDark,
+            size: 28,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            isAmharic
+                ? 'ሰራተኞችን መጫን አልተቻለም። ኢንተርኔት አረጋግጠው ወደታች ይጎትቱ።'
+                : 'Could not load employees. Check the internet and pull down to retry.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+          ),
+        ],
       ),
     );
   }
@@ -598,7 +713,11 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
               const SizedBox(height: 12),
 
               // ── 3. Employee cards or empty state ─────────────────────────
-              if (_employees.isEmpty)
+              if (widget.loadFailed && _employees.isEmpty)
+                _buildLoadFailedState()
+              else if (widget.isLoading && _employees.isEmpty)
+                _buildLoadingState()
+              else if (_employees.isEmpty)
                 _buildEmptyState()
               else
                 ...List.generate(_employees.length, (i) {

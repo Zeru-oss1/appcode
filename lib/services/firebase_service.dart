@@ -409,11 +409,13 @@ class FirebaseService {
     try {
       // Registration can be reached from employee setup or either onboarding
       // action. Reuse an existing business so retries never create duplicates.
+      // O69: server only. A cache fallback (offline / fresh install) would
+      // return empty and create a second business for the same owner.
       final existingBusinesses = await _firestore
           .collection('businesses')
           .where('ownerId', isEqualTo: ownerUid)
           .limit(1)
-          .get();
+          .get(const GetOptions(source: Source.server));
 
       if (existingBusinesses.docs.isNotEmpty) {
         final existingBusinessId = existingBusinesses.docs.first.id;
@@ -511,6 +513,25 @@ class FirebaseService {
     } catch (e) {
       print('   ❌ Error creating business: $e');
       rethrow;
+    }
+  }
+
+  /// O69: this owner's business id from the server, read-only — never
+  /// creates a business and never touches native capture. Null when not
+  /// found or on any failure (offline, timeout); the caller fails closed.
+  static Future<String?> findOwnerBusinessIdOnServer(String ownerUid) async {
+    if (ownerUid.trim().isEmpty) return null;
+    try {
+      final snapshot = await _firestore
+          .collection('businesses')
+          .where('ownerId', isEqualTo: ownerUid.trim())
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      return snapshot.docs.isEmpty ? null : snapshot.docs.first.id;
+    } catch (e) {
+      print('❌ [findOwnerBusinessIdOnServer] failed: ${e.runtimeType}');
+      return null;
     }
   }
 

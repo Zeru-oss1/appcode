@@ -117,53 +117,65 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     if (_noticeOpen) return;
     _noticeOpen = true;
     final isAmharic = _currentLanguage == 'አማርኛ';
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => PopScope(
-        canPop: false,
-        child: StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            backgroundColor: AppColors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            title: Text(
-              isAmharic
-                  ? 'ከንግዱ ጋር ያለዎት ግንኙነት ተቋርጧል'
-                  : 'Your connection to the business has ended',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-            ),
-            content: Text(
-              isAmharic
-                  ? 'የንግዱ ባለቤት ከሰራተኞች ዝርዝር አስወግደዎታል። እንደገና ለመስራት ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
-                  : 'The business owner has removed you from the team. To work again, ask the owner to send you a new invitation.',
-              style: const TextStyle(fontSize: 14, height: 1.45),
-            ),
-            actions: [
-              ElevatedButton(
-                key: const ValueKey('removed_notice_ok'),
-                onPressed: _leaving
-                    ? null
-                    : () async {
-                        setDialogState(() => _leaving = true);
-                        final left = await _leaveRemovedBusiness(uid);
-                        if (!left && ctx.mounted) {
-                          setDialogState(() => _leaving = false);
-                        }
-                      },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.blue,
-                  foregroundColor: AppColors.white,
-                ),
-                child: Text(isAmharic ? 'እሺ' : 'OK'),
+    // O70: the flag must reset even if the dialog throws, or the notice
+    // never shows again this session.
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => PopScope(
+          canPop: false,
+          child: StatefulBuilder(
+            builder: (ctx, setDialogState) => AlertDialog(
+              backgroundColor: AppColors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-            ],
+              title: Text(
+                isAmharic
+                    ? 'ከንግዱ ጋር ያለዎት ግንኙነት ተቋርጧል'
+                    : 'Your connection to the business has ended',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                ),
+              ),
+              content: Text(
+                isAmharic
+                    ? 'የንግዱ ባለቤት ከሰራተኞች ዝርዝር አስወግደዎታል። እንደገና ለመስራት ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
+                    : 'The business owner has removed you from the team. To work again, ask the owner to send you a new invitation.',
+                style: const TextStyle(fontSize: 14, height: 1.45),
+              ),
+              actions: [
+                ElevatedButton(
+                  key: const ValueKey('removed_notice_ok'),
+                  onPressed: _leaving
+                      ? null
+                      : () async {
+                          setDialogState(() => _leaving = true);
+                          final left = await _leaveRemovedBusiness(uid);
+                          if (!left && ctx.mounted) {
+                            setDialogState(() => _leaving = false);
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.blue,
+                    foregroundColor: AppColors.white,
+                  ),
+                  child: Text(isAmharic ? 'እሺ' : 'OK'),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
-    _noticeOpen = false;
+      );
+    } catch (e) {
+      debugPrint(
+        '[EmployeeMainScreen] removed notice failed: ${e.runtimeType}',
+      );
+    } finally {
+      _noticeOpen = false;
+    }
   }
 
   /// Firestore first (role → pending); local session only after it succeeds.

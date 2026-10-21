@@ -56,6 +56,13 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   // ── Real employees from Firebase (replaced mock data) ─────────
   List<Map<String, dynamic>> _employees = [];
   StreamSubscription<QuerySnapshot>? _connectionsSubscription;
+  // O66: false until the first server-confirmed (or non-empty) list.
+  bool _employeesLoaded = false;
+  // O66: listener error, or no server answer in time (offline). Add stays
+  // blocked; the page offers pull-to-refresh.
+  bool _employeesFailed = false;
+  Timer? _employeesLoadTimer;
+  static const Duration _employeesLoadTimeout = Duration(seconds: 12);
 
   @override
   void initState() {
@@ -97,6 +104,17 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     _loadConnectedEmployees();
   }
 
+  /// O66: restart the listener (pull-to-refresh after a failed load).
+  void _reloadEmployees() {
+    _connectionsSubscription?.cancel();
+    _connectionsSubscription = null;
+    setState(() {
+      _employeesLoaded = false;
+      _employeesFailed = false;
+    });
+    _loadConnectedEmployees();
+  }
+
   /// ✅ NEW: Load connected employees from Firestore in real-time
   void _loadConnectedEmployees() {
     final currentUid = FirebaseService.currentUserId;
@@ -104,19 +122,33 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       print('❌ Cannot load employees: No user logged in');
       setState(() {
         _employees = [];
+        _employeesLoaded = true;
       });
       return;
     }
 
     print('🔄 Loading employees for owner: $currentUid');
+    _employeesLoadTimer?.cancel();
+    _employeesLoadTimer = Timer(_employeesLoadTimeout, () {
+      if (mounted && !_employeesLoaded) {
+        setState(() => _employeesFailed = true);
+      }
+    });
 
     // Listen to real-time connection updates
     _connectionsSubscription = FirebaseFirestore.instance
         .collection('connections')
         .where('ownerUid', isEqualTo: currentUid)
-        .snapshots()
+        // O66: metadata events tell when the cache was confirmed by the server.
+        .snapshots(includeMetadataChanges: true)
         .listen(
           (snapshot) async {
+            // An empty cache is not "no employees": wait for the server.
+            if (!_employeesLoaded &&
+                snapshot.metadata.isFromCache &&
+                snapshot.docs.isEmpty) {
+              return;
+            }
             print('📡 Received ${snapshot.docs.length} connections');
 
             final List<Map<String, dynamic>> loadedEmployees = [];
@@ -186,15 +218,23 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
             }
 
             if (mounted) {
+              _employeesLoadTimer?.cancel();
               setState(() {
                 _employees = loadedEmployees;
+                _employeesLoaded = true;
+                _employeesFailed = false;
               });
             }
 
             print('✅ Total employees loaded: ${loadedEmployees.length}');
           },
-          onError: (error) {
-            print('❌ Error listening to connections: $error');
+          onError: (Object error) {
+            print('❌ Error listening to connections: ${error.runtimeType}');
+            _employeesLoadTimer?.cancel();
+            // Unknown list ≠ empty list: keep Add blocked.
+            if (mounted && !_employeesLoaded) {
+              setState(() => _employeesFailed = true);
+            }
           },
         );
   }
@@ -250,6 +290,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     unawaited(_cancelPremiumSubscription(_premiumAuthSub));
     unawaited(_cancelPremiumSubscription(_premiumSub));
     _connectionsSubscription?.cancel(); // ✅ Clean up stream
+    _employeesLoadTimer?.cancel();
     super.dispose();
   }
 
@@ -461,6 +502,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         isAmharic: isAmharic,
         businessName: displayBusinessName,
         employees: _employees,
+        isLoading: !_employeesLoaded,
+        loadFailed: _employeesFailed,
+        onRetryLoad: _reloadEmployees,
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
       ),
