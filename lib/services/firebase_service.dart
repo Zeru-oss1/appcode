@@ -836,6 +836,18 @@ class FirebaseService {
               .trim(),
         );
       }
+      // A 'removed' invitation is the owner's record of the removal; it does
+      // not depend on the profile still pointing at the owner.
+      final removed = await _firestore
+          .collection('connections')
+          .where('employeeUid', isEqualTo: employeeUid)
+          .where('status', isEqualTo: 'removed')
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
+      if (removed.docs.isNotEmpty) {
+        return const EmployeeConnectionCheck(EmployeeConnectionState.removed);
+      }
       final profile = await _firestore
           .collection('users')
           .doc(employeeUid)

@@ -7,6 +7,9 @@ class PaymentInputSection extends StatelessWidget {
   final TextEditingController amountController;
   final TextEditingController noteController;
   final VoidCallback onSubmit;
+
+  /// O67: request is being saved on the server — show progress, block taps.
+  final bool isSubmitting;
   final bool isAmharic;
 
   const PaymentInputSection({
@@ -14,6 +17,7 @@ class PaymentInputSection extends StatelessWidget {
     required this.amountController,
     required this.noteController,
     required this.onSubmit,
+    this.isSubmitting = false,
     required this.isAmharic,
   });
 
@@ -92,10 +96,12 @@ class PaymentInputSection extends StatelessWidget {
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
-              onPressed: onSubmit,
+              onPressed: isSubmitting ? null : onSubmit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.blue,
                 foregroundColor: AppColors.white,
+                disabledBackgroundColor: AppColors.blue.withValues(alpha: 0.75),
+                disabledForegroundColor: AppColors.white,
                 elevation: 0,
                 shadowColor: AppColors.blue.withValues(alpha: 0.3),
                 shape: RoundedRectangleBorder(
@@ -105,10 +111,22 @@ class PaymentInputSection extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const Text('⏳', style: TextStyle(fontSize: 16)),
+                  if (isSubmitting)
+                    const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.white,
+                      ),
+                    )
+                  else
+                    const Text('⏳', style: TextStyle(fontSize: 16)),
                   const SizedBox(width: 8),
                   Text(
-                    isAmharic ? 'ክፍያ ጠብቅ' : 'Wait for Payment',
+                    isSubmitting
+                        ? (isAmharic ? 'በመላክ ላይ…' : 'Sending…')
+                        : (isAmharic ? 'ክፍያ ጠብቅ' : 'Wait for Payment'),
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,

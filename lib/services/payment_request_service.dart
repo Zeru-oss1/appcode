@@ -238,13 +238,41 @@ class PaymentRequestService {
     }
   }
 
+  /// O59: server `createdAt` of the caller's own request (one server read),
+  /// or null on failure. Used only when the server clock offset is unknown.
+  Future<DateTime?> fetchCreatedAt({
+    required String businessId,
+    required String requestId,
+  }) async {
+    if (_auth.currentUser == null ||
+        businessId.trim().isEmpty ||
+        requestId.trim().isEmpty) {
+      return null;
+    }
+    try {
+      final snap = await _requests(businessId.trim())
+          .doc(requestId.trim())
+          .get(const GetOptions(source: Source.server))
+          .timeout(_timeout);
+      final createdAt = snap.data()?['createdAt'];
+      return createdAt is Timestamp ? createdAt.toDate() : null;
+    } catch (e) {
+      debugPrint(
+        '[PaymentRequestService] createdAt read failed: ${e.runtimeType}',
+      );
+      return null;
+    }
+  }
+
   /// One bounded server read on reopen: this employee's newest pending
   /// requests that are still inside their 30-minute life, oldest first.
   /// Empty on failure. No clock cutoff in the query; the final filter uses
-  /// phone time + [clockOffset] (O59: server time when the offset is known).
+  /// [now] read after the network call (O59: the caller's server-frame
+  /// clock), else phone time + [clockOffset].
   Future<List<PaymentRequest>> loadActive({
     required String businessId,
     Duration clockOffset = Duration.zero,
+    DateTime Function()? now,
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null || businessId.trim().isEmpty) return const [];
@@ -256,7 +284,7 @@ class PaymentRequestService {
           .limit(_restoreLimit)
           .get(const GetOptions(source: Source.server))
           .timeout(_timeout);
-      final now = DateTime.now().add(clockOffset);
+      final at = now?.call() ?? DateTime.now().add(clockOffset);
       final active = <PaymentRequest>[];
       for (final doc in snapshot.docs) {
         final request = PaymentRequest.fromFirestoreMap(doc.id, doc.data());
@@ -264,7 +292,7 @@ class PaymentRequestService {
           debugPrint('[PaymentRequestService] skipped unparsable request');
           continue;
         }
-        if (request.isActiveAt(now)) active.add(request);
+        if (request.isActiveAt(at)) active.add(request);
       }
       active.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       return active;

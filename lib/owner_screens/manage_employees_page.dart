@@ -199,9 +199,31 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
       );
       return;
     }
-    final shopName = AppSession.businessName.trim().isNotEmpty
-        ? AppSession.businessName.trim()
-        : widget.businessName;
+    final shopName = InputValidator.sanitizeBusinessName(
+      AppSession.businessName.trim().isNotEmpty
+          ? AppSession.businessName.trim()
+          : widget.businessName,
+    );
+    // The invitation needs this owner's real shop id. Resolve it from
+    // Firestore (same call the onboarding flow uses) instead of trusting the
+    // locally cached value, which can be empty or left over from another account.
+    try {
+      final businessId = await FirebaseService.createOwnerBusiness(
+        ownerUid: user.uid,
+        businessName: shopName,
+        ownerPhoneNumber: ownerPhone,
+      );
+      AppSession.businessId = businessId;
+      await AppSession.save();
+    } catch (e) {
+      debugPrint('[ManageEmployees] business resolve failed: ${e.runtimeType}');
+      _showInviteSnack(
+        isAmharic
+            ? 'ንግድዎን ማግኘት አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+            : 'Could not find your business. Check the internet and try again.',
+      );
+      return;
+    }
     final result = await FirebaseService.createConnectionRequest(
       ownerUid: user.uid,
       ownerName: AppSession.fullName,

@@ -23,6 +23,7 @@ import 'completed_transaction.dart';
 import 'employee_payment_card.dart';
 import 'payment_input_section.dart';
 import 'pending_payment_card.dart';
+import 'request_clock.dart';
 
 /// PayBirr - Employee Home Tab
 class EmployeeHomeTab extends StatefulWidget {
@@ -43,7 +44,8 @@ class EmployeeHomeTab extends StatefulWidget {
   State<EmployeeHomeTab> createState() => _EmployeeHomeTabState();
 }
 
-class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
+class _EmployeeHomeTabState extends State<EmployeeHomeTab>
+    with WidgetsBindingObserver {
   final TextEditingController _amountController = TextEditingController();
   final TextEditingController _noteController = TextEditingController();
 
@@ -56,6 +58,24 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   static const Duration _pendingTimeout = PaymentRequest.ttlDuration;
   Timer? _ticker;
   bool _waitDecisionDialogOpen = false;
+
+  // O59: every request timer reads this clock, never DateTime.now().
+  final RequestClock _clock = RequestClock();
+  Future<bool>? _clockSync;
+  bool _wasBackgrounded = false;
+  // Background, or back from it and not yet re-calibrated: no expiry or
+  // wait decisions, so a clock changed in Settings cannot expire requests.
+  bool _timersHeld = false;
+  // Bumped on every background/resume, so a late re-sync cannot release a
+  // newer hold.
+  int _lifecycleGeneration = 0;
+  // Ticks until the next re-sync try while a hold waits for server time.
+  int _resyncCountdown = 0;
+  static const int _resyncEveryTicks = 15;
+  // Requests this screen cancelled/closed: restore must never bring them back.
+  final Set<String> _closedRequestIds = {};
+  // O65: first restore still running → loading row instead of an empty area.
+  bool _restoring = true;
 
   // Owner request: in debug builds the first wait is seconds so the
   // OK/Cancel dialog can be tested quickly. Release builds keep 5 minutes.
@@ -109,7 +129,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   }
 
   int get _activePendingCount {
-    final now = DateTime.now();
+    final now = _clock.now();
     return _pendingQueue.where((p) => p.holdsActiveSlotAt(now)).length;
   }
 
@@ -119,6 +139,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
     _transactionService.seedDemoData(widget.employeeName, widget.employeePhone);
     // Bind the accepted employee invitation; never initialize a cached scope.
     unawaited(_transactionService.prepareEntitlements());
+    WidgetsBinding.instance.addObserver(this);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     unawaited(_restorePendingRequests());
 
@@ -135,7 +156,85 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _clock.resume();
+      // inactive → resumed (dialog, notification shade) keeps any hold.
+      if (!_wasBackgrounded) return;
+      _wasBackgrounded = false;
+      final generation = ++_lifecycleGeneration;
+      // The phone clock may have been changed in Settings meanwhile.
+      // Offline: the last offset is the best available (logged).
+      // A sync started before the pause measured the old clock: run another.
+      final inFlight = _clockSync;
+      final sync = inFlight == null
+          ? _syncClock()
+          : inFlight.then((_) => _syncClock());
+      unawaited(
+        sync.then((ok) {
+          if (generation != _lifecycleGeneration) return;
+          // Offline: the old offset may be wrong after a clock change, so
+          // the hold stays and [_tick] retries until server time is known.
+          if (ok) {
+            _timersHeld = false;
+          } else {
+            _resyncCountdown = _resyncEveryTicks;
+          }
+        }),
+      );
+    } else if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _lifecycleGeneration++;
+      _clock.pause();
+      _wasBackgrounded = true;
+      _timersHeld = true;
+    }
+  }
+
+  /// O59: one forced ID-token refresh (no Firestore quota). Concurrent
+  /// callers share the same attempt. False on failure (last offset kept).
+  Future<bool> _syncClock() {
+    return _clockSync ??= () async {
+      try {
+        final offset = await _requestService.serverClockOffset();
+        if (offset == null) {
+          debugPrint(
+            '⚠️ [EmployeeHomeTab] server clock unknown; keeping last offset',
+          );
+          return false;
+        }
+        _clock.setServerOffset(offset);
+        if (mounted) setState(() {});
+        return true;
+      } finally {
+        _clockSync = null;
+      }
+    }();
+  }
+
+  /// Held after resume without server time: retry every
+  /// [_resyncEveryTicks] seconds while in the foreground.
+  void _retryHeldSync() {
+    if (_wasBackgrounded || _clockSync != null || _resyncCountdown <= 0) {
+      return;
+    }
+    if (--_resyncCountdown > 0) return;
+    final generation = _lifecycleGeneration;
+    unawaited(
+      _syncClock().then((ok) {
+        if (generation != _lifecycleGeneration) return;
+        if (ok) {
+          _timersHeld = false;
+        } else {
+          _resyncCountdown = _resyncEveryTicks;
+        }
+      }),
+    );
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // Undo is gone with the screen: free the server slots now.
     for (final payment in _undoPendingCancels) {
       unawaited(_cancelOnServer(payment));
@@ -152,7 +251,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
 
   void _tick() {
     if (!mounted) return;
-    final now = DateTime.now();
+    _clock.checkForClockChange();
+    if (_timersHeld) {
+      _retryHeldSync();
+      return;
+    }
+    final now = _clock.now();
     PendingPayment? timedOut;
     setState(() {
       for (final p in _pendingQueue) {
@@ -241,36 +345,38 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   }
 
   /// O52: one bounded server read on open, so requests survive app close,
-  /// reboot and background kills. No listener.
+  /// reboot and background kills. No listener. Also run by pull-to-refresh.
   Future<void> _restorePendingRequests() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final generation = AppSession.scopeGeneration;
-    if (uid == null) return;
     try {
-      final contact = await FirebaseService.getAcceptedOwnerContact(uid);
+      if (uid == null) return;
+      // O65: invitation read and server-clock read run in parallel.
+      final results = await Future.wait<Object?>([
+        FirebaseService.getAcceptedOwnerContact(uid),
+        _syncClock(),
+      ]);
+      final contact = results.first as Map<String, String>?;
       final businessId = contact?['ownerBusinessId'] ?? '';
       if (businessId.isEmpty) return;
-      // O59: server times are moved into the phone's clock frame, so every
-      // existing DateTime.now() timer stays correct on a wrong phone clock.
-      final offset = await _requestService.serverClockOffset();
-      if (offset == null) {
+      // O59: request times stay in server time; [_clock] is in that frame.
+      if (!_clock.hasServerTime) {
         debugPrint(
           '⚠️ [EmployeeHomeTab] server clock unknown; using phone clock',
         );
       }
-      final clockOffset = offset ?? Duration.zero;
       final restored = await _requestService.loadActive(
         businessId: businessId,
-        clockOffset: clockOffset,
+        now: _clock.now,
       );
       if (!mounted ||
           uid != FirebaseAuth.instance.currentUser?.uid ||
           generation != AppSession.scopeGeneration) {
         return;
       }
-      final now = DateTime.now();
+      final now = _clock.now();
       for (final request in restored) {
-        if (_pendingQueue.any((p) => p.id == request.requestId)) continue;
+        if (_isKnownRequest(request.requestId)) continue;
         _queueCounter += 1;
         final payment = PendingPayment(
           id: request.requestId,
@@ -278,8 +384,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           amountMinor: request.amountMinor,
           note: request.note,
           queueNumber: _queueCounter,
-          createdAt: request.createdAt.subtract(clockOffset),
-          expiresAt: request.expiresAt.subtract(clockOffset),
+          createdAt: request.createdAt,
+          expiresAt: request.expiresAt,
           initialWait: _firstWait,
           cashierId: widget.employeePhone,
           cashierName: widget.employeeName,
@@ -297,12 +403,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       }
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] restore failed: ${e.runtimeType}');
+    } finally {
+      if (mounted && _restoring) setState(() => _restoring = false);
     }
   }
+
+  /// On screen, waiting for Undo, or already cancelled/closed here.
+  bool _isKnownRequest(String requestId) =>
+      _closedRequestIds.contains(requestId) ||
+      _pendingQueue.any((p) => p.id == requestId) ||
+      _undoPendingCancels.any((p) => p.id == requestId);
 
   /// Frees the server slot. On failure the employee is told; the request
   /// still ends 30 min after creation (server time), so no retry loop.
   Future<void> _cancelOnServer(PendingPayment payment) async {
+    _closedRequestIds.add(payment.id);
     if (payment.businessId.isEmpty) return;
     final ok = await _requestService.cancel(
       businessId: payment.businessId,
@@ -364,13 +479,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       final uid = FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
       return await FirebaseService.getAcceptedOwnerContact(uid);
     } catch (e) {
-      debugPrint('⚠️ [EmployeeHomeTab] online/owner check failed: $e');
+      debugPrint(
+        '⚠️ [EmployeeHomeTab] online/owner check failed: ${e.runtimeType}',
+      );
       return null;
     }
   }
 
   Future<void> _onRefresh() async {
-    await Future.delayed(const Duration(seconds: 1));
+    await _restorePendingRequests();
     if (mounted) setState(() {});
   }
 
@@ -539,7 +656,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   // ══════════════════════════════════════════════════════════════
   Future<void> _submitPayment() async {
     if (_submitting) return;
-    _submitting = true;
+    setState(() => _submitting = true);
     final submitUid = FirebaseAuth.instance.currentUser?.uid;
     final submitGeneration = AppSession.scopeGeneration;
     try {
@@ -702,6 +819,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       // ── O52: server first; only a saved request enters the queue ──
       await _flushUndoPendingCancels();
       if (!mounted) return;
+      final createStartedAt = DateTime.now();
       final created = await _requestService.create(
         businessId: requestBusinessId,
         connectionId: requestConnectionId,
@@ -735,17 +853,52 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         return;
       }
 
+      final createEndedAt = DateTime.now();
+      // O59: never time a request with an unsynced phone clock if avoidable:
+      // calibrate, else derive the offset from this request's server
+      // createdAt (committed during the create call; error ≈ call time).
+      DateTime? createdAt;
+      if (!_clock.hasServerTime) await _syncClock();
+      if (!_clock.hasServerTime) {
+        createdAt = await _requestService.fetchCreatedAt(
+          businessId: requestBusinessId,
+          requestId: requestId,
+        );
+        if (createdAt == null) {
+          debugPrint(
+            '⚠️ [EmployeeHomeTab] server time unknown; timing on phone clock',
+          );
+        } else {
+          final commitMid = createStartedAt.add(
+            createEndedAt.difference(createStartedAt) ~/ 2,
+          );
+          _clock.setServerOffset(createdAt.difference(commitMid));
+        }
+      }
+      if (!mounted ||
+          submitUid != FirebaseAuth.instance.currentUser?.uid ||
+          submitGeneration != AppSession.scopeGeneration) {
+        return;
+      }
+      // Pull-to-refresh may already have restored this saved request.
+      if (_isKnownRequest(requestId)) {
+        _amountController.clear();
+        _noteController.clear();
+        FocusScope.of(context).unfocus();
+        return;
+      }
+
       // ── ወረፋ ላይ ጨምር ──────────────────────────────────────────
       _queueCounter += 1;
-      final now = DateTime.now();
+      final start = createdAt ?? _clock.now();
       final payment = PendingPayment(
         id: requestId,
         businessId: requestBusinessId,
         amountMinor: amountMinor,
         note: note, // Sanitized note
         queueNumber: _queueCounter,
-        createdAt: now,
-        expiresAt: now.add(_pendingTimeout),
+        createdAt: start,
+        expiresAt: start.add(_pendingTimeout),
         initialWait: _firstWait,
         // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
         cashierId: widget.employeePhone,
@@ -762,7 +915,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       _noteController.clear();
       FocusScope.of(context).unfocus();
     } finally {
-      _submitting = false;
+      if (mounted) {
+        setState(() => _submitting = false);
+      } else {
+        _submitting = false;
+      }
     }
   }
 
@@ -780,9 +937,38 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         opacity: animation,
         child: PendingPaymentCard(
           payment: payment,
+          now: _clock.now(),
           isAmharic: widget.isAmharic,
           onCancel: () {},
         ),
+      ),
+    );
+  }
+
+  /// O65: shown only until the first restore finishes.
+  Widget _buildRestoringRow() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.blue,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              widget.isAmharic
+                  ? 'የክፍያ ጥያቄዎችዎን በመጫን ላይ…'
+                  : 'Loading your payment requests…',
+              style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -800,6 +986,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
         opacity: animation,
         child: PendingPaymentCard(
           payment: payment,
+          now: _clock.now(),
           isAmharic: widget.isAmharic,
           onCancel: () => _cancelPending(index),
           onExtendWait: () => _extendWait(payment),
@@ -837,6 +1024,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
           label: widget.isAmharic ? 'መልስ' : 'Undo',
           onPressed: () {
             if (!mounted || !_undoPendingCancels.remove(removed)) return;
+            if (_pendingQueue.any((p) => p.id == removed.id)) return;
             final at = index <= _pendingQueue.length
                 ? index
                 : _pendingQueue.length;
@@ -865,6 +1053,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
   /// Only the employee's request is dropped; any real payment record stays
   /// on the owner's phone (Rule 6).
   void _cancelPendingPermanently(PendingPayment payment) {
+    _closedRequestIds.add(payment.id);
     final index = _pendingQueue.indexOf(payment);
     payment.cancelByEmployee();
     if (payment.status == PendingPaymentStatus.cancelled) {
@@ -998,6 +1187,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
       final currentIndex = _pendingQueue.indexOf(payment);
       if (currentIndex == -1) return;
       // ── ስኬት — ከ pending ወረፋ አስወግድ ──────────────────────────
+      _closedRequestIds.add(payment.id);
       setState(() => _pendingQueue.removeAt(currentIndex));
       _pendingListKey.currentState?.removeItem(
         currentIndex,
@@ -1177,6 +1367,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
               amountController: _amountController,
               noteController: _noteController,
               onSubmit: _submitPayment,
+              isSubmitting: _submitting,
               isAmharic: widget.isAmharic,
             ),
 
@@ -1186,7 +1377,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab> {
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: _pendingQueue.isEmpty
-                  ? const SizedBox.shrink()
+                  ? (_restoring ? _buildRestoringRow() : const SizedBox.shrink())
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

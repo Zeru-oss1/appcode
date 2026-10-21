@@ -6,6 +6,9 @@ import 'pending_payment.dart';
 /// PayBirr - Pending Queue Card (Horizontal Scroll ውስጥ የሚታይ)
 class PendingPaymentCard extends StatelessWidget {
   final PendingPayment payment;
+
+  /// O59: server-frame "now" from the screen's RequestClock.
+  final DateTime now;
   final bool isAmharic;
   final VoidCallback onCancel;
   final VoidCallback? onExtendWait;
@@ -16,6 +19,7 @@ class PendingPaymentCard extends StatelessWidget {
   const PendingPaymentCard({
     super.key,
     required this.payment,
+    required this.now,
     required this.isAmharic,
     required this.onCancel,
     this.onExtendWait,
@@ -177,13 +181,21 @@ class PendingPaymentCard extends StatelessWidget {
               ],
             )
           else if (isSilent)
+            // O67: still checking for the payment; time left of the 30 min.
             Row(
               children: [
-                Icon(Icons.schedule_rounded, size: 16, color: accentColor),
-                const SizedBox(width: 4),
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.6,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    isAmharic ? 'በጸጥታ እየጠበቀ' : 'Waiting quietly',
+                    isAmharic ? 'በማረጋገጥ ላይ' : 'Verifying',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -191,6 +203,14 @@ class PendingPaymentCard extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                       color: accentColor,
                     ),
+                  ),
+                ),
+                Text(
+                  _formatTimer(payment.remainingAt(now)),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: accentColor,
                   ),
                 ),
               ],
@@ -201,7 +221,7 @@ class PendingPaymentCard extends StatelessWidget {
                 Icon(Icons.timer_outlined, size: 16, color: accentColor),
                 const SizedBox(width: 4),
                 Text(
-                  _formatTimer(payment.waitRemaining),
+                  _formatTimer(payment.waitRemainingAt(now)),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,

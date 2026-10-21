@@ -31,7 +31,8 @@ class EmployeeMainScreen extends StatefulWidget {
   State<EmployeeMainScreen> createState() => _EmployeeMainScreenState();
 }
 
-class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
+class _EmployeeMainScreenState extends State<EmployeeMainScreen>
+    with WidgetsBindingObserver {
   late String _currentLanguage;
   int _selectedIndex = 0;
 
@@ -43,12 +44,32 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
   String _ownerName = '';
   String _ownerPhone = '';
   bool _leaving = false;
+  bool _noticeOpen = false;
+  bool _checking = false;
+  DateTime? _lastCheck;
 
   @override
   void initState() {
     super.initState();
     _currentLanguage = widget.language;
     _shopName = widget.businessName;
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_checkConnection());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// O61: an app that stayed open (or in the background) while the owner
+  /// removed this employee checks again when it comes back to the front.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final last = _lastCheck;
+    if (last != null && DateTime.now().difference(last).inSeconds < 30) return;
     unawaited(_checkConnection());
   }
 
@@ -56,10 +77,25 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
   /// selection. Offline / failure → nothing changes (rules still deny any
   /// request without an accepted invitation).
   Future<void> _checkConnection() async {
+    if (_checking || _noticeOpen) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
-    final check = await FirebaseService.checkEmployeeConnection(uid);
-    if (!mounted || check == null) return;
+    _checking = true;
+    // One retry: a slow first attempt (VPN / weak network) must not hide
+    // the notice for the whole session.
+    EmployeeConnectionCheck? result;
+    try {
+      result =
+          await FirebaseService.checkEmployeeConnection(uid) ??
+          await FirebaseService.checkEmployeeConnection(uid);
+    } finally {
+      _checking = false;
+    }
+    _lastCheck = DateTime.now();
+    debugPrint('[EmployeeMainScreen] connection check: ${result?.state.name}');
+    if (!mounted || result == null) return;
+    // Non-nullable copy: safe to use inside the setState closure below.
+    final EmployeeConnectionCheck check = result;
     if (uid != FirebaseAuth.instance.currentUser?.uid) return;
     switch (check.state) {
       case EmployeeConnectionState.connected:
@@ -78,6 +114,8 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
   }
 
   Future<void> _showRemovedNotice(String uid) async {
+    if (_noticeOpen) return;
+    _noticeOpen = true;
     final isAmharic = _currentLanguage == 'አማርኛ';
     await showDialog<void>(
       context: context,
@@ -125,6 +163,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen> {
         ),
       ),
     );
+    _noticeOpen = false;
   }
 
   /// Firestore first (role → pending); local session only after it succeeds.
