@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
-import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
+import 'login/login_page.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 
@@ -31,6 +30,8 @@ class RoleSelectionPage extends StatefulWidget {
 
 class _RoleSelectionPageState extends State<RoleSelectionPage> {
   String? selectedRole;
+  // Role is being saved: Continue and back are ignored meanwhile.
+  bool _saving = false;
 
   final Map<String, Map<String, String>> pageTexts = {
     'አማርኛ': {
@@ -57,6 +58,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
   };
 
   Future<void> _onContinuePressed() async {
+    if (_saving) return;
     if (selectedRole == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -67,6 +69,7 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       return;
     }
 
+    setState(() => _saving = true);
     try {
       // Update role in Firestore
       final user = FirebaseService.currentUser;
@@ -125,6 +128,8 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
           backgroundColor: AppColors.error,
         ),
       );
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -215,27 +220,25 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
   @override
   Widget build(BuildContext context) {
     final texts = pageTexts[widget.language]!;
-    final isAmharic = widget.language == 'አማርኛ';
-
     return PopScope(
       canPop: false,
-      // Role selection is the LAST step that back is allowed to reach
-      // (Owner Dashboard / Employee Connection both come back here).
-      // Going further back would re-enter the already-completed OTP flow,
-      // so offer to leave the app instead. Re-opening the app returns the
-      // user to LoginPage; entering the same number on the same device
-      // asks only for the local PIN and lands right back here.
-      onPopInvokedWithResult: (didPop, result) async {
+      // Back goes to the phone-number screen (e.g. an employee removed by
+      // the owner had no way out). Firebase stays signed in: the same number
+      // on this device asks only the PIN (LoginPage trusted-device check)
+      // and lands back here; any other number needs a real OTP.
+      onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
-        final shouldExit = await showExitConfirmDialog(
-          context: context,
-          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
-          yesLabel: isAmharic ? 'አዎ' : 'Yes',
-          noLabel: isAmharic ? 'አይ' : 'No',
-        );
-        if (shouldExit) SystemNavigator.pop();
+        _backToPhoneEntry();
       },
       child: _buildScaffold(texts),
+    );
+  }
+
+  void _backToPhoneEntry() {
+    if (_saving) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (route) => false,
     );
   }
 
@@ -270,6 +273,17 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
+                      IconButton(
+                        key: const ValueKey('role_back_to_phone'),
+                        tooltip: widget.language == 'አማርኛ'
+                            ? 'ወደ ስልክ ቁጥር ማስገቢያ'
+                            : 'Back to phone number',
+                        onPressed: _saving ? null : _backToPhoneEntry,
+                        icon: const Icon(
+                          Icons.arrow_back_rounded,
+                          color: AppColors.black,
+                        ),
+                      ),
                       Image.asset(
                         'assets/logo.png',
                         width: 42,

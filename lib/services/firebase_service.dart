@@ -799,13 +799,19 @@ class FirebaseService {
   /// Cancel connection request (Owner cancels invitation)
   static Future<bool> cancelConnectionRequest(String requestId) async {
     try {
-      await _firestore.collection('connections').doc(requestId).update({
-        'status': 'cancelled',
-        'respondedAt': FieldValue.serverTimestamp(),
-      });
+      // Bounded like removeEmployeeConnection: offline, an unbounded await
+      // never returns and the owner sees no result.
+      await _firestore
+          .collection('connections')
+          .doc(requestId)
+          .update({
+            'status': 'cancelled',
+            'respondedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(const Duration(seconds: 8));
       return true;
     } catch (e) {
-      print('Error cancelling connection request: $e');
+      print('Error cancelling connection request: ${e.runtimeType}');
       return false;
     }
   }

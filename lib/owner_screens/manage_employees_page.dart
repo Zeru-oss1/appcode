@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
@@ -253,9 +254,13 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     if (businessId == null) {
       debugPrint('[ManageEmployees] business not resolved on server');
       _showInviteSnack(
-        isAmharic
-            ? 'ንግድዎን ማግኘት አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-            : 'Could not find your business. Check the internet and try again.',
+        await _isOffline()
+            ? (isAmharic
+                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም። ዳታ ወይም Wi-Fi አብርተው እንደገና ይሞክሩ።'
+                  : 'Could not invite: no internet. Turn on data or Wi-Fi and try again.')
+            : (isAmharic
+                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው ወይም ሰርቨሩ አልመለሰም። እንደገና ይሞክሩ።'
+                  : 'Could not invite: weak internet or no server reply. Try again.'),
       );
       return;
     }
@@ -308,29 +313,67 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   /// O60: removal/cancel must reach Firestore; before this it only changed
   /// the on-screen list and the employee stayed connected.
+  Future<bool> _isOffline() async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return results.every((r) => r == ConnectivityResult.none);
+    } catch (e) {
+      debugPrint('[ManageEmployees] connectivity check failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
   Future<void> _removeOnServer(Map<String, dynamic> employee) async {
     final connectionId = (employee['connectionId'] as String? ?? '').trim();
     final isPending = employee['isPending'] == true;
+    // Progress until the server answers; success only after it confirmed.
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 30),
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.white,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(isAmharic ? 'በማስወገድ ላይ…' : 'Removing…'),
+            ],
+          ),
+        ),
+      );
     final ok =
         connectionId.isNotEmpty &&
         (isPending
             ? await FirebaseService.cancelConnectionRequest(connectionId)
             : await FirebaseService.removeEmployeeConnection(connectionId));
     if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     if (ok) {
       setState(() => _employees.remove(employee));
+      _showInviteSnack(
+        isPending
+            ? (isAmharic ? 'ግብዣው ተሰርዟል' : 'Invitation cancelled')
+            : (isAmharic ? 'ሰራተኛው ተወግዷል' : 'Employee removed'),
+        color: AppColors.success,
+      );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
-        content: Text(
-          isAmharic
-              ? 'ማስወገድ አልተቻለም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-              : 'Could not remove. Check the internet and try again.',
-        ),
-      ),
+    _showInviteSnack(
+      await _isOffline()
+          ? (isAmharic
+                ? 'ማስወገድ አልተቻለም፦ ኢንተርኔት የለም። ዳታ አብርተው እንደገና ይሞክሩ።'
+                : 'Could not remove: no internet. Turn on data and try again.')
+          : (isAmharic
+                ? 'ማስወገድ አልተቻለም። ኢንተርኔቱ ደካማ ነው፤ እንደገና ይሞክሩ።'
+                : 'Could not remove. Weak internet; try again.'),
     );
   }
 

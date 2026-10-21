@@ -1091,6 +1091,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         ),
       ),
     );
+    // A snackbar with an action may stay until dismissed (newer Flutter /
+    // accessibility settings); close it after its intended 2 seconds.
+    Future.delayed(const Duration(seconds: 3), controller.close);
     // Server cancel only once Undo is no longer possible (or earlier via
     // dispose / next submit, which take it out of the set first).
     unawaited(

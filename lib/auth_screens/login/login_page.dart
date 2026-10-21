@@ -18,7 +18,10 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  String selectedLanguage = 'አማርኛ';
+  // Keep the language the user already chose (e.g. back from role selection).
+  String selectedLanguage = AppSession.language == 'English'
+      ? 'English'
+      : 'አማርኛ';
   final TextEditingController _phoneController = TextEditingController();
   bool isLoading = false;
 
