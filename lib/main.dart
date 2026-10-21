@@ -312,7 +312,35 @@ class PayBirrApp extends StatelessWidget {
       // G1: bind the native capture scope to THIS uid + business (fail closed).
       await AppSession.ensureOwnerCaptureScope();
     } else if (AppSession.role == 'employee') {
-      if (AppSession.businessName.isEmpty) {
+      // The local shop name can be missing although the employee is still
+      // connected (older builds wiped it). Ask the server before routing.
+      var employeeCheckOffline = false;
+      // authUid was synced to the signed-in user above.
+      if (AppSession.businessName.isEmpty && AppSession.authUid.isNotEmpty) {
+        fb.EmployeeConnectionCheck? check;
+        try {
+          check = await fb.FirebaseService.checkEmployeeConnection(
+            AppSession.authUid,
+          ).timeout(const Duration(seconds: 6));
+        } catch (e) {
+          debugPrint('[STARTUP] employee check failed: ${e.runtimeType}');
+        }
+        if (check == null) {
+          // No proof either way: continue; EmployeeMainScreen checks again
+          // online and the rules deny any request without access.
+          employeeCheckOffline = true;
+          debugPrint('[STARTUP] Employee check unavailable → continue');
+        } else if (check.state == fb.EmployeeConnectionState.connected) {
+          AppSession.businessName = check.shopLabel;
+          try {
+            await AppSession.save();
+          } catch (e) {
+            debugPrint('[STARTUP] shop name save failed: ${e.runtimeType}');
+          }
+          debugPrint('[STARTUP] Employee still connected → shop name restored');
+        }
+      }
+      if (AppSession.businessName.isEmpty && !employeeCheckOffline) {
         debugPrint(
           '[STARTUP] Employee without business → EmployeeConnectionPage',
         );

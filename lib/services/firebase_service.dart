@@ -1163,4 +1163,10 @@ class EmployeeConnectionCheck {
   final String ownerName;
   final String ownerPhoneNumber;
   final String ownerBusinessName;
+
+  /// Never empty for a connected employee: startup routing reads an empty
+  /// `AppSession.businessName` as "not connected".
+  String get shopLabel => ownerBusinessName.isNotEmpty
+      ? ownerBusinessName
+      : (ownerName.isNotEmpty ? ownerName : 'PayBirr');
 }

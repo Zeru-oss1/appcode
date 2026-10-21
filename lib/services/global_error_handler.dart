@@ -358,6 +358,10 @@ class GlobalErrorHandler {
 
       final serverBusinessId = serverData['businessId'] ?? '';
       final serverBusinessName = serverData['businessName'] ?? '';
+      // An employee's users doc never holds the shop (it lives on the
+      // accepted invitation). Copying its empty fields wiped the local shop
+      // name, and the next cold start routed to EmployeeConnectionPage.
+      final syncShopFields = serverRole != 'employee';
 
       bool hasChanges = false;
       List<String> changes = [];
@@ -368,13 +372,13 @@ class GlobalErrorHandler {
         hasChanges = true;
       }
 
-      if (serverBusinessId != AppSession.businessId) {
+      if (syncShopFields && serverBusinessId != AppSession.businessId) {
         changes.add('businessId changed');
         AppSession.businessId = serverBusinessId;
         hasChanges = true;
       }
 
-      if (serverBusinessName != AppSession.businessName) {
+      if (syncShopFields && serverBusinessName != AppSession.businessName) {
         changes.add('businessName changed');
         AppSession.businessName = serverBusinessName;
         hasChanges = true;

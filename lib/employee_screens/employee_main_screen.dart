@@ -8,6 +8,7 @@ import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
 import 'drawer/employee_drawer.dart';
+import 'employee_connection/employee_connection_page.dart';
 import 'employee_main_screen/employee_home_tab.dart';
 import 'history/employee_history_page.dart';
 import 'more/employee_more_page.dart';
@@ -106,10 +107,38 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
           _ownerName = check.ownerName;
           _ownerPhone = check.ownerPhoneNumber;
         });
+        // Self-heal: an empty local shop name sends the next cold start to
+        // EmployeeConnectionPage.
+        if (AppSession.businessName.isEmpty) {
+          AppSession.businessName = check.shopLabel;
+          try {
+            await AppSession.save();
+          } catch (e) {
+            debugPrint(
+              '[EmployeeMainScreen] shop name save failed: ${e.runtimeType}',
+            );
+          }
+        }
       case EmployeeConnectionState.removed:
         await _showRemovedNotice(uid);
       case EmployeeConnectionState.notConnected:
-        break;
+        // Never connected (e.g. let through offline at startup): wait for
+        // an invitation instead of showing the dashboard.
+        if (!mounted || _leaving || _noticeOpen) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => EmployeeConnectionPage(
+              language: _currentLanguage,
+              employeeName: AppSession.fullName.isNotEmpty
+                  ? AppSession.fullName
+                  : widget.employeeName,
+              employeePhone: AppSession.phoneNumber.isNotEmpty
+                  ? AppSession.phoneNumber
+                  : widget.employeePhone,
+            ),
+          ),
+          (route) => false,
+        );
     }
   }
 

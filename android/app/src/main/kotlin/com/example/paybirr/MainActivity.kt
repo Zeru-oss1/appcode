@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
@@ -331,6 +332,10 @@ class MainActivity : FlutterActivity() {
                         result.error("SYNC_ERROR", "Failed to trigger sync: ${e.message}", null)
                     }
                 }
+
+                // O59: time since boot, including deep sleep. Unaffected by
+                // the user changing the phone clock (request timers).
+                "elapsedRealtime" -> result.success(SystemClock.elapsedRealtime())
 
                 // Legacy queue methods — now no-ops (Kotlin handles the queue)
                 "getQueuedNotifications" -> result.success(emptyList<Any>())

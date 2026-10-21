@@ -8,8 +8,9 @@ import 'package:flutter/foundation.dart';
 ///
 /// A manual clock change while the screen is in the foreground is absorbed
 /// locally: the wall clock jumps but the monotonic stopwatch does not. The
-/// stopwatch stops while the device sleeps, so detection is off in the
-/// background; the caller re-reads the server offset on resume instead.
+/// stopwatch stops while the device sleeps, so for the background the caller
+/// uses an anchor on Android's boot clock (`elapsedRealtime`, counts deep
+/// sleep, ignores clock changes): no network needed after a resume.
 class RequestClock {
   RequestClock({DateTime Function()? wallClock, Stopwatch? stopwatch})
     : _wall = wallClock ?? DateTime.now,
@@ -25,6 +26,9 @@ class RequestClock {
   bool _foreground = true;
   DateTime? _lastWall;
   Duration _lastElapsed = Duration.zero;
+  // Boot-clock anchor: server-frame time at a boot-clock reading.
+  DateTime? _anchorTime;
+  int? _anchorBootMs;
 
   /// False until one server offset was read (offline start = phone clock).
   bool get hasServerTime => _hasServerTime;
@@ -35,9 +39,37 @@ class RequestClock {
   DateTime now() => _wall().add(_offset);
 
   void setServerOffset(Duration offset) {
+    // The anchor was taken in the old frame; correct it by the same amount
+    // so a later resume cannot bring the old error back.
+    final anchorTime = _anchorTime;
+    if (anchorTime != null) _anchorTime = anchorTime.add(offset - _offset);
     _offset = offset;
     _hasServerTime = true;
     _lastWall = null;
+  }
+
+  /// Ties the current server-frame time to a boot-clock reading taken just
+  /// now. Valid for the life of this process (boot clock only resets on
+  /// reboot).
+  void anchorToBootClock(int bootMs) {
+    _anchorTime = now();
+    _anchorBootMs = bootMs;
+  }
+
+  /// After a resume: rebuild the offset from the anchor. False when there is
+  /// no usable anchor; the caller then waits for server time.
+  bool restoreFromBootClock(int bootMs) {
+    final anchorTime = _anchorTime;
+    final anchorBootMs = _anchorBootMs;
+    if (anchorTime == null || anchorBootMs == null || bootMs < anchorBootMs) {
+      return false;
+    }
+    final trueNow = anchorTime.add(
+      Duration(milliseconds: bootMs - anchorBootMs),
+    );
+    _offset = trueNow.difference(_wall());
+    _lastWall = null;
+    return true;
   }
 
   /// Call from the 1-second ticker.

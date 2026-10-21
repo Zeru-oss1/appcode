@@ -204,3 +204,25 @@
 29. ዳታ አጥፍተው አፑን አዲስ ከፍተው ሰራተኞች ገጽ → ከ12 ሰከንድ በኋላ "መጫን አልተቻለም…"፤ ዳታ አብርተው ወደታች ይጎትቱ → ዝርዝሩ ይመጣል።
 
 **⚠️ ገደቦች:** cache ውስጥ ሰራተኞች ካሉ ቶሎ ይታያሉ (ከሰርቨር እስኪረጋገጥ የቆየ ሊሆን ይችላል)። ምዝገባ (onboarding) ከአሁን በኋላ ኢንተርኔት ሳይኖር ሙሉ በሙሉ አይሳካም — ይህ የታሰበ ነው።
+
+## 13. Batch 3 (2026-10-21) — O71 (ሰራተኛ ወደ connection ገጽ መመለስ) + O59 boot clock
+
+**ባለቤቱ ያየው:** ሙከራ 1 ✅። ሙከራ 2 — አፑን ሙሉ በሙሉ ዘግቶ ሲከፍት ሰራተኛው ወደ "employee connection" ገጽ ይመለሳል፤ ሌሎቹ ሙከራዎች በዚህ ምክንያት አልተሞከሩም። ሙከራ 5 — ባለቤቱ፦ "ሰዓቱ ቢቀየርም ቆጣሪው ዳታ ሳያስፈልገው ትክክል መሆን አለበት"።
+
+**ምክንያት (O71):** ከሰዓት ጋር አይገናኝም። PIN ከገባ በኋላ የሚሄደው የጀርባ ፍተሻ የሰራተኛውን የሱቅ ስም ከ`users/{uid}` ይገለብጣል፤ ለሰራተኛ እዚያ የሱቅ ስም የለም → ባዶ ይሆናል → በሚቀጥለው መክፈት `main.dart` "ሱቅ የለውም" ብሎ ወደ connection ገጽ ይልከዋል።
+
+**የተሰራው:**
+- `global_error_handler.dart` — ለሰራተኛ የሱቅ መስኮች አይገለበጡም።
+- `main.dart` — ሰራተኛ የሱቅ ስሙ ባዶ ከሆነ አንድ ጊዜ ሰርቨሩን ይጠይቃል (6 s፤ የባለቤቱ ተቺ 2026-10-21 — ከ12 ተቀንሷል)፦ ተገናኝቷል → ስሙ ይመለሳል፤ ኢንተርኔት የለም ወይም ከ6 ሰከንድ በላይ ከዘገየ → ወደ PIN ይቀጥላል፤ አልተገናኘም/ተወግዷል → connection ገጽ (እንደበፊቱ)። አሁን የተቆለፉ ስልኮችም በዚህ ይድናሉ።
+- `employee_main_screen.dart` — ተገናኝቶ ስሙ ባዶ ከሆነ ይመዘግባል፤ ፈጽሞ ያልተገናኘ ሰራተኛ ወደ connection ገጽ ይላካል (O62 online ክፍል)።
+- `firebase_service.dart` — `EmployeeConnectionCheck.shopLabel` (ባዶ የማይሆን ስም)።
+- **O59 boot clock:** 🆕 Kotlin `MainActivity` → `elapsedRealtime` (ስልኩ ሲተኛም የሚቆጥር፣ ሰዓት ሲቀየር የማይለወጥ የAndroid ቆጣሪ)። `RequestClock` ከዚህ ቆጣሪ ጋር ይታሰራል (anchor)፤ አፑ ሲመለስ ትክክለኛው ጊዜ ያለ ኢንተርኔት ይሰላል፤ ሰርቨር ሲገኝ ብቻ ይታደሳል። የድሮ native build ከሆነ ወደ ድሮው (ሰርቨር ጠብቅ) ይመለሳል።
+
+**📁 ፋይሎች:** ✏️ `android/.../MainActivity.kt` · ✏️ `lib/main.dart` · ✏️ `lib/services/global_error_handler.dart` · ✏️ `lib/services/firebase_service.dart` · ✏️ `lib/employee_screens/employee_main_screen.dart` · ✏️ `employee_home_tab.dart` · ✏️ `request_clock.dart`። Rules አልተነኩም።
+
+**✅ የተረጋገጠ:** Dart parse · `git diff --check` · የተቺ ግምገማ (ምክንያቱን አረጋግጧል፤ 1 high — የanchor frame ከሰርቨር ማስተካከያ በኋላ — እና 2 medium — background sync፣ ያልተገናኘ ሰራተኛ dashboard ላይ መቅረት — ተስተካክለዋል፤ ከማስተካከያው በኋላ ዳግም አልተገመገመም)።
+**📋 ያልተረጋገጠ:** Kotlin compile (Gradle — ባለቤቱ)፣ analyze/test፣ ስልክ። **⚠️ Kotlin ስለተቀየረ ሙሉ rebuild ያስፈልጋል (hot reload በቂ አይደለም)።**
+
+**🧪 የባለቤቱ ሙከራዎች:** 30. ተገናኘ ሰራተኛ አፑን ሙሉ በሙሉ ዘግቶ 2 ጊዜ ይክፍት → ሁለቱም ጊዜ dashboard (connection ገጽ አይደለም)። 31. ዳታ አጥፍቶ ጥያቄ ይዞ ወደ Home → ሰዓቱን 1 ሰዓት ወደፊት → ወደ አፑ → ቆጣሪው ትክክል (ዳታ ሳያበራ)። ከዚያ ሰዓቱን መልሶ → አሁንም ትክክል። ከዚያ የቀደሙት 2–14።
+
+**የባለቤቱ ተቺ (batch 3፣ 2026-10-21):** (1) High "cold start ላይ anchor በስልክ ሰዓት" — አልተቀየረም፦ አፑ ተዘግቶ ሲከፈት ጥያቄዎቹ የሚመለሱት ከሰርቨር ብቻ ነው (ያለ ኢንተርኔት ምንም ጥያቄ አይመለስም፣ አዲስም አይፈጠርም)፤ ኢንተርኔት ካለ ሰርቨር ሰዓት anchor-ውን ያስተካክላል። ስለዚህ የሚቆጠር የተሳሳተ ጥያቄ የለም። (2) Medium "`serverRole == 'owner'` ይሁን" — አልተቀየረም፦ role `pending` (የተወገደ ሰራተኛ) ሲሆን የሱቅ መረጃ መጽዳት አለበት፤ ሀሳቡ የድሮውን የሱቅ ስም ያስቀራል (fail-open)። (3) Medium "12 ሰከንድ" — ተቀብያለሁ፦ 6 ሰከንድ።

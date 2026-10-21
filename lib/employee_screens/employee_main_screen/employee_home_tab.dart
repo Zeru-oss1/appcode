@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/core/app_colors.dart';
 import '../../models/entitlements.dart';
@@ -61,6 +62,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   // O59: every request timer reads this clock, never DateTime.now().
   final RequestClock _clock = RequestClock();
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
   Future<bool>? _clockSync;
   bool _wasBackgrounded = false;
   // Background, or back from it and not yet re-calibrated: no expiry or
@@ -104,9 +108,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          widget.isAmharic
-              ? 'የአገልግሎት መረጃ አልተጫነም። ኢንተርኔት አረጋግጠው ድጋሚ ይሞክሩ።'
-              : 'Plan unavailable. Check your connection and retry; pending requests are kept.',
+          widget.isAmharic ? 'የአገልግሎት መረጃ አልተጫነም። ኢንተርኔት አረጋግጠው ድጋሚ ይሞክሩ።' : 'Plan unavailable. Check your connection and retry; pending requests are kept.',
         ),
       ),
     );
@@ -140,6 +142,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     // Bind the accepted employee invitation; never initialize a cached scope.
     unawaited(_transactionService.prepareEntitlements());
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_anchorClock());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     unawaited(_restorePendingRequests());
 
@@ -163,25 +166,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!_wasBackgrounded) return;
       _wasBackgrounded = false;
       final generation = ++_lifecycleGeneration;
-      // The phone clock may have been changed in Settings meanwhile.
-      // Offline: the last offset is the best available (logged).
-      // A sync started before the pause measured the old clock: run another.
-      final inFlight = _clockSync;
-      final sync = inFlight == null
-          ? _syncClock()
-          : inFlight.then((_) => _syncClock());
-      unawaited(
-        sync.then((ok) {
-          if (generation != _lifecycleGeneration) return;
-          // Offline: the old offset may be wrong after a clock change, so
-          // the hold stays and [_tick] retries until server time is known.
-          if (ok) {
-            _timersHeld = false;
-          } else {
-            _resyncCountdown = _resyncEveryTicks;
-          }
-        }),
-      );
+      unawaited(_resumeClock(generation));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _lifecycleGeneration++;
@@ -191,18 +176,87 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
   }
 
+  /// Android boot clock in ms (counts deep sleep, ignores clock changes),
+  /// or null (old native build, error).
+  Future<int?> _bootClockMs() async {
+    try {
+      return await _nativeChannel.invokeMethod<int>('elapsedRealtime');
+    } catch (e) {
+      debugPrint(
+        '⚠️ [EmployeeHomeTab] boot clock unavailable: ${e.runtimeType}',
+      );
+      return null;
+    }
+  }
+
+  /// Ties the current (correct, foreground) clock to the boot clock.
+  Future<void> _anchorClock() async {
+    final generation = _lifecycleGeneration;
+    final bootMs = await _bootClockMs();
+    // Backgrounded meanwhile: the phone clock may already have changed.
+    if (bootMs == null ||
+        _wasBackgrounded ||
+        generation != _lifecycleGeneration) {
+      return;
+    }
+    _clock.anchorToBootClock(bootMs);
+  }
+
+  /// The phone clock may have been changed in Settings while away. The boot
+  /// clock answers locally (no internet); server time only as a fallback.
+  Future<void> _resumeClock(int generation) async {
+    final bootMs = await _bootClockMs();
+    if (generation != _lifecycleGeneration) return;
+    if (bootMs != null && _clock.restoreFromBootClock(bootMs)) {
+      _timersHeld = false;
+      if (mounted) setState(() {});
+      // Refresh from the server when online (re-anchors on success).
+      unawaited(_freshSync());
+      return;
+    }
+    // No boot clock (old native build): wait for server time. Offline, the
+    // hold stays and [_tick] retries.
+    final ok = await _freshSync();
+    if (generation != _lifecycleGeneration) return;
+    if (ok) {
+      _timersHeld = false;
+    } else {
+      _resyncCountdown = _resyncEveryTicks;
+    }
+  }
+
+  /// A sync started before the pause is discarded; run a new one after it,
+  /// unless the app went to the background again meanwhile.
+  Future<bool> _freshSync() {
+    final inFlight = _clockSync;
+    if (inFlight == null) return _syncClock();
+    final generation = _lifecycleGeneration;
+    return inFlight.then((_) {
+      if (_wasBackgrounded || generation != _lifecycleGeneration) {
+        return false;
+      }
+      return _syncClock();
+    });
+  }
+
   /// O59: one forced ID-token refresh (no Firestore quota). Concurrent
   /// callers share the same attempt. False on failure (last offset kept).
   Future<bool> _syncClock() {
     return _clockSync ??= () async {
+      final generation = _lifecycleGeneration;
       try {
         final offset = await _requestService.serverClockOffset();
+        // Measured across a pause, or while in the background: stale.
+        if (_wasBackgrounded || generation != _lifecycleGeneration) {
+          return false;
+        }
         if (offset == null) {
           debugPrint(
             '⚠️ [EmployeeHomeTab] server clock unknown; keeping last offset',
           );
           return false;
         }
+        // Also shifts the boot-clock anchor into the server frame.
         _clock.setServerOffset(offset);
         if (mounted) setState(() {});
         return true;
@@ -1377,7 +1431,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: _pendingQueue.isEmpty
-                  ? (_restoring ? _buildRestoringRow() : const SizedBox.shrink())
+                  ? (_restoring
+                        ? _buildRestoringRow()
+                        : const SizedBox.shrink())
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
