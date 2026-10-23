@@ -51,6 +51,15 @@
 2. Dialog "ባለቤት ስም እዲታይ" — whose name: the shop owner's account name (so the customer pays the right account) or the customer's name?
 3. `O41` (contact named "127" can create a fake payment): fix before / together with Task 6?
 
+## 3a. Owner answers — round 2 (2026-10-21)
+
+- **R-A, R-B, R-D, R-E:** approved. **R-C (bank selector):** approved with owner correction — **no default bank**; the employee chooses. Owner: "do not just follow my orders; argue and propose better". AI recommendation (⏳ owner to confirm): bank is **required** (no default); if the shop has only one allowed bank it is filled automatically (no choice exists); bank on request ≠ bank of SMS → Owner Review, never shown to the employee.
+- **R-D wording:** owner wants strict wording + warning; customer must say the name he paid with. AI proposal (⏳): "⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።"
+- **R-F grace:** owner: try it, keep it simple; request screen should also tell the employee to send the request before the customer pays. AI proposal (⏳): hint "ደንበኛው ከመክፈሉ በፊት ጥያቄውን ይላኩ" + 2-minute grace; earlier payments → Owner Review.
+- **Dialog name:** the **business owner's** name (so the customer pays the right account). Source field still to be checked in the part A/UI plan.
+- **O41:** owner deferred it until after Task 6 — reading SMS directly (READ_SMS) is blocked by Play policy; the owner sees the attack (a number saved as "127" on the owner's phone) as low risk. AI facts (code read 2026-10-21): only the default SMS app is accepted (not Telegram/WhatsApp) and the sender must be **exactly** "127", so a customer cannot set his own name to pass; the remaining hole needs someone who can save a contact on the owner's phone (e.g. an employee). Cheap follow-up without READ_SMS: the O41 diagnostic `CAPTURE_REAL_SENDER_SHAPE` (already in code) shows whether the SMS app exposes the real number; if a fake shows `telOtherNumber=true`, rejecting it is a small separate task. Owner device log needed.
+- **O40 note:** code now uses an exact sender table (no substring), so `O40` looks already fixed — verify before closing; not closed here.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
