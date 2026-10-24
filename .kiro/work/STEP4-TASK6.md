@@ -1,6 +1,6 @@
 # Step 4 / Task 6 — Matching + atomic claims
 
-- **Status:** in progress — design / owner decisions only. **No code written yet.**
+- **Status:** in progress — **part A code written (2026-10-21), not phone-tested.** Parts B and C not started.
 - **Date:** 2026-10-21 · **Who:** Hoplite (AI), owner decisions by the owner
 - **MASTER_GUIDE:** §5.5.3 · **Registry:** `O3`, `O68`, `R3`, `O36`, `O39`, `O41`
 
@@ -59,6 +59,149 @@
 - **Dialog name:** the **business owner's** name (so the customer pays the right account). Source field still to be checked in the part A/UI plan.
 - **O41:** owner deferred it until after Task 6 — reading SMS directly (READ_SMS) is blocked by Play policy; the owner sees the attack (a number saved as "127" on the owner's phone) as low risk. AI facts (code read 2026-10-21): only the default SMS app is accepted (not Telegram/WhatsApp) and the sender must be **exactly** "127", so a customer cannot set his own name to pass; the remaining hole needs someone who can save a contact on the owner's phone (e.g. an employee). Cheap follow-up without READ_SMS: the O41 diagnostic `CAPTURE_REAL_SENDER_SHAPE` (already in code) shows whether the SMS app exposes the real number; if a fake shows `telOtherNumber=true`, rejecting it is a small separate task. Owner device log needed.
 - **O40 note:** code now uses an exact sender table (no substring), so `O40` looks already fixed — verify before closing; not closed here.
+
+## 3b. Owner answers — round 3 (2026-10-21)
+
+- Owner approved AI proposals 1, 2, 3 (bank required, strict name wording, 2-min grace + "send before customer pays" hint).
+- **Correction:** no auto-fill even with one bank — "a shop accepts several banks; that is the situation in Ethiopia". The employee always picks the bank.
+
+## 6. Part A plan — ⏳ waiting for owner approval (no code yet)
+
+- **A1 (Dart + rules):** request form gets a required bank choice (list from `EntitlementsService` `allowedBanks`, no default) + hint "ደንበኛው ከመክፈሉ በፊት ጥያቄውን ይላኩ"; request doc gets `bank`; `firestore.rules` create validates it. Old requests without `bank` = bank unknown (cannot win a tie). Bank ids must be mapped (`cbe` in entitlements vs `cbe_birr` provider).
+- **A2 (Kotlin):** new pure matcher (no network): amount exact; `createdAt − 2 min ≤ paymentTime ≤ expiresAt`; bank equal; <10 birr / no reference → not eligible; same employee → oldest request; different employees → bank, then name; still >1 → CONFLICT. Result stored locally (new SQLite columns, DB v8 → v9 migration). Runs inside `FirestoreSyncWorker` (needs internet to read ≤10 pending requests), not in the listener (stays fast/offline). No candidate → one re-check ~3 min later, then stays local for Owner Review. try/catch → any error = no match, payment stays local; logs enums only.
+- **Payment time:** today `sbn.postTime` (owner phone clock, arrival time). V1: correct with server offset (O59 approach); bank time from SMS text needs a real sample (format only).
+- **Not in part A:** Firestore transaction (B), upload change (C), employee confirm / owner review screens, O41.
+- Tests: Kotlin unit tests written; owner runs Gradle. Critic review (money). Phone test after C (A alone changes nothing visible).
+
+## 3c. Owner answers — round 4 (2026-10-21)
+
+- Part A plan approved. Customer name stays **optional** (speed: the customer will not wait); requests also differ by amount. Think crash · double-count · Firebase cost · speed.
+- Telebirr samples: `.kiro/bank_message_sample.md`. Use bank SMS time where it exists (Telebirr); other banks print no time — keep it light (no Remote Config work).
+- Owner: small issues found on the way may be fixed together, then reported.
+
+## 7. Part A — what was built (2026-10-21)
+
+**Plain language:** the employee must now pick the bank on every request (nothing pre-selected); the confirm dialog shows amount · bank · note and the business owner's name. On the owner's phone, a background job compares each new payment with the shop's open requests and writes the result **only on the phone** (matched / suggested / conflict / none / under-10-birr). Nothing new is sent to the server yet; the old "upload everything" stays until part C.
+
+**Matching rule** (`PaymentMatcher.kt`): exact `amountMinor` · same bank · `createdAt − 2 min ≤ payment time ≤ createdAt + 30 min` · request still `pending` · not already used by another payment. One employee → his oldest request (a typed name that agrees with the SMS sender wins first). Several employees → name decides; still several → CONFLICT. Under 10 birr / no reference / unknown bank → ineligible. Name equality = any word of 3+ letters equal (Amharic vs Latin never equal → no evidence, never a wrong match).
+
+**Payment time:** Telebirr SMS time (English, and Amharic since §3f; `dd/MM/yyyy HH:mm:ss`, East Africa Time UTC+3) when plausible; otherwise the arrival time rebuilt on the server clock (fresh ID-token time + elapsedRealtime/boot-count anchor stored at capture, so a phone clock change does not matter). Phone restarted between capture and matching and no bank time → time not trusted → CONFLICT (owner review). **Amharic Telebirr time is not used** — 24 h or Ethiopian 12 h clock is unconfirmed (owner question).
+
+**When it runs:** `PaymentMatchWorker` right after each captured payment and whenever sync is scheduled; one delayed re-check ≈2.5 min later only while a request may still legally arrive (2-min grace) or a backlog remains. Two overlapping runs cannot give one request to two payments (SQLite check inside one transaction). Never in the listener / UI thread.
+
+**Cost:** per payment 1 ID-token refresh (free) + 1 Firestore query of ≤10 docs (max 3 pages); no composite index needed. Rows from before this version are marked `legacy` and never scanned.
+
+**Files** — 🆕 `PaymentMatcher.kt`, `BankEventTime.kt`, `PaymentMatchRunner.kt`, `PaymentMatchWorker.kt`, `test/.../PaymentMatcherTest.kt` · ✏️ `NativePaymentDatabase.kt` (v9: bank time, match columns, capture clock anchor; guarded migration), `NativePaymentParser.kt` (bank time), `PaybirrNotificationListenerService.kt` (start matching after save), `FirestoreSyncWorker.kt` (schedule/cancel matching; upload unchanged), `firestore.rules` (request `bank` required, fixed list), `payment_request_service.dart`, `payment_input_section.dart`, `employee_home_tab.dart`, `test/firestore_payment_requests/payment-requests-rules.test.cjs`.
+
+**✅ Verified (run by AI):** matcher + bank-time JUnit tests 17/17 on plain JVM (kotlinc, not Gradle); touched Kotlin compiles with kotlinc against Android/Firebase jars (stubs for R / EncryptedPrefsManager / MainActivity); Firestore emulator: payment-request rules 31/31 (2 new), entitlements rules 21/21; Dart files parse (`dart format`). Critic review (other model), pass 1: 1 blocker + 2 should-fix found and fixed (matching never ran on the normal capture path; stranded backlog; clock offset applied to old arrival times). Pass 2: no blockers; 4 should-fix fixed (network error → WorkManager retry with backoff, max 4; phone-clock 48 h filter removed from row selection; untrusted time after restart → owner review).
+**📋 Claimed (not run):** `flutter analyze` / `flutter test` / Gradle build / Gradle unit tests; DB v8→v9 upgrade on a real phone; WorkManager behaviour on device; real Telebirr payment matching.
+
+**🧪 Owner tests (after applying the diff):**
+1. Build + install the new app on **both** phones, then deploy rules **and indexes** (`firebase deploy --only firestore:rules,firestore:indexes`). Until both are done, requests fail (old app has no bank; old rules reject the new field).
+2. Employee: bank chips show (Free: ቴሌብር, CBE; Premium: 5), none selected; send without bank → "እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ".
+3. Pick bank → dialog shows amount · bank (+ note) and owner name → confirm → request sent; bank selection is empty again.
+4. Owner phone on USB, `adb logcat -s PaybirrMatch`: employee requests e.g. 10 birr telebirr, customer pays 10 birr → `MATCH_RUN_DONE … suggested=1` (or `matched=1` if the note has the payer's first name).
+5. Same with 5 birr → `ineligible=1`. Request with CBE but pay by telebirr → `none=1` after the re-check (~2.5 min).
+
+**💎 Premium:** bank list from `EntitlementsService.currentForBusiness(...).allowedBanks`; no 20/50/7/14/1/2 hard-coded. 3-slot / 30-min / 10-birr / 2-min are V1 rules (not plan limits).
+**🔴 Crash/security:** runner, worker, DB functions, migration columns, bootCount, scheduling all in try/catch with logs (enums/counts only); cancellation re-thrown; any error = row stays undecided (fail closed). No name/amount/reference in logs. Rules tightened only (new required field), never relaxed.
+**⚠️ Not done:** part B (Firestore transaction / first-claim-wins / daily counter), part C (publish matched only, stop uploading balance — O74), employee "አረጋግጫለሁ / የእኔ አይደለም" screen with the strict wording (R-D), owner review screen.
+**🐛 Found:** (fixed, owner-allowed small fix) SQLite upgrade step `<8` could throw inside `onUpgrade` after the `<7` fallback recreated the table → now guarded (`addColumnIfMissing`). Registered `O75`.
+
+## 3d. Owner answers + external critic — round 5 (2026-10-23)
+
+- **Premium banks:** owner confirmed the intent — the bank chips follow the **owner's shop** plan (Free → telebirr, CBE; Premium → the 5 allowed). Code check: the employee's `AppSession.businessId` is the owner's shop from the accepted invitation (`_bindEmployeeEntitlementScope`), and the chips read `EntitlementsService.currentForBusiness(AppSession.businessId).allowedBanks`.
+- **Time:** owner: Telebirr uses East Africa Time (24 h), not the traditional Ethiopian clock; using the server time is fine. Decision: Amharic SMS time stays unread; the server-anchored arrival time is used (no change).
+- **Owner idea (conflicts):** a request must not be "after" the payment → implemented as a **conflict-only tie-break**: when several employees fit, a request created at/before the payment time wins over ones created after it (inside the 2-min grace), only if that leaves one employee. A single request inside the grace still matches as before.
+- **External critic (owner-supplied) — accepted:** (1) the matching query now filters `status == pending` (new composite index `paymentRequests: status ASC, createdAt ASC`), so cancelled/matched requests no longer fill the 30-doc budget and cause false CONFLICT; (2) `namesAgree` now needs **all** typed name words in the SMS name ("Chala Abebe" ≠ "Mulugeta Abebe").
+- **Partly accepted:** (3) the Dart `PaymentRequest` model does not read `bank` — no data is lost (Firestore keeps it; matching reads Firestore directly) and the pending card never showed the bank. Showing it is UX → registered `O76` (V2, owner rule).
+- **Verified:** JUnit 21/21 (4 new), Kotlin compile, payment-request rules emulator 31/31 (matching query now with the status filter).
+- **Owner must also deploy the index:** `firebase deploy --only firestore:rules,firestore:indexes` (index build takes a few minutes; until then matching waits and retries — fail closed).
+
+## 3e. Owner answers — round 6 (2026-10-23)
+
+- **Correction:** the owner did **not** ask for a conflict rule; the §3d "conflict tie-break" is **removed** (several employees fitting → CONFLICT, as before).
+- **What the owner meant — bank date/time check (implemented):** to tell a real payment message from an old or edited copy, the bank's own date/time must agree with when the SMS arrived. Telebirr English: exact time must be within [arrival − 1 day, arrival + 5 min]. Telebirr Amharic: only the **date** is used (hour may be Ethiopian 12-h clock; owner's phone shows GMT+03:00 East Africa Time) — must be the arrival day or the day before. Disagreement → `suspect` (owner review, never matched). Other banks print no time → arrival time, unchecked (protection there = exact sender 127 + reference de-dup + employee name check + owner review; O41 still open). Runs in background; does not slow the app.
+- **Names:** optional; first name alone is enough. Rule: every word the employee typed must appear in the SMS name, so "Abebe" alone agrees with "ABEBE KEBEDE"; "Chala Abebe" does not agree with "Mulugeta Abebe".
+- **O76 reversed:** owner — V2 is for big changes only; showing the bank on the pending card is needed for V1 → done now (model reads `bank`, card shows "amount · bank", survives restore).
+- **Repo state:** GitHub `main` (`16615f2`) has docs up to answers2 only; planA/partA/fix1 were **not** applied. One combined diff on top of `16615f2` delivered.
+- **Critic (other model):** no blockers; 2 should-fix fixed — Telebirr SMS with a missing/impossible date (or captured before the date was stored) → `suspect`, not matched.
+- **Verified:** JUnit 25/25 (date/time rule now a pure function, tested: delayed 20 h SMS OK; >1 day old or >5 min in future → suspect; Amharic date today/yesterday OK, other days → suspect; CBE unchecked); Kotlin compile; Dart parse. DB now v10 (`bank_event_day`). Not run: flutter analyze/test, Gradle, device.
+
+## 3f. Owner answer — round 7 (2026-10-23)
+
+- Owner: Amharic Telebirr uses the **same clock as English** (24 h East Africa Time). → The Amharic exact time is now read like English (`BankEventTime.telebirrMs`); the "date only" path and the `bank_event_day` column are removed (DB stays **v9**). Rule for every Telebirr SMS: bank time within [arrival − 1 day, arrival + 5 min], else `suspect`; Telebirr with no readable time → `suspect`; CBE unchecked.
+- Verified: JUnit 24/24 (Amharic sample 07/10/2026 03:49:37 EAT = 00:49:37 UTC); Kotlin compile.
+
+## 3g. Owner answer — round 8 (2026-10-23): names and the note
+
+- Owner: names are mostly typed in English, often misspelled — a spelling mistake must not throw the evidence away; the field may also hold items ("ጫማ"); the name matters most for conflicts; the note must also reach the owner.
+- **Name rule now (`PaymentMatcher.namesAgree`):** some typed word close to the sender's **first name** (first word of the SMS name): doubled letters ignored; ≤1 wrong letter (5–7 letters) or ≤2 (8+); 3–4-letter names exact; a 4+-letter start of the first name counts ("Zeri" → Zerihun). Item words and the father's name are ignored ("Chala Abebe" ≠ "Mulugeta Abebe"). Still only evidence: no agreement never rejects a payment (single employee → "ask the name"; several → owner review).
+- Employee hint text: "የደንበኛው ስም (በእንግሊዝኛ) ወይም ማስታወሻ — Abebe, ጫማ".
+- **Critic (other model):** fuzzy names could hand ABEBA's payment to a colleague who typed "Abebe" → fixed: typos help only when **one** employee fits; between employees only an **exact** first name decides, and only if no other employee's text is close; otherwise owner review. Verified JUnit 28/28; Kotlin compile.
+- **Note to the owner:** the note is saved in the request document, which the owner may already read (`firestore.rules` paymentRequests get/list for the business owner). No owner screen shows requests yet → requirement for the **owner review / incoming-payment screen** (Task 6 follow-up, V1): show the employee's note next to the matched/conflict payment.
+
+## 3h. Owner answer — round 9 (2026-10-23)
+
+- **Bank time check = "real message or old copy" only**, unrelated to employee requests: window **[arrival − 2 h, arrival + 5 min]** (owner: real bank SMS is late 5–10 min at most). Outside → `suspect`, not sent to the employee, owner review. The arrival time is taken when the SMS reaches the phone (works without internet — SMS comes over the mobile network; capture clock anchor), not when internet returns.
+- **Names: no change.** Employee warning stays (strict "customer says the name" wording is for the employee confirm screen, not built yet — R-D). Conflict between employees: the one with the correct (exact) first name wins; nobody wrote a name (or not decidable) → owner review as agreed; a payment is never dropped. My round-8 proposal to drop the MATCHED/SUGGESTED label is **withdrawn**.
+- **Grace before the request: stays 2 min.**
+- Owner has applied nothing yet; one combined diff on `16615f2` (v4) replaces all earlier ones.
+
+## 3i. Owner decision — round 10 (2026-10-23, owner + other AI): final Part A matching rules
+
+**Conflict definition (5 AIs, round 9):** two DIFFERENT employees, same exact amount + bank, payment inside both request windows (−2 min … +30 min). Same minute is NOT required. Same employee is never a conflict.
+
+**Part A rules (implemented in `PaymentMatcher.decide`):**
+1. **Name first** (any age inside the 30 min): an exact first name typed by one employee wins (`MATCHED`), unless another employee's text is close → CONFLICT.
+2. **Time order / 1-to-1:** a batch (e.g. after offline) is decided together (`PaymentMatcher.decideBatch`): first the name-confirmed payments take their requests, then the rest in payment-time order, one request per payment; a request counts only from 2 min before the payment. Critic found that a plain time-order loop let an unnamed payment take the request carrying a later payer's name → fixed (test `batchKeepsLaterNameEvidence`). If saving one decision fails (another run), the rest of the batch is re-decided later.
+3. **Fresh request (10 min):** no name decides → the request of exactly ONE employee with payment ≤ 10 min after it is `SUGGESTED` to him; both fresh / none fresh → CONFLICT (owner review). Old (10–30 min) requests still match when they are the only candidate.
+4. **Amharic Telebirr time** read as 24 h EAT — done in §3f.
+- **Verified:** JUnit 34/34; Kotlin compile. Critic: no blockers; 1 should-fix (batch) + 1 nit (label tests) fixed.
+- **Not taken from the pasted instruction:** `a.any → a.all`. Reason: the current rule (first name, typo-tolerant, exact between employees) already blocks "Chala Abebe" ≠ "Mulugeta Abebe" (tested), while `a.all` would break the owner's round-8 needs ("Abebe ጫማ" with item words, misspellings). Owner may still order `a.all`.
+
+**Part B / C — recorded, not built yet:**
+- **Last-2 reference tie-breaker** for a CONFLICT: each employee asks the customer for the last 2 characters of the transaction reference from the customer's own SMS; correct entry claims the payment in the Firestore transaction (first-claim-wins); max 2 attempts per employee per payment; failure → owner review. Constraint: in a conflict the employees must NOT be shown the reference (otherwise the check is meaningless) — they see only "amount · bank · ባለቤቱ/ማረጋገጫ ያስፈልጋል". Attempts counted server-side (rules), not on the phone.
+- **"[የእኔ አይደለም]":** the employee's request stays `pending` (keeps waiting for its own payment); the payment goes to the other candidate or to owner review.
+- **CBE identifier:** CBE SMS has no transaction number but a receipt link (`https://mbreciept.cbe.com.et/v2-…`). Plan: use the `v2-…` code (or its hash) as CBE `referenceId` for de-duplication when the CBE parser is enabled (it is disabled today: `PROVIDER_UNSUPPORTED`). Needs 2–3 more real CBE samples to confirm the code is unique per payment and whether the payer's own SMS shows it. The link opens a full receipt → never shown to employees, never uploaded raw.
+- Receipt photo/OCR → V2.
+
+## 3j. Owner FINAL decision — round 11 (2026-10-24, owner + other AI) — supersedes §3d–§3i where they differ
+
+1. **Request = amount + bank only.** No customer-name input; no default bank (auto-filled only when exactly one bank is allowed). Hint "ደንበኛው ከመክፈሉ በፊት ጥያቄውን ይላኩ".
+2. **Time:** server TTL 30 min; first on-screen wait 5 min; window `createdAt − 2 min ≤ paidAt ≤ expiresAt`, earlier → owner review. Telebirr EN + AM time read as 24 h EAT. After 5 min without payment the dialog says: "⏱️ በ5 ደቂቃ ውስጥ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 ወይም [+5 ደቂቃ ጨምር] ይጫኑ።" Buttons **[+5 ደቂቃ ጨምር]** / **[ጥያቄውን ሰርዝ]** — no silent 30-min waiting.
+3. **Matching:** payments in `paidAt` order, 1-to-1, same `amountMinor` + bank. Other bank / < 10 birr / no request → owner phone SQLite only.
+   - **(a) 1-tap name check** only when: accepted employees == 1 **and** amount < 500 birr **and** exactly 1 open request and 1 payment for that amount+bank → shown to that employee with the payer name and "⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።" [✅ አረጋግጥ] → CONFIRMED; [❌ የእኔ አይደለም] → request stays pending, payment → owner review.
+   - **(b) Last-2 check** when 2+ employees (or count unknown — fail closed), **or** amount ≥ 500 birr, **or** more than one open request / unclaimed payment for that amount+bank.
+4. **Last-2:** Telebirr — last 2 of the transaction reference or of the payer's phone; CBE — last 2 of the payer's account (CBE `v2-` receipt code only for idempotency, not asked). The entry is checked against **all** unclaimed payments of that amount+bank; a hit claims it atomically (first-claim-wins) → CONFIRMED; no hit → request stays pending with the entry and matches when the right SMS arrives; max **2** entries per request (counted in Firestore), then owner review.
+- **Dropped:** name input, name matching, 10-min fresh rule (§3g–§3i code to be removed).
+
+**AI review (final approver) — amendments proposed, awaiting owner:**
+- A1 Secrecy: in last-2 mode the employee sees amount + bank (+ time) only — never reference, phone or account digits (the earlier "last 4 of reference" display would reveal the answer). 1-tap shows the payer name only.
+- A2 Where the check runs: Firestore shows whole documents and a hash of 2 characters is trivially guessable, so the digits live in an owner-only doc (`paymentSecrets`), compared by security rules (`get()`); 2 fixed attempt docs per request so rules can count tries. Only 2 characters leave the phone, never the SMS. No Cloud Functions; owner phone need not be online at claim time.
+- A3 Telebirr: reference last-2 only (1,296 combinations, customer reads it from the SMS he just got) instead of "reference **or** phone" (each try would test both; phone digits = 100 combinations and may be known for regular customers).
+- A4 CBE cannot be matched in V1 yet: CBE capture is disabled (`PROVIDER_UNSUPPORTED`, sender table has only `127`); needs the real CBE sender ID + 2–3 samples. Until then CBE requests always end in owner review.
+- A5 The note field stays as an optional note (items), shown to the owner, never used for matching.
+
+## 3k. Review round 12 (2026-10-24) — other AI's critique of A1–A5 + final AI recommendation (awaiting owner)
+
+- Other AI: A1, A4, A5 approved. **A2 critique correct:** a wrong guess denied by rules rolls back the whole write, so an attempt written in the same transaction is never counted → attempts must be a **separate first write** (attempt slot `_1`/`_2`, rules allow max 2, value immutable), then the **claim** (second write) is allowed only if the stored attempt equals the owner-only secret of that payment. Multi-payment: the employee phone tries the claim on each unclaimed payment of that amount+bank (fixed guess → no extra guessing). **A3 refinement correct:** reference last-2 only + "customer has no SMS → call owner" option.
+- Other AI's auto-fill claim checked: `BankFilterService` exists but is in-memory on the owner's phone only (not stored, not shared) → the employee cannot see it.
+- **Claim path chosen:** other AI's A2 "path 2" — rules-checked two-step (attempt slot write, then claim) → instant, works while the owner phone is offline (owner-phone matching would need it online in background; killed on Tecno/Infinix).
+- **AI final recommendations (numbering as shown to the owner):**
+  - R1 🔴 The employee-visible payment doc id must NOT be the Telebirr reference (doc ids are visible → last-2 revealed). Employee-visible "offer" id = hash(businessId + reference); secret in owner-only doc with the same id; `paymentEvents/{referenceId}` stays owner-only (Rule 7 idempotency unchanged).
+  - R2 Normalize entries: case-insensitive, O≡0, I≡1 (Telebirr references mix letters and digits; customers read them aloud).
+  - R3 Known residual risk (accepted for V1, owner sees it): an employee can cancel and recreate requests to get new tries (1/1,296 per try; payment unclaimed only minutes). Owner review list shows wrong tries.
+  - R4 Bank chips = banks allowed by entitlements **and** capturable today (Telebirr only until the CBE sender ID is confirmed) → auto-filled now; CBE appears when enabled.
+- CBE: real samples exist in `test/payment_notification_parser_test.dart` (~l.899–925, `v2-` reference); missing only the CBE SMS sender name on the owner's phone.
+
+## 3l. HANDOFF STATE (2026-10-24) — start here
+
+- **Status:** design FINAL pending one owner "yes" on §3j + §3k (A1–A5 with the other AI's A2 two-step/A3 no-SMS option, R1–R4). After that: no new ideas (owner rule).
+- **Open owner inputs:** (1) that "yes"; (2) CBE SMS sender name as shown on the owner's phone (CBE samples already in `test/payment_notification_parser_test.dart` ~l.899–925).
+- **Code state:** the last code (v5) was delivered only as a diff and is **not on GitHub**. It contains: bank on request (+rules, index), owner-phone matcher/runner/worker, SQLite v9 (match columns, bank time, capture clock anchor), Telebirr EN+AM time, 2 h real-SMS check (`suspect`), pending card shows bank, O75 migration guard. v5 also contains rules that §3j **removed** (name input/matching `namesAgree`/`firstNameExact`, 10-min `FRESH_WINDOW_MS`, MATCHED vs SUGGESTED by name). v6 must remove those and add: 1-tap vs last-2 outcome (accepted employees==1 && <500 birr && 1:1, else last-2; unknown count → last-2), 5-min dialog [+5 ደቂቃ ጨምር]/[ጥያቄውን ሰርዝ] (no silent wait), note field = note only, bank chips = allowed ∩ capturable.
+- **Part B plan to propose (not approved yet):** owner-phone Firestore transaction per matched payment: owner-only `paymentEvents/{ref}` (create-only) + employee-visible offer `offers/{hash}` (amount, bank, time; payer name only in 1-tap) + owner-only `offerSecrets/{hash}` (normalized last-2) + daily counter (check R3 first: who increments `todayEventCount` today). Employee: attempt slot `{requestId}_1/_2` (rules: max 2, immutable) then claim (rules: attempt == secret, offer unclaimed, request pending, same amount/bank) → CONFIRMED; first-claim-wins. Emulator tests mandatory. Part C: stop upload-everything, never upload balance (O74).
+- **Verified for v5:** JUnit 34/34 (kotlinc JVM), Kotlin compile vs Android/Firebase jars, rules emulator 31/31 + 21/21. Never run: flutter analyze/test, Gradle, device.
 
 ## 4. Facts checked in code (2026-10-21, read only)
 

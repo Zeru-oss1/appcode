@@ -47,6 +47,10 @@
       **Status 2026-10-19:** fix merged `273b66b`, rules deployed by owner 2026-10-18. ☐ waits for phone test: invited phone accepts ✅ · another phone cannot accept ❌.
 
 ## 🟠 Next
+- [ ] **O74** 🟠 | Order: 74 | Found in: Step 4 / Task 6 planning (code read) | Date: 2026-10-21
+      `FirestoreSyncManager.kt` (~l.224–240) uploads `balanceMinor` (owner account balance), `senderName` and `parseStatus` with **every** payment to `paymentEvents`. Rules allow owner-only read, so employees cannot see it, but the balance should never leave the phone. Note: fix inside Task 6 part C (publish only employee-safe fields) · `O3` · RDP-20/64
+- [ ] **O75** 🟢 | Order: 75 | Found in: Step 4 / Task 6 part A (DB migration) | Date: 2026-10-21
+      `NativePaymentDatabase.onUpgrade`: after the `<7` fallback recreated the table, the `<8` step ran a bare `ALTER TABLE ADD COLUMN sender_account` that would throw (duplicate column) inside `onUpgrade` → crash on every DB open for very old installs. **Code written (owner-allowed small fix, Task 6 A diff):** guarded by `addColumnIfMissing`. Not tested on device → [STEP4-TASK6](STEP4-TASK6.md) §7
 
 - [ ] **R4** 🟠 | Order: 7 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
       Any signed-in user can read `connections` (it contains `employeePhoneNumber`). Note: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`
@@ -175,6 +179,9 @@
       The Step 2 checkbox in `MASTER_GUIDE.md` §5 has not been touched yet. Note: merged 2026-10-08 (`8449b7e`). 🚫 **The checkbox is not touched until `S2` passes** → [MERGE_TO_MAIN](STEP2-TASK_MERGE_TO_MAIN.md)
 - [ ] **O73** ⏸️ V2 | Order: 73 | Found in: owner idea (other chat), handoff 2026-10-21 | Date: 2026-10-21
       Human-readable payment-request number + in-app search for it. Note: owner: register for **V2**, do not build now; V1 ships first. Owner rule 2026-10-21: any new idea that is not money / security / crash → register as V2 and remind the owner.
+- [ ] **O76** ⏸️ V2 | Order: 76 | Found in: external critic of Task 6 part A (owner-supplied) | Date: 2026-10-23
+      Show the chosen bank on the employee pending card (and keep it after restore): `lib/models/payment_request.dart` / `pending_payment.dart` do not read `bank`. No data loss — Firestore keeps `bank`, matching reads it there. Note: UX only → V2 by owner rule (not money/security/crash) → [STEP4-TASK6](STEP4-TASK6.md) §3d
+      **Status 2026-10-23 — owner: not V2, needed for V1; code written (not tested):** `PaymentRequest.bank` read on restore, `PendingPayment.bank`, card shows "amount · bank" → [STEP4-TASK6](STEP4-TASK6.md) §3e
 
 ---
 
