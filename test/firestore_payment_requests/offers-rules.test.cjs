@@ -480,3 +480,21 @@ test('B2: two offers cannot claim one request; one offer cannot confirm two requ
   });
   await assertSucceeds(claim(employee(), a, 'r1', { counter: { dayWrong: 0, streak: 0 } }));  // control
 });
+
+// Review round 2 (2026-10-26): without a counter (ONE_TAP), the request ↔ offer link alone must stop it.
+test('B2: two ONE_TAP offers cannot claim one request', async () => {
+  await seedRequest('r1');
+  const a = await seedOffer('TAP_A', { mode: 'one_tap', payerName: 'ABEBE', requests: ['r1'] });
+  const c = await seedOffer('TAP_B', { mode: 'one_tap', payerName: 'ABEBE', requests: ['r1'], code: '9999' });
+  const db = employee();
+  const b = writeBatch(db);
+  for (const id of [a, c]) b.update(doc(db, `businesses/shop/offers/${id}`),
+    { status: 'claimed', claimedRequestId: 'r1', claimedBy: 'employee', claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.update(doc(db, reqPath('r1')), { status: 'confirmed', matchedOfferId: a, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await assertFails(b.commit());
+  await admin(async db2 => {
+    for (const id of [a, c]) assert.equal((await getDoc(doc(db2, `businesses/shop/offers/${id}`))).data().status, 'open');
+    assert.equal((await getDoc(doc(db2, reqPath('r1')))).data().status, 'pending');
+  });
+  await assertSucceeds(claim(employee(), a, 'r1', { withCounter: false }));                   // control
+});

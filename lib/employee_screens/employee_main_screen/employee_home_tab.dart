@@ -4,15 +4,18 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/core/app_colors.dart';
 import '../../models/entitlements.dart';
+import '../../models/offer.dart';
 import '../../models/payment_request.dart';
 import '../../owner_screens/payment_premium_page.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
+import '../../services/offer_service.dart';
 import '../../services/payment_limit_exceeded_sheet.dart';
 import '../../services/payment_request_service.dart';
 import '../history/transaction_model.dart';
@@ -21,6 +24,7 @@ import '../shared_transaction_service.dart';
 import 'pending_payment.dart';
 import 'completed_transaction.dart';
 import 'employee_payment_card.dart';
+import 'offer_dialog.dart';
 import 'payment_input_section.dart';
 import 'pending_payment_card.dart';
 import 'request_clock.dart';
@@ -87,6 +91,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   final _transactionService = SharedTransactionService();
   final _entitlementsService = EntitlementsService();
   final _requestService = PaymentRequestService();
+  // Task 6 B2-2: offers for this employee's open requests (one listener).
+  final _offerService = OfferService();
+  bool _offerDialogOpen = false;
+  // From the accepted invitation; for [📞 ለባለቤቱ ይደውሉ].
+  String _ownerPhone = '';
   // Swiped away, Undo still possible: server cancel not sent yet.
   final Set<PendingPayment> _undoPendingCancels = {};
 
@@ -163,6 +172,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     unawaited(_anchorClock());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
     unawaited(_restorePendingRequests());
+    _offerService.onChanged = _onOffersChanged;
 
     // Limit/Premium ሲቀየር UI ዳግም ይሳሉ (streak badge ያዘምናል)
     _countSub = _transactionService.paymentCountStream.listen((_) {
@@ -191,6 +201,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _clock.pause();
       _wasBackgrounded = true;
       _timersHeld = true;
+      // No listener in the background (Spark quota); [_tick] restarts it.
+      _offerService.stop();
     }
   }
 
@@ -313,6 +325,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     _undoPendingCancels.clear();
     _ticker?.cancel();
+    _offerService.onChanged = null;
+    _offerService.stop();
+    _offerService.dispose();
     _countSub?.cancel();
     _premiumSub?.cancel();
     _entitlementsSub?.cancel();
@@ -339,7 +354,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           p.status = PendingPaymentStatus.expired;
         }
       }
-      if (!_waitDecisionDialogOpen) {
+      if (!_waitDecisionDialogOpen && !_offerDialogOpen) {
         for (final p in _pendingQueue) {
           if (p.isLifeOverAt(now)) {
             p.status = PendingPaymentStatus.awaitingDecision;
@@ -349,8 +364,146 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         }
       }
     });
+    _syncOffers(now);
     final payment = timedOut;
     if (payment != null) _showWaitDecisionDialog(payment);
+  }
+
+  // ══════════════════════════════════════════════════════════════
+  // Task 6 B2-2 — offers (STEP4-TASK6.md §3r, R7/R10)
+  // ══════════════════════════════════════════════════════════════
+  bool _isOpenRequest(PendingPayment p, DateTime now) =>
+      p.businessId.isNotEmpty &&
+      (p.status == PendingPaymentStatus.waiting ||
+          p.status == PendingPaymentStatus.awaitingDecision) &&
+      !p.isExpiredAt(now);
+
+  /// Listener only while a request is open; refreshed by [OfferService.sync].
+  void _syncOffers(DateTime now) {
+    final open = _pendingQueue.where((p) => _isOpenRequest(p, now)).toList();
+    _offerService.sync(
+      businessId: open.isEmpty ? '' : open.first.businessId,
+      uid: FirebaseAuth.instance.currentUser?.uid ?? '',
+      openRequestIds: {for (final p in open) p.id},
+      serverNow: now,
+    );
+  }
+
+  /// A claimed offer naming one of our requests (own claim or the owner's
+  /// late-SMS auto-match) closes that request as paid.
+  void _onOffersChanged() {
+    if (!mounted) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      for (final o in _offerService.offers) {
+        if (o.status != OfferStatus.claimed || o.claimedBy != uid) continue;
+        for (final p in List.of(_pendingQueue)) {
+          if (p.id == o.claimedRequestId) {
+            unawaited(_applyServerConfirm(p, payerName: o.payerName));
+          }
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  OfferCardHint _offerHint(PendingPayment p) => offerHintFor(
+    offersForRequest(_offerService.offers, p),
+    mayOverflow: _offerService.mayOverflow,
+    requestOpen: _isOpenRequest(p, _clock.now()),
+  );
+
+  Future<void> _openOffer(PendingPayment payment) async {
+    if (_offerDialogOpen) return;
+    final mine = offersForRequest(_offerService.offers, payment);
+    if (_offerHint(payment) != OfferCardHint.open) {
+      await _callOwner();
+      return;
+    }
+    _offerDialogOpen = true;
+    OfferDialogResult? result;
+    try {
+      result = await showOfferDialog(
+        context: context,
+        payment: payment,
+        offers: mine,
+        isAmharic: widget.isAmharic,
+        service: _offerService,
+        serverNow: _clock.now,
+        onCallOwner: () => unawaited(_callOwner()),
+      );
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] offer dialog failed: ${e.runtimeType}');
+    } finally {
+      _offerDialogOpen = false;
+    }
+    if (!mounted || result == null) return;
+    await _applyServerConfirm(payment, payerName: result.payerName);
+  }
+
+  Future<void> _callOwner() async {
+    final phone = _ownerPhone.trim();
+    if (phone.isNotEmpty) {
+      try {
+        if (await launchUrl(Uri(scheme: 'tel', path: phone))) return;
+      } catch (e) {
+        debugPrint('⚠️ [EmployeeHomeTab] call owner failed: ${e.runtimeType}');
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          widget.isAmharic
+              ? 'ለባለቤቱ ይደውሉ 📞 ${phone.isEmpty ? '' : phone}'
+              : 'Call the owner 📞 ${phone.isEmpty ? '' : phone}',
+        ),
+      ),
+    );
+  }
+
+  /// The SERVER confirmed this request (claim, ONE_TAP ✅ or auto-match) and
+  /// already counted it in the 20/50 limit: no local limit check here.
+  Future<void> _applyServerConfirm(
+    PendingPayment payment, {
+    String? payerName,
+  }) async {
+    if (!_pendingQueue.contains(payment) ||
+        payment.status == PendingPaymentStatus.confirmed ||
+        payment.status == PendingPaymentStatus.cancelled) {
+      return;
+    }
+    setState(() => payment.status = PendingPaymentStatus.confirmed);
+    // Direct insert, once per request: addTransaction would re-judge the
+    // legacy local limit and could drop a payment the server confirmed.
+    if (!_transactionService.allTransactions.any((t) => t.id == payment.id)) {
+      _transactionService.addTransactionDirect(
+        CompletedTransaction(
+          id: payment.id,
+          senderName:
+              payerName ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer'),
+          // The reference never reaches an employee phone (privacy).
+          refNumber: '—',
+          bankTag: PaymentInputSection.bankLabel(payment.bank, widget.isAmharic),
+          amount: payment.amount,
+          time: DateTime.now(),
+          cashierId: payment.cashierId,
+          cashierName: payment.cashierName,
+        ),
+      );
+    }
+    await Future.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    final index = _pendingQueue.indexOf(payment);
+    if (index == -1) return;
+    _closedRequestIds.add(payment.id);
+    setState(() => _pendingQueue.removeAt(index));
+    _pendingListKey.currentState?.removeItem(
+      index,
+      (context, animation) => _buildPendingCardAnimated(payment, animation),
+      duration: const Duration(milliseconds: 300),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -371,6 +524,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             backgroundColor: AppColors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
+            ),
+            // Owner 2026-10-26: which request this is, at a glance.
+            title: Text(
+              offerRequestLine(payment, widget.isAmharic),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             content: Text(
               widget.isAmharic
@@ -441,6 +601,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final contact = results.first as Map<String, String>?;
       final businessId = contact?['ownerBusinessId'] ?? '';
       if (businessId.isEmpty) return;
+      _ownerPhone = contact?['ownerPhoneNumber'] ?? _ownerPhone;
       // O59: request times stay in server time; [_clock] is in that frame.
       if (!_clock.hasServerTime) {
         debugPrint(
@@ -947,6 +1108,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         );
         return;
       }
+      _ownerPhone = ownerContact['ownerPhoneNumber'] ?? _ownerPhone;
       final requestBusinessId = ownerContact['ownerBusinessId'] ?? '';
       final requestConnectionId = ownerContact['connectionId'] ?? '';
       final requestOwnerUid = ownerContact['ownerUid'] ?? '';
@@ -1171,6 +1333,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           isAmharic: widget.isAmharic,
           onCancel: () => _cancelPending(index),
           onExtendWait: () => _extendWait(payment),
+          offerHint: _offerHint(payment),
+          onOffer: () => unawaited(_openOffer(payment)),
           // ⚠️ DEMO/TEST ONLY: Firebase ገና ስላልገባ ካርዱን በረዥም ንክኪ ለሙከራ
           onDemoConfirm: () => _confirmPayment(
             index,

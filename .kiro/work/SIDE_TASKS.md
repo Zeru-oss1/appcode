@@ -18,7 +18,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.** If two issues look alike — both stay, linked through `Note`.
-2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-10-26** the highest used is `O78` (in this file), so the next free is **`O79`** · `S9` · `R8`. An existing number is never reused.
+2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-10-26** the highest used is `O80` (in `QUICK_TASKS.md`), so the next free is **`O81`** · `S9` · `R8`. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` in this document are **not the same** as `S1-1`…`S2-10` (= Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md). Do not run a global find-and-replace.
 5. `O24` is **unused** (withdrawn 2026-10-11, unverified).
@@ -53,6 +53,8 @@
       `NativePaymentDatabase.onUpgrade`: after the `<7` fallback recreated the table, the `<8` step ran a bare `ALTER TABLE ADD COLUMN sender_account` that would throw (duplicate column) inside `onUpgrade` → crash on every DB open for very old installs. **Code written (owner-allowed small fix, Task 6 A diff):** guarded by `addColumnIfMissing`. Not tested on device → [STEP4-TASK6](STEP4-TASK6.md) §7
 - [ ] **O77** 🟠 | Order: 77 | Found in: Step 4 / Task 6 part A v6 (owner round 13 review) | Date: 2026-10-25
       `lib/services/owner_local_ledger_service.dart` l.62 still has `pendingWindowMinutes = 30` (the old 30-min request life). Since owner round 13 (2026-10-25) a request lives 5 min (+5 at most twice → 15 min max), so the owner's ledger can label a payment "waiting" for up to 30 min while no request can match it any more → the owner sees a wrong status. Not changed (out of Task 6 part A scope). Note: owner-approved registration 2026-10-25 · [STEP4-TASK6](STEP4-TASK6.md) §3m · Task 7 owner UI
+- [ ] **O79** 🟠 | Order: 79 | Found in: Step 4 / Task 6 part B2-2 (employee UI) | Date: 2026-10-26
+      `employee_home_tab.dart` still passes `onDemoConfirm` to every pending card (comment: "DEMO/TEST ONLY"): a long-press marks the request "ተረጋግጧል", removes it and adds it to the employee history **without any payment or server check**. Now that real claims exist (B2-2), anyone holding the employee phone can show a customer a fake confirmation. Not changed (outside B2-2). Fix = remove the long-press path (owner decision). Note: owner told 2026-10-26 → [STEP4-TASK6](STEP4-TASK6.md) §7e
 
 - [ ] **R4** 🟠 | Order: 7 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
       Any signed-in user can read `connections` (it contains `employeePhoneNumber`). Note: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`

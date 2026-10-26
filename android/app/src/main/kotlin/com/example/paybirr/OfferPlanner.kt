@@ -159,6 +159,11 @@ object OfferPlanner {
         // Q3 applies whatever happens to this payment: a same amount + bank payment exists now,
         // so an earlier offer must not stay a name-only ONE_TAP (also when this one is not offered).
         val oneTapOthers = others.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }.map { it.offerId }
+        // §3q: an open offer with this payment's code must leave employee hands even when this
+        // payment is NOT offered (late, overflow, wait, denied) — else this customer's code could
+        // claim the other payment (review B2-1 round 2, 2026-10-26).
+        val equalOpen = equalOpenOffers(others, new.code)
+        val safeDowngrade = oneTapOthers.filter { it !in equalOpen }
 
         val rem = Math.floorMod(serverNowMs, DAY_MS)
         if (rem < DAY_EDGE_GUARD_MS || rem > DAY_MS - DAY_EDGE_GUARD_MS) {
@@ -167,24 +172,25 @@ object OfferPlanner {
             } else {
                 serverNowMs + (DAY_MS - rem) + DAY_EDGE_GUARD_MS + 1_000L
             }
-            return Plan(Outcome.TRY_LATER, downgrade = oneTapOthers, retryAtServerMs = retryAt)
+            return Plan(Outcome.TRY_LATER, downgrade = safeDowngrade, review = equalOpen, retryAtServerMs = retryAt)
         }
 
         // R9: a payment kept out of the index must stay "seen" for a full window, so no later
         // same-code offer can open while it is still recent (review 2026-10-26).
         fun quarantine() = Plan(
             Outcome.OVERFLOW,
-            downgrade = oneTapOthers,
+            downgrade = safeDowngrade,
+            review = equalOpen,
             indexEntries = live,
             overflowUntilMs = maxOf(overflowUntilMs ?: 0L, serverNowMs + WINDOW_MS),
         )
 
         val code = new.code ?: return Plan(Outcome.NO_CODE, downgrade = oneTapOthers)
-        if (new.candidates.isEmpty()) return Plan(Outcome.LATE, downgrade = oneTapOthers)
+        if (new.candidates.isEmpty()) return Plan(Outcome.LATE, downgrade = safeDowngrade, review = equalOpen)
         if (new.candidates.size > MAX_CANDIDATES) return quarantine()
         val valid = new.candidates.distinctBy { it.requestId }
             .filter { stillClaimable(new, it, requests[it.requestId], serverNowMs) }
-        if (valid.isEmpty()) return Plan(Outcome.LATE, downgrade = oneTapOthers)
+        if (valid.isEmpty()) return Plan(Outcome.LATE, downgrade = safeDowngrade, review = equalOpen)
 
         if (overflowUntilMs != null && serverNowMs < overflowUntilMs) return quarantine()
         if (live.size >= INDEX_MAX) return quarantine()
@@ -235,9 +241,29 @@ object OfferPlanner {
         )
     }
 
-    /** Q3 safety pass after a denied publish (e.g. daily limit): only downgrade earlier ONE_TAP. */
-    fun safetyDowngrade(index: List<IndexEntry>, existing: Map<String, ExistingOffer>, serverNowMs: Long): List<String> =
-        liveEntries(index, serverNowMs).mapNotNull { existing[it.offerId] }
-            .filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }
+    /** Open offers whose secret equals [code] (same kind) — they go to owner review. */
+    fun equalOpenOffers(others: List<ExistingOffer>, code: PaymentMatcher.VerificationCode?): List<String> {
+        if (code == null) return emptyList()
+        val kind = kindName(code.kind)
+        return others.filter { it.status == STATUS_OPEN && it.codeKind == kind && it.code == code.value }.map { it.offerId }
+    }
+
+    data class SafetyPlan(val downgrade: List<String>, val review: List<String>)
+
+    /**
+     * Safety pass after a denied publish (e.g. daily limit): earlier ONE_TAP → LAST_FOUR (Q3),
+     * and open offers with this payment's code → owner review (§3q).
+     */
+    fun safetyDowngrade(
+        index: List<IndexEntry>,
+        existing: Map<String, ExistingOffer>,
+        code: PaymentMatcher.VerificationCode?,
+        serverNowMs: Long,
+    ): SafetyPlan {
+        val others = liveEntries(index, serverNowMs).mapNotNull { existing[it.offerId] }
+        val review = equalOpenOffers(others, code)
+        val downgrade = others.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP && it.offerId !in review }
             .map { it.offerId }
+        return SafetyPlan(downgrade, review)
+    }
 }

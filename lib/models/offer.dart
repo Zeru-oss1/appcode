@@ -1,0 +1,129 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+/// Task 6 part B2-2 — `businesses/{b}/offers/{offerId}` as an employee may read
+/// it (STEP4-TASK6.md §3r). Never holds digits: the code lives in owner-only
+/// `offerSecrets` and only firestore.rules compare it with an entry.
+enum OfferMode { oneTap, lastFour }
+
+enum OfferCodeKind {
+  /// Last 4 digits of the payer's phone / account.
+  phone(4),
+
+  /// Last 2 letters/digits of the transaction reference (no payer number).
+  reference(2);
+
+  const OfferCodeKind(this.length);
+  final int length;
+}
+
+enum OfferStatus { open, claimed, ownerReview, unknown }
+
+class Offer {
+  const Offer({
+    required this.id,
+    required this.amountMinor,
+    required this.bank,
+    required this.paidAt,
+    required this.mode,
+    required this.codeKind,
+    required this.candidateRequestIds,
+    required this.status,
+    this.payerName,
+    this.claimedRequestId,
+    this.claimedBy,
+  });
+
+  final String id;
+  final int amountMinor; // Rule 1: integer minor units
+  final String bank;
+  final DateTime? paidAt;
+  final OfferMode mode;
+  final OfferCodeKind codeKind;
+  final List<String> candidateRequestIds;
+  final OfferStatus status;
+
+  /// Only on an open ONE_TAP offer (§3j); removed by Q3 or ❌.
+  final String? payerName;
+  final String? claimedRequestId;
+  final String? claimedBy;
+
+  bool get isOpen => status == OfferStatus.open;
+
+  bool namesRequest(String requestId) =>
+      candidateRequestIds.contains(requestId);
+
+  /// Null when a field is missing or malformed: such an offer is never shown
+  /// as claimable (fail closed).
+  static Offer? fromMap(String id, Map<String, dynamic>? data) {
+    if (data == null) return null;
+    final amount = data['amountMinor'];
+    final bank = data['bank'];
+    final ids = data['candidateRequestIds'];
+    if (amount is! int || bank is! String || ids is! List) return null;
+    final OfferMode mode;
+    switch (data['mode']) {
+      case 'one_tap':
+        mode = OfferMode.oneTap;
+      case 'last_four':
+        mode = OfferMode.lastFour;
+      default:
+        return null;
+    }
+    final OfferCodeKind kind;
+    switch (data['codeKind']) {
+      case 'phone':
+        kind = OfferCodeKind.phone;
+      case 'reference':
+        kind = OfferCodeKind.reference;
+      default:
+        return null;
+    }
+    final OfferStatus status;
+    switch (data['status']) {
+      case 'open':
+        status = OfferStatus.open;
+      case 'claimed':
+        status = OfferStatus.claimed;
+      case 'owner_review':
+        status = OfferStatus.ownerReview;
+      default:
+        status = OfferStatus.unknown;
+    }
+    final paidAt = data['paidAt'];
+    final name = data['payerName'];
+    final claimedRequestId = data['claimedRequestId'];
+    final claimedBy = data['claimedBy'];
+    return Offer(
+      id: id,
+      amountMinor: amount,
+      bank: bank,
+      paidAt: paidAt is Timestamp ? paidAt.toDate() : null,
+      mode: mode,
+      codeKind: kind,
+      candidateRequestIds: ids.whereType<String>().toList(growable: false),
+      status: status,
+      payerName: name is String && name.trim().isNotEmpty ? name.trim() : null,
+      claimedRequestId: claimedRequestId is String ? claimedRequestId : null,
+      claimedBy: claimedBy is String ? claimedBy : null,
+    );
+  }
+
+  /// Copy of `PaymentMatcher.normalizeEntry` (Kotlin) — must stay identical.
+  /// Owner (§3m c): digits never mixed with letters (no O≡0, no I≡1); only a
+  /// reference treats a = A. Spaces around the entry are ignored.
+  static String? normalizeEntry(String? entry, OfferCodeKind kind) {
+    final value = entry?.trim();
+    if (value == null || value.length != kind.length) return null;
+    bool isDigit(int c) => c >= 0x30 && c <= 0x39;
+    bool isLetter(int c) => (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+    final units = value.codeUnits;
+    switch (kind) {
+      case OfferCodeKind.phone:
+        return units.every(isDigit) ? value : null;
+      case OfferCodeKind.reference:
+        return units.every((c) => isDigit(c) || isLetter(c))
+            ? value.toUpperCase()
+            : null;
+    }
+  }
+}

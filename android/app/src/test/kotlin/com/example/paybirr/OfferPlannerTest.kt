@@ -211,7 +211,7 @@ class OfferPlannerTest {
         val p = plan(requests = emptyMap(), index = oldIdx, existing = ex)
         assertEquals(Outcome.LATE, p.outcome)
         assertEquals(listOf("old"), p.downgrade)
-        assertEquals(listOf("old"), OfferPlanner.safetyDowngrade(oldIdx, ex, t0 + 3 * min))
+        assertEquals(listOf("old"), OfferPlanner.safetyDowngrade(oldIdx, ex, phone, t0 + 3 * min).downgrade)
     }
 
     @Test fun nearUtcMidnightWaits() {
@@ -289,5 +289,48 @@ class OfferPlannerTest {
         // Same characters but a phone-length entry never equals a 2-character code.
         val q = plan(new = offer(code = ref), requests = mapOf("r1" to req(c1).copy(attempts = listOf("UW8P"))))
         assertEquals(OfferPlanner.STATUS_OPEN, q.status)
+    }
+
+    // ── review B2-1 round 2: equal code also when this payment is NOT offered (§3q) ──
+
+    private val equalOld = mapOf("old" to ExistingOffer("old", "open", "one_tap", "phone", "1641"))
+
+    @Test fun latePaymentWithEqualCodeSendsOpenOfferToReview() {
+        val p = plan(requests = emptyMap(), index = oldIdx, existing = equalOld)
+        assertEquals(Outcome.LATE, p.outcome)
+        assertEquals(listOf("old"), p.review)
+        assertTrue(p.downgrade.isEmpty()) // review already removes the name
+    }
+
+    @Test fun overflowPaymentWithEqualCodeSendsOpenOfferToReview() {
+        val p = plan(index = oldIdx, existing = equalOld, overflowUntil = t0 + 60 * min)
+        assertEquals(Outcome.OVERFLOW, p.outcome)
+        assertEquals(listOf("old"), p.review)
+    }
+
+    @Test fun nearMidnightWaitStillReviewsEqualCode() {
+        val nearMidnight = (day + 1) * OfferPlanner.DAY_MS - 30_000L
+        val p = OfferPlanner.plan(offer(paidAt = nearMidnight - min), false, nearMidnight,
+            mapOf("r1" to req(c1, at = nearMidnight - 2 * min)), listOf(IndexEntry("old", nearMidnight - 2 * min)), null, equalOld, null)
+        assertEquals(Outcome.TRY_LATER, p.outcome)
+        assertEquals(listOf("old"), p.review)
+    }
+
+    @Test fun deniedSafetyPassReviewsEqualCodeAndDowngradesOthers() {
+        val idx = listOf(IndexEntry("eq", t0 + min), IndexEntry("tap", t0 + min), IndexEntry("done", t0 + min))
+        val ex = mapOf(
+            "eq" to ExistingOffer("eq", "open", "last_four", "phone", "1641"),
+            "tap" to ExistingOffer("tap", "open", "one_tap", "phone", "9999"),
+            "done" to ExistingOffer("done", "claimed", "last_four", "phone", "1641"),
+        )
+        val s = OfferPlanner.safetyDowngrade(idx, ex, phone, t0 + 3 * min)
+        assertEquals(listOf("eq"), s.review)
+        assertEquals(listOf("tap"), s.downgrade)
+        assertTrue(OfferPlanner.safetyDowngrade(idx, ex, null, t0 + 3 * min).review.isEmpty())
+    }
+
+    @Test fun differentCodeOnLatePaymentReviewsNothing() {
+        val ex = mapOf("old" to ExistingOffer("old", "open", "last_four", "phone", "9999"))
+        assertTrue(plan(requests = emptyMap(), index = oldIdx, existing = ex).review.isEmpty())
     }
 }

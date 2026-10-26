@@ -161,7 +161,7 @@ object OfferPublisher {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                 // Rules refused (daily limit, or anything else) → owner review. Q3 must still hold.
                 Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
-                if (safetyDowngrade(firestore, refs, offset)) {
+                if (safetyDowngrade(firestore, refs, offset, code)) {
                     RowResult(NativePaymentDatabase.OFFER_DENIED, null, null, attempts + 1)
                 } else {
                     // Q3 not yet guaranteed for earlier offers → try again (bounded).
@@ -381,8 +381,13 @@ object OfferPublisher {
         }
     }
 
-    /** After a denied publish: keep Q3 true for offers already out there. True = done. */
-    private suspend fun safetyDowngrade(firestore: FirebaseFirestore, refs: Refs, offset: Long): Boolean {
+    /** After a denied publish: keep Q3 and §3q true for offers already out there. True = done. */
+    private suspend fun safetyDowngrade(
+        firestore: FirebaseFirestore,
+        refs: Refs,
+        offset: Long,
+        code: PaymentMatcher.VerificationCode?,
+    ): Boolean {
         return try {
             val changed = withTimeout(NETWORK_TIMEOUT_MS) {
                 firestore.runTransaction { t ->
@@ -393,14 +398,24 @@ object OfferPublisher {
                     for (entry in OfferPlanner.liveEntries(entries, serverNow)) {
                         val o = t.get(refs.offerDoc(entry.offerId))
                         if (o.exists()) {
+                            val s = t.get(refs.secretDoc(entry.offerId))
                             existing[entry.offerId] = OfferPlanner.ExistingOffer(
-                                entry.offerId, o.getString("status"), o.getString("mode"), null, null,
+                                entry.offerId, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
                             )
                         }
                     }
-                    val ids = OfferPlanner.safetyDowngrade(entries, existing, serverNow)
-                    for (id in ids) t.update(refs.offerDoc(id), downgradeFields())
-                    ids.size
+                    val plan = OfferPlanner.safetyDowngrade(entries, existing, code, serverNow)
+                    for (id in plan.downgrade) t.update(refs.offerDoc(id), downgradeFields())
+                    for (id in plan.review) {
+                        t.update(
+                            refs.offerDoc(id),
+                            downgradeFields() + mapOf(
+                                "status" to OfferPlanner.STATUS_REVIEW,
+                                "reviewReason" to OfferPlanner.REASON_EQUAL_CODE,
+                            ),
+                        )
+                    }
+                    plan.downgrade.size + plan.review.size
                 }.await()
             }
             Log.i(TAG, "OFFER_SAFETY_DOWNGRADE changed=$changed")

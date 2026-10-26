@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/core/app_colors.dart';
+import 'offer_dialog.dart';
 import 'pending_payment.dart';
 import 'payment_input_section.dart';
 
@@ -17,6 +18,10 @@ class PendingPaymentCard extends StatelessWidget {
   /// ⚠️ DEMO/TEST ONLY — Firebase ሲገናኝ ማስወገድ ተገቢ ነው
   final VoidCallback? onDemoConfirm;
 
+  /// Task 6 B2-2: an offer for this request (R7).
+  final OfferCardHint offerHint;
+  final VoidCallback? onOffer;
+
   const PendingPaymentCard({
     super.key,
     required this.payment,
@@ -25,6 +30,8 @@ class PendingPaymentCard extends StatelessWidget {
     required this.onCancel,
     this.onExtendWait,
     this.onDemoConfirm,
+    this.offerHint = OfferCardHint.none,
+    this.onOffer,
   });
 
   String _formatTimer(Duration d) {
@@ -198,12 +205,48 @@ class PendingPaymentCard extends StatelessWidget {
                 _buildExtendButton(accentColor),
               ],
             ),
+          if (!isConfirmed && !isExpired && offerHint != OfferCardHint.none) ...[
+            const SizedBox(height: 8),
+            _buildOfferButton(),
+          ],
         ],
       ),
     );
 
     if (onDemoConfirm == null || isConfirmed) return card;
     return GestureDetector(onLongPress: onDemoConfirm, child: card);
+  }
+
+  /// Open → verify the payment; owner review / possible overflow → call owner.
+  Widget _buildOfferButton() {
+    final open = offerHint == OfferCardHint.open;
+    final color = open ? AppColors.blue : Colors.orange;
+    return GestureDetector(
+      key: ValueKey('offer_${payment.id}'),
+      onTap: onOffer,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        decoration: BoxDecoration(
+          color: open ? color : color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.5)),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            open
+                ? (isAmharic ? '💰 ክፍያ ደርሷል · ያረጋግጡ' : '💰 Payment in · verify')
+                : (isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner'),
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: open ? AppColors.white : color,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// "+5" — server-counted; disabled after 2 extensions (15-minute cap).

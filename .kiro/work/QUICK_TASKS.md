@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-26** the highest used is `O78` (in `SIDE_TASKS.md`), so the next free is **`O79`**, then `O80` …. An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-10-26** the highest used is `O80` (in this file), so the next free is **`O81`**, then `O82` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
@@ -49,6 +49,8 @@
 - [x] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15 → **done 2026-10-15** · `e3798d3` (merged in PR #4; docs only — no phone test applies)
       [`STEP4-TASK4.md`](STEP4-TASK4.md) §4 (row 🧪) tells the owner to run `git apply step4_task4_employee_form_and_limits.patch`, but **no patch by that name ever existed** — the file that was briefly at the repo root was `step4_task4_employee_form_and_limits_numbers_fixed.patch`, and it is gone as of 2026-10-15. The work is already committed (`3b96e59`), so the instruction should just say so and keep only the two verification commands (`flutter test test/task4_employee_request_form_test.dart` · `flutter analyze`). Note: **one file**, wording only — no ID, no result claim and no other row is changed; the ✅/📋 verification split stays exactly as written.
 
+- [ ] **O80** 🟢 | Order: 4 | Found in: Step 4 / Task 6 part B2-1 (docs) | Date: 2026-10-26
+      [`STEP4-TASK6.md`](STEP4-TASK6.md) header line "Status" still says "part A code written (2026-10-21) … Parts B and C not started". Parts A v6, B1, B2-1, B2-2 exist as diffs (not phone-tested). One line, docs only; status authority stays `PROGRESS.md`. Note: owner told 2026-10-26
 
 > ℹ️ Before 2026-10-14 this register was empty:
 >
