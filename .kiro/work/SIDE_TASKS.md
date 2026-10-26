@@ -55,6 +55,7 @@
       `lib/services/owner_local_ledger_service.dart` l.62 still has `pendingWindowMinutes = 30` (the old 30-min request life). Since owner round 13 (2026-10-25) a request lives 5 min (+5 at most twice → 15 min max), so the owner's ledger can label a payment "waiting" for up to 30 min while no request can match it any more → the owner sees a wrong status. Not changed (out of Task 6 part A scope). Note: owner-approved registration 2026-10-25 · [STEP4-TASK6](STEP4-TASK6.md) §3m · Task 7 owner UI
 - [ ] **O79** 🟠 | Order: 79 | Found in: Step 4 / Task 6 part B2-2 (employee UI) | Date: 2026-10-26
       `employee_home_tab.dart` still passes `onDemoConfirm` to every pending card (comment: "DEMO/TEST ONLY"): a long-press marks the request "ተረጋግጧል", removes it and adds it to the employee history **without any payment or server check**. Now that real claims exist (B2-2), anyone holding the employee phone can show a customer a fake confirmation. Not changed (outside B2-2). Fix = remove the long-press path (owner decision). Note: owner told 2026-10-26 → [STEP4-TASK6](STEP4-TASK6.md) §7e
+      **Status 2026-10-26 — code written (not tested):** owner: "do it, then tell me". Long-press path removed (`employee_home_tab.dart` `_confirmPayment` + `onDemoConfirm`, `pending_payment_card.dart`). Diff `paybirr-O79-O80-2026-10-26.diff`.
 
 - [ ] **R4** 🟠 | Order: 7 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
       Any signed-in user can read `connections` (it contains `employeePhoneNumber`). Note: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`

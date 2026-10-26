@@ -126,7 +126,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return banks.length == 1 ? banks.first : null;
   }
 
-  bool _confirming = false;
   int get _dailyLimit => _transactionService.currentLimit;
   bool get _isPremium => _transactionService.isPremium;
 
@@ -1335,14 +1334,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           onExtendWait: () => _extendWait(payment),
           offerHint: _offerHint(payment),
           onOffer: () => unawaited(_openOffer(payment)),
-          // ⚠️ DEMO/TEST ONLY: Firebase ገና ስላልገባ ካርዱን በረዥም ንክኪ ለሙከራ
-          onDemoConfirm: () => _confirmPayment(
-            index,
-            senderName: payment.note.trim().isNotEmpty
-                ? payment.note.trim()
-                : (widget.isAmharic ? 'ደንበኛ' : 'Customer'),
-            bankTag: 'ቴሌብር',
-          ),
         ),
       ),
     );
@@ -1424,130 +1415,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         content: Text(widget.isAmharic ? 'ጥያቄው ተሰርዟል' : 'Request cancelled'),
       ),
     );
-  }
-
-  // ══════════════════════════════════════════════════════════════
-  /// ክፍያ ሲረጋገጥ — limit check ካለፈ Firestore ይጽፋል
-  /// TODO(Firebase): Firestore snapshot listener ሲጨመር
-  /// status: "confirmed" ሲደርስ ይህንኑ ጥራ
-  // ══════════════════════════════════════════════════════════════
-  Future<void> _confirmPayment(
-    int index, {
-    required String senderName,
-    required String bankTag,
-  }) async {
-    if (_confirming) return;
-    _confirming = true;
-    final confirmUid = FirebaseAuth.instance.currentUser?.uid;
-    final confirmGeneration = AppSession.scopeGeneration;
-    try {
-      if (index < 0 || index >= _pendingQueue.length) return;
-      final payment = _pendingQueue[index];
-      if (payment.status == PendingPaymentStatus.confirmed ||
-          payment.status == PendingPaymentStatus.cancelled) {
-        return;
-      }
-      final statusBeforeConfirm = payment.status;
-      if (!await _prepareEntitlements()) return;
-      if (!mounted ||
-          !_pendingQueue.contains(payment) ||
-          payment.status != statusBeforeConfirm) {
-        return;
-      }
-
-      // ── Limit re-check — ክፍያ ለማረጋገጥ ሲሞከር limit ደርሷል ──────
-      if (_transactionService.usedCount >= _dailyLimit) {
-        showPaymentLimitExceededSheet(
-          context: context,
-          isAmharic: widget.isAmharic,
-          usedCount: _transactionService.usedCount,
-          limitCount: _dailyLimit,
-          isPremium: _isPremium,
-          onSeePlans: _openPremiumFlow,
-          isHardBlock: true,
-        );
-        return;
-      }
-
-      setState(() => payment.status = PendingPaymentStatus.confirmed);
-
-      await Future.delayed(const Duration(milliseconds: 900));
-      if (!mounted) return;
-
-      if (confirmUid != FirebaseAuth.instance.currentUser?.uid ||
-          confirmGeneration != AppSession.scopeGeneration) {
-        if (_pendingQueue.contains(payment)) {
-          setState(() => payment.status = statusBeforeConfirm);
-        }
-        return;
-      }
-      if (!_pendingQueue.contains(payment)) return;
-
-      final transaction = CompletedTransaction(
-        id: payment.id,
-        senderName: senderName,
-        refNumber:
-            'REF-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-        bankTag: bankTag,
-        amount: payment.amount,
-        time: DateTime.now(),
-        cashierId: payment.cashierId,
-        cashierName: payment.cashierName,
-      );
-
-      // ── addTransaction — limit check + Firestore write ─────────
-      // ownerUid: TODO(Firebase) — Firebase Auth UID ሲያዝ ሙሌ
-      final result = await _transactionService.addTransaction(
-        transaction,
-        ownerUid: null, // null = demo mode, Firestore skip
-      );
-
-      if (!mounted) return;
-
-      if (result == TransactionAddResult.notReady ||
-          result == TransactionAddResult.firestoreError) {
-        if (_pendingQueue.contains(payment)) {
-          setState(() => payment.status = statusBeforeConfirm);
-        }
-        _showEntitlementsUnavailable();
-        return;
-      }
-      if (result == TransactionAddResult.limitReached) {
-        // ሁኔታ: confirm እና add መካከል limit ሞላ (edge case)
-        setState(() => payment.status = statusBeforeConfirm);
-        showPaymentLimitExceededSheet(
-          context: context,
-          isAmharic: widget.isAmharic,
-          usedCount: _transactionService.usedCount,
-          limitCount: _dailyLimit,
-          isPremium: _isPremium,
-          onSeePlans: _openPremiumFlow,
-          isHardBlock: true,
-        );
-        return;
-      }
-
-      // The queue may change while plan/payment preparation is awaited.
-      if (confirmUid != FirebaseAuth.instance.currentUser?.uid ||
-          confirmGeneration != AppSession.scopeGeneration) {
-        return;
-      }
-      final currentIndex = _pendingQueue.indexOf(payment);
-      if (currentIndex == -1) return;
-      // ── ስኬት — ከ pending ወረፋ አስወግድ ──────────────────────────
-      _closedRequestIds.add(payment.id);
-      setState(() => _pendingQueue.removeAt(currentIndex));
-      _pendingListKey.currentState?.removeItem(
-        currentIndex,
-        (context, animation) => _buildPendingCardAnimated(payment, animation),
-        duration: const Duration(milliseconds: 300),
-      );
-
-      // UI ዝናብ (count badge ይዘምናል)
-      setState(() {});
-    } finally {
-      _confirming = false;
-    }
   }
 
   // ══════════════════════════════════════════════════════════════

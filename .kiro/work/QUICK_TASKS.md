@@ -51,6 +51,7 @@
 
 - [ ] **O80** 🟢 | Order: 4 | Found in: Step 4 / Task 6 part B2-1 (docs) | Date: 2026-10-26
       [`STEP4-TASK6.md`](STEP4-TASK6.md) header line "Status" still says "part A code written (2026-10-21) … Parts B and C not started". Parts A v6, B1, B2-1, B2-2 exist as diffs (not phone-tested). One line, docs only; status authority stays `PROGRESS.md`. Note: owner told 2026-10-26
+      **Status 2026-10-26 — done in the docs (no phone test applies):** header line corrected; diff `paybirr-O79-O80-2026-10-26.diff`.
 
 > ℹ️ Before 2026-10-14 this register was empty:
 >

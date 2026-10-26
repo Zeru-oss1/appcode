@@ -15,9 +15,6 @@ class PendingPaymentCard extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback? onExtendWait;
 
-  /// ⚠️ DEMO/TEST ONLY — Firebase ሲገናኝ ማስወገድ ተገቢ ነው
-  final VoidCallback? onDemoConfirm;
-
   /// Task 6 B2-2: an offer for this request (R7).
   final OfferCardHint offerHint;
   final VoidCallback? onOffer;
@@ -29,7 +26,6 @@ class PendingPaymentCard extends StatelessWidget {
     required this.isAmharic,
     required this.onCancel,
     this.onExtendWait,
-    this.onDemoConfirm,
     this.offerHint = OfferCardHint.none,
     this.onOffer,
   });
@@ -213,8 +209,7 @@ class PendingPaymentCard extends StatelessWidget {
       ),
     );
 
-    if (onDemoConfirm == null || isConfirmed) return card;
-    return GestureDetector(onLongPress: onDemoConfirm, child: card);
+    return card;
   }
 
   /// Open → verify the payment; owner review / possible overflow → call owner.

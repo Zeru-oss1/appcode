@@ -1,6 +1,6 @@
 # Step 4 / Task 6 — Matching + atomic claims
 
-- **Status:** in progress — **part A code written (2026-10-21), not phone-tested.** Parts B and C not started.
+- **Status:** in progress — part A v6, B1, B2-1 v2 and B2-2 exist as diffs (not phone-tested as a whole); part C not started. Current status: last row of [`PROGRESS.md`](../PROGRESS.md).
 - **Date:** 2026-10-21 · **Who:** Hoplite (AI), owner decisions by the owner
 - **MASTER_GUIDE:** §5.5.3 · **Registry:** `O3`, `O68`, `R3`, `O36`, `O39`, `O41`
 
@@ -382,6 +382,7 @@ Owner (2026-10-26): continue with B2-2 under all rules; money/critical reviews b
 - **Review (gpt-6-astra, 2026-10-26):** BLOCKER accepted — dialogs used a stale snapshot (name stayed after Q3) → dialogs follow live data. BLOCKER accepted — close/reopen after a failed claim spent a new entry → reconcile read on open and after an unclear entry failure; retry claims first. SHOULD-FIX accepted — mixed code kinds, history drop, listener error timing/retry bound. NIT not taken — Unicode-trim parity: the field accepts only `[0-9]` / `[A-Za-z0-9]`, so such input cannot reach it.
 - **Tests written, not run:** `test/task6_offer_test.dart` (normalization vectors shared with Kotlin, offer parsing, counter mirror incl. R8, card hint, first line). Dialog/listener behaviour needs the owner's phone test.
 - **Found, not fixed (registered):** O79 demo long-press confirm still on the employee card; O80 stale header status of this file.
+- **O79 + O80 done in code (2026-10-26, owner: "do what must be done, then tell me"):** long-press demo confirm removed from the employee card (`onDemoConfirm`, `_confirmPayment`, `_confirming`); the only way to show "ተረጋግጧል" is now a server-confirmed claim. Header status line above corrected. Not run, not phone-tested.
 
 ## 4. Facts checked in code (2026-10-21, read only)
 

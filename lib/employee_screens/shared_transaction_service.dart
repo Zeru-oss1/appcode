@@ -147,7 +147,7 @@ class SharedTransactionService {
 
   // ─────────────────────────────────────────────────────────────
   /// Legacy addTransaction (backward compat — Firebase ሳያስፈልግ)
-  /// ► ЙА EmployeeHomeTab ውስጥ _confirmPayment() ቀጥታ ሲጠቀም
+  /// ► EmployeeHomeTab: server-confirmed offers (Task 6 B2-2)
   // ─────────────────────────────────────────────────────────────
   void addTransactionDirect(CompletedTransaction transaction) {
     _transactions.insert(0, transaction);
