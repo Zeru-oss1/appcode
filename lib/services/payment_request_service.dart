@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
+import '../models/entitlements.dart';
 import '../models/payment_request.dart';
 
 /// O52: persists employee PaymentRequests at
@@ -15,14 +16,15 @@ import '../models/payment_request.dart';
 ///   replayed later, so a retry after a reported failure cannot duplicate a
 ///   request. Every call is bounded by [_timeout] and fails closed
 ///   (null / false / empty); logs carry the error type only.
-/// - `createdAt` is the server time; expiry = createdAt + 30 min.
+/// - `createdAt` is the server time; expiry = createdAt + 5 min × (1 +
+///   `extensions`), at most 15 min ([PaymentRequest.expiryFor], Task 6 §3m).
 /// - firestore.rules is the authority: only an employee with an accepted
 ///   invitation for this shop's owner and his own verified phone can write.
 /// - Max 3 active requests per employee (RDP §8.7), enforced by the server:
 ///   each request is written together with one of the employee's three slot
 ///   docs `businesses/{businessId}/requestSlots/{uid}_{1..3}`. A slot can be
-///   re-taken only when its request is no longer pending or 30 min (server
-///   time) old.
+///   re-taken only when its request is no longer pending or 2 min past its
+///   expiry (server time).
 class PaymentRequestService {
   PaymentRequestService({FirebaseFirestore? firestore, FirebaseAuth? auth})
     : _firestore = firestore ?? FirebaseFirestore.instance,
@@ -65,11 +67,15 @@ class PaymentRequestService {
     required String connectionId,
     required String ownerUid,
     required int amountMinor,
+    // Task 6: bank the customer pays with (required, no default; one of
+    // Entitlements.premiumBanks — firestore.rules checks the same list).
+    required String bank,
     String note = '',
     String senderName = '',
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null ||
+        !Entitlements.premiumBanks.contains(bank) ||
         businessId.trim().isEmpty ||
         connectionId.trim().isEmpty ||
         ownerUid.trim().isEmpty ||
@@ -110,6 +116,7 @@ class PaymentRequestService {
             'connectionId': connectionId.trim(),
             'slotId': slotId,
             'amountMinor': amountMinor,
+            'bank': bank,
             if (cleanSender.isNotEmpty) 'senderName': cleanSender,
             if (cleanNote.isNotEmpty) 'note': cleanNote,
             'status': PaymentRequestStatus.pending.value,
@@ -148,7 +155,7 @@ class PaymentRequestService {
   }
 
   /// Slot to try: empty, or its request no longer pending. Otherwise the
-  /// slot whose request is oldest (first to reach 30 min) is tried
+  /// slot whose request ends first (createdAt + extensions) is tried
   /// speculatively — the phone clock is never trusted here; firestore.rules
   /// decides with server time and denies the commit if it is still held.
   Future<_SlotPick?> _pickFreeSlot(
@@ -157,25 +164,31 @@ class PaymentRequestService {
     String uid,
   ) async {
     String? oldestSlotId;
-    Timestamp? oldestCreatedAt;
+    DateTime? oldestEnd;
     for (var n = 1; n <= _slotCount; n++) {
       final slotId = '${uid}_$n';
       final snap = await tx.get(_slots(businessId).doc(slotId));
       final data = snap.data();
       if (!snap.exists || data == null) return _SlotPick(slotId);
       final requestId = data['requestId'];
+      var extensions = 0;
       if (requestId is String && requestId.isNotEmpty) {
         final request = await tx.get(_requests(businessId).doc(requestId));
-        if (request.data()?['status'] != PaymentRequestStatus.pending.value) {
+        final requestData = request.data();
+        if (requestData?['status'] != PaymentRequestStatus.pending.value) {
           return _SlotPick(slotId);
         }
+        final raw = requestData?['extensions'];
+        if (raw is int) extensions = raw;
       }
+      // Slot and request share the same server createdAt (rules).
       final createdAt = data['createdAt'];
-      if (createdAt is Timestamp &&
-          (oldestCreatedAt == null ||
-              createdAt.compareTo(oldestCreatedAt) < 0)) {
-        oldestCreatedAt = createdAt;
-        oldestSlotId = slotId;
+      if (createdAt is Timestamp) {
+        final end = PaymentRequest.expiryFor(createdAt.toDate(), extensions);
+        if (oldestEnd == null || end.isBefore(oldestEnd)) {
+          oldestEnd = end;
+          oldestSlotId = slotId;
+        }
       }
     }
     return oldestSlotId == null
@@ -213,6 +226,48 @@ class PaymentRequestService {
     } catch (e) {
       debugPrint('[PaymentRequestService] cancel failed: ${e.runtimeType}');
       return false;
+    }
+  }
+
+  /// [+5 ደቂቃ ጨምር] (Task 6 §3m): adds one server-counted extension to the
+  /// caller's own pending request. `extended(n)` = server count now (also
+  /// when it was already at the cap — the phone's count was stale);
+  /// `closed` = request no longer pending; `failed` = offline/denied (e.g.
+  /// > 2 min past expiry). Offline fails instead of queueing.
+  Future<PaymentRequestExtendResult> extend({
+    required String businessId,
+    required String requestId,
+  }) async {
+    if (_auth.currentUser == null ||
+        businessId.trim().isEmpty ||
+        requestId.trim().isEmpty) {
+      return const PaymentRequestExtendResult.failed();
+    }
+    try {
+      final ref = _requests(businessId.trim()).doc(requestId.trim());
+      return await _firestore.runTransaction<PaymentRequestExtendResult>(
+        (tx) async {
+          final data = (await tx.get(ref)).data();
+          if (data?['status'] != PaymentRequestStatus.pending.value) {
+            return const PaymentRequestExtendResult.closed();
+          }
+          final raw = data?['extensions'];
+          final current = raw is int ? raw : 0;
+          if (current >= PaymentRequest.maxExtensions) {
+            return PaymentRequestExtendResult.extended(current);
+          }
+          tx.update(ref, <String, dynamic>{
+            'extensions': current + 1,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          return PaymentRequestExtendResult.extended(current + 1);
+        },
+        timeout: _timeout,
+        maxAttempts: 1,
+      );
+    } catch (e) {
+      debugPrint('[PaymentRequestService] extend failed: ${e.runtimeType}');
+      return const PaymentRequestExtendResult.failed();
     }
   }
 
@@ -265,7 +320,7 @@ class PaymentRequestService {
   }
 
   /// One bounded server read on reopen: this employee's newest pending
-  /// requests that are still inside their 30-minute life, oldest first.
+  /// requests still held (life + 2 min grace for +5/cancel), oldest first.
   /// Empty on failure. No clock cutoff in the query; the final filter uses
   /// [now] read after the network call (O59: the caller's server-frame
   /// clock), else phone time + [clockOffset].
@@ -292,7 +347,7 @@ class PaymentRequestService {
           debugPrint('[PaymentRequestService] skipped unparsable request');
           continue;
         }
-        if (request.isActiveAt(at)) active.add(request);
+        if (request.isHeldAt(at)) active.add(request);
       }
       active.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       return active;
@@ -310,6 +365,18 @@ class _SlotPick {
 }
 
 enum PaymentRequestCreateFailure { invalidInput, noFreeSlot, failed }
+
+class PaymentRequestExtendResult {
+  const PaymentRequestExtendResult.extended(int this.extensions)
+    : closed = false;
+  const PaymentRequestExtendResult.closed() : extensions = null, closed = true;
+  const PaymentRequestExtendResult.failed()
+    : extensions = null,
+      closed = false;
+
+  final int? extensions;
+  final bool closed;
+}
 
 class PaymentRequestCreateResult {
   const PaymentRequestCreateResult.created(String this.requestId)

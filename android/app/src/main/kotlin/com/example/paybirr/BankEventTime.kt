@@ -1,0 +1,75 @@
+package com.example.paybirr
+
+import java.util.Calendar
+import java.util.TimeZone
+
+/**
+ * Date/time printed by the bank inside the SMS (Task 6 part A). Pure JVM code. Used to
+ * reject an old or edited copy of a real message (owner rule 2026-10-23), and as the
+ * payment time.
+ *
+ * Telebirr prints the same 24-hour East Africa Time (UTC+3) in both languages (owner
+ * confirmed 2026-10-23; the English sample's "15:25" shows the 24-hour format):
+ * - English "... on 13/10/2026 15:25:36. ..."
+ * - Amharic "... በ 07/10/2026 03:49:37 ተቀብለዋል ..."
+ * Other banks (e.g. CBE) print no time → null; the arrival time is used, unchecked.
+ */
+object BankEventTime {
+    private val TELEBIRR_EN =
+        Regex("""\bon\s+(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\b""")
+    private val TELEBIRR_AM =
+        Regex("""በ\s*(\d{2})/(\d{2})/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})""")
+
+    // Owner rule 2026-10-23: the bank's own date/time must agree with when the SMS arrived.
+    private const val AHEAD_TOLERANCE_MS = 5L * 60L * 1000L // phone/server clock skew
+    // Owner 2026-10-23: a real bank SMS is late 5–10 min at most; 2 h covers a phone
+    // without signal. Only judges "real message or old copy" — unrelated to requests.
+    private const val MAX_AGE_MS = 2L * 60L * 60L * 1000L
+    // Banks whose real SMS always carries a time (real samples, .kiro/bank_message_sample.md).
+    private val BANKS_WITH_TIME = setOf("telebirr")
+
+    sealed class PaymentTime {
+        class Known(val ms: Long) : PaymentTime()
+        /** Bank time disagrees with arrival, or an expected time is missing → owner review. */
+        object Suspect : PaymentTime()
+        /** Neither the arrival nor the bank time can be trusted → owner review. */
+        object Unknown : PaymentTime()
+    }
+
+    /**
+     * Bank time present → must lie in [arrival − 2 h, arrival + 5 min]; then it is the
+     * payment time. Telebirr without a readable time → Suspect (also covers rows captured
+     * before the time was stored). Banks that print no time (e.g. CBE) → arrival, unchecked.
+     * A disagreeing bank time is never silently replaced by the arrival time.
+     * [arrivalServerMs] null = arrival not trustworthy (phone restarted since capture).
+     */
+    fun paymentTime(arrivalServerMs: Long?, bankTimeMs: Long?, bank: String): PaymentTime {
+        if (arrivalServerMs == null) {
+            return if (bankTimeMs != null) PaymentTime.Known(bankTimeMs) else PaymentTime.Unknown
+        }
+        if (bankTimeMs != null) {
+            val agrees = bankTimeMs <= arrivalServerMs + AHEAD_TOLERANCE_MS &&
+                bankTimeMs >= arrivalServerMs - MAX_AGE_MS
+            return if (agrees) PaymentTime.Known(bankTimeMs) else PaymentTime.Suspect
+        }
+        return if (bank in BANKS_WITH_TIME) PaymentTime.Suspect else PaymentTime.Known(arrivalServerMs)
+    }
+
+    /** Telebirr SMS time (English or Amharic) in server ms, or null when absent/invalid. */
+    fun telebirrMs(text: String): Long? = parse(TELEBIRR_EN, text) ?: parse(TELEBIRR_AM, text)
+
+    private fun parse(regex: Regex, text: String): Long? {
+        return try {
+            val m = regex.find(text) ?: return null
+            val (day, month, year, hour, minute, second) = m.destructured
+            // Calendar (not java.time) so it also works on old Android versions.
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("GMT+03:00"))
+            cal.isLenient = false
+            cal.clear()
+            cal.set(year.toInt(), month.toInt() - 1, day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
+            cal.timeInMillis // throws on an impossible date/time such as 31/02 or 25:00
+        } catch (e: Exception) {
+            null
+        }
+    }
+}

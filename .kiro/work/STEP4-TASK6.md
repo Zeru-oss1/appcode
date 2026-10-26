@@ -203,6 +203,89 @@
 - **Part B plan to propose (not approved yet):** owner-phone Firestore transaction per matched payment: owner-only `paymentEvents/{ref}` (create-only) + employee-visible offer `offers/{hash}` (amount, bank, time; payer name only in 1-tap) + owner-only `offerSecrets/{hash}` (normalized last-2) + daily counter (check R3 first: who increments `todayEventCount` today). Employee: attempt slot `{requestId}_1/_2` (rules: max 2, immutable) then claim (rules: attempt == secret, offer unclaimed, request pending, same amount/bank) → CONFIRMED; first-claim-wins. Emulator tests mandatory. Part C: stop upload-everything, never upload balance (O74).
 - **Verified for v5:** JUnit 34/34 (kotlinc JVM), Kotlin compile vs Android/Firebase jars, rules emulator 31/31 + 21/21. Never run: flutter analyze/test, Gradle, device.
 
+## 3m. Owner FINAL changes — round 13 (2026-10-25) — supersede §3j/§3k where they differ
+
+Owner approved §3j + §3k **with these 4 changes** ("ይህንን ብቻ ተከተል"), and made this AI the final reviewer.
+
+- **a) Life 5 min, not 30.** Window `createdAt − 2 min ≤ paidAt ≤ expiresAt`. At expiry the employee sees exactly:
+  "⏱️ በ5 ደቂቃ ውስጥ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 ወይም [+5 ደቂቃ ጨምር] ይጫኑ።"
+  Buttons **only** [+5 ደቂቃ ጨምር] and [ጥያቄውን ሰርዝ]; silent waiting (`waitingSilently`) removed. No tap → ends at 5 min. Server cap 15 min (+5 steps).
+- **b) LAST_FOUR replaces last-2 reference.** Customer's phone/account last 4 digits (10,000 options). Asked only after a match (request = amount + bank + optional note). ONE_TAP when 1 accepted employee + < 500 birr + 1 request ↔ 1 payment (payer name + "⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።", [✅ አረጋግጥ]/[❌ የእኔ አይደለም]); otherwise (2+ or unknown employees, ≥ 500 birr, several same requests/payments) LAST_FOUR. Employee sees amount, bank, time only (A1). Secret: Telebirr sender phone last 4 (`2519****1641` → `1641`), CBE sender account last 4 (`1**5372` → `5372`); only if no number in the SMS → reference last 4.
+- **c) R2 changed:** no O≡0 / I≡1. Entry is 4 digits; only the reference fallback ignores case (a = A).
+- **d) Same amount, late SMS:** the 4 digits are checked against **all** unclaimed payments of that amount + bank; hit → atomic first-claim-wins. No hit → the entry is kept in the request's attempt slot and auto-matches when that SMS arrives (no re-typing), without blocking other customers. Max 2 entries per request (slots 1, 2; A2 two-step, server-counted), then owner review.
+- CBE stays blocked; Telebirr only until the owner sends the CBE sender name.
+
+## 3n. Final engineering review of §3m (this AI, 2026-10-25) — accepted, with these clarifications
+
+All 4 changes are accepted as better than §3j/§3k. Clarifications already built into v6 (§7b), not new features:
+1. **+5 is server-counted** (`extensions` 0→1→2 on the request, checked by rules), never a phone time. The dialog appears exactly at expiry and the tap comes seconds later, so rules accept +5 up to **2 min after expiry**; the slot frees at the same moment, so a dead request can never be revived. The matching window still ends at `expiresAt`.
+2. **ONE_TAP is fail-closed:** an earlier same-amount + same-bank offer (≈ last 30 min) or a request already given to a ONE_TAP payment forces LAST_FOUR. Unknown employee count → LAST_FOUR. Incomplete request list → owner review (an offer no request fits would expose a private payment, D27).
+3. **Secret extraction** uses only the digits after the mask; fewer than 4 visible digits → reference fallback. Digits only `0–9` (no Ethiopic/other numerals).
+4. The owner's debug shortcut (first wait 10 s in debug builds) is removed: with one server clock a 10 s local wait would be wrong. Device tests now take a real 5 min.
+
+Future risks found (for Part B / owner decisions, nothing built):
+- **R-a Late SMS after expiry (most important).** §3m d) exists because SMS can be late. If a customer paid at minute 4 but the SMS arrives at minute 9, `paidAt` is inside the window, but the request has already expired. **Recommendation:** a claim stays allowed if `paidAt ≤ expiresAt` and the SMS arrived ≤ 30 min after expiry; later → owner review. Needs owner yes.
+- **R-b The employee must know which question to ask.** When the fallback (reference) applies, the customer cannot give "phone digits". **Recommendation:** the offer carries `codeKind` (phone/account vs reference). This reveals no digits; the screen then asks the right question.
+- **R-c Guessing.** 2 tries × 10,000 = 0.02 % per request; cancel/recreate (R3) is bounded by the daily request limit from `entitlements`. Accepted; owner review must list wrong attempts.
+- **R-d Paid from someone else's phone** (family member): the digits won't match → after 2 tries owner review / "call owner". Expected, not a bug.
+- **R-e Privacy:** the 4 digits go to Firestore only in an owner-only secret doc, only for payments that fit a request; never in employee-readable docs or logs. To be written into `RUNTIME_DATA_POLICY.md` with O29.
+- **R-f Stored wrong guess:** an attempt kept for auto-match (§3m d) could match a different same-amount customer with the same 4 digits (≈ 1/10,000). Accepted.
+- **R-g ONE_TAP then a second same payment:** the earlier ONE_TAP offer must switch to LAST_FOUR before anyone confirms it (Part B, owner-phone transaction).
+
+## 3o. Part B plan — ⏳ written only, waiting for owner approval (no code)
+
+Owner phone (background, after part A decided ONE_TAP / LAST_FOUR), one Firestore transaction per payment:
+- `businesses/{b}/paymentEvents/{ref}` — owner-only, create-only (exists; D27: only for payments that fit a request).
+- `businesses/{b}/offers/{offerId}` — `offerId = sha256(businessId + ref)` (R1, reference not revealed). Employee-readable: `amountMinor, bank, paidAt, mode, codeKind, status (open/claimed/owner_review), createdAt`; ONE_TAP also `requestId` and payer name. Never phone/account/reference digits.
+- `businesses/{b}/offerSecrets/{offerId}` — owner-only `{ code }` (normalized 4). Rules read it with `get()`; employees cannot.
+- Daily counter: check first who increments `todayEventCount` today (known blocker: counter never initialized → limits do not block).
+
+Employee phone:
+- **Step 1 (A2):** write `attempt1` (then `attempt2`) on own pending request — immutable, max 2, digits only; normalisation per §3m c).
+- **Step 2:** one batch per open offer of the same amount + bank: offer `open → claimed` + request `pending → confirmed` (`matchedEventId`). Rules: same employee, same amount/bank, `paidAt` in request window (+ R-a), `attemptN == offerSecrets.code`; ONE_TAP: `requestId` must equal the offer's and no attempt needed. First claim wins (offer must be `open`).
+- ONE_TAP [❌ የእኔ አይደለም] → offer `owner_review`, request stays pending (§3j).
+- "Customer has no SMS → call owner 📞": text only.
+
+Late SMS (§3m d): when a new payment arrives, the owner-phone runner reads pending requests with attempts. An attempt equal to the new payment's code (window per R-a) → the owner phone writes the same claim batch (owner path in rules).
+
+Round 15 additions (§3q): wrong-entry limit 5/day or 3 in a row (rules-counted); equal codes on open same-amount offers → `owner_review`; Q1 `late` and Q3 downgrade already in part A; offers carry `codeKind` (Q2).
+
+Tests before device: rules emulator for every allow/deny above; JUnit for code/attempt logic. Reads per payment: ≈ 1–3 (bounded `limit`). FCM (O53) stays after Task 6.
+
+**Owner questions before Part B code:** Q1 = R-a (30 min late-SMS limit?) · Q2 = R-b (`codeKind` on offer?) · Q3 = R-g (ONE_TAP → LAST_FOUR switch).
+
+## 3p. Owner decisions — round 14 (2026-10-25, owner + other AI review of the v6 diff)
+
+- **Q1 (late SMS):** a payment fits only if `paidAt ≤ expiresAt` **and** the SMS reached the owner's phone by `expiresAt` (unknown arrival → owner review), and the request is still claimable when matching runs (`now ≤ expiresAt + 2 min`). Otherwise, if it was paid inside a request window → `late` (owner review). After a request ended no late SMS is offered to the employee.
+- **Bug #1 (+5 decision race):** while a request's [+5] decision is still open (`expiresAt < now ≤ expiresAt + 2 min`, extensions < 2) and one more +5 would make the payment fit → wait (RETRY until the decision closes): +5 tapped → offered; not tapped → `late`, or private if paid after expiry.
+- **Q2:** the offer tells which code to ask (phone/account digits vs reference) — never the digits (part B).
+- **Q3:** a new same-amount + same-bank offer turns earlier, still unconfirmed ONE_TAP offers into LAST_FOUR. Once confirmed, never undone.
+- **Bug #2:** a failed +5 is never silent: time over / closed → card ends + "ጊዜው አልፏል። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞"; network failure with time left → card stays, +5 on the card can be tapped again (AI amendment accepted by owner: closing the card at once would send paid customers to the owner for no reason).
+- **Delivery (owner rule):** from now on work is delivered as `.diff` only; GitHub is not touched. Payment-related work is reviewed by another AI before delivery. PR #10 closed, remote branch deleted. O77 registered.
+- **Open:** reference fallback length (owner proposal: 2 characters) — AI analysis given, owner decision pending.
+
+## 3q. Owner decisions — round 15 (2026-10-25, owner + other AI; final reviewer = this AI)
+
+- **Reference fallback = last 2 characters** (A–Z, 0–9, case ignored; no O≡0 / I≡1), for **every** amount. Phone/account stays 4 digits (0–9). AI first proposed "fallback only < 500 birr"; owner chose all amounts because (1) a payment only fits requests created ≤ 2 min after it, and (2) the wrong-entry limit below caps guessing. AI accepts **on one condition:** the limit is server-counted in part B and ships together with the 2-character code (without it, 2 characters = 1/1,296 per guess is too weak).
+- **Wrong-entry limit (part B):** per employee, **5 wrong entries per day or 3 wrong in a row** — whichever comes first. After that every entry of that employee goes to owner review until the next day (a correct entry resets the "in a row" counter, not the daily one). Counted by firestore.rules (attempt docs), never by the phone. Guess chance with 5 tries: 5/1,296 ≈ 0.39 % (reference), 5/10,000 = 0.05 % (phone).
+- **Same codes on same-amount payments (AI finding, part B):** two open offers of the same amount + bank can share the same code (2 chars: 1/1,296; 4 digits: 1/10,000 per pair). First-claim-wins would then give one of them to the wrong customer. **Rule:** the owner phone (it knows the secrets) marks every open offer whose code equals another open offer of the same amount + bank as `owner_review` — no employee claim; the employee sees "call the owner 📞".
+- How same-amount payments stay unambiguous for the employee (summary): LAST_FOUR whenever 2+ same payments/requests exist (Q3 also downgrades an earlier ONE_TAP) · employee sees amount, bank, time only · the customer's own code picks the payment · equal codes → owner (above) · late SMS → owner (Q1).
+
+## 7b. Part A v6 — what was built (2026-10-25, not phone-tested)
+
+- v5 diff committed unchanged (`0be80a2`), then v6 on top (same branch).
+- **Matcher** (`PaymentMatcher.kt`): name matching, 10-min freshness, MATCHED/SUGGESTED/CONFLICT removed → `ONE_TAP` / `LAST_FOUR` / `NO_CANDIDATE` / `INELIGIBLE`; window `[createdAt − 2 min, createdAt + 5 min × (1 + extensions)]`; `verificationCode()` / `normalizeEntry()` / `entryMatches()` per §3m b/c.
+- **Runner**: reads accepted-employee count (`connections`, limit 2; unknown → LAST_FOUR), request `extensions`, earlier offers from SQLite; incomplete list → owner review. Still writes nothing to Firestore.
+- **SQLite**: statuses `one_tap` / `last_four` (no schema change, still v9); `getRecentOfferKeys()`.
+- **Rules**: request life `createdAt + 5 min × (1 + extensions)`; employee +5 only `extensions` 0→1→2, ≤ 2 min after expiry; slot frees 2 min after expiry or when not pending; create cannot carry `extensions`.
+- **Employee app**: one clock (`PendingPayment`), dialog with owner's exact text and only [+5 ደቂቃ ጨምር]/[ጥያቄውን ሰርዝ]; at the cap only cancel; +5 counts only after the server accepts it; card shows time left; bank chips = allowed ∩ capturable (`telebirr`), auto-selected when only one; note hint "ማስታወሻ ለባለቤቱ (አማራጭ)".
+- ✅ Verified: JUnit 28/28 (kotlinc + JVM, no Gradle); rules emulator 38/38; Dart files parse (`dart format --output=none`).
+- **Round 14 (same day):** Q1 `late` outcome + `MATCH_LATE`; AWAIT_EXTENSION (bounded, ≤ 6 checks); Q3 `downgradeOneTapOffers` (before saving, fail closed); one matching run at a time (`Mutex`; WORK_NOW and WORK_LATER can overlap); expiry checked with fresh server time; +5 returns a typed result (extended / closed / failed); slot pick by real expiry; restore during the 2-min grace; rules: `extensions is int`.
+- Reviews by another AI (OpenAI model): 4 rounds; all BLOCKER/SHOULD-FIX accepted and fixed (list in PROGRESS row 2026-10-25).
+- ✅ Verified after round 14: JUnit 36/36; rules emulator 38/38; Dart files parse.
+- **Round 15:** `PaymentMatcher.verificationCode` / `normalizeEntry`: PHONE_OR_ACCOUNT 4 digits, REFERENCE 2 characters (`CodeKind.length`). ✅ JUnit 37/37.
+- 📋 Not run: flutter analyze/test (Rule 14), Gradle/Kotlin Android compile of runner/DB, device, rules/index deploy.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
@@ -213,3 +296,5 @@
 ## 5. Files
 
 🆕 `.kiro/work/STEP4-TASK6.md` — this document. No code changed.
+
+v6 (2026-10-25): ✏️ `PaymentMatcher.kt`, `PaymentMatchRunner.kt`, `NativePaymentDatabase.kt`, `PaymentMatcherTest.kt`, `firestore.rules`, `test/firestore_payment_requests/payment-requests-rules.test.cjs`, `lib/models/payment_request.dart`, `lib/services/payment_request_service.dart`, `lib/employee_screens/employee_main_screen/{pending_payment,pending_payment_card,employee_home_tab,payment_input_section}.dart`, `test/task2_models_and_entitlements_test.dart`, `test/task4_employee_request_form_test.dart`.

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -54,9 +53,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       GlobalKey<AnimatedListState>();
   final List<PendingPayment> _pendingQueue = [];
   int _queueCounter = 0;
-  // Rule 11 / MASTER_GUIDE §5.5.1: 30-minute TTL for employee PaymentRequests.
-  // The on-screen 5-minute wait (+5) lives in PendingPayment (§5.5.2 owner decision).
-  static const Duration _pendingTimeout = PaymentRequest.ttlDuration;
+  // Task 6 §3m (owner 2026-10-25): one clock — 5 min, +5 at most twice,
+  // server-counted (PendingPayment / PaymentRequest.expiryFor).
   Timer? _ticker;
   bool _waitDecisionDialogOpen = false;
 
@@ -81,12 +79,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // O65: first restore still running → loading row instead of an empty area.
   bool _restoring = true;
 
-  // Owner request: in debug builds the first wait is seconds so the
-  // OK/Cancel dialog can be tested quickly. Release builds keep 5 minutes.
-  static const Duration _debugFirstWait = Duration(seconds: 10);
-  Duration get _firstWait =>
-      kDebugMode ? _debugFirstWait : PendingPayment.initialWaitWindow;
-
   // Limit stream subscription — UI ዝናብ ለ count changes
   StreamSubscription<int>? _countSub;
   StreamSubscription<bool>? _premiumSub;
@@ -99,6 +91,32 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   final Set<PendingPayment> _undoPendingCancels = {};
 
   bool _submitting = false;
+
+  /// Task 6: chosen bank for the next request; cleared after each request.
+  /// Pre-selected only when exactly one bank can be chosen (§3j).
+  String? _selectedBank;
+
+  /// §3k R4: banks the shop is entitled to ∩ banks the owner's phone captures.
+  List<String> get _shopBanks {
+    List<String> allowed;
+    try {
+      allowed = _entitlementsService
+          .currentForBusiness(AppSession.businessId)
+          .allowedBanks;
+    } catch (e) {
+      debugPrint('[EmployeeHomeTab] bank list read failed: ${e.runtimeType}');
+      allowed = Entitlements.freeBanks;
+    }
+    return allowed.where(PaymentRequest.capturableBanks.contains).toList();
+  }
+
+  String? get _effectiveBank {
+    final banks = _shopBanks;
+    final chosen = _selectedBank;
+    if (chosen != null && banks.contains(chosen)) return chosen;
+    return banks.length == 1 ? banks.first : null;
+  }
+
   bool _confirming = false;
   int get _dailyLimit => _transactionService.currentLimit;
   bool get _isPremium => _transactionService.isPremium;
@@ -316,15 +334,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       for (final p in _pendingQueue) {
         final isOpen =
             p.status == PendingPaymentStatus.waiting ||
-            p.status == PendingPaymentStatus.awaitingDecision ||
-            p.status == PendingPaymentStatus.waitingSilently;
+            p.status == PendingPaymentStatus.awaitingDecision;
         if (isOpen && p.isExpiredAt(now)) {
           p.status = PendingPaymentStatus.expired;
         }
       }
       if (!_waitDecisionDialogOpen) {
         for (final p in _pendingQueue) {
-          if (p.isWaitWindowOverAt(now)) {
+          if (p.isLifeOverAt(now)) {
             p.status = PendingPaymentStatus.awaitingDecision;
             timedOut = p;
             break;
@@ -337,13 +354,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   // ══════════════════════════════════════════════════════════════
-  // Wait timer ran out — [እሺ] keeps waiting quietly, [ይቅር] cancels for good
+  // Life ran out (Task 6 §3m) — [+5 ደቂቃ ጨምር] or [ጥያቄውን ሰርዝ] only.
+  // No answer: the request simply ends (no silent waiting).
   // ══════════════════════════════════════════════════════════════
   Future<void> _showWaitDecisionDialog(PendingPayment payment) async {
     _waitDecisionDialogOpen = true;
-    bool? keepWaiting;
+    final canExtend = payment.canExtend;
+    bool? extend;
     try {
-      keepWaiting = await showDialog<bool>(
+      extend = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (ctx) => PopScope(
@@ -355,25 +374,30 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             ),
             content: Text(
               widget.isAmharic
-                  ? 'ክፍያውን ማረጋገጥ አልተቻለም። በ30 ደቂቃ ውስጥ ከተረጋገጠ እናሳውቆታለን።'
-                  : 'The payment could not be verified. We will let you know if it is confirmed within 30 minutes.',
+                  ? (canExtend
+                        ? '⏱️ በ5 ደቂቃ ውስጥ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 ወይም [+5 ደቂቃ ጨምር] ይጫኑ።'
+                        : '⏱️ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞')
+                  : (canExtend
+                        ? '⏱️ The payment did not arrive within 5 minutes. If the customer paid, call the owner 📞 or tap [+5 min].'
+                        : '⏱️ The payment did not arrive. If the customer paid, call the owner 📞'),
               style: const TextStyle(fontSize: 14.5, height: 1.4),
             ),
             actions: [
-              ElevatedButton(
-                key: const ValueKey('wait_decision_ok'),
-                onPressed: () => Navigator.pop(ctx, true),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.blue,
-                  foregroundColor: AppColors.white,
+              if (canExtend)
+                ElevatedButton(
+                  key: const ValueKey('wait_decision_extend'),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.blue,
+                    foregroundColor: AppColors.white,
+                  ),
+                  child: Text(widget.isAmharic ? '+5 ደቂቃ ጨምር' : '+5 min'),
                 ),
-                child: Text(widget.isAmharic ? 'እሺ' : 'OK'),
-              ),
               TextButton(
                 key: const ValueKey('wait_decision_cancel'),
                 onPressed: () => Navigator.pop(ctx, false),
                 child: Text(
-                  widget.isAmharic ? 'ይቅር' : 'Cancel',
+                  widget.isAmharic ? 'ጥያቄውን ሰርዝ' : 'Cancel request',
                   style: const TextStyle(color: AppColors.error),
                 ),
               ),
@@ -382,19 +406,23 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         ),
       );
     } catch (e) {
-      // Keeping the request is the safe default; it still ends at 30 minutes.
+      // No answer = the request ends by itself (server time); nothing to undo.
       debugPrint('⚠️ [EmployeeHomeTab] wait-decision dialog failed: $e');
     } finally {
       _waitDecisionDialogOpen = false;
     }
     if (!mounted) return;
-    // The 30-minute life may have ended while the dialog was open.
+    // The +5 grace ended while the dialog was open: say so, never stay silent.
+    if (payment.status == PendingPaymentStatus.expired && extend == true) {
+      _showTimeOver();
+      return;
+    }
     if (payment.status != PendingPaymentStatus.awaitingDecision) return;
 
-    if (keepWaiting == false) {
+    if (extend == true) {
+      await _extendWait(payment);
+    } else if (extend == false) {
       _cancelPendingPermanently(payment);
-    } else {
-      setState(() => payment.continueSilently());
     }
   }
 
@@ -437,18 +465,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           businessId: businessId,
           amountMinor: request.amountMinor,
           note: request.note,
+          bank: request.bank,
           queueNumber: _queueCounter,
           createdAt: request.createdAt,
-          expiresAt: request.expiresAt,
-          initialWait: _firstWait,
+          extensions: request.extensions,
           cashierId: widget.employeePhone,
           cashierName: widget.employeeName,
         );
-        // Its first on-screen wait already ran out while the app was closed:
-        // keep waiting quietly instead of re-asking [እሺ]/[ይቅር].
-        if (!now.isBefore(payment.waitUntil)) {
-          payment.status = PendingPaymentStatus.waitingSilently;
-        }
+        // Ran out while the app was closed and past the +5 grace: not shown.
+        if (payment.isExpiredAt(now)) continue;
         setState(() => _pendingQueue.add(payment));
         _pendingListKey.currentState?.insertItem(
           _pendingQueue.length - 1,
@@ -469,7 +494,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _undoPendingCancels.any((p) => p.id == requestId);
 
   /// Frees the server slot. On failure the employee is told; the request
-  /// still ends 30 min after creation (server time), so no retry loop.
+  /// still ends by itself (server time, ≤ 15 min), so no retry loop.
   Future<void> _cancelOnServer(PendingPayment payment) async {
     _closedRequestIds.add(payment.id);
     if (payment.businessId.isEmpty) return;
@@ -479,7 +504,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
     if (ok) return;
     debugPrint(
-      '⚠️ [EmployeeHomeTab] server cancel failed; slot frees at 30 min',
+      '⚠️ [EmployeeHomeTab] server cancel failed; slot frees at expiry',
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -488,8 +513,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         backgroundColor: AppColors.error,
         content: Text(
           widget.isAmharic
-              ? 'ጥያቄውን ሰርቨር ላይ መሰረዝ አልተቻለም። ኢንተርኔት አረጋግጡ። ጥያቄው በ30 ደቂቃ ውስጥ በራሱ ያበቃል።'
-              : 'Could not cancel the request on the server. Check the internet. It ends by itself within 30 minutes.',
+              ? 'ጥያቄውን ሰርቨር ላይ መሰረዝ አልተቻለም። ኢንተርኔት አረጋግጡ። ጥያቄው በጥቂት ደቂቃዎች ውስጥ በራሱ ያበቃል።'
+              : 'Could not cancel the request on the server. Check the internet. It ends by itself within minutes.',
         ),
       ),
     );
@@ -519,8 +544,68 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
   }
 
-  void _extendWait(PendingPayment payment) {
-    setState(() => payment.extendWait());
+  /// +5 only counts once the SERVER accepted it (matching on the owner's
+  /// phone reads the same count). Bug #2 (owner review 2026-10-25): a failed
+  /// +5 is never silent. Time over → card closes; network failure while
+  /// time is left → card stays so +5 on the card can be tried again.
+  final Set<String> _extending = {};
+  Future<void> _extendWait(PendingPayment payment) async {
+    if (payment.businessId.isEmpty) return;
+    if (!payment.canExtend) {
+      _expireWithNotice(payment);
+      return;
+    }
+    if (!_extending.add(payment.id)) return;
+    try {
+      final result = await _requestService.extend(
+        businessId: payment.businessId,
+        requestId: payment.id,
+      );
+      if (!mounted) return;
+      final next = result.extensions;
+      if (next != null) {
+        setState(() => payment.applyServerExtensions(next));
+        return;
+      }
+      if (result.closed || payment.isExpiredAt(_clock.now())) {
+        _expireWithNotice(payment);
+        return;
+      }
+      _showSnack(
+        widget.isAmharic
+            ? 'ጊዜ መጨመር አልተቻለም። ኢንተርኔት አረጋግጠው በካርዱ ላይ +5 እንደገና ይጫኑ፣ ወይም ለባለቤቱ ይደውሉ 📞'
+            : 'Could not add time. Check the internet and tap +5 on the card again, or call the owner 📞',
+      );
+    } finally {
+      _extending.remove(payment.id);
+    }
+  }
+
+  void _expireWithNotice(PendingPayment payment) {
+    if (payment.status == PendingPaymentStatus.waiting ||
+        payment.status == PendingPaymentStatus.awaitingDecision) {
+      setState(() => payment.status = PendingPaymentStatus.expired);
+    }
+    _showTimeOver();
+  }
+
+  void _showTimeOver() {
+    _showSnack(
+      widget.isAmharic
+          ? 'ጊዜው አልፏል። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞'
+          : 'Time is over. If the customer paid, call the owner 📞',
+    );
+  }
+
+  void _showSnack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.error,
+        content: Text(text),
+      ),
+    );
   }
 
   /// Real-internet gate before a request is queued: network check first,
@@ -562,7 +647,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ══════════════════════════════════════════════════════════════
   // Pre-Submit Owner Verification Dialog (EMPLOYEE_VERIFICATION_UX.md)
   // ══════════════════════════════════════════════════════════════
-  Future<bool> _showOwnerVerificationDialog(Map<String, String> contact) async {
+  Future<bool> _showOwnerVerificationDialog(
+    Map<String, String> contact, {
+    required int amountMinor,
+    required String bank,
+    String note = '',
+  }) async {
     // AppSession.fullName/phoneNumber are the EMPLOYEE's own profile —
     // never show them as the owner; the invitation is the source.
     final invitedShop = contact['ownerBusinessName'] ?? '';
@@ -671,6 +761,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               ),
             ),
             const SizedBox(height: 12),
+            // Task 6: what the customer must pay, and with which bank.
+            Text(
+              '${(amountMinor / 100).toStringAsFixed(2)} ${widget.isAmharic ? 'ብር' : 'ETB'}'
+              ' · ${PaymentInputSection.bankLabel(bank, widget.isAmharic)}',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            ),
+            if (note.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                note,
+                style: TextStyle(fontSize: 13, color: Colors.grey[700]),
+              ),
+            ],
+            const SizedBox(height: 12),
             Text(
               widget.isAmharic
                   ? 'ይህ ትክክለኛው owner ነው?'
@@ -765,6 +869,22 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
 
+      final bank = _effectiveBank;
+      if (bank == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.error,
+            content: Text(
+              widget.isAmharic
+                  ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
+                  : 'Please choose the bank the customer pays with',
+            ),
+          ),
+        );
+        return;
+      }
+
       // Sanitize note (XSS prevention)
       final rawNote = _noteController.text.trim();
       final note = InputValidator.sanitizeText(rawNote);
@@ -848,7 +968,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
 
-      final confirmed = await _showOwnerVerificationDialog(ownerContact);
+      final confirmed = await _showOwnerVerificationDialog(
+        ownerContact,
+        amountMinor: amountMinor,
+        bank: bank,
+        note: note,
+      );
       if (!mounted) return;
       if (!confirmed) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -879,6 +1004,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         connectionId: requestConnectionId,
         ownerUid: requestOwnerUid,
         amountMinor: amountMinor,
+        bank: bank,
         note: note,
       );
       if (!mounted) return;
@@ -938,6 +1064,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (_isKnownRequest(requestId)) {
         _amountController.clear();
         _noteController.clear();
+        setState(() => _selectedBank = null);
         FocusScope.of(context).unfocus();
         return;
       }
@@ -950,10 +1077,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         businessId: requestBusinessId,
         amountMinor: amountMinor,
         note: note, // Sanitized note
+        bank: bank,
         queueNumber: _queueCounter,
         createdAt: start,
-        expiresAt: start.add(_pendingTimeout),
-        initialWait: _firstWait,
         // TODO(Firebase): cashierId ን ከ Firebase Auth UID ጋር ተካ
         cashierId: widget.employeePhone,
         cashierName: widget.employeeName,
@@ -967,6 +1093,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       _amountController.clear();
       _noteController.clear();
+      setState(() => _selectedBank = null);
       FocusScope.of(context).unfocus();
     } finally {
       if (mounted) {
@@ -1426,6 +1553,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               onSubmit: _submitPayment,
               isSubmitting: _submitting,
               isAmharic: widget.isAmharic,
+              banks: _shopBanks,
+              selectedBank: _effectiveBank,
+              onBankSelected: (bank) => setState(() => _selectedBank = bank),
             ),
 
             // ── Pending Queue ─────────────────────────────────────

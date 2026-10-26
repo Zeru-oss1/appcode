@@ -19,7 +19,7 @@ import android.util.LruCache
  *   - Enforces Business Isolation via business_id column.
  *   - Uses Strict Transactions (beginTransaction / endTransaction) for all writes.
  */
-class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
+class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     context,
     DATABASE_NAME,
     null,
@@ -28,7 +28,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 8 // Incremented for sender_account column
+        private const val DATABASE_VERSION = 9 // 9: Task 6 part A match columns + bank_event_time
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -50,6 +50,30 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         const val COL_SYNCED_AT = "synced_at"
         const val COL_DEAD_REASON = "dead_reason" // If parse failed
 
+        // Task 6 part A — local only, never uploaded.
+        const val COL_BANK_TIME = "bank_event_time" // payment time printed in the bank SMS (ms), null if absent
+        const val COL_MATCH_STATUS = "match_status" // null = not decided yet; else MATCH_*
+        const val COL_MATCH_REQUEST_ID = "match_request_id"
+        const val COL_MATCH_EMPLOYEE_ID = "match_employee_id"
+        const val COL_MATCH_ATTEMPTS = "match_attempts"
+        const val COL_MATCH_NEXT_AT = "match_next_at" // phone ms; when a RETRY row is checked again
+        // Clock anchor at capture: elapsedRealtime + boot count, so the arrival time can be
+        // rebuilt in server time even if the phone clock is changed before matching.
+        const val COL_CAPTURE_ELAPSED = "capture_elapsed"
+        const val COL_CAPTURE_BOOT = "capture_boot"
+
+        // v6 (2026-10-25). v5's "matched"/"suggested" were never written on a device; any such
+        // row is simply final, like every non-null status except RETRY.
+        const val MATCH_ONE_TAP = "one_tap" // 1 employee, <500 birr, 1 request ↔ 1 payment
+        const val MATCH_LAST_FOUR = "last_four" // customer's last 4 digits decide (part B)
+        const val MATCH_CONFLICT = "conflict" // owner review
+        const val MATCH_LATE = "late" // Q1: SMS too late for its request → owner review
+        const val MATCH_NONE = "none"
+        const val MATCH_INELIGIBLE = "ineligible"
+        const val MATCH_RETRY = "retry"
+        const val MATCH_LEGACY = "legacy" // stored before v9; never matched (already handled by old sync)
+        const val MATCH_SUSPECT = "suspect" // bank time disagrees with arrival (old or edited copy?) → owner review
+
         // Sync Status Constants
         const val STATUS_PENDING = "pending"
         const val STATUS_PROCESSING = "processing"
@@ -67,6 +91,19 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         private const val COL_DEDUP_TXN = "txn_id"
         private const val COL_DEDUP_BUSINESS_ID = "business_id"
         private const val COL_DEDUP_TS = "timestamp"
+
+        /** Settings.Global.BOOT_COUNT (API 24+), null when unavailable — then the anchor is not used. */
+        fun bootCount(context: Context): Long? {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) return null
+            return try {
+                android.provider.Settings.Global.getInt(
+                    context.contentResolver, android.provider.Settings.Global.BOOT_COUNT
+                ).toLong()
+            } catch (e: Exception) {
+                Log.w(TAG, "BOOT_COUNT_UNAVAILABLE error=${e.javaClass.simpleName}")
+                null
+            }
+        }
 
         // In-memory LruCache for fast deduplication lookups
         private val dedupCache = LruCache<String, Boolean>(1000)
@@ -137,7 +174,15 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 $COL_SYNC_ATTEMPTS  INTEGER NOT NULL DEFAULT 0,
                 $COL_LAST_SYNC      INTEGER,
                 $COL_SYNCED_AT      INTEGER,
-                $COL_DEAD_REASON    TEXT
+                $COL_DEAD_REASON    TEXT,
+                $COL_BANK_TIME      INTEGER,
+                $COL_MATCH_STATUS   TEXT,
+                $COL_MATCH_REQUEST_ID TEXT,
+                $COL_MATCH_EMPLOYEE_ID TEXT,
+                $COL_MATCH_ATTEMPTS INTEGER NOT NULL DEFAULT 0,
+                $COL_MATCH_NEXT_AT  INTEGER,
+                $COL_CAPTURE_ELAPSED INTEGER,
+                $COL_CAPTURE_BOOT   INTEGER
             )
         """.trimIndent())
 
@@ -145,6 +190,7 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_business ON $TABLE_EVENTS($COL_BUSINESS_ID)")
         db.execSQL("CREATE INDEX idx_auth ON $TABLE_EVENTS($COL_AUTH_UID)")
         db.execSQL("CREATE INDEX idx_created ON $TABLE_EVENTS($COL_CREATED_AT DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_match ON $TABLE_EVENTS($COL_MATCH_STATUS)")
 
         // processed_transactions table
         db.execSQL("""
@@ -176,8 +222,35 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
 
         // Add sender_account column (Work B3: masked account extraction)
         if (oldVersion < 8) {
-            db.execSQL("ALTER TABLE $TABLE_EVENTS ADD COLUMN $COL_SENDER_ACCOUNT TEXT")
+            // Guarded: after the <7 fallback above recreated the table, the column already
+            // exists and a bare ALTER threw inside onUpgrade (crash on every DB open).
+            addColumnIfMissing(db, "$COL_SENDER_ACCOUNT TEXT")
             Log.d(TAG, "✅ Added sender_account column (masked account storage)")
+        }
+
+        // Task 6 part A: local match result. Rows stored before v9 were already handled by
+        // the old upload-everything sync, so they are marked legacy and never matched.
+        if (oldVersion < 9) {
+            addColumnIfMissing(db, "$COL_BANK_TIME INTEGER")
+            addColumnIfMissing(db, "$COL_MATCH_STATUS TEXT")
+            addColumnIfMissing(db, "$COL_MATCH_REQUEST_ID TEXT")
+            addColumnIfMissing(db, "$COL_MATCH_EMPLOYEE_ID TEXT")
+            addColumnIfMissing(db, "$COL_MATCH_ATTEMPTS INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "$COL_MATCH_NEXT_AT INTEGER")
+            addColumnIfMissing(db, "$COL_CAPTURE_ELAPSED INTEGER")
+            addColumnIfMissing(db, "$COL_CAPTURE_BOOT INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_match ON $TABLE_EVENTS($COL_MATCH_STATUS)")
+            db.execSQL("UPDATE $TABLE_EVENTS SET $COL_MATCH_STATUS = '$MATCH_LEGACY' WHERE $COL_MATCH_STATUS IS NULL")
+            Log.d(TAG, "✅ v9 match columns added")
+        }
+    }
+
+    /** ALTER TABLE ADD COLUMN that tolerates "duplicate column" (logged, never thrown). */
+    private fun addColumnIfMissing(db: SQLiteDatabase, columnDef: String) {
+        try {
+            db.execSQL("ALTER TABLE $TABLE_EVENTS ADD COLUMN $columnDef")
+        } catch (e: android.database.sqlite.SQLiteException) {
+            Log.w(TAG, "MIGRATION_COLUMN_EXISTS column=${columnDef.substringBefore(' ')} error=${e.javaClass.simpleName}")
         }
     }
 
@@ -261,6 +334,9 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
                 put(COL_TXN_ID, result.transactionId)
                 put(COL_BALANCE, result.balanceMinor)
                 put(COL_SOURCE_TIME, sourceEventTimeMs)
+                put(COL_BANK_TIME, result.bankTimeMs)
+                put(COL_CAPTURE_ELAPSED, android.os.SystemClock.elapsedRealtime())
+                put(COL_CAPTURE_BOOT, bootCount(context))
                 put(COL_CREATED_AT, System.currentTimeMillis())
                 put(COL_SYNC_STATUS, syncStatus)
                 put(COL_SYNC_ATTEMPTS, 0)
@@ -403,6 +479,219 @@ class NativePaymentDatabase(context: Context) : SQLiteOpenHelper(
         } catch (e: Exception) {
             Log.e(TAG, "PENDING_LOCK_FAILED error=${e.javaClass.simpleName}")
             emptyList()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ─── Task 6 part A: local matching ────────────────────────────────────────
+
+    /**
+     * Parsed rows of THIS owner (business + uid) whose match is not decided yet, or a
+     * RETRY row whose wait is over. Oldest payment first, bounded by [limit]. Bounded in
+     * total too: rows from before v9 are `legacy`, and every row is decided within 2 checks.
+     */
+    fun getRowsToMatch(businessId: String, authUid: String, nowMs: Long, limit: Int): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        return try {
+            val cursor = readableDatabase.query(
+                TABLE_EVENTS,
+                arrayOf(
+                    COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_TXN_ID,
+                    COL_SOURCE_TIME, COL_BANK_TIME, COL_MATCH_ATTEMPTS,
+                    COL_CAPTURE_ELAPSED, COL_CAPTURE_BOOT,
+                ),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_STATUS = ? AND " +
+                    "($COL_MATCH_STATUS IS NULL OR ($COL_MATCH_STATUS = ? AND ($COL_MATCH_NEXT_AT IS NULL OR $COL_MATCH_NEXT_AT <= ?)))",
+                arrayOf(
+                    businessId,
+                    authUid,
+                    NativePaymentParser.ParseStatus.PARSED.name,
+                    MATCH_RETRY,
+                    nowMs.toString(),
+                ),
+                null, null,
+                "$COL_SOURCE_TIME ASC",
+                limit.toString()
+            )
+            cursorToMapList(cursor)
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_ROWS_QUERY_FAILED error=${e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    /** Earliest re-check time (phone ms) of this owner's RETRY rows, or null when none wait. */
+    fun nextRetryAt(businessId: String, authUid: String): Long? {
+        if (businessId.isBlank() || authUid.isBlank()) return null
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT MIN($COL_MATCH_NEXT_AT) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND " +
+                    "$COL_AUTH_UID = ? AND $COL_MATCH_STATUS = ?",
+                arrayOf(businessId, authUid, MATCH_RETRY)
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_NEXT_RETRY_QUERY_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** Request ids already given to a local payment of this owner (one request = one payment). */
+    fun getTakenRequestIds(businessId: String, authUid: String, sinceCreatedMs: Long): Set<String> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptySet()
+        return try {
+            readableDatabase.query(
+                true,
+                TABLE_EVENTS,
+                arrayOf(COL_MATCH_REQUEST_ID),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_REQUEST_ID IS NOT NULL AND $COL_CREATED_AT >= ?",
+                arrayOf(businessId, authUid, sinceCreatedMs.toString()),
+                null, null, null,
+                "500"
+            ).use { c ->
+                val ids = HashSet<String>()
+                while (c.moveToNext()) c.getString(0)?.let { ids.add(it) }
+                ids
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_TAKEN_QUERY_FAILED error=${e.javaClass.simpleName}")
+            // Fail closed: the caller must not match without knowing what is taken.
+            throw e
+        }
+    }
+
+    /**
+     * "amount|bank" keys ([PaymentMatcher.offerKey]) of payments already offered (ONE_TAP or
+     * LAST_FOUR) since [sinceCreatedMs]: a new same-amount payment must not be ONE_TAP then.
+     */
+    fun getRecentOfferKeys(businessId: String, authUid: String, sinceCreatedMs: Long): Set<String> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptySet()
+        return try {
+            readableDatabase.query(
+                true,
+                TABLE_EVENTS,
+                arrayOf(COL_AMOUNT, COL_PROVIDER),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS IN (?, ?) AND $COL_CREATED_AT >= ?",
+                arrayOf(businessId, authUid, MATCH_ONE_TAP, MATCH_LAST_FOUR, sinceCreatedMs.toString()),
+                null, null, null,
+                "200"
+            ).use { c ->
+                val keys = HashSet<String>()
+                while (c.moveToNext()) {
+                    if (c.isNull(0)) continue
+                    val bank = PaymentMatcher.bankForProvider(c.getString(1)) ?: continue
+                    keys.add(PaymentMatcher.offerKey(c.getLong(0), bank))
+                }
+                keys
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_OFFER_KEYS_QUERY_FAILED error=${e.javaClass.simpleName}")
+            // Fail closed, like getTakenRequestIds: no ONE_TAP without knowing earlier offers.
+            throw e
+        }
+    }
+
+    /**
+     * Q3: turns earlier, unconfirmed ONE_TAP rows whose amount + bank is in [offeredKeys]
+     * into LAST_FOUR (request link cleared: the 4 digits decide now). Rows in [excludeIds]
+     * (this run) are untouched. Returns the number changed. Throws on failure so the caller
+     * offers nothing new (fail closed).
+     */
+    fun downgradeOneTapOffers(
+        businessId: String,
+        authUid: String,
+        offeredKeys: Set<String>,
+        excludeIds: Set<String>,
+        sinceCreatedMs: Long,
+    ): Int {
+        if (businessId.isBlank() || authUid.isBlank() || offeredKeys.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val earlier = db.query(
+                TABLE_EVENTS,
+                arrayOf(COL_ID, COL_AMOUNT, COL_PROVIDER),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS = ? AND $COL_CREATED_AT >= ?",
+                arrayOf(businessId, authUid, MATCH_ONE_TAP, sinceCreatedMs.toString()),
+                null, null, null, "200"
+            ).use { c ->
+                val list = ArrayList<PaymentMatcher.EarlierOffer>()
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    if (c.isNull(1)) continue
+                    val bank = PaymentMatcher.bankForProvider(c.getString(2)) ?: continue
+                    list += PaymentMatcher.EarlierOffer(id, PaymentMatcher.offerKey(c.getLong(1), bank))
+                }
+                list
+            }
+            var changed = 0
+            for (id in PaymentMatcher.oneTapToDowngrade(earlier, offeredKeys, excludeIds)) {
+                val cv = ContentValues().apply {
+                    put(COL_MATCH_STATUS, MATCH_LAST_FOUR)
+                    putNull(COL_MATCH_REQUEST_ID)
+                    putNull(COL_MATCH_EMPLOYEE_ID)
+                }
+                changed += db.update(
+                    TABLE_EVENTS, cv,
+                    "$COL_ID = ? AND $COL_MATCH_STATUS = ?",
+                    arrayOf(id, MATCH_ONE_TAP)
+                )
+            }
+            db.setTransactionSuccessful()
+            return changed
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_ONE_TAP_DOWNGRADE_FAILED error=${e.javaClass.simpleName}")
+            throw e
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Stores one match decision. Returns false (nothing written) when another run already
+     * decided this row, or when [requestId] was meanwhile given to a different payment —
+     * so two overlapping runs can never give one request to two payments.
+     */
+    fun saveMatchDecision(
+        id: String,
+        status: String,
+        requestId: String?,
+        employeeId: String?,
+        attempts: Int,
+        nextAtMs: Long?,
+    ): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            if (requestId != null) {
+                val takenElsewhere = db.query(
+                    TABLE_EVENTS, arrayOf(COL_ID),
+                    "$COL_MATCH_REQUEST_ID = ? AND $COL_ID != ?",
+                    arrayOf(requestId, id),
+                    null, null, null, "1"
+                ).use { it.moveToFirst() }
+                if (takenElsewhere) {
+                    Log.w(TAG, "MATCH_REQUEST_ALREADY_TAKEN")
+                    return false
+                }
+            }
+            val cv = ContentValues().apply {
+                put(COL_MATCH_STATUS, status)
+                put(COL_MATCH_REQUEST_ID, requestId)
+                put(COL_MATCH_EMPLOYEE_ID, employeeId)
+                put(COL_MATCH_ATTEMPTS, attempts)
+                put(COL_MATCH_NEXT_AT, nextAtMs)
+            }
+            val updated = db.update(
+                TABLE_EVENTS, cv,
+                "$COL_ID = ? AND ($COL_MATCH_STATUS IS NULL OR $COL_MATCH_STATUS = ?)",
+                arrayOf(id, MATCH_RETRY)
+            )
+            db.setTransactionSuccessful()
+            updated == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
         } finally {
             db.endTransaction()
         }

@@ -102,6 +102,8 @@ class FirestoreSyncWorker(
             )
 
             Log.i("PaybirrCaptureDiag", "SYNC_WORK_ENQUEUE_RETURNED")
+            // Task 6 part A: whenever sync is scheduled (login, retries), let matching run too.
+            PaymentMatchWorker.scheduleNow(context)
             Log.d(TAG, "📅 Expedited Batch Work scheduled (ExistingWorkPolicy.APPEND_OR_REPLACE, Backoff: 10s EXPONENTIAL)")
         }
 
@@ -113,6 +115,7 @@ class FirestoreSyncWorker(
          */
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            PaymentMatchWorker.cancel(context)
             Log.i("PaybirrCaptureDiag", "SYNC_WORK_CANCEL_REQUESTED")
         }
     }

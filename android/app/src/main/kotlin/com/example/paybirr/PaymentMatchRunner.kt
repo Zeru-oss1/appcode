@@ -1,0 +1,444 @@
+package com.example.paybirr
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
+import java.util.Date
+
+/**
+ * Step 4 / Task 6 part A — runs on the OWNER's phone inside background work (never on the
+ * UI thread, never in the notification listener). Reads this shop's recent payment
+ * requests and accepted-employee count once, lets [PaymentMatcher] decide ONE_TAP /
+ * LAST_FOUR, and stores the decision in SQLite only.
+ *
+ * Part A writes nothing to Firestore and does not change what is uploaded (part C does).
+ * Any error leaves rows undecided for the next run: it never crashes and never blocks sync.
+ * Logs carry counts/enums only — no name, amount, reference, phone digits or id.
+ */
+object PaymentMatchRunner {
+    private const val TAG = "PaybirrMatch"
+
+    private const val PAGE_SIZE = 10L // firestore.rules: paymentRequests list limit <= 10
+    private const val MAX_PAGES = 3 // Firestore read budget per run
+    private const val MAX_ROWS_PER_RUN = 20
+    private const val NETWORK_TIMEOUT_MS = 15_000L
+
+    // Only for the "taken requests" lookup; saveMatchDecision re-checks every row anyway.
+    private const val LOOKBACK_MS = 48L * 60L * 60L * 1000L
+
+    // Earlier offers that can still compete for a live request (phone clock, generous margin).
+    private const val OFFER_LOOKBACK_MS = PaymentMatcher.MAX_LIFE_MS + 2L * PaymentMatcher.GRACE_BEFORE_REQUEST_MS +
+        10L * 60L * 1000L
+
+    // 2 = "more than one": enough to tell 1 employee from several.
+    private const val EMPLOYEE_COUNT_LIMIT = 2L
+
+    // One query covers payments at most this far apart; the rest wait for a later run.
+    private const val MAX_CLUSTER_SPAN_MS = 2L * 60L * 60L * 1000L
+
+
+    // A request may be sent up to the grace AFTER the payment: look once more after it.
+    private const val RECHECK_DELAY_MS = PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 30_000L
+    private const val RECHECK_MARGIN_MS = 15_000L
+    private const val MAX_ATTEMPTS = 2
+
+    // AWAIT_EXTENSION rechecks: each request can open at most 2 [+5] decisions, so a few
+    // checks suffice; afterwards the row goes to owner review (never loops).
+    private const val MAX_AWAIT_ATTEMPTS = 6
+
+    private class Row(
+        val id: String,
+        val amountMinor: Long,
+        val bank: String,
+        val arrivalMs: Long, // phone clock when the SMS notification arrived
+        val bankTimeMs: Long?, // time printed in the SMS (server frame), if any
+        val attempts: Int,
+        val captureElapsed: Long?,
+        val captureBoot: Long?,
+    )
+
+    private class Fetched(val requests: List<PaymentMatcher.Request>, val complete: Boolean)
+
+    /**
+     * [decided] rows were stored; [more] = undecided rows remain beyond this run;
+     * [failed] = a network/clock error stopped the run (the worker retries with backoff).
+     */
+    class RunResult(val decided: Int, val more: Boolean, val failed: Boolean = false)
+
+    // WORK_NOW and WORK_LATER are different unique works and may run at the same time.
+    // Q3 (downgrade) + saving must see one consistent SQLite state → one run at a time.
+    private val runLock = Mutex()
+
+    suspend fun run(
+        context: Context,
+        firestore: FirebaseFirestore,
+        sqliteDb: NativePaymentDatabase,
+        businessId: String,
+        authUid: String,
+    ): RunResult {
+        return try {
+            runLock.withLock { runInternal(context, firestore, sqliteDb, businessId, authUid) }
+        } catch (e: TimeoutCancellationException) {
+            Log.w(TAG, "MATCH_RUN_TIMEOUT action=KEEP_UNDECIDED")
+            RunResult(0, true, failed = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNDECIDED")
+            RunResult(0, true, failed = true)
+        }
+    }
+
+    /**
+     * When the next run should start (phone ms), or null for "wait for the next payment".
+     * Bounded: a continuation needs progress, and RETRY rows become final after 2 checks.
+     */
+    fun nextRunAt(result: RunResult, nextRetryAt: Long?, nowMs: Long): Long? = when {
+        result.decided > 0 && result.more -> nowMs + CONTINUE_DELAY_MS
+        nextRetryAt != null && nextRetryAt > nowMs -> nextRetryAt
+        nextRetryAt != null && result.decided > 0 -> nowMs + CONTINUE_DELAY_MS
+        else -> null
+    }
+
+    private const val CONTINUE_DELAY_MS = 10_000L
+
+    private suspend fun runInternal(
+        context: Context,
+        firestore: FirebaseFirestore,
+        sqliteDb: NativePaymentDatabase,
+        businessId: String,
+        authUid: String,
+    ): RunResult {
+        val phoneNow = System.currentTimeMillis()
+        val rows = sqliteDb.getRowsToMatch(businessId, authUid, phoneNow, MAX_ROWS_PER_RUN)
+        if (rows.isEmpty()) return RunResult(0, false)
+        val rowsMayRemain = rows.size >= MAX_ROWS_PER_RUN
+
+        // 1. Rows that can never match are decided locally, without any network call.
+        val eligible = ArrayList<Row>()
+        var ineligible = 0
+        for (row in rows) {
+            val id = row[NativePaymentDatabase.COL_ID] as? String ?: continue
+            val attempts = (row[NativePaymentDatabase.COL_MATCH_ATTEMPTS] as? Long)?.toInt() ?: 0
+            val amount = row[NativePaymentDatabase.COL_AMOUNT] as? Long
+            val bank = PaymentMatcher.bankForProvider(row[NativePaymentDatabase.COL_PROVIDER] as? String)
+            val reference = (row[NativePaymentDatabase.COL_TXN_ID] as? String)?.takeIf { it.isNotBlank() }
+            val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
+            if (amount == null || amount < PaymentMatcher.MIN_MATCH_AMOUNT_MINOR ||
+                bank == null || reference == null || arrival == null
+            ) {
+                if (sqliteDb.saveMatchDecision(id, NativePaymentDatabase.MATCH_INELIGIBLE, null, null, attempts + 1, null)) {
+                    ineligible++
+                }
+                continue
+            }
+            eligible += Row(
+                id = id,
+                amountMinor = amount,
+                bank = bank,
+                arrivalMs = arrival,
+                bankTimeMs = row[NativePaymentDatabase.COL_BANK_TIME] as? Long,
+                attempts = attempts,
+                captureElapsed = row[NativePaymentDatabase.COL_CAPTURE_ELAPSED] as? Long,
+                captureBoot = row[NativePaymentDatabase.COL_CAPTURE_BOOT] as? Long,
+            )
+        }
+        if (eligible.isEmpty()) {
+            Log.i(TAG, "MATCH_RUN_DONE ineligible=$ineligible more=$rowsMayRemain")
+            return RunResult(ineligible, rowsMayRemain)
+        }
+
+        // 2. Request times are server time; bring every payment time onto that clock.
+        val offset = serverOffsetMs(authUid)
+        if (offset == null) {
+            Log.w(TAG, "MATCH_SERVER_CLOCK_UNKNOWN action=WAIT")
+            return RunResult(ineligible, true, failed = true)
+        }
+        val serverNow = System.currentTimeMillis() + offset
+        val clock = ClockNow(serverNow, SystemClock.elapsedRealtime(), NativePaymentDatabase.bootCount(context), offset)
+
+        // Bank date/time vs arrival: disagreement → SUSPECT; unknown time → owner review.
+        val timed = ArrayList<Pair<Row, Long>>()
+        var untimed = 0
+        var suspect = 0
+        for (row in eligible) {
+            when (val t = paymentTime(row, clock)) {
+                is BankEventTime.PaymentTime.Known -> timed += row to t.ms
+                BankEventTime.PaymentTime.Suspect -> if (sqliteDb.saveMatchDecision(
+                        row.id, NativePaymentDatabase.MATCH_SUSPECT, null, null, row.attempts + 1, null,
+                    )
+                ) {
+                    suspect++
+                }
+                BankEventTime.PaymentTime.Unknown -> if (sqliteDb.saveMatchDecision(
+                        row.id, NativePaymentDatabase.MATCH_CONFLICT, null, null, row.attempts + 1, null,
+                    )
+                ) {
+                    untimed++
+                }
+            }
+        }
+        untimed += suspect
+        if (timed.isEmpty()) return RunResult(ineligible + untimed, rowsMayRemain)
+
+        // 3. One cluster of nearby payments per run keeps the query window and reads small.
+        val payments = timed.sortedBy { it.second }
+        val firstPaidAt = payments.first().second
+        val cluster = payments.filter { it.second <= firstPaidAt + MAX_CLUSTER_SPAN_MS }
+        var more = cluster.size < payments.size || rowsMayRemain
+        var decided = ineligible + untimed
+
+        // What the request query can see: requests created up to about this moment.
+        val fetchServerStart = System.currentTimeMillis() + offset
+        val fetched = fetchPendingRequests(
+            firestore,
+            businessId,
+            fromMs = firstPaidAt - PaymentMatcher.MAX_LIFE_MS,
+            toMs = cluster.last().second + PaymentMatcher.GRACE_BEFORE_REQUEST_MS,
+        )
+        val taken = sqliteDb.getTakenRequestIds(businessId, authUid, phoneNow - LOOKBACK_MS)
+        val recentOffers = sqliteDb.getRecentOfferKeys(businessId, authUid, phoneNow - OFFER_LOOKBACK_MS)
+        val employees = fetchAcceptedEmployeeCount(firestore, businessId, authUid)
+
+        // Requests we could not see might also fit. Owner review, not an offer: an offer for
+        // a payment no request fits would show a private payment to employees (D27).
+        if (!fetched.complete) {
+            for ((row, _) in cluster) {
+                if (sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_CONFLICT, null, null, row.attempts + 1, null)) {
+                    decided++
+                }
+            }
+            Log.i(TAG, "MATCH_RUN_DONE checked=${cluster.size} complete=false action=OWNER_REVIEW more=$more")
+            return RunResult(decided, more)
+        }
+        // Network reads above may have taken seconds: expiry checks use time taken NOW,
+        // as one phone/server pair (review 2026-10-25).
+        val decidePhoneNow = System.currentTimeMillis()
+        val decideServerNow = decidePhoneNow + offset
+        val decisions = PaymentMatcher.decideBatch(
+            cluster.map { (row, paidAt) ->
+                PaymentMatcher.Payment(row.amountMinor, row.bank, paidAt, arrivalServerMs(row, clock))
+            },
+            fetched.requests,
+            taken,
+            recentOffers,
+            employees,
+            decideServerNow,
+        )
+
+        // Q3: a new same-amount + same-bank offer turns earlier, still unconfirmed ONE_TAP
+        // offers into LAST_FOUR. Done BEFORE saving: if it throws, the run fails and nothing
+        // new is offered (fail closed). Downgrading too much is safe; too little is not.
+        val offered = cluster.indices.filter {
+            decisions[it].outcome == PaymentMatcher.Outcome.ONE_TAP ||
+                decisions[it].outcome == PaymentMatcher.Outcome.LAST_FOUR
+        }
+        val downgraded = if (offered.isEmpty()) 0 else sqliteDb.downgradeOneTapOffers(
+            businessId,
+            authUid,
+            offered.map { PaymentMatcher.offerKey(cluster[it].first.amountMinor, cluster[it].first.bank) }.toSet(),
+            offered.map { cluster[it].first.id }.toSet(),
+            phoneNow - OFFER_LOOKBACK_MS,
+        )
+
+        val counts = IntArray(PaymentMatcher.Outcome.values().size)
+        for ((index, entry) in cluster.withIndex()) {
+            val (row, paidAt) = entry
+            val decision = decisions[index]
+            counts[decision.outcome.ordinal]++
+            val attempts = row.attempts + 1
+            val saved = when (decision.outcome) {
+                PaymentMatcher.Outcome.ONE_TAP -> {
+                    val request = decision.request ?: continue
+                    sqliteDb.saveMatchDecision(
+                        row.id, NativePaymentDatabase.MATCH_ONE_TAP, request.requestId, request.employeeId, attempts, null,
+                    )
+                }
+                PaymentMatcher.Outcome.LAST_FOUR ->
+                    sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_LAST_FOUR, null, null, attempts, null)
+                PaymentMatcher.Outcome.LATE ->
+                    sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_LATE, null, null, attempts, null)
+                PaymentMatcher.Outcome.AWAIT_EXTENSION -> {
+                    val retryAt = decision.retryAtServerMs
+                    if (retryAt != null && attempts < MAX_AWAIT_ATTEMPTS) {
+                        // Server-frame deadline → phone time, plus a margin for the +5 write.
+                        val nextAt = decidePhoneNow + (retryAt - decideServerNow).coerceAtLeast(0L) + RECHECK_MARGIN_MS
+                        sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_RETRY, null, null, attempts, nextAt)
+                    } else {
+                        sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_LATE, null, null, attempts, null)
+                    }
+                }
+                PaymentMatcher.Outcome.INELIGIBLE ->
+                    sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_INELIGIBLE, null, null, attempts, null)
+                PaymentMatcher.Outcome.NO_CANDIDATE -> {
+                    // Only worth a second look while a request may still legally arrive. Judged
+                    // at query start: a request created during a slow read was not in the result.
+                    val requestMayStillCome = fetchServerStart < paidAt + PaymentMatcher.GRACE_BEFORE_REQUEST_MS + RECHECK_MARGIN_MS
+                    if (attempts < MAX_ATTEMPTS && requestMayStillCome) {
+                        sqliteDb.saveMatchDecision(
+                            row.id, NativePaymentDatabase.MATCH_RETRY, null, null, attempts, phoneNow + RECHECK_DELAY_MS,
+                        )
+                    } else {
+                        sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_NONE, null, null, attempts, null)
+                    }
+                }
+            }
+            // Another run decided this row or took that request meanwhile: the remaining
+            // decisions assumed this one, so stop and decide them again in a later run.
+            if (saved) {
+                decided++
+            } else {
+                more = true
+                break
+            }
+        }
+
+        Log.i(
+            TAG,
+            "MATCH_RUN_DONE checked=${cluster.size} ineligible=$ineligible suspect=$suspect untimed=${untimed - suspect} requests=${fetched.requests.size} " +
+                "employees=${employees ?: "unknown"} downgraded=$downgraded " +
+                PaymentMatcher.Outcome.values().joinToString(" ") { "${it.name.lowercase()}=${counts[it.ordinal]}" } +
+                " more=$more",
+        )
+        return RunResult(decided, more)
+    }
+
+    private class ClockNow(val serverNowMs: Long, val elapsedNowMs: Long, val boot: Long?, val offsetMs: Long)
+
+    /**
+     * Arrival time on the server clock, or null when it cannot be trusted.
+     * Same boot → rebuilt from elapsedRealtime (immune to phone clock changes since capture).
+     * Boot count unknown (Android < 7) → stored phone time + today's offset (assumes no clock
+     * change in between). Phone restarted since capture → null.
+     */
+    private fun arrivalServerMs(row: Row, clock: ClockNow): Long? {
+        val elapsed = row.captureElapsed
+        if (clock.boot == null || row.captureBoot == null || elapsed == null) {
+            return row.arrivalMs + clock.offsetMs
+        }
+        if (row.captureBoot != clock.boot || elapsed > clock.elapsedNowMs) return null
+        return clock.serverNowMs - (clock.elapsedNowMs - elapsed)
+    }
+
+    private fun paymentTime(row: Row, clock: ClockNow): BankEventTime.PaymentTime =
+        BankEventTime.paymentTime(arrivalServerMs(row, clock), row.bankTimeMs, row.bank)
+
+    /** Server time minus phone time, from a fresh ID token's issue time (no Firestore read). */
+    private suspend fun serverOffsetMs(authUid: String): Long? {
+        return try {
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            if (user.uid != authUid) return null
+            val before = System.currentTimeMillis()
+            val token = withTimeout(NETWORK_TIMEOUT_MS) { user.getIdToken(true).await() }
+            val after = System.currentTimeMillis()
+            val issuedAtSec = token.issuedAtTimestamp
+            if (issuedAtSec <= 0L) null else issuedAtSec * 1000L - (before + after) / 2
+        } catch (e: TimeoutCancellationException) {
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "MATCH_SERVER_CLOCK_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * PENDING requests of this shop created inside [fromMs]..[toMs] (server time), at most
+     * MAX_PAGES pages. Needs the composite index paymentRequests (status ASC, createdAt ASC)
+     * in firestore.indexes.json — without it the query fails and rows stay undecided.
+     * complete=false when more may exist or one request was unreadable.
+     */
+    private suspend fun fetchPendingRequests(
+        firestore: FirebaseFirestore,
+        businessId: String,
+        fromMs: Long,
+        toMs: Long,
+    ): Fetched {
+        val base = firestore.collection("businesses").document(businessId)
+            .collection("paymentRequests")
+            .whereEqualTo("status", "pending")
+            .whereGreaterThanOrEqualTo("createdAt", Timestamp(Date(fromMs)))
+            .whereLessThanOrEqualTo("createdAt", Timestamp(Date(toMs)))
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(PAGE_SIZE)
+        val out = ArrayList<PaymentMatcher.Request>()
+        var complete = true
+        var last: DocumentSnapshot? = null
+        for (page in 0 until MAX_PAGES) {
+            val query = last?.let { base.startAfter(it) } ?: base
+            val snap = withTimeout(NETWORK_TIMEOUT_MS) { query.get(Source.SERVER).await() }
+            for (doc in snap.documents) {
+                val request = toRequest(doc)
+                if (request == null) complete = false else out += request
+            }
+            if (snap.size() < PAGE_SIZE) return Fetched(out, complete)
+            last = snap.documents.last()
+        }
+        return Fetched(out, complete = false)
+    }
+
+    /**
+     * Accepted employees of this shop: 0, 1 or 2 (= "2 or more"), or null when unknown.
+     * Null never allows ONE_TAP (owner rule: unknown count → LAST_FOUR).
+     */
+    private suspend fun fetchAcceptedEmployeeCount(
+        firestore: FirebaseFirestore,
+        businessId: String,
+        authUid: String,
+    ): Int? {
+        return try {
+            val snap = withTimeout(NETWORK_TIMEOUT_MS) {
+                firestore.collection("connections")
+                    .whereEqualTo("ownerUid", authUid)
+                    .whereEqualTo("ownerBusinessId", businessId)
+                    .whereEqualTo("status", "accepted")
+                    .limit(EMPLOYEE_COUNT_LIMIT)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            snap.size()
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) null else throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "MATCH_EMPLOYEE_COUNT_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    private fun toRequest(doc: DocumentSnapshot): PaymentMatcher.Request? {
+        return try {
+            val employeeId = doc.getString("employeeId")
+            val amount = doc.getLong("amountMinor")
+            val createdAt = doc.getTimestamp("createdAt")?.toDate()?.time
+            if (employeeId.isNullOrBlank() || amount == null || createdAt == null) {
+                Log.w(TAG, "MATCH_REQUEST_INCOMPLETE")
+                null
+            } else {
+                PaymentMatcher.Request(
+                    requestId = doc.id,
+                    employeeId = employeeId,
+                    amountMinor = amount,
+                    bank = doc.getString("bank"),
+                    createdAtMs = createdAt,
+                    extensions = (doc.getLong("extensions") ?: 0L).toInt(),
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MATCH_REQUEST_UNREADABLE error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+}

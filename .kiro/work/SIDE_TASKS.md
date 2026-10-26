@@ -51,6 +51,8 @@
       `FirestoreSyncManager.kt` (~l.224–240) uploads `balanceMinor` (owner account balance), `senderName` and `parseStatus` with **every** payment to `paymentEvents`. Rules allow owner-only read, so employees cannot see it, but the balance should never leave the phone. Note: fix inside Task 6 part C (publish only employee-safe fields) · `O3` · RDP-20/64
 - [ ] **O75** 🟢 | Order: 75 | Found in: Step 4 / Task 6 part A (DB migration) | Date: 2026-10-21
       `NativePaymentDatabase.onUpgrade`: after the `<7` fallback recreated the table, the `<8` step ran a bare `ALTER TABLE ADD COLUMN sender_account` that would throw (duplicate column) inside `onUpgrade` → crash on every DB open for very old installs. **Code written (owner-allowed small fix, Task 6 A diff):** guarded by `addColumnIfMissing`. Not tested on device → [STEP4-TASK6](STEP4-TASK6.md) §7
+- [ ] **O77** 🟠 | Order: 77 | Found in: Step 4 / Task 6 part A v6 (owner round 13 review) | Date: 2026-10-25
+      `lib/services/owner_local_ledger_service.dart` l.62 still has `pendingWindowMinutes = 30` (the old 30-min request life). Since owner round 13 (2026-10-25) a request lives 5 min (+5 at most twice → 15 min max), so the owner's ledger can label a payment "waiting" for up to 30 min while no request can match it any more → the owner sees a wrong status. Not changed (out of Task 6 part A scope). Note: owner-approved registration 2026-10-25 · [STEP4-TASK6](STEP4-TASK6.md) §3m · Task 7 owner UI
 
 - [ ] **R4** 🟠 | Order: 7 | Found in: Step 2 / reading `firestore.rules` | Date: 2026-10-07
       Any signed-in user can read `connections` (it contains `employeePhoneNumber`). Note: privacy → [RDP §10](../RUNTIME_DATA_POLICY.md) `G7`

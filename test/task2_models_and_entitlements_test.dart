@@ -93,7 +93,7 @@ void main() {
   group('PaymentRequest model (§5.5.1)', () {
     final created = DateTime.utc(2026, 10, 15, 10, 0, 0);
 
-    test('creates 30-minute TTL and validates integer minor units', () {
+    test('creates 5-minute life and validates integer minor units', () {
       final req = PaymentRequest.create(
         requestId: 'req_001',
         businessId: 'AbCdEfGhIjKlMnOpQrSt',
@@ -105,10 +105,10 @@ void main() {
       );
 
       expect(req.isValid, isTrue);
-      expect(req.expiresAt, created.add(const Duration(minutes: 30)));
+      expect(req.expiresAt, created.add(const Duration(minutes: 5)));
       expect(req.canMatchEventAt(created.add(const Duration(minutes: 5))), isTrue);
       expect(req.canMatchEventAt(created.subtract(const Duration(seconds: 1))), isFalse);
-      expect(req.canMatchEventAt(created.add(const Duration(minutes: 31))), isFalse);
+      expect(req.canMatchEventAt(created.add(const Duration(minutes: 6))), isFalse);
     });
 
     test('rejects below 10 ETB (1000 minor) or above 50,000 ETB', () {
@@ -121,6 +121,46 @@ void main() {
         createdAt: created,
       );
       expect(tooSmall.isValid, isFalse);
+    });
+
+    test('Task 6: bank survives restore from Firestore; old requests read as empty', () {
+      final data = <String, dynamic>{
+        'requestId': 'req_bank',
+        'businessId': 'AbCdEfGhIjKlMnOpQrSt',
+        'employeeId': 'emp_1',
+        'ownerId': 'own_1',
+        'amountMinor': 1500,
+        'bank': 'cbe',
+        'status': 'pending',
+        'createdAt': created,
+      };
+      expect(PaymentRequest.fromFirestoreMap('req_bank', data)?.bank, 'cbe');
+      final old = Map<String, dynamic>.from(data)..remove('bank');
+      expect(PaymentRequest.fromFirestoreMap('req_bank', old)?.bank, '');
+    });
+
+    test('Task 6 §3m: life comes from server extensions only (cap 15 min)', () {
+      final data = <String, dynamic>{
+        'requestId': 'req_ext',
+        'businessId': 'AbCdEfGhIjKlMnOpQrSt',
+        'employeeId': 'emp_1',
+        'ownerId': 'own_1',
+        'amountMinor': 1500,
+        'bank': 'telebirr',
+        'status': 'pending',
+        'createdAt': created,
+        // A stored expiresAt is ignored: only the rules-checked count counts.
+        'expiresAt': created.add(const Duration(hours: 5)),
+      };
+      PaymentRequest? read(Object? ext) => PaymentRequest.fromFirestoreMap(
+        'req_ext',
+        Map<String, dynamic>.from(data)..['extensions'] = ext,
+      );
+      expect(read(null)?.expiresAt, created.add(const Duration(minutes: 5)));
+      expect(read(1)?.expiresAt, created.add(const Duration(minutes: 10)));
+      expect(read(2)?.expiresAt, created.add(const Duration(minutes: 15)));
+      expect(read(9)?.expiresAt, created.add(const Duration(minutes: 15)));
+      expect(read('2')?.expiresAt, created.add(const Duration(minutes: 5)));
     });
   });
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/core/app_colors.dart';
 import 'pending_payment.dart';
+import 'payment_input_section.dart';
 
 /// PayBirr - Pending Queue Card (Horizontal Scroll ውስጥ የሚታይ)
 class PendingPaymentCard extends StatelessWidget {
@@ -36,7 +37,6 @@ class PendingPaymentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isExpired = payment.status == PendingPaymentStatus.expired;
     final isConfirmed = payment.status == PendingPaymentStatus.confirmed;
-    final isSilent = payment.status == PendingPaymentStatus.waitingSilently;
 
     Color bgColor;
     Color borderColor;
@@ -124,7 +124,8 @@ class PendingPaymentCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '${payment.amount.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}',
+            '${payment.amount.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}'
+            '${payment.bank.isEmpty ? '' : ' · ${PaymentInputSection.bankLabel(payment.bank, isAmharic)}'}',
             style: const TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,
@@ -180,48 +181,13 @@ class PendingPaymentCard extends StatelessWidget {
                 ),
               ],
             )
-          else if (isSilent)
-            // O67: still checking for the payment; time left of the 30 min.
-            Row(
-              children: [
-                SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.6,
-                    color: accentColor,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    isAmharic ? 'በማረጋገጥ ላይ' : 'Verifying',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accentColor,
-                    ),
-                  ),
-                ),
-                Text(
-                  _formatTimer(payment.remainingAt(now)),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
-                  ),
-                ),
-              ],
-            )
           else
             Row(
               children: [
                 Icon(Icons.timer_outlined, size: 16, color: accentColor),
                 const SizedBox(width: 4),
                 Text(
-                  _formatTimer(payment.waitRemainingAt(now)),
+                  _formatTimer(payment.remainingAt(now)),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -240,9 +206,9 @@ class PendingPaymentCard extends StatelessWidget {
     return GestureDetector(onLongPress: onDemoConfirm, child: card);
   }
 
-  /// "+5" — disabled once the wait would pass the 30-minute request life.
+  /// "+5" — server-counted; disabled after 2 extensions (15-minute cap).
   Widget _buildExtendButton(Color accentColor) {
-    final enabled = onExtendWait != null && payment.canExtendWait;
+    final enabled = onExtendWait != null && payment.canExtend;
     final color = enabled ? accentColor : AppColors.greyMedium;
     return GestureDetector(
       key: ValueKey('extend_wait_${payment.id}'),

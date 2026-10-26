@@ -414,8 +414,9 @@ service cloud.firestore {
       // A request is written only by an employee whose accepted invitation
       // (connections/{connectionId}) belongs to THIS business's owner and to the
       // caller's OTP-verified phone. Removing/cancelling the connection revokes
-      // the right to create new requests. Expiry is createdAt + 30 min (client
-      // computes it; no client clock is stored).
+      // the right to create new requests. Life (owner 2026-10-25, Task 6 §3m):
+      // createdAt + 5 min × (1 + extensions); the employee may add +5 at most
+      // twice (cap 15 min). No client clock is stored.
       match /paymentRequests/{requestId} {
         function isActiveEmployee(connectionId, ownerUid) {
           let conn = get(/databases/$(database)/documents/connections/$(connectionId)).data;
@@ -439,14 +440,17 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          request.resource.data.keys().hasAll([
                            'requestId', 'businessId', 'employeeId', 'ownerId',
-                           'connectionId', 'slotId', 'amountMinor', 'status',
-                           'createdAt'
+                           'connectionId', 'slotId', 'amountMinor', 'bank',
+                           'status', 'createdAt'
                          ]) &&
                          request.resource.data.keys().hasOnly([
                            'requestId', 'businessId', 'employeeId', 'ownerId',
-                           'connectionId', 'slotId', 'amountMinor', 'senderName',
-                           'note', 'status', 'createdAt'
+                           'connectionId', 'slotId', 'amountMinor', 'bank',
+                           'senderName', 'note', 'status', 'createdAt'
                          ]) &&
+                         // Task 6: bank the customer pays with — required, used by
+                         // matching. Same list as Entitlements.premiumBanks (Dart).
+                         request.resource.data.bank in ['telebirr', 'cbe', 'awash', 'dashen', 'boa'] &&
                          request.resource.data.requestId == requestId &&
                          request.resource.data.businessId == businessId &&
                          request.resource.data.employeeId == request.auth.uid &&
@@ -472,12 +476,21 @@ service cloud.firestore {
 
         // Employee may only cancel his own pending request. Owner-side status
         // changes (matched/confirmed/rejected) arrive with Task 6/7.
+        // [+5 ደቂቃ ጨምር]: extensions 0→1→2 only, while the request is live or within
+        // 2 min after it ran out (the dialog appears exactly at expiry). Same 2 min
+        // as slot release, so a released slot's request can never be revived.
         allow update: if isSignedIn() &&
                          resource.data.employeeId == request.auth.uid &&
                          resource.data.status == 'pending' &&
-                         request.resource.data.status == 'cancelled' &&
-                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                         request.resource.data.updatedAt == request.time;
+                         request.resource.data.updatedAt == request.time &&
+                         ((request.resource.data.status == 'cancelled' &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extensions', 'updatedAt']) &&
+                           request.resource.data.extensions is int &&
+                           request.resource.data.extensions == resource.data.get('extensions', 0) + 1 &&
+                           request.resource.data.extensions <= 2 &&
+                           request.time <= resource.data.createdAt +
+                             duration.value(5 * (1 + resource.data.get('extensions', 0)) + 2, 'm')));
 
         allow delete: if false;
       }
@@ -489,8 +502,8 @@ service cloud.firestore {
       // (and a slot only together with a new request). A held slot is free
       // again when its request is no longer pending (cancelled, or matched /
       // confirmed / rejected — owner decision 2026-10-19; the request doc
-      // stays) or 30 min old by SERVER time (request.time), never by the
-      // phone clock. Two phones racing for one
+      // stays) or 2 min past its expiry by SERVER time (request.time), never
+      // by the phone clock. Two phones racing for one
       // slot: the second write is an update of a held slot and is denied.
       match /requestSlots/{slotId} {
         function slotRequestPath(requestId) {
@@ -510,8 +523,9 @@ service cloud.firestore {
                  getAfter(slotRequestPath(data.requestId)).data.slotId == slotId;
         }
         function isSlotReleased() {
-          return request.time > resource.data.createdAt + duration.value(30, 'm') ||
-                 get(slotRequestPath(resource.data.requestId)).data.status != 'pending';
+          let req = get(slotRequestPath(resource.data.requestId)).data;
+          return req.status != 'pending' ||
+                 request.time > req.createdAt + duration.value(5 * (1 + req.get('extensions', 0)) + 2, 'm');
         }
 
         allow get: if isSignedIn() && isOwnSlotId(slotId);

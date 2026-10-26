@@ -37,12 +37,28 @@ enum PaymentRequestStatus {
 /// Rules enforced:
 /// - Rule 1: [amountMinor] is integer minor units (cents). `double` is display-only.
 /// - Rule 25 / D7: valid retail range is 10 ETB (1,000 minor) to 50,000 ETB (5,000,000 minor).
-/// - Rule 11: 30-minute TTL ([ttlDuration]) from [createdAt], separate from 7/14-day PaymentEvent retention.
+/// - Rule 11: life = [ttlDuration] (5 min) + [extensionStep] × [extensions]
+///   (max [maxExtensions] → 15 min) from [createdAt] (owner 2026-10-25, Task 6 §3m),
+///   separate from 7/14-day PaymentEvent retention. Same numbers in firestore.rules
+///   and PaymentMatcher.kt.
 /// - Rule 18: Scoped to `businesses/{businessId}/paymentRequests/{requestId}`.
 class PaymentRequest {
   static const int minAmountMinor = 1000; // 10.00 ETB
   static const int maxAmountMinor = 5000000; // 50,000.00 ETB
-  static const Duration ttlDuration = Duration(minutes: 30);
+  static const Duration ttlDuration = Duration(minutes: 5);
+
+  /// Banks the owner's phone can capture today (§3k R4). Request chips are
+  /// allowed ∩ capturable. Add 'cbe' only after the owner confirms the CBE
+  /// SMS sender name and samples (CBE is blocked until then).
+  static const List<String> capturableBanks = <String>['telebirr'];
+  static const Duration extensionStep = Duration(minutes: 5);
+  static const int maxExtensions = 2;
+  // firestore.rules: +5 is still accepted this long after expiry; the slot frees after it.
+  static const Duration expiryGrace = Duration(minutes: 2);
+
+  /// Request life end for [extensions] server-counted +5 taps (clamped 0..max).
+  static DateTime expiryFor(DateTime createdAt, int extensions) =>
+      createdAt.add(ttlDuration + extensionStep * extensions.clamp(0, maxExtensions));
 
   final String requestId;
   final String businessId;
@@ -51,8 +67,10 @@ class PaymentRequest {
   final int amountMinor;
   final String senderName; // Optional customer name hint (empty string if omitted)
   final String note; // Optional sanitized note (empty string if omitted)
+  final String bank; // Task 6: bank the customer pays with ('' on old requests)
   final PaymentRequestStatus status;
   final DateTime createdAt;
+  final int extensions; // server-counted [+5] taps, 0..maxExtensions
   final DateTime expiresAt;
   final String? matchedEventId;
   final DateTime? matchedAt;
@@ -66,15 +84,17 @@ class PaymentRequest {
     required this.amountMinor,
     this.senderName = '',
     this.note = '',
+    this.bank = '',
     this.status = PaymentRequestStatus.pending,
     required this.createdAt,
+    this.extensions = 0,
     required this.expiresAt,
     this.matchedEventId,
     this.matchedAt,
     this.updatedAt,
   });
 
-  /// Factory that computes [expiresAt] as `createdAt + 30 minutes` when omitted.
+  /// Factory that computes [expiresAt] from [extensions] when omitted.
   factory PaymentRequest.create({
     required String requestId,
     required String businessId,
@@ -83,8 +103,10 @@ class PaymentRequest {
     required int amountMinor,
     String senderName = '',
     String note = '',
+    String bank = '',
     PaymentRequestStatus status = PaymentRequestStatus.pending,
     required DateTime createdAt,
+    int extensions = 0,
     DateTime? expiresAt,
     String? matchedEventId,
     DateTime? matchedAt,
@@ -98,9 +120,11 @@ class PaymentRequest {
       amountMinor: amountMinor,
       senderName: senderName.trim(),
       note: note.trim(),
+      bank: bank.trim(),
       status: status,
       createdAt: createdAt,
-      expiresAt: expiresAt ?? createdAt.add(ttlDuration),
+      extensions: extensions,
+      expiresAt: expiresAt ?? expiryFor(createdAt, extensions),
       matchedEventId: matchedEventId,
       matchedAt: matchedAt,
       updatedAt: updatedAt,
@@ -120,11 +144,17 @@ class PaymentRequest {
       amountMinor <= maxAmountMinor &&
       !expiresAt.isBefore(createdAt);
 
-  /// Whether the 30-minute request window has elapsed relative to [now].
+  /// Whether the request life (5 min + extensions) has elapsed relative to [now].
   bool isExpiredAt(DateTime now) {
     if (status == PaymentRequestStatus.expired) return true;
     return !now.isBefore(expiresAt);
   }
+
+  /// Still held on the server (expiry + [expiryGrace]): +5 or cancel is
+  /// still possible, so a reopened app must show it (Task 6 §3n).
+  bool isHeldAt(DateTime now) =>
+      status == PaymentRequestStatus.pending &&
+      !now.isAfter(expiresAt.add(expiryGrace));
 
   /// Whether this request counts toward the employee's 3-active-request cap
   /// (`RUNTIME_DATA_POLICY.md` §8.7) and is eligible for matching at [now].
@@ -133,7 +163,7 @@ class PaymentRequest {
   }
 
   /// Whether this request can be matched with a payment event at [eventTime].
-  /// Forward-only 30-minute window: event must not precede [createdAt] and must not exceed [expiresAt].
+  /// Forward-only window: event must not precede [createdAt] and must not exceed [expiresAt].
   bool canMatchEventAt(DateTime eventTime) {
     if (status != PaymentRequestStatus.pending) return false;
     if (eventTime.isBefore(createdAt)) return false;
@@ -150,8 +180,10 @@ class PaymentRequest {
       'amountMinor': amountMinor,
       'senderName': senderName,
       'note': note,
+      if (bank.isNotEmpty) 'bank': bank,
       'status': status.value,
       'createdAt': Timestamp.fromDate(createdAt),
+      if (extensions > 0) 'extensions': extensions,
       'expiresAt': Timestamp.fromDate(expiresAt),
       if (matchedEventId != null) 'matchedEventId': matchedEventId,
       if (matchedAt != null) 'matchedAt': Timestamp.fromDate(matchedAt!),
@@ -171,8 +203,13 @@ class PaymentRequest {
       final createdAt = _readDateTime(data['createdAt']);
       if (createdAt == null) return null;
 
-      final expiresAt =
-          _readDateTime(data['expiresAt']) ?? createdAt.add(ttlDuration);
+      // Life comes only from the server-counted extensions (rules check the
+      // same formula); a stored expiresAt is never trusted.
+      final rawExtensions = data['extensions'];
+      final extensions = rawExtensions is int
+          ? rawExtensions.clamp(0, maxExtensions)
+          : 0;
+      final expiresAt = expiryFor(createdAt, extensions);
 
       final req = PaymentRequest(
         requestId: (data['requestId'] as String?)?.trim().isNotEmpty == true
@@ -184,8 +221,10 @@ class PaymentRequest {
         amountMinor: rawAmount,
         senderName: (data['senderName'] as String?)?.trim() ?? '',
         note: (data['note'] as String?)?.trim() ?? '',
+        bank: (data['bank'] as String?)?.trim() ?? '',
         status: PaymentRequestStatus.fromString(data['status'] as String?),
         createdAt: createdAt,
+        extensions: extensions,
         expiresAt: expiresAt,
         matchedEventId: data['matchedEventId'] as String?,
         matchedAt: _readDateTime(data['matchedAt']),

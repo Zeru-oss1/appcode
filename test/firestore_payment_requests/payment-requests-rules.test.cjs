@@ -36,7 +36,8 @@ beforeEach(async () => {
 });
 
 function create(db, { uid = 'employee', slot = 1, requestId, business = 'shop', connectionId = 'invitation',
-  ownerId = 'owner', amountMinor = 1500, slotId, writeSlot = true, writeRequest = true, slotRequestId } = {}) {
+  ownerId = 'owner', amountMinor = 1500, slotId, writeSlot = true, writeRequest = true, slotRequestId,
+  bank = 'telebirr', omitBank = false } = {}) {
   const sid = slotId ?? `${uid}_${slot}`;
   const rid = requestId ?? `req_${uid}_${slot}_${Math.random().toString(36).slice(2, 8)}`;
   const batch = writeBatch(db);
@@ -45,7 +46,7 @@ function create(db, { uid = 'employee', slot = 1, requestId, business = 'shop', 
   });
   if (writeRequest) batch.set(doc(db, `businesses/${business}/paymentRequests/${rid}`), {
     requestId: rid, businessId: business, employeeId: uid, ownerId, connectionId, slotId: sid,
-    amountMinor, status: 'pending', createdAt: serverTimestamp(),
+    amountMinor, ...(omitBank ? {} : { bank }), status: 'pending', createdAt: serverTimestamp(),
   });
   return { commit: batch.commit(), rid };
 }
@@ -53,13 +54,13 @@ const cancel = (db, rid, business = 'shop') => updateDoc(doc(db, `businesses/${b
   { status: 'cancelled', updatedAt: serverTimestamp() });
 
 // Admin-seeds a held slot whose request was created `minutesAgo` minutes ago.
-async function seedHeld(slot, minutesAgo, status = 'pending', uid = 'employee') {
+async function seedHeld(slot, minutesAgo, status = 'pending', uid = 'employee', extensions = null) {
   const at = Timestamp.fromMillis(Date.now() - minutesAgo * 60 * 1000);
   const rid = `old_${slot}`;
   await admin(async db => {
     await setDoc(doc(db, `businesses/shop/requestSlots/${uid}_${slot}`), { employeeId: uid, slot, requestId: rid, createdAt: at });
     await setDoc(doc(db, `businesses/shop/paymentRequests/${rid}`), { requestId: rid, businessId: 'shop', employeeId: uid,
-      ownerId: 'owner', connectionId: 'invitation', slotId: `${uid}_${slot}`, amountMinor: 1500, status, createdAt: at });
+      ownerId: 'owner', connectionId: 'invitation', slotId: `${uid}_${slot}`, amountMinor: 1500, status, createdAt: at, ...(extensions === null ? {} : { extensions }) });
   });
   return rid;
 }
@@ -83,13 +84,23 @@ test('4th is allowed after one request is cancelled', async () => {
   await assertSucceeds(create(as(), { slot: 2 }).commit);
   await assertFails(create(as(), { slot: 1 }).commit);
 });
-test('slot is free again after 30 min of SERVER time', async () => {
-  await seedHeld(1, 31);
+// Task 6 §3m: life = 5 min × (1 + extensions); slot frees 2 min after expiry (server time).
+test('slot is free again 2 min after the 5-min life (SERVER time)', async () => {
+  await seedHeld(1, 7.5);
   await assertSucceeds(create(as(), { slot: 1 }).commit);
 });
-test('slot is still held at 29 min (phone clock cannot free it)', async () => {
-  await seedHeld(1, 29);
+test('slot is still held at 6.5 min (expiry grace; phone clock cannot free it)', async () => {
+  await seedHeld(1, 6.5);
   await assertFails(create(as(), { slot: 1 }).commit);
+});
+for (const [ext, held, free] of [[1, 11.5, 12.5], [2, 16.5, 17.5]]) test(`with ${ext} extension(s) the slot is held at ${held} min, free at ${free} min`, async () => {
+  await seedHeld(1, held, 'pending', 'employee', ext);
+  await assertFails(create(as(), { slot: 1 }).commit);
+  await env.clearFirestore();
+  await admin(db => setDoc(doc(db, 'connections/invitation'), { status: 'accepted', employeeUid: 'employee', employeePhoneNumber: phone, ownerUid: 'owner', ownerBusinessId: 'shop' }));
+  await admin(db => setDoc(doc(db, 'businesses/shop'), { businessId: 'shop', ownerId: 'owner', businessName: 'Shop' }));
+  await seedHeld(1, free, 'pending', 'employee', ext);
+  await assertSucceeds(create(as(), { slot: 1 }).commit);
 });
 for (const status of ['matched', 'confirmed', 'rejected']) test(`${status} request frees its slot at once (request doc stays)`, async () => {
   const rid = await seedHeld(1, 5, status);
@@ -98,8 +109,8 @@ for (const status of ['matched', 'confirmed', 'rejected']) test(`${status} reque
   await admin(async db => { old = await getDoc(doc(db, `businesses/shop/paymentRequests/${rid}`)); });
   assert.strictEqual(old.data().status, status);
 });
-test('pending request inside 30 min still holds its slot', async () => {
-  await seedHeld(1, 5, 'pending');
+test('pending request inside its 5 min still holds its slot', async () => {
+  await seedHeld(1, 4, 'pending');
   await assertFails(create(as(), { slot: 1 }).commit);
 });
 test('two phones of the same employee racing for one slot: only one passes', async () => {
@@ -228,4 +239,67 @@ test('O60: employee → pending only when shop pointers are dropped; never → o
   await assertFails(updateDoc(me, { role: 'pending', connectedOwnerUid: deleteField() }));
   await assertSucceeds(updateDoc(me, { role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(as('employee2', phone2), 'users/employee'), { role: 'employee' }));
+});
+
+test('Task 6: bank is required and must be a known bank', async () => {
+  await assertFails(create(as(), { slot: 1, omitBank: true }).commit);
+  await assertFails(create(as(), { slot: 1, bank: 'unknown' }).commit);
+  await assertFails(create(as(), { slot: 1, bank: '' }).commit);
+  for (const [i, bank] of ['telebirr', 'cbe', 'boa'].entries()) {
+    await assertSucceeds(create(as(), { slot: i + 1, bank }).commit);
+  }
+});
+
+test('Task 6: owner phone matching query (createdAt range, limit 10) is allowed; employee cannot list the shop', async () => {
+  const q = db => query(collection(db, 'businesses/shop/paymentRequests'),
+    where('status', '==', 'pending'),
+    where('createdAt', '>=', Timestamp.fromMillis(Date.now() - 32 * 60 * 1000)),
+    where('createdAt', '<=', Timestamp.fromMillis(Date.now() + 2 * 60 * 1000)),
+    orderBy('createdAt'), limit(10));
+  await assertSucceeds(getDocs(q(as('owner', null))));
+  await assertFails(getDocs(q(as('employee2', phone2))));
+});
+
+// ── Task 6 §3m: [+5 ደቂቃ ጨምር] — extensions 0→1→2, server-counted ─────────────
+const extend = (db, rid, extensions) => updateDoc(doc(db, `businesses/shop/paymentRequests/${rid}`),
+  { extensions, updatedAt: serverTimestamp() });
+
+test('Task 6: employee may extend his live request twice, one step at a time', async () => {
+  const c = create(as(), { slot: 1 }); await assertSucceeds(c.commit);
+  await assertFails(extend(as(), c.rid, 2)); // no skipping
+  await assertSucceeds(extend(as(), c.rid, 1));
+  await assertFails(extend(as(), c.rid, 1)); // no repeat of the same step
+  await assertSucceeds(extend(as(), c.rid, 2));
+  await assertFails(extend(as(), c.rid, 3)); // cap 15 min
+});
+test('Task 6: extension is allowed within 2 min after expiry, not later', async () => {
+  const rid1 = await seedHeld(1, 6.5);
+  await assertSucceeds(extend(as(), rid1, 1));
+  const rid2 = await seedHeld(2, 7.5);
+  await assertFails(extend(as(), rid2, 1));
+  const rid3 = await seedHeld(3, 11.5, 'pending', 'employee', 1);
+  await assertSucceeds(extend(as(), rid3, 2));
+});
+test('Task 6: extension denied for others, cancelled requests, extra fields, client time', async () => {
+  const c = create(as(), { slot: 1 }); await assertSucceeds(c.commit);
+  await assertFails(extend(as('employee2', phone2), c.rid, 1));
+  await assertFails(extend(as('owner', null), c.rid, 1));
+  await assertFails(updateDoc(doc(as(), `businesses/shop/paymentRequests/${c.rid}`), { extensions: 1, updatedAt: serverTimestamp(), amountMinor: 1 }));
+  await assertFails(updateDoc(doc(as(), `businesses/shop/paymentRequests/${c.rid}`), { extensions: 1, updatedAt: Timestamp.now() }));
+  await assertFails(updateDoc(doc(as(), `businesses/shop/paymentRequests/${c.rid}`), { extensions: 1, updatedAt: serverTimestamp(), status: 'cancelled' }));
+  await assertSucceeds(cancel(as(), c.rid));
+  await assertFails(extend(as(), c.rid, 1));
+});
+test('Task 6: a new request cannot start with extensions', async () => {
+  const db = as();
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'businesses/shop/requestSlots/employee_1'), { employeeId: 'employee', slot: 1, requestId: 'rx', createdAt: serverTimestamp() });
+  batch.set(doc(db, 'businesses/shop/paymentRequests/rx'), { requestId: 'rx', businessId: 'shop', employeeId: 'employee', ownerId: 'owner',
+    connectionId: 'invitation', slotId: 'employee_1', amountMinor: 1500, bank: 'telebirr', status: 'pending', createdAt: serverTimestamp(), extensions: 2 });
+  await assertFails(batch.commit());
+});
+test('Task 6: owner phone can count accepted employees of this shop (limit 2)', async () => {
+  const snap = await assertSucceeds(getDocs(query(collection(as('owner', null), 'connections'), where('ownerUid', '==', 'owner'),
+    where('ownerBusinessId', '==', 'shop'), where('status', '==', 'accepted'), limit(2))));
+  assert.strictEqual(snap.size, 2);
 });

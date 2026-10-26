@@ -55,7 +55,7 @@ void main() {
   group('Task 4 — Employee Payment Request Form rules (§5.5.2)', () {
     final created = DateTime.utc(2026, 10, 15, 10, 0, 0);
 
-    test('PendingPayment stores integer amountMinor and defaults to 30-min TTL', () {
+    test('PendingPayment stores integer amountMinor and defaults to 5-min life', () {
       final p = PendingPayment(
         id: 'req_1',
         amountMinor: 25050, // 250.50 ETB
@@ -68,7 +68,7 @@ void main() {
 
       expect(p.amountMinor, 25050);
       expect(p.amount, 250.50);
-      expect(p.expiresAt, created.add(const Duration(minutes: 30)));
+      expect(p.expiresAt, created.add(const Duration(minutes: 5)));
       expect(p.note.contains('<script>'), isFalse);
       expect(p.note.contains('አበበ ጫማ'), isTrue);
     });
@@ -86,80 +86,103 @@ void main() {
   });
 
   group(
-    'Task 4 fix — 5-minute wait, +5, OK/Cancel (owner decision 2026-10-16)',
+    'Task 6 §3m — 5-minute life, server-counted +5 (max 2), +5/Cancel only (owner 2026-10-25)',
     () {
       final created = DateTime.utc(2026, 10, 16, 9, 0, 0);
 
-      PendingPayment newRequest() => PendingPayment(
+      PendingPayment newRequest({int extensions = 0}) => PendingPayment(
         id: 'req_wait',
         amountMinor: 50000, // 500 ETB
         note: '',
         queueNumber: 1,
         createdAt: created,
+        extensions: extensions,
         cashierId: 'emp_uid_1',
         cashierName: 'ሰራተኛ 1',
       );
 
-      test(
-        'Visible timer starts at 5:00 while the request life stays 30 min',
-        () {
-          final p = newRequest();
-          expect(p.waitRemainingAt(created), const Duration(minutes: 5));
-          expect(p.remainingAt(created), const Duration(minutes: 30));
-        },
-      );
-
-      test('+5 never passes the 30-minute request life (max 5 taps)', () {
-        final p = newRequest();
-        var taps = 0;
-        while (p.extendWait()) {
-          taps++;
-        }
-        expect(taps, 5);
-        expect(p.waitUntil, p.expiresAt);
-        expect(p.waitRemainingAt(created), const Duration(minutes: 30));
-        expect(p.canExtendWait, isFalse);
-        expect(p.expiresAt, created.add(const Duration(minutes: 30)));
+      test('One clock: life is 5 min, +5 per server extension, cap 15', () {
+        expect(newRequest().remainingAt(created), const Duration(minutes: 5));
+        expect(
+          newRequest(extensions: 1).expiresAt,
+          created.add(const Duration(minutes: 10)),
+        );
+        expect(
+          newRequest(extensions: 2).expiresAt,
+          created.add(const Duration(minutes: 15)),
+        );
+        expect(
+          newRequest(extensions: 7).expiresAt,
+          created.add(const Duration(minutes: 15)),
+        );
+        expect(
+          PaymentRequest.expiryFor(created, 2),
+          created.add(const Duration(minutes: 15)),
+        );
       });
 
-      test('Wait timer over → OK keeps the slot quietly until minute 30', () {
+      test('Life over → dialog moment; +5 applies only the server count', () {
         final p = newRequest();
         final atFive = created.add(const Duration(minutes: 5));
-        expect(p.isWaitWindowOverAt(atFive), isTrue);
+        expect(p.isLifeOverAt(atFive), isTrue);
         p.status = PendingPaymentStatus.awaitingDecision;
-        expect(p.continueSilently(), isTrue);
-        expect(p.status, PendingPaymentStatus.waitingSilently);
-        expect(p.canExtendWait, isFalse);
+        expect(p.canExtend, isTrue);
+        p.applyServerExtensions(1);
+        expect(p.status, PendingPaymentStatus.waiting);
+        expect(p.isLifeOverAt(atFive), isFalse);
+        expect(p.remainingAt(atFive), const Duration(minutes: 5));
+        p.applyServerExtensions(2);
+        expect(p.canExtend, isFalse);
+      });
+
+      test('No answer: slot held only until expiry + 2 min grace', () {
+        final p = newRequest();
+        p.status = PendingPaymentStatus.awaitingDecision;
         expect(
-          p.holdsActiveSlotAt(created.add(const Duration(minutes: 29))),
+          p.holdsActiveSlotAt(created.add(const Duration(minutes: 7))),
           isTrue,
         );
         expect(
-          p.holdsActiveSlotAt(created.add(const Duration(minutes: 31))),
+          p.holdsActiveSlotAt(
+            created.add(const Duration(minutes: 7, seconds: 1)),
+          ),
           isFalse,
+        );
+        expect(
+          p.isExpiredAt(created.add(const Duration(minutes: 7, seconds: 1))),
+          isTrue,
         );
       });
 
-      test('Short test wait (debug) still caps +5 at the 30-minute life', () {
-        final p = PendingPayment(
-          id: 'req_short',
-          amountMinor: 50000,
-          note: '',
-          queueNumber: 1,
+      test('A +5 the server accepted wins over a local expiry; cancel stays', () {
+        final p = newRequest();
+        p.status = PendingPaymentStatus.expired;
+        p.applyServerExtensions(1);
+        expect(p.status, PendingPaymentStatus.waiting);
+        expect(p.expiresAt, created.add(const Duration(minutes: 10)));
+        final c = newRequest();
+        c.cancelByEmployee();
+        c.applyServerExtensions(1);
+        expect(c.status, PendingPaymentStatus.cancelled);
+        expect(c.extensions, 0);
+      });
+
+      test('Reopen during the 2-min grace still shows the request', () {
+        final r = PaymentRequest.create(
+          requestId: 'req_grace',
+          businessId: 'shop',
+          employeeId: 'emp_1',
+          ownerId: 'own_1',
+          amountMinor: 1500,
           createdAt: created,
-          cashierId: 'emp_uid_1',
-          cashierName: 'ሰራተኛ 1',
-          initialWait: const Duration(seconds: 10),
         );
-        expect(p.waitRemainingAt(created), const Duration(seconds: 10));
-        expect(p.isWaitWindowOverAt(created.add(const Duration(seconds: 10))), isTrue);
-        var taps = 0;
-        while (p.extendWait()) {
-          taps++;
-        }
-        expect(taps, 5);
-        expect(p.waitUntil.isAfter(p.expiresAt), isFalse);
-        expect(p.expiresAt, created.add(const Duration(minutes: 30)));
+        final atGrace = created.add(const Duration(minutes: 6));
+        expect(r.isActiveAt(atGrace), isFalse); // not matchable any more
+        expect(r.isHeldAt(atGrace), isTrue); // but +5/cancel still possible
+        expect(
+          r.isHeldAt(created.add(const Duration(minutes: 7, seconds: 1))),
+          isFalse,
+        );
       });
 
       test('Cancelled request never comes back and frees its slot', () {
@@ -167,10 +190,9 @@ void main() {
         p.status = PendingPaymentStatus.awaitingDecision;
         p.cancelByEmployee();
         expect(p.status, PendingPaymentStatus.cancelled);
-        expect(p.continueSilently(), isFalse);
-        expect(p.extendWait(), isFalse);
+        expect(p.canExtend, isFalse);
         expect(
-          p.isWaitWindowOverAt(created.add(const Duration(minutes: 6))),
+          p.isLifeOverAt(created.add(const Duration(minutes: 6))),
           isFalse,
         );
         expect(p.holdsActiveSlotAt(created), isFalse);

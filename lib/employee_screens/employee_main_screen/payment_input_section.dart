@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/core/app_colors.dart';
 
-/// PayBirr - Payment Input Section (Amount, Note, "⏳ ክፍያ ጠብቅ" Button)
+/// PayBirr - Payment Input Section (Amount, Note, Bank, "⏳ ክፍያ ጠብቅ" Button)
 class PaymentInputSection extends StatelessWidget {
   final TextEditingController amountController;
   final TextEditingController noteController;
   final VoidCallback onSubmit;
+
+  /// Task 6: banks the shop accepts (from entitlements). The employee must
+  /// pick one each time — nothing is pre-selected (owner decision 2026-10-21).
+  final List<String> banks;
+  final String? selectedBank;
+  final ValueChanged<String>? onBankSelected;
 
   /// O67: request is being saved on the server — show progress, block taps.
   final bool isSubmitting;
@@ -19,7 +25,27 @@ class PaymentInputSection extends StatelessWidget {
     required this.onSubmit,
     this.isSubmitting = false,
     required this.isAmharic,
+    this.banks = const <String>[],
+    this.selectedBank,
+    this.onBankSelected,
   });
+
+  static String bankLabel(String bank, bool isAmharic) {
+    switch (bank) {
+      case 'telebirr':
+        return isAmharic ? 'ቴሌብር' : 'telebirr';
+      case 'cbe':
+        return isAmharic ? 'ንግድ ባንክ (CBE)' : 'CBE';
+      case 'awash':
+        return isAmharic ? 'አዋሽ' : 'Awash';
+      case 'dashen':
+        return isAmharic ? 'ዳሽን' : 'Dashen';
+      case 'boa':
+        return isAmharic ? 'አቢሲኒያ' : 'BoA';
+      default:
+        return bank;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,9 +101,10 @@ class PaymentInputSection extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
             decoration: InputDecoration(
+              // Task 6 §3j: the note is for the owner only; matching never reads it.
               hintText: isAmharic
-                  ? 'የደንበኛ ስም ወይም ማስታወሻ  አበበ, ጫማ'
-                  : 'Customer name or note',
+                  ? 'ማስታወሻ ለባለቤቱ (አማራጭ) — ጫማ'
+                  : 'Note for the owner (optional) — shoes',
               hintStyle: const TextStyle(
                 fontSize: 13,
                 color: AppColors.greyMedium,
@@ -91,7 +118,43 @@ class PaymentInputSection extends StatelessWidget {
               isDense: true,
             ),
           ),
-          const SizedBox(height: 16),
+          if (banks.isNotEmpty) ...[
+            Divider(height: 24, color: AppColors.greyLight),
+            Text(
+              isAmharic
+                  ? 'ደንበኛው የሚከፍልበት ባንክ *'
+                  : 'Bank the customer pays with *',
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.greyMedium,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final bank in banks)
+                  ChoiceChip(
+                    label: Text(bankLabel(bank, isAmharic)),
+                    selected: selectedBank == bank,
+                    onSelected: isSubmitting || onBankSelected == null
+                        ? null
+                        : (_) => onBankSelected!(bank),
+                    selectedColor: AppColors.blue.withValues(alpha: 0.15),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            isAmharic
+                ? 'ደንበኛው ከመክፈሉ በፊት ጥያቄውን ይላኩ።'
+                : 'Send the request before the customer pays.',
+            style: const TextStyle(fontSize: 12, color: AppColors.greyMedium),
+          ),
+          const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             height: 50,

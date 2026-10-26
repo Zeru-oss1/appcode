@@ -376,6 +376,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         )
                         diagnostic("UI_LEDGER_SIGNAL_SENT")
 
+                        // Task 6 part A: background matching (no upload). The immediate-sync
+                        // path never schedules a worker on success, so it is started here.
+                        PaymentMatchWorker.scheduleNow(applicationContext)
+
                         val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
                         val handoff = NotificationProcessor.channel.trySend(syncEvent)
                         diagnostic("SYNC_HANDOFF_RESULT accepted=${handoff.isSuccess}")

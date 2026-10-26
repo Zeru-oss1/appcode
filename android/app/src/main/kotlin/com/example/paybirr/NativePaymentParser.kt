@@ -93,6 +93,8 @@ object NativePaymentParser {
         val transactionId: String?,
         val balanceMinor: Long?,
         val rawText: String,
+        // Task 6 part A: payment time printed by the bank (ms), null when the SMS has none.
+        val bankTimeMs: Long? = null,
     )
 
     enum class ParseStatus {
@@ -260,6 +262,7 @@ object NativePaymentParser {
             transactionId = txnId,
             balanceMinor = balanceMinor,
             rawText = text,
+            bankTimeMs = BankEventTime.telebirrMs(normalized),
         )
     }
 

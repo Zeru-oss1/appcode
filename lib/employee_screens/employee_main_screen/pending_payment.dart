@@ -1,140 +1,97 @@
 import '../../models/payment_request.dart';
 
-/// waiting          → on-screen wait timer is running (+5 allowed)
-/// awaitingDecision → wait timer ran out; [እሺ]/[ይቅር] dialog is open
-/// waitingSilently  → employee chose [እሺ]; keeps its slot until [expiresAt]
-/// cancelled        → employee chose [ይቅር]; terminal, never revived
-enum PendingPaymentStatus {
-  waiting,
-  awaitingDecision,
-  waitingSilently,
-  expired,
-  confirmed,
-  cancelled,
-}
+/// waiting          → request is live; timer shows time left to [expiresAt]
+/// awaitingDecision → life ran out; [+5 ደቂቃ ጨምር]/[ጥያቄውን ሰርዝ] dialog is open
+/// cancelled        → employee chose cancel; terminal, never revived
+/// (Owner 2026-10-25, Task 6 §3m: the silent "keep waiting" state was removed.)
+enum PendingPaymentStatus { waiting, awaitingDecision, expired, confirmed, cancelled }
 
 /// PayBirr - Pending Payment Model
 /// Firebase ሲገባ Firestore document ጋር mirror የሚያደርግ ውሂብ
 ///
-/// Two clocks (owner decision 2026-10-16, MASTER_GUIDE §5.5.2):
-/// - [expiresAt]: the request's real 30-minute life from [createdAt]. Never extended.
-/// - [waitUntil]: the 5-minute on-screen wait, +5 per tap, capped at [expiresAt].
+/// One clock (owner decision 2026-10-25): [expiresAt] = [createdAt] + 5 min,
+/// +5 per server-confirmed extension, at most [PaymentRequest.maxExtensions].
+/// Matching uses the same window on the owner's phone (PaymentMatcher.kt).
 class PendingPayment {
-  static const Duration initialWaitWindow = Duration(minutes: 5);
-  static const Duration waitExtensionStep = Duration(minutes: 5);
-
   final String id;
   // O52: shop whose paymentRequests/{id} holds this request ('' = local only).
   final String businessId;
   final int amountMinor; // Rule 1: integer minor units (cents)
   final String note;
+  final String bank; // Task 6: chosen bank ('' on requests from before Task 6)
   final int queueNumber;
   final DateTime createdAt;
-  final DateTime expiresAt;
-  DateTime _waitUntil;
+  int _extensions;
   PendingPaymentStatus status;
 
   // Owner Dashboard ላይ የትኛው ሰራተኛ እንደሰራ ለማሳየት (background only)
   final String cashierId;
   final String cashierName;
 
-  PendingPayment._({
+  PendingPayment({
     required this.id,
-    required this.businessId,
-    required this.amountMinor,
-    required this.note,
-    required this.queueNumber,
-    required this.createdAt,
-    required this.expiresAt,
-    required this.cashierId,
-    required this.cashierName,
-    required this.status,
-    required Duration initialWait,
-  }) : _waitUntil = _minDate(createdAt.add(initialWait), expiresAt);
-
-  factory PendingPayment({
-    required String id,
-    String businessId = '',
+    this.businessId = '',
     double? amount,
     int? amountMinor,
-    required String note,
-    required int queueNumber,
-    required DateTime createdAt,
-    DateTime? expiresAt,
-    required String cashierId,
-    required String cashierName,
-    PendingPaymentStatus status = PendingPaymentStatus.waiting,
-    Duration initialWait = initialWaitWindow,
-  }) {
-    return PendingPayment._(
-      id: id,
-      businessId: businessId,
-      amountMinor: amountMinor ?? ((amount ?? 0.0) * 100).round(),
-      note: note,
-      queueNumber: queueNumber,
-      createdAt: createdAt,
-      expiresAt: expiresAt ?? createdAt.add(PaymentRequest.ttlDuration),
-      cashierId: cashierId,
-      cashierName: cashierName,
-      status: status,
-      initialWait: initialWait,
-    );
-  }
-
-  static DateTime _minDate(DateTime a, DateTime b) => a.isBefore(b) ? a : b;
+    required this.note,
+    this.bank = '',
+    required this.queueNumber,
+    required this.createdAt,
+    int extensions = 0,
+    required this.cashierId,
+    required this.cashierName,
+    this.status = PendingPaymentStatus.waiting,
+  }) : amountMinor = amountMinor ?? ((amount ?? 0.0) * 100).round(),
+       _extensions = extensions.clamp(0, PaymentRequest.maxExtensions);
 
   /// Display-only ETB conversion (Rule 1: never use double for money math).
   double get amount => amountMinor / 100.0;
 
-  DateTime get waitUntil => _waitUntil;
+  int get extensions => _extensions;
 
-  /// Time left on the 30-minute request life.
+  DateTime get expiresAt => PaymentRequest.expiryFor(createdAt, _extensions);
+
+  /// Time left of the request life (what the employee sees).
   Duration get remaining => remainingAt(DateTime.now());
   Duration remainingAt(DateTime now) {
     final diff = expiresAt.difference(now);
     return diff.isNegative ? Duration.zero : diff;
   }
 
-  /// Time left on the on-screen wait timer (what the employee sees).
-  Duration get waitRemaining => waitRemainingAt(DateTime.now());
-  Duration waitRemainingAt(DateTime now) {
-    final diff = _waitUntil.difference(now);
-    return diff.isNegative ? Duration.zero : diff;
+  /// Dialog moment: the 5 (or 10/15) minutes are over.
+  bool isLifeOverAt(DateTime now) =>
+      status == PendingPaymentStatus.waiting && !now.isBefore(expiresAt);
+
+  /// Past the server's +5 grace: nothing can revive it any more.
+  bool isExpiredAt(DateTime now) =>
+      now.isAfter(expiresAt.add(PaymentRequest.expiryGrace));
+
+  /// +5 is offered while the request is open and below the server cap.
+  bool get canExtend =>
+      (status == PendingPaymentStatus.waiting ||
+          status == PendingPaymentStatus.awaitingDecision) &&
+      _extensions < PaymentRequest.maxExtensions;
+
+  /// Applies the count the SERVER accepted (never a local guess). The reply
+  /// may land after the local timer marked it expired; the server is right.
+  /// Cancelled/confirmed stay as they are.
+  void applyServerExtensions(int serverExtensions) {
+    if (status == PendingPaymentStatus.cancelled ||
+        status == PendingPaymentStatus.confirmed) {
+      return;
+    }
+    _extensions = serverExtensions.clamp(0, PaymentRequest.maxExtensions);
+    status = PendingPaymentStatus.waiting;
   }
 
-  bool get isExpired => isExpiredAt(DateTime.now());
-  bool isExpiredAt(DateTime now) => now.isAfter(expiresAt);
-
-  bool isWaitWindowOverAt(DateTime now) =>
-      status == PendingPaymentStatus.waiting && !now.isBefore(_waitUntil);
-
-  /// +5 is allowed only while the visible timer runs and only if the
-  /// extended wait still fits inside the 30-minute request life.
-  bool get canExtendWait =>
-      status == PendingPaymentStatus.waiting &&
-      !_waitUntil.add(waitExtensionStep).isAfter(expiresAt);
-
-  bool extendWait() {
-    if (!canExtendWait) return false;
-    _waitUntil = _waitUntil.add(waitExtensionStep);
-    return true;
-  }
-
-  /// Counts against the 3-active-requests cap (RDP §8.7).
+  /// Counts against the 3-active-requests cap (RDP §8.7). Held until the
+  /// server frees the slot (expiry + grace), so the phone never over-counts.
   bool holdsActiveSlotAt(DateTime now) =>
       (status == PendingPaymentStatus.waiting ||
-          status == PendingPaymentStatus.awaitingDecision ||
-          status == PendingPaymentStatus.waitingSilently) &&
+          status == PendingPaymentStatus.awaitingDecision) &&
       !isExpiredAt(now);
 
-  /// [እሺ]: keep waiting quietly until [expiresAt].
-  bool continueSilently() {
-    if (status != PendingPaymentStatus.awaitingDecision) return false;
-    status = PendingPaymentStatus.waitingSilently;
-    return true;
-  }
-
-  /// [ይቅር]: terminal. A cancelled request never returns to any active state.
+  /// [ጥያቄውን ሰርዝ]: terminal. A cancelled request never returns to any active state.
   void cancelByEmployee() {
     if (status == PendingPaymentStatus.confirmed) return;
     status = PendingPaymentStatus.cancelled;
