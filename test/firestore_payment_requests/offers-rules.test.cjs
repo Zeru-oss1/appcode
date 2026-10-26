@@ -1,0 +1,482 @@
+// Task 6 part B1: offers + offerSecrets + dailyCounters + offerIndex (owner phone publishes).
+// Writes mirror OfferPublisher.kt: offer + secret + counter + index in one commit.
+// Task 6 part B2-1: employee entries (entryCounters), claims, ONE_TAP reject, late-SMS auto-match.
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { test, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert');
+const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, Timestamp,
+  deleteField, collection, query, where, limit, getDocs } = require('firebase/firestore');
+
+let env;
+const phone = '+251911111111';
+const phone2 = '+251922222222';
+before(async () => {
+  env = await initializeTestEnvironment({ projectId: 'demo-paybirr-offers', firestore: {
+    host: '127.0.0.1', port: 8080,
+    rules: readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8'),
+  } });
+});
+after(async () => { if (env) await env.cleanup(); });
+const admin = action => env.withSecurityRulesDisabled(ctx => action(ctx.firestore()));
+const owner = () => env.authenticatedContext('owner', {}).firestore();
+const employee = () => env.authenticatedContext('employee', { phone_number: phone }).firestore();
+const employee2 = () => env.authenticatedContext('employee2', { phone_number: phone2 }).firestore();
+const today = () => Math.floor(Date.now() / 86400000);
+const oid = ref => crypto.createHash('sha256').update(`shop|${ref}`).digest('hex');
+
+async function seedBusiness(extra = {}) {
+  await admin(async db => {
+    await setDoc(doc(db, 'businesses/shop'), { businessId: 'shop', ownerId: 'owner', businessName: 'Shop', ...extra });
+    await setDoc(doc(db, 'businesses/other'), { businessId: 'other', ownerId: 'otherOwner', businessName: 'Other' });
+    await setDoc(doc(db, 'connections/invitation'), { status: 'accepted', employeeUid: 'employee',
+      employeePhoneNumber: phone, ownerUid: 'owner', ownerBusinessId: 'shop' });
+    await setDoc(doc(db, 'connections/invitation2'), { status: 'accepted', employeeUid: 'employee2',
+      employeePhoneNumber: phone2, ownerUid: 'owner', ownerBusinessId: 'shop' });
+  });
+}
+beforeEach(async () => { await env.clearFirestore(); await seedBusiness(); });
+
+const seedCounter = (day, count) => admin(db => setDoc(doc(db, 'businesses/shop/dailyCounters/offers'),
+  { day, count, lastOfferId: 'x', updatedAt: Timestamp.now() }));
+
+function offerData(id, o = {}) {
+  const d = {
+    offerId: id, businessId: 'shop', amountMinor: 10000, bank: 'telebirr',
+    paidAt: Timestamp.fromMillis(Date.now() - 60 * 1000), mode: 'one_tap', codeKind: 'phone',
+    candidateRequestIds: ['r1'], candidateEmployeeIds: ['employee'], status: 'open',
+    createdAt: serverTimestamp(), payerName: 'ZERIHUN WALELGN', ...o,
+  };
+  for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
+  return d;
+}
+
+// Full publish batch; each part can be changed or left out.
+function publish(db, { ref = 'REF1', offer = {}, secret = { kind: 'phone', code: '1641' }, count = 1, day = today(),
+  counterOfferId, withOffer = true, withSecret = true, withCounter = true, withIndex = true, business = 'shop' } = {}) {
+  const id = oid(ref);
+  const b = writeBatch(db);
+  if (withOffer) b.set(doc(db, `businesses/${business}/offers/${id}`), offerData(id, { businessId: business, ...offer }));
+  if (withSecret) b.set(doc(db, `businesses/${business}/offerSecrets/${id}`), secret);
+  if (withCounter) b.set(doc(db, `businesses/${business}/dailyCounters/offers`),
+    { day, count, lastOfferId: counterOfferId ?? id, updatedAt: serverTimestamp() });
+  if (withIndex) b.set(doc(db, `businesses/${business}/offerIndex/10000_telebirr`),
+    { entries: [{ id, at: Timestamp.now() }], updatedAt: serverTimestamp() });
+  return { commit: b.commit(), id };
+}
+
+// ── publish ──────────────────────────────────────────────────────────────
+test('owner publishes offer + secret + counter + index in one commit', async () => {
+  await assertSucceeds(publish(owner()).commit);
+});
+test('each part alone is denied (offer, secret, counter must travel together)', async () => {
+  await assertFails(publish(owner(), { withSecret: false }).commit);
+  await assertFails(publish(owner(), { withCounter: false }).commit);
+  await assertFails(publish(owner(), { withOffer: false }).commit);
+  await assertFails(publish(owner(), { withOffer: false, withSecret: false }).commit);
+  await assertSucceeds(publish(owner(), { withIndex: false }).commit); // index is owner bookkeeping
+});
+test('two offers cannot share one counter increment', async () => {
+  const db = owner();
+  const a = oid('A'); const b2 = oid('B');
+  const b = writeBatch(db);
+  b.set(doc(db, `businesses/shop/offers/${a}`), offerData(a));
+  b.set(doc(db, `businesses/shop/offerSecrets/${a}`), { kind: 'phone', code: '1111' });
+  b.set(doc(db, `businesses/shop/offers/${b2}`), offerData(b2));
+  b.set(doc(db, `businesses/shop/offerSecrets/${b2}`), { kind: 'phone', code: '2222' });
+  b.set(doc(db, 'businesses/shop/dailyCounters/offers'), { day: today(), count: 1, lastOfferId: a, updatedAt: serverTimestamp() });
+  await assertFails(b.commit());
+});
+test('counter goes up by exactly one; restarts at 1 on a new day', async () => {
+  await seedCounter(today(), 3);
+  await assertFails(publish(owner(), { count: 5 }).commit);
+  await assertFails(publish(owner(), { count: 3 }).commit);
+  await assertSucceeds(publish(owner(), { count: 4 }).commit);
+  await env.clearFirestore(); await seedBusiness();
+  await seedCounter(today() - 1, 19);
+  await assertFails(publish(owner(), { count: 20 }).commit);
+  await assertSucceeds(publish(owner(), { count: 1 }).commit);
+});
+test('counter cannot be written without a new offer, nor point at an old one, nor be deleted', async () => {
+  await seedCounter(today(), 3);
+  await assertFails(setDoc(doc(owner(), 'businesses/shop/dailyCounters/offers'),
+    { day: today(), count: 0, lastOfferId: 'x', updatedAt: serverTimestamp() }));
+  await assertSucceeds(publish(owner(), { ref: 'OLD', count: 4 }).commit);
+  await assertFails(setDoc(doc(owner(), 'businesses/shop/dailyCounters/offers'),
+    { day: today(), count: 5, lastOfferId: oid('OLD'), updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(doc(owner(), 'businesses/shop/dailyCounters/offers')));
+  await assertFails(publish(owner(), { day: today() + 1, count: 5 }).commit); // right count, wrong day
+});
+test('daily limit: free 20, premium 50, expired premium is free', async () => {
+  await seedCounter(today(), 20);
+  await assertFails(publish(owner(), { count: 21 }).commit);
+  await seedBusiness({ subscriptionTier: 'premium' });
+  await assertSucceeds(publish(owner(), { count: 21 }).commit);
+  await seedCounter(today(), 50);
+  await assertFails(publish(owner(), { ref: 'P2', count: 51 }).commit);
+  await seedCounter(today(), 20);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+  await assertFails(publish(owner(), { ref: 'P3', count: 21 }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+  await assertSucceeds(publish(owner(), { ref: 'P3', count: 21 }).commit);
+});
+test('offer fields are validated', async () => {
+  const bad = [
+    { mode: 'last_four' },                                      // payer name on LAST_FOUR
+    { status: 'owner_review' },                                 // no reason
+    { status: 'owner_review', reviewReason: 'equal_code' },     // name on review / one_tap review
+    { amountMinor: 999 }, { amountMinor: 10000.5 }, { bank: 'mpesa' }, { codeKind: 'name' },
+    { status: 'claimed' }, { candidateRequestIds: [] }, { candidateEmployeeIds: [] },
+    { candidateRequestIds: Array.from({ length: 11 }, (_, i) => `r${i}`) },
+    { paidAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000) },
+    { payerName: 'x'.repeat(61) }, { createdAt: Timestamp.now() }, { extra: 1 },
+    { referenceId: 'DJD3R1UW8P' }, { reviewReason: 'equal_code' },
+  ];
+  for (const [i, offer] of bad.entries()) {
+    await assertFails(publish(owner(), { ref: `BAD${i}`, offer }).commit);
+  }
+  await assertSucceeds(publish(owner(), { ref: 'OK1', offer: { mode: 'last_four', payerName: undefined } }).commit);
+  await seedCounter(today(), 0);
+  await assertSucceeds(publish(owner(), { ref: 'OK2', offer: { mode: 'last_four', payerName: undefined,
+    status: 'owner_review', reviewReason: 'equal_code' } }).commit);
+});
+test('offer id must be the 64-hex hash and match the document', async () => {
+  const db = owner();
+  const b = writeBatch(db);
+  b.set(doc(db, 'businesses/shop/offers/DJD3R1UW8P'), offerData('DJD3R1UW8P'));
+  b.set(doc(db, 'businesses/shop/offerSecrets/DJD3R1UW8P'), { kind: 'phone', code: '1641' });
+  b.set(doc(db, 'businesses/shop/dailyCounters/offers'), { day: today(), count: 1, lastOfferId: 'DJD3R1UW8P', updatedAt: serverTimestamp() });
+  await assertFails(b.commit());
+});
+test('secret format: 4 digits for phone, 2 upper-case letters/digits for reference, kind = offer kind', async () => {
+  await assertFails(publish(owner(), { ref: 'S1', secret: { kind: 'phone', code: '12a4' } }).commit);
+  await assertFails(publish(owner(), { ref: 'S2', secret: { kind: 'phone', code: '123' } }).commit);
+  await assertFails(publish(owner(), { ref: 'S3', secret: { kind: 'reference', code: 'ab' }, offer: { codeKind: 'reference' } }).commit);
+  await assertFails(publish(owner(), { ref: 'S4', secret: { kind: 'reference', code: 'AB' } }).commit); // offer says phone
+  await assertFails(publish(owner(), { ref: 'S5', secret: { kind: 'phone', code: '1641', extra: 1 } }).commit);
+  await assertSucceeds(publish(owner(), { ref: 'S6', secret: { kind: 'reference', code: '8P' }, offer: { codeKind: 'reference' } }).commit);
+});
+test('secret is never changed or deleted; a second secret for an existing offer is denied', async () => {
+  const p = publish(owner()); await assertSucceeds(p.commit);
+  const ref = doc(owner(), `businesses/shop/offerSecrets/${p.id}`);
+  await assertFails(updateDoc(ref, { code: '0000' }));
+  await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(ref, { kind: 'phone', code: '0000' }));
+});
+
+// ── owner updates (Q3 / equal code) ─────────────────────────────────────────
+test('owner may only make an open offer safer (ONE_TAP → LAST_FOUR, → owner review)', async () => {
+  const p = publish(owner()); await assertSucceeds(p.commit);
+  const ref = doc(owner(), `businesses/shop/offers/${p.id}`);
+  await assertFails(updateDoc(ref, { mode: 'last_four', updatedAt: serverTimestamp() }));          // name kept
+  await assertFails(updateDoc(ref, { amountMinor: 20000, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { status: 'claimed', mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { candidateRequestIds: ['r9'], mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { mode: 'one_tap', updatedAt: serverTimestamp() }));           // never back
+  await assertFails(updateDoc(ref, { status: 'owner_review', updatedAt: serverTimestamp() }));    // reason required
+  await assertSucceeds(updateDoc(ref, { status: 'owner_review', reviewReason: 'equal_code', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { status: 'open', reviewReason: deleteField(), updatedAt: serverTimestamp() })); // terminal
+  await assertFails(deleteDoc(ref));
+});
+
+// ── isolation ──────────────────────────────────────────────────────────────
+// B2 changed this test: an employee listed in candidateEmployeeIds may now READ the offer.
+test('other owners see nothing; employees never see secrets, counters or index, nor write offers', async () => {
+  const p = publish(owner()); await assertSucceeds(p.commit);
+  for (const c of ['offers', 'offerSecrets']) {
+    await assertFails(getDoc(doc(env.authenticatedContext('otherOwner', {}).firestore(), `businesses/shop/${c}/${p.id}`)));
+  }
+  await assertFails(getDoc(doc(employee(), `businesses/shop/offerSecrets/${p.id}`)));
+  await assertSucceeds(getDoc(doc(employee(), `businesses/shop/offers/${p.id}`)));
+  await assertFails(getDoc(doc(employee(), 'businesses/shop/dailyCounters/offers')));
+  await assertFails(getDoc(doc(employee(), 'businesses/shop/offerIndex/10000_telebirr')));
+  await assertFails(publish(employee(), { ref: 'E1' }).commit);
+  await assertFails(publish(env.authenticatedContext('otherOwner', {}).firestore(), { ref: 'O1' }).commit);
+  await assertFails(updateDoc(doc(employee(), `businesses/shop/offers/${p.id}`),
+    { mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await assertSucceeds(getDoc(doc(owner(), `businesses/shop/offerSecrets/${p.id}`)));
+});
+test('index: owner-only, at most 10 entries, server time', async () => {
+  const ref = doc(owner(), 'businesses/shop/offerIndex/10000_telebirr');
+  await assertSucceeds(setDoc(ref, { entries: [], overflowUntil: Timestamp.now(), updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(ref, { entries: Array.from({ length: 11 }, (_, i) => ({ id: `${i}`, at: Timestamp.now() })), updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(ref, { entries: [], updatedAt: Timestamp.now() }));
+  await assertFails(setDoc(ref, { entries: [], updatedAt: serverTimestamp(), extra: 1 }));
+  await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(employee(), 'businesses/shop/offerIndex/10000_telebirr'), { entries: [], updatedAt: serverTimestamp() }));
+});
+
+// ═════════════════════════════ PART B2-1 ═════════════════════════════════
+const MIN = 60 * 1000;
+const reqPath = rid => `businesses/shop/paymentRequests/${rid}`;
+const counterPath = (uid = 'employee') => `businesses/shop/entryCounters/${uid}`;
+
+async function seedRequest(rid, { uid = 'employee', minutesAgo = 1, status = 'pending', amountMinor = 10000,
+  bank = 'telebirr', extra = {} } = {}) {
+  await admin(db => setDoc(doc(db, reqPath(rid)), {
+    requestId: rid, businessId: 'shop', employeeId: uid, ownerId: 'owner',
+    connectionId: uid === 'employee' ? 'invitation' : 'invitation2', slotId: `${uid}_1`,
+    amountMinor, bank, status, createdAt: Timestamp.fromMillis(Date.now() - minutesAgo * MIN), ...extra,
+  }));
+}
+const withEntry = (code, at = Timestamp.now()) => ({ attempt1: code, attempt1At: at });
+
+async function seedOffer(ref, { mode = 'last_four', code = '1641', kind = 'phone', requests = ['r1'],
+  employees = ['employee'], status = 'open', payerName } = {}) {
+  const id = oid(ref);
+  await admin(async db => {
+    await setDoc(doc(db, `businesses/shop/offers/${id}`), {
+      offerId: id, businessId: 'shop', amountMinor: 10000, bank: 'telebirr',
+      paidAt: Timestamp.fromMillis(Date.now() - MIN), mode, codeKind: kind, candidateRequestIds: requests,
+      candidateEmployeeIds: employees, status, createdAt: Timestamp.now(), ...(payerName ? { payerName } : {}),
+    });
+    await setDoc(doc(db, `businesses/shop/offerSecrets/${id}`), { kind, code });
+  });
+  return id;
+}
+const seedEntries = (data, uid = 'employee') =>
+  admin(db => setDoc(doc(db, counterPath(uid)), { updatedAt: Timestamp.now(), ...data }));
+
+// Step 1 (mirrors the employee app): entry n on the own request + counter +1, one commit.
+// counter = null → leave the counter out of the commit.
+function enter(db, rid, n, code, { uid = 'employee', counter = {} } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, reqPath(rid)), { [`attempt${n}`]: code, [`attempt${n}At`]: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (counter !== null) b.set(doc(db, counterPath(uid)),
+    { day: today(), dayWrong: 1, streak: 1, lastRequestId: rid, lastN: n, updatedAt: serverTimestamp(), ...counter });
+  return b.commit();
+}
+
+// Step 2: offer open → claimed + request pending → confirmed (+ refund for LAST_FOUR), one commit.
+function claim(db, id, rid, { uid = 'employee', counter = {}, withCounter = true, withRequest = true } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, `businesses/shop/offers/${id}`),
+    { status: 'claimed', claimedRequestId: rid, claimedBy: uid, claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (withRequest) b.update(doc(db, reqPath(rid)),
+    { status: 'confirmed', matchedOfferId: id, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (withCounter) b.update(doc(db, counterPath(uid)), { settledOfferId: id, updatedAt: serverTimestamp(), ...counter });
+  return b.commit();
+}
+
+// ── reads ──────────────────────────────────────────────────────────────────
+test('B2: a listed employee reads the offer (bounded list); others and secrets stay closed', async () => {
+  const id = await seedOffer('READ');
+  await assertSucceeds(getDoc(doc(employee(), `businesses/shop/offers/${id}`)));
+  await assertFails(getDoc(doc(employee2(), `businesses/shop/offers/${id}`)));
+  await assertFails(getDoc(doc(employee(), `businesses/shop/offerSecrets/${id}`)));
+  const offers = collection(employee(), 'businesses/shop/offers');
+  await assertSucceeds(getDocs(query(offers, where('candidateEmployeeIds', 'array-contains', 'employee'), limit(10))));
+  await assertFails(getDocs(query(offers, where('candidateEmployeeIds', 'array-contains', 'employee'), limit(11))));
+  await assertFails(getDocs(query(offers, limit(10))));
+});
+
+// ── step 1: entries ────────────────────────────────────────────────────────
+test('B2 step 1: an entry is written once, only on the own live request, and counted +1 in the same commit', async () => {
+  await seedRequest('r1');
+  await assertFails(enter(employee(), 'r1', 1, '1641', { counter: null }));                  // not counted
+  await assertFails(enter(employee(), 'r1', 1, '1641', { counter: { dayWrong: 2, streak: 2 } })); // +2
+  await assertFails(enter(employee(), 'r1', 2, '1641'));                                     // 2 before 1
+  await assertSucceeds(enter(employee(), 'r1', 1, '1641'));
+  await assertFails(enter(employee(), 'r1', 1, '0000', { counter: { lastN: 2, dayWrong: 2, streak: 2 } })); // rewrite
+  await assertSucceeds(enter(employee(), 'r1', 2, '1640', { counter: { dayWrong: 2, streak: 2 } }));
+  await assertFails(enter(employee(), 'r1', 3, '1111', { counter: { dayWrong: 3, streak: 3 } })); // max 2
+  await seedRequest('r2');
+  await assertFails(setDoc(doc(employee(), counterPath()), { day: today(), dayWrong: 3, streak: 3,
+    lastRequestId: 'r2', lastN: 1, updatedAt: serverTimestamp() }));                         // counter alone
+  await assertFails(enter(employee(), 'r2', 1, '12a4', { counter: { dayWrong: 3, streak: 3 } }));
+  await assertFails(enter(employee(), 'r2', 1, '8p', { counter: { dayWrong: 3, streak: 3 } }));
+  await assertSucceeds(enter(employee(), 'r2', 1, '8P', { counter: { dayWrong: 3, streak: 3 } }));
+  // Fresh counter, so the next denials come from the request, not from the lock.
+  await seedEntries({ day: today(), dayWrong: 0, streak: 0, lastRequestId: 'x', lastN: 1 });
+  await seedRequest('r3', { uid: 'employee2' });
+  await assertFails(enter(employee(), 'r3', 1, '1641'));                                     // not his
+  await seedRequest('r4', { minutesAgo: 8 });
+  await assertFails(enter(employee(), 'r4', 1, '1641'));                                     // 5 + 2 min over
+  await seedRequest('r5', { status: 'cancelled' });
+  await assertFails(enter(employee(), 'r5', 1, '1641'));
+  await seedRequest('r6');
+  await assertSucceeds(enter(employee(), 'r6', 1, '1641'));                                  // control
+  await seedRequest('r7');
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'removed' }));
+  await assertFails(enter(employee(), 'r7', 1, '1641', { counter: { dayWrong: 2, streak: 2 } })); // removed employee
+  await assertFails(deleteDoc(doc(employee(), counterPath())));
+  await assertFails(getDoc(doc(employee2(), counterPath())));
+  await assertSucceeds(getDoc(doc(owner(), counterPath())));
+});
+test('B2 lock: 5 wrong a UTC day or 3 in a row → no entry until the next day', async () => {
+  for (const r of ['a', 'b', 'c', 'd', 'e']) await seedRequest(r);
+  await seedEntries({ day: today(), dayWrong: 5, streak: 0, lastRequestId: 'x', lastN: 1 });
+  await assertFails(enter(employee(), 'a', 1, '1641', { counter: { dayWrong: 6, streak: 1 } }));
+  await seedEntries({ day: today(), dayWrong: 3, streak: 3, lastRequestId: 'x', lastN: 1 });
+  await assertFails(enter(employee(), 'b', 1, '1641', { counter: { dayWrong: 4, streak: 4 } }));
+  await seedEntries({ day: today(), dayWrong: 4, streak: 2, lastRequestId: 'x', lastN: 1 });
+  await assertSucceeds(enter(employee(), 'c', 1, '1641', { counter: { dayWrong: 5, streak: 3 } })); // 5th allowed
+  await seedEntries({ day: today() - 1, dayWrong: 5, streak: 3, lastRequestId: 'x', lastN: 1 });
+  await assertFails(enter(employee(), 'd', 1, '1641', { counter: { dayWrong: 6, streak: 4 } }));
+  await assertSucceeds(enter(employee(), 'd', 1, '1641', { counter: { dayWrong: 1, streak: 1 } })); // new day
+  await seedEntries({ day: today(), dayWrong: 1, streak: 1, lastRequestId: 'x', lastN: 1, settledOfferId: 'o' });
+  await assertFails(enter(employee(), 'e', 1, '1641', { counter: { dayWrong: 2, streak: 2 } })); // settled dropped
+  await assertSucceeds(enter(employee(), 'e', 1, '1641', { counter: { dayWrong: 2, streak: 2, settledOfferId: 'o' } }));
+});
+
+// ── step 2: claims ────────────────────────────────────────────────────────
+test('B2 step 2: the right code claims; offer, request and exactly one refund travel together', async () => {
+  await seedRequest('r1', { extra: withEntry('1641') });
+  await seedEntries({ day: today(), dayWrong: 1, streak: 1, lastRequestId: 'r1', lastN: 1 });
+  const id = await seedOffer('C1');
+  await assertFails(claim(employee(), id, 'r1', { withCounter: false }));
+  await assertFails(claim(employee(), id, 'r1', { withRequest: false, counter: { dayWrong: 0, streak: 0 } }));
+  await assertFails(claim(employee(), id, 'r1', { counter: { dayWrong: 1, streak: 1 } }));   // no refund
+  await assertFails(claim(employee(), id, 'r1', { counter: { dayWrong: -1, streak: 0 } }));  // two refunds
+  await assertSucceeds(claim(employee(), id, 'r1', { counter: { dayWrong: 0, streak: 0 } }));
+  await admin(async db => {
+    assert.equal((await getDoc(doc(db, `businesses/shop/offers/${id}`))).data().status, 'claimed');
+    assert.equal((await getDoc(doc(db, reqPath('r1')))).data().status, 'confirmed');
+  });
+  await assertFails(claim(employee(), id, 'r1', { counter: { dayWrong: 0, streak: 0 } }));   // first claim won
+});
+test('B2: the second entry can claim too (refund is still one)', async () => {
+  await seedRequest('r1', { extra: { ...withEntry('0000'), attempt2: '1641', attempt2At: Timestamp.now() } });
+  await seedEntries({ day: today(), dayWrong: 2, streak: 2, lastRequestId: 'r1', lastN: 2 });
+  const id = await seedOffer('C2');
+  await assertFails(claim(employee(), id, 'r1', { counter: { dayWrong: 0, streak: 0 } }));
+  await assertSucceeds(claim(employee(), id, 'r1', { counter: { dayWrong: 1, streak: 0 } }));
+});
+test('B2: wrong code, foreign / expired / other-amount request or removed employee cannot claim', async () => {
+  const refund = rid => seedEntries({ day: today(), dayWrong: 1, streak: 1, lastRequestId: rid, lastN: 1 });
+  const ok = { counter: { dayWrong: 0, streak: 0 } };
+  await seedRequest('w', { extra: withEntry('0000') }); await refund('w');
+  await assertFails(claim(employee(), await seedOffer('W', { requests: ['w'] }), 'w', ok));
+  await seedRequest('n', { extra: withEntry('1641') }); await refund('n');
+  await assertFails(claim(employee(), await seedOffer('N', { requests: ['r9'] }), 'n', ok));
+  await seedRequest('x', { minutesAgo: 8, extra: withEntry('1641', Timestamp.fromMillis(Date.now() - 7 * MIN)) }); await refund('x');
+  await assertFails(claim(employee(), await seedOffer('X', { requests: ['x'] }), 'x', ok));
+  await seedRequest('m', { amountMinor: 20000, extra: withEntry('1641') }); await refund('m');
+  await assertFails(claim(employee(), await seedOffer('M', { requests: ['m'] }), 'm', ok));
+  await seedRequest('e2', { uid: 'employee2', extra: withEntry('1641') }); await refund('e2');
+  await assertFails(claim(employee(), await seedOffer('E2', { requests: ['e2'], employees: ['employee', 'employee2'] }), 'e2', ok));
+  await seedRequest('q', { extra: withEntry('1641') }); await refund('q');
+  const q = await seedOffer('Q', { requests: ['q'] });
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'removed' }));
+  await assertFails(claim(employee(), q, 'q', ok));
+});
+test('B2 R8: refund only for an entry made today; streak reset only when it is the latest entry', async () => {
+  await seedRequest('r1', { extra: withEntry('1641') });
+  await seedEntries({ day: today(), dayWrong: 3, streak: 2, lastRequestId: 'r9', lastN: 1 });
+  const a = await seedOffer('R8A');
+  await assertFails(claim(employee(), a, 'r1', { counter: { dayWrong: 2, streak: 0 } }));
+  await assertSucceeds(claim(employee(), a, 'r1', { counter: { dayWrong: 2, streak: 2 } }));
+  // Entry from before the UTC day change (request crossed midnight): no dayWrong refund.
+  await seedRequest('r2', { extra: withEntry('1641', Timestamp.fromMillis(Date.now() - 86400000)) });
+  await seedEntries({ day: today(), dayWrong: 2, streak: 1, lastRequestId: 'r2', lastN: 1 });
+  const b = await seedOffer('R8B', { requests: ['r2'] });
+  await assertFails(claim(employee(), b, 'r2', { counter: { dayWrong: 1, streak: 0 } }));
+  await assertSucceeds(claim(employee(), b, 'r2', { counter: { dayWrong: 2, streak: 0 } }));
+});
+test('B2: no refund without a claim, and none on a ONE_TAP claim', async () => {
+  await seedEntries({ day: today(), dayWrong: 3, streak: 2, lastRequestId: 'r1', lastN: 1 });
+  await assertFails(updateDoc(doc(employee(), counterPath()),
+    { dayWrong: 2, streak: 0, settledOfferId: oid('NONE'), updatedAt: serverTimestamp() }));
+  await seedRequest('r1');
+  const t = await seedOffer('T', { mode: 'one_tap', payerName: 'ABEBE', requests: ['r1'] });
+  await assertFails(claim(employee(), t, 'r1', { counter: { dayWrong: 2, streak: 0 } }));
+  await assertSucceeds(claim(employee(), t, 'r1', { withCounter: false }));
+});
+
+// ── ONE_TAP ────────────────────────────────────────────────────────────────
+test('B2 ONE_TAP: ✅ confirms without a code; ❌ sends the offer to the owner and keeps the request pending', async () => {
+  await seedRequest('r1');
+  const id = await seedOffer('T1', { mode: 'one_tap', payerName: 'ABEBE', requests: ['r1'] });
+  const ref = doc(employee(), `businesses/shop/offers/${id}`);
+  await assertFails(updateDoc(ref, { status: 'owner_review', reviewReason: 'not_mine', updatedAt: serverTimestamp() })); // name kept
+  await assertFails(updateDoc(doc(employee2(), `businesses/shop/offers/${id}`),
+    { status: 'owner_review', reviewReason: 'not_mine', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { status: 'owner_review', reviewReason: 'not_mine', payerName: deleteField(), updatedAt: serverTimestamp() }));
+  await admin(async db => assert.equal((await getDoc(doc(db, reqPath('r1')))).data().status, 'pending'));
+  await assertFails(claim(employee(), id, 'r1', { withCounter: false }));                    // review is terminal
+  await seedRequest('r2');
+  await assertSucceeds(claim(employee(), await seedOffer('T2', { mode: 'one_tap', payerName: 'ABEBE', requests: ['r2'] }), 'r2', { withCounter: false }));
+  await seedRequest('r3'); await seedRequest('r4');
+  await assertFails(claim(employee(), await seedOffer('T3', { mode: 'one_tap', requests: ['r3', 'r4'] }), 'r3', { withCounter: false }));
+  await seedRequest('r5');
+  const l = await seedOffer('L5', { requests: ['r5'] });
+  await assertFails(updateDoc(doc(employee(), `businesses/shop/offers/${l}`),
+    { status: 'owner_review', reviewReason: 'not_mine', updatedAt: serverTimestamp() }));       // LAST_FOUR: no reject
+  await assertFails(claim(employee(), l, 'r5', { withCounter: false }));                       // LAST_FOUR: code needed
+});
+
+// ── late SMS auto-match (owner phone) ─────────────────────────────────────
+function autoPublish(db, ref, rid, code, { withRequest = true, autoMatched = true, claimedBy = 'employee', count = 1 } = {}) {
+  const id = oid(ref);
+  const b = writeBatch(db);
+  b.set(doc(db, `businesses/shop/offers/${id}`), offerData(id, {
+    mode: 'last_four', payerName: undefined, status: 'claimed', candidateRequestIds: [rid],
+    claimedRequestId: rid, claimedBy, claimedAt: serverTimestamp(), ...(autoMatched ? { autoMatched: true } : {}),
+  }));
+  b.set(doc(db, `businesses/shop/offerSecrets/${id}`), { kind: 'phone', code });
+  b.set(doc(db, 'businesses/shop/dailyCounters/offers'), { day: today(), count, lastOfferId: id, updatedAt: serverTimestamp() });
+  if (withRequest) b.update(doc(db, reqPath(rid)),
+    { status: 'confirmed', matchedOfferId: id, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  return b.commit();
+}
+test('B2 late SMS: the owner creates the offer already claimed only when an earlier entry equals the code', async () => {
+  await seedRequest('w', { extra: withEntry('0000') });
+  await assertFails(autoPublish(owner(), 'A0', 'w', '1641'));                       // entry differs
+  await seedRequest('r1', { extra: withEntry('1641') });
+  await assertFails(autoPublish(owner(), 'A1', 'r1', '1641', { withRequest: false }));
+  await assertFails(autoPublish(owner(), 'A1', 'r1', '1641', { autoMatched: false }));
+  await assertFails(autoPublish(owner(), 'A1', 'r1', '1641', { claimedBy: 'employee2' }));
+  await assertFails(autoPublish(employee(), 'A1', 'r1', '1641'));
+  await assertSucceeds(autoPublish(owner(), 'A1', 'r1', '1641'));
+  await seedRequest('r2', { extra: withEntry('1641') });
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'removed' }));
+  await assertFails(autoPublish(owner(), 'A2', 'r2', '1641', { count: 2 }));        // employee removed after his entry
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'accepted' }));
+  await assertSucceeds(autoPublish(owner(), 'A2', 'r2', '1641', { count: 2 }));     // control
+  await seedRequest('r3');
+  await assertFails(updateDoc(doc(owner(), reqPath('r3')),                          // owner confirms alone
+    { status: 'confirmed', matchedOfferId: oid('A1'), matchedAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+});
+
+// Review round 1 (2026-10-26): cross-document combinations, each must leave nothing changed.
+test('B2: one counter step cannot cover two entries', async () => {
+  await seedRequest('r1'); await seedRequest('r2');
+  const db = employee();
+  const b = writeBatch(db);
+  for (const rid of ['r1', 'r2']) b.update(doc(db, reqPath(rid)), { attempt1: '1641', attempt1At: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.set(doc(db, counterPath()), { day: today(), dayWrong: 1, streak: 1, lastRequestId: 'r2', lastN: 1, updatedAt: serverTimestamp() });
+  await assertFails(b.commit());
+  await admin(async db2 => {
+    assert.equal((await getDoc(doc(db2, reqPath('r1')))).data().attempt1, undefined);
+    assert.equal((await getDoc(doc(db2, counterPath()))).exists(), false);
+  });
+});
+test('B2: two offers cannot claim one request; one offer cannot confirm two requests', async () => {
+  await seedRequest('r1', { extra: withEntry('1641') }); await seedRequest('r2', { extra: withEntry('1641') });
+  await seedEntries({ day: today(), dayWrong: 1, streak: 1, lastRequestId: 'r1', lastN: 1 });
+  const a = await seedOffer('TWO_A', { requests: ['r1', 'r2'] });
+  const c = await seedOffer('TWO_B', { requests: ['r1', 'r2'], code: '1641' });
+  const db = employee();
+  const b1 = writeBatch(db);
+  for (const id of [a, c]) b1.update(doc(db, `businesses/shop/offers/${id}`),
+    { status: 'claimed', claimedRequestId: 'r1', claimedBy: 'employee', claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b1.update(doc(db, reqPath('r1')), { status: 'confirmed', matchedOfferId: a, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b1.update(doc(db, counterPath()), { settledOfferId: a, dayWrong: 0, streak: 0, updatedAt: serverTimestamp() });
+  await assertFails(b1.commit());
+  const b2 = writeBatch(db);
+  b2.update(doc(db, `businesses/shop/offers/${a}`),
+    { status: 'claimed', claimedRequestId: 'r1', claimedBy: 'employee', claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  for (const rid of ['r1', 'r2']) b2.update(doc(db, reqPath(rid)),
+    { status: 'confirmed', matchedOfferId: a, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b2.update(doc(db, counterPath()), { settledOfferId: a, dayWrong: 0, streak: 0, updatedAt: serverTimestamp() });
+  await assertFails(b2.commit());
+  await admin(async db2 => {
+    for (const id of [a, c]) assert.equal((await getDoc(doc(db2, `businesses/shop/offers/${id}`))).data().status, 'open');
+    for (const rid of ['r1', 'r2']) assert.equal((await getDoc(doc(db2, reqPath(rid)))).data().status, 'pending');
+    assert.equal((await getDoc(doc(db2, counterPath()))).data().dayWrong, 1);
+  });
+  await assertSucceeds(claim(employee(), a, 'r1', { counter: { dayWrong: 0, streak: 0 } }));  // control
+});

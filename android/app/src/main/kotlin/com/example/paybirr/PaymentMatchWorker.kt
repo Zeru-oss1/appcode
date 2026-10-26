@@ -85,14 +85,20 @@ class PaymentMatchWorker(
             if (businessId.isNullOrBlank()) return ListenableWorker.Result.success()
 
             val sqliteDb = NativePaymentDatabase(applicationContext)
+            // Rows due before this moment were picked by this run; anything due later is
+            // still in the future relative to it, so it is always scheduled (review 2026-10-26).
+            val startedAt = System.currentTimeMillis()
             val result: PaymentMatchRunner.RunResult
             val nextAt = try {
                 result = PaymentMatchRunner.run(
                     applicationContext, FirebaseFirestore.getInstance(), sqliteDb, businessId, authUid,
                 )
-                PaymentMatchRunner.nextRunAt(
-                    result, sqliteDb.nextRetryAt(businessId, authUid), System.currentTimeMillis(),
-                )
+                // Match rechecks and part B1 publish retries share one schedule (earliest wins).
+                val retryAt = listOfNotNull(
+                    sqliteDb.nextRetryAt(businessId, authUid),
+                    sqliteDb.nextOfferRetryAt(businessId, authUid),
+                ).minOrNull()
+                PaymentMatchRunner.nextRunAt(result, retryAt, startedAt)
             } finally {
                 sqliteDb.close()
             }

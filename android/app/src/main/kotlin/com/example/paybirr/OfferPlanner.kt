@@ -1,0 +1,243 @@
+package com.example.paybirr
+
+import java.security.MessageDigest
+
+/**
+ * Step 4 / Task 6 part B1 — decides, inside one Firestore transaction on the OWNER's phone,
+ * what to write for one matched payment (offer + secret + counter + index), from documents
+ * read by id in that transaction. Pure logic (no Android, no network, no clock): JUnit-tested.
+ * Owner rules: `.kiro/work/STEP4-TASK6.md` §3r (R1–R10), §3q, §3p.
+ */
+object OfferPlanner {
+    // An offer can be claimed at most until paidAt + 2 + 15 + 2 min; 1 min margin.
+    const val WINDOW_MS = PaymentMatcher.MAX_LIFE_MS + PaymentMatcher.GRACE_BEFORE_REQUEST_MS +
+        PaymentMatcher.GRACE_AFTER_EXPIRY_MS + 60_000L
+
+    // §3r R3/R9: at most 10 recent offers per amount + bank are tracked; more → owner review.
+    const val INDEX_MAX = 10
+    const val MAX_CANDIDATES = 10
+
+    // firestore.rules counts days as UTC days of request.time; near midnight the phone's
+    // estimate of server time could fall on the other day → wait instead of being denied.
+    const val DAY_MS = 86_400_000L
+    const val DAY_EDGE_GUARD_MS = 60_000L
+
+    const val STATUS_OPEN = "open"
+    const val STATUS_REVIEW = "owner_review"
+    const val STATUS_CLAIMED = "claimed"
+    const val MODE_ONE_TAP = "one_tap"
+    const val MODE_LAST_FOUR = "last_four"
+    const val KIND_PHONE = "phone"
+    const val KIND_REFERENCE = "reference"
+    const val REASON_EQUAL_CODE = "equal_code"
+    /** B2: more than one candidate's earlier entry equals the code → owner decides. */
+    const val REASON_AMBIGUOUS = "ambiguous"
+
+    data class Candidate(val requestId: String, val employeeId: String)
+
+    /** `paymentRequests/{id}` as read in the transaction; fields null when missing/invalid. */
+    data class RemoteRequest(
+        val requestId: String,
+        val employeeId: String?,
+        val status: String?,
+        val amountMinor: Long?,
+        val bank: String?,
+        val createdAtMs: Long?,
+        val extensions: Int,
+        /** B2: the employee's entries (`attempt1`, `attempt2`), already normalized by the rules. */
+        val attempts: List<String> = emptyList(),
+    )
+
+    data class IndexEntry(val offerId: String, val paidAtMs: Long)
+
+    /** An offer listed in the index, with its owner-only secret (code null if unreadable). */
+    data class ExistingOffer(
+        val offerId: String,
+        val status: String?,
+        val mode: String?,
+        val codeKind: String?,
+        val code: String?,
+    )
+
+    data class Counter(val day: Long, val count: Long)
+
+    data class NewOffer(
+        val offerId: String,
+        val amountMinor: Long,
+        val bank: String,
+        val paidAtMs: Long,
+        val wantOneTap: Boolean,
+        val code: PaymentMatcher.VerificationCode?,
+        val candidates: List<Candidate>,
+    )
+
+    enum class Outcome {
+        PUBLISH,
+        /** R4: this payment's offer already exists (lost acknowledgement / app killed) → no write. */
+        ALREADY_PUBLISHED,
+        /** No candidate request is still claimable (Q1) → owner review. */
+        LATE,
+        /** Neither payer number nor reference → no code → owner review. */
+        NO_CODE,
+        /** R9: too many recent same offers → owner review. */
+        OVERFLOW,
+        /** Too close to the UTC day change → check again shortly. */
+        TRY_LATER,
+    }
+
+    data class Plan(
+        val outcome: Outcome,
+        val status: String? = null,
+        val mode: String? = null,
+        val candidates: List<Candidate> = emptyList(),
+        /** Q3: open ONE_TAP offers that become LAST_FOUR (payer name removed). */
+        val downgrade: List<String> = emptyList(),
+        /** §3q / R6: open offers with the same code that go to owner review. */
+        val review: List<String> = emptyList(),
+        /** New index content; null = do not write the index. */
+        val indexEntries: List<IndexEntry>? = null,
+        val overflowUntilMs: Long? = null,
+        val counter: Counter? = null,
+        val retryAtServerMs: Long? = null,
+        val reviewReason: String? = null,
+        /** B2 late SMS (§3m d): the request whose earlier entry equals the code; offer is created claimed. */
+        val claimedRequestId: String? = null,
+        val claimedBy: String? = null,
+    )
+
+    /** R1: offer id = sha256(businessId|reference) — the reference itself is never exposed. */
+    fun offerId(businessId: String, reference: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest("$businessId|$reference".toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    fun kindName(kind: PaymentMatcher.CodeKind): String = when (kind) {
+        PaymentMatcher.CodeKind.PHONE_OR_ACCOUNT -> KIND_PHONE
+        PaymentMatcher.CodeKind.REFERENCE -> KIND_REFERENCE
+    }
+
+    /** Index entries that can still be claimed (older ones are dropped from the index). */
+    fun liveEntries(entries: List<IndexEntry>, serverNowMs: Long): List<IndexEntry> =
+        entries.filter { it.paidAtMs >= serverNowMs - WINDOW_MS }
+
+    /** "reqId:empId,reqId:empId" (SQLite column) ↔ candidates. Ids never contain ':' or ','. */
+    fun encodeCandidates(candidates: List<Candidate>): String =
+        candidates.joinToString(",") { "${it.requestId}:${it.employeeId}" }
+
+    fun decodeCandidates(value: String?): List<Candidate> =
+        value.orEmpty().split(',').mapNotNull { part ->
+            val bits = part.split(':')
+            if (bits.size == 2 && bits[0].isNotBlank() && bits[1].isNotBlank()) Candidate(bits[0], bits[1]) else null
+        }
+
+    /** Still pending, same amount + bank, payment inside its window, still claimable now. */
+    fun stillClaimable(new: NewOffer, c: Candidate, r: RemoteRequest?, serverNowMs: Long): Boolean {
+        if (r == null || r.status != "pending" || r.employeeId != c.employeeId) return false
+        if (r.amountMinor != new.amountMinor || r.bank != new.bank) return false
+        val createdAt = r.createdAtMs ?: return false
+        val expiresAt = PaymentMatcher.Request(r.requestId, c.employeeId, new.amountMinor, new.bank, createdAt, r.extensions).expiresAtMs
+        return new.paidAtMs >= createdAt - PaymentMatcher.GRACE_BEFORE_REQUEST_MS &&
+            new.paidAtMs <= expiresAt &&
+            serverNowMs <= expiresAt + PaymentMatcher.GRACE_AFTER_EXPIRY_MS
+    }
+
+    fun plan(
+        new: NewOffer,
+        ownOfferExists: Boolean,
+        serverNowMs: Long,
+        requests: Map<String, RemoteRequest>,
+        index: List<IndexEntry>,
+        overflowUntilMs: Long?,
+        existing: Map<String, ExistingOffer>,
+        counter: Counter?,
+    ): Plan {
+        if (ownOfferExists) return Plan(Outcome.ALREADY_PUBLISHED)
+
+        val live = liveEntries(index, serverNowMs).filter { it.offerId != new.offerId }
+        val others = live.mapNotNull { existing[it.offerId] }
+        // Q3 applies whatever happens to this payment: a same amount + bank payment exists now,
+        // so an earlier offer must not stay a name-only ONE_TAP (also when this one is not offered).
+        val oneTapOthers = others.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }.map { it.offerId }
+
+        val rem = Math.floorMod(serverNowMs, DAY_MS)
+        if (rem < DAY_EDGE_GUARD_MS || rem > DAY_MS - DAY_EDGE_GUARD_MS) {
+            val retryAt = if (rem < DAY_EDGE_GUARD_MS) {
+                serverNowMs - rem + DAY_EDGE_GUARD_MS + 1_000L
+            } else {
+                serverNowMs + (DAY_MS - rem) + DAY_EDGE_GUARD_MS + 1_000L
+            }
+            return Plan(Outcome.TRY_LATER, downgrade = oneTapOthers, retryAtServerMs = retryAt)
+        }
+
+        // R9: a payment kept out of the index must stay "seen" for a full window, so no later
+        // same-code offer can open while it is still recent (review 2026-10-26).
+        fun quarantine() = Plan(
+            Outcome.OVERFLOW,
+            downgrade = oneTapOthers,
+            indexEntries = live,
+            overflowUntilMs = maxOf(overflowUntilMs ?: 0L, serverNowMs + WINDOW_MS),
+        )
+
+        val code = new.code ?: return Plan(Outcome.NO_CODE, downgrade = oneTapOthers)
+        if (new.candidates.isEmpty()) return Plan(Outcome.LATE, downgrade = oneTapOthers)
+        if (new.candidates.size > MAX_CANDIDATES) return quarantine()
+        val valid = new.candidates.distinctBy { it.requestId }
+            .filter { stillClaimable(new, it, requests[it.requestId], serverNowMs) }
+        if (valid.isEmpty()) return Plan(Outcome.LATE, downgrade = oneTapOthers)
+
+        if (overflowUntilMs != null && serverNowMs < overflowUntilMs) return quarantine()
+        if (live.size >= INDEX_MAX) return quarantine()
+
+        // §3q / R6: equal code among open AND owner-review offers (3 equal → all review).
+        val kind = kindName(code.kind)
+        val equal = others.filter {
+            (it.status == STATUS_OPEN || it.status == STATUS_REVIEW) && it.codeKind == kind && it.code == code.value
+        }
+        val review = equal.filter { it.status == STATUS_OPEN }.map { it.offerId }
+        val downgrade = oneTapOthers.filter { it !in review }
+        // §3m d / R2: an employee already typed this code before the SMS came → claim it now
+        // (no re-typing, no wrong-entry refund). Two such requests → owner review (fail closed).
+        val hits = if (equal.isEmpty()) {
+            valid.filter { requests[it.requestId]?.attempts?.contains(code.value) == true }
+        } else {
+            emptyList()
+        }
+        val claimed = hits.singleOrNull()
+        val status = when {
+            equal.isNotEmpty() || hits.size > 1 -> STATUS_REVIEW
+            claimed != null -> STATUS_CLAIMED
+            else -> STATUS_OPEN
+        }
+        val reason = when {
+            status != STATUS_REVIEW -> null
+            equal.isNotEmpty() -> REASON_EQUAL_CODE
+            else -> REASON_AMBIGUOUS
+        }
+        // Any other recent same offer (any status, even unreadable) → never name-only.
+        val oneTap = new.wantOneTap && live.isEmpty() && valid.size == 1 && status == STATUS_OPEN
+
+        val today = Math.floorDiv(serverNowMs, DAY_MS)
+        val nextCount = if (counter != null && counter.day == today) counter.count + 1 else 1L
+
+        return Plan(
+            outcome = Outcome.PUBLISH,
+            status = status,
+            mode = if (oneTap) MODE_ONE_TAP else MODE_LAST_FOUR,
+            candidates = valid,
+            downgrade = downgrade,
+            review = review,
+            indexEntries = live + IndexEntry(new.offerId, new.paidAtMs),
+            counter = Counter(today, nextCount),
+            reviewReason = reason,
+            claimedRequestId = claimed?.requestId,
+            claimedBy = claimed?.employeeId,
+        )
+    }
+
+    /** Q3 safety pass after a denied publish (e.g. daily limit): only downgrade earlier ONE_TAP. */
+    fun safetyDowngrade(index: List<IndexEntry>, existing: Map<String, ExistingOffer>, serverNowMs: Long): List<String> =
+        liveEntries(index, serverNowMs).mapNotNull { existing[it.offerId] }
+            .filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }
+            .map { it.offerId }
+}

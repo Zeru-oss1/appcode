@@ -1,0 +1,417 @@
+package com.example.paybirr
+
+import android.util.Log
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
+import java.util.Date
+
+/**
+ * Step 4 / Task 6 part B1 — runs on the OWNER's phone (background, under the match lock).
+ * For each ONE_TAP / LAST_FOUR row: one Firestore transaction that reads by id (no queries)
+ * and writes offer + owner-only secret + daily counter + index ([OfferPlanner] decides).
+ *
+ * Writes nothing to paymentEvents and does not touch FirestoreSyncWorker (D27 / O3).
+ * Every failure is bounded: RETRY with backoff, then FAILED (owner review). Never crashes.
+ * Logs carry counts/enums only — no name, amount, reference, digits or id.
+ */
+object OfferPublisher {
+    private const val TAG = "PaybirrOffer"
+    private const val MAX_ROWS_PER_RUN = 10
+    // Retries span most of the ~20 min claim window (15+30+60+120×6 s ≈ 14 min), so a short
+    // network drop does not send a payment to owner review; older rows are reconciled anyway.
+    private const val MAX_PUBLISH_ATTEMPTS = 10
+    private const val NETWORK_TIMEOUT_MS = 20_000L
+    private const val BASE_BACKOFF_MS = 15_000L
+    private const val MAX_BACKOFF_MS = 120_000L
+    private const val MAX_PAYER_NAME = 60
+
+    class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false)
+
+    private class TxResult(val plan: OfferPlanner.Plan, val ownStatus: String?, val serverNowMs: Long)
+
+    private class Refs(firestore: FirebaseFirestore, businessId: String, offerId: String, amountMinor: Long, bank: String) {
+        val business: DocumentReference = firestore.collection("businesses").document(businessId)
+        val offer: DocumentReference = offerDoc(offerId)
+        val secret: DocumentReference = secretDoc(offerId)
+        val counter: DocumentReference = business.collection("dailyCounters").document("offers")
+        val index: DocumentReference = business.collection("offerIndex").document("${amountMinor}_$bank")
+        fun offerDoc(id: String): DocumentReference = business.collection("offers").document(id)
+        fun secretDoc(id: String): DocumentReference = business.collection("offerSecrets").document(id)
+        fun requestDoc(id: String): DocumentReference = business.collection("paymentRequests").document(id)
+    }
+
+    suspend fun publishPending(
+        firestore: FirebaseFirestore,
+        sqliteDb: NativePaymentDatabase,
+        businessId: String,
+        authUid: String,
+    ): PublishResult {
+        return try {
+            publishInternal(firestore, sqliteDb, businessId, authUid)
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) PublishResult(0, true, failed = true) else throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNPUBLISHED")
+            PublishResult(0, true, failed = true)
+        }
+    }
+
+    private suspend fun publishInternal(
+        firestore: FirebaseFirestore,
+        sqliteDb: NativePaymentDatabase,
+        businessId: String,
+        authUid: String,
+    ): PublishResult {
+        val phoneNow = System.currentTimeMillis()
+        val rows = sqliteDb.getRowsToPublish(businessId, authUid, phoneNow, MAX_ROWS_PER_RUN)
+        if (rows.isEmpty()) return PublishResult(0, false)
+        val more = rows.size >= MAX_ROWS_PER_RUN
+
+        val offset = PaymentMatchRunner.serverOffsetMs(authUid)
+        var saved = 0
+        var saveFailed = false
+        val counts = HashMap<String, Int>()
+        for (row in rows) {
+            val id = row[NativePaymentDatabase.COL_ID] as? String ?: continue
+            val attempts = (row[NativePaymentDatabase.COL_OFFER_ATTEMPTS] as? Long)?.toInt() ?: 0
+            val (state, offerId, nextAt, nextAttempts) = if (offset == null) {
+                retryOrFail(attempts, System.currentTimeMillis())
+            } else {
+                publishOne(firestore, row, businessId, offset, attempts)
+            }
+            counts[state] = (counts[state] ?: 0) + 1
+            // Not saved = the row stays unpublished; the worker's bounded retry runs it again
+            // (an offer that did commit is then found by id: ALREADY_PUBLISHED).
+            if (sqliteDb.saveOfferResult(id, offerId, state, nextAttempts, nextAt)) saved++ else saveFailed = true
+        }
+        Log.i(TAG, "OFFER_RUN_DONE rows=${rows.size} " + counts.entries.joinToString(" ") { "${it.key}=${it.value}" } + " more=$more")
+        return PublishResult(saved, more, failed = saveFailed)
+    }
+
+    private data class RowResult(val state: String, val offerId: String?, val nextAtMs: Long?, val attempts: Int)
+
+    private fun retryOrFail(attempts: Int, phoneNow: Long): RowResult {
+        val next = attempts + 1
+        return if (next >= MAX_PUBLISH_ATTEMPTS) {
+            RowResult(NativePaymentDatabase.OFFER_FAILED, null, null, next)
+        } else {
+            val backoff = if (attempts >= 3) MAX_BACKOFF_MS else minOf(BASE_BACKOFF_MS shl attempts, MAX_BACKOFF_MS)
+            RowResult(NativePaymentDatabase.OFFER_RETRY, null, phoneNow + backoff, next)
+        }
+    }
+
+    private suspend fun publishOne(
+        firestore: FirebaseFirestore,
+        row: Map<String, Any?>,
+        businessId: String,
+        offset: Long,
+        attempts: Int,
+    ): RowResult {
+        val amount = row[NativePaymentDatabase.COL_AMOUNT] as? Long
+        val bank = PaymentMatcher.bankForProvider(row[NativePaymentDatabase.COL_PROVIDER] as? String)
+        val reference = (row[NativePaymentDatabase.COL_TXN_ID] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        val paidAt = row[NativePaymentDatabase.COL_MATCH_PAID_AT] as? Long
+        val candidates = OfferPlanner.decodeCandidates(row[NativePaymentDatabase.COL_MATCH_CANDIDATES] as? String)
+        // Nothing to offer: decided locally, no network.
+        if (amount == null || bank == null || reference == null || paidAt == null || candidates.isEmpty()) {
+            return RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts)
+        }
+
+        val offerId = OfferPlanner.offerId(businessId, reference)
+        // Too old for any live request. R4 first: an earlier commit whose result was never saved
+        // (app killed) must be recorded as published, not as late (review 2026-10-26).
+        if (paidAt < System.currentTimeMillis() + offset - OfferPlanner.WINDOW_MS) {
+            return reconcileOld(Refs(firestore, businessId, offerId, amount, bank), offerId, attempts)
+        }
+        val code = PaymentMatcher.verificationCode(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String, reference)
+        val new = OfferPlanner.NewOffer(
+            offerId = offerId,
+            amountMinor = amount,
+            bank = bank,
+            paidAtMs = paidAt,
+            wantOneTap = row[NativePaymentDatabase.COL_MATCH_STATUS] == NativePaymentDatabase.MATCH_ONE_TAP,
+            code = code,
+            candidates = candidates,
+        )
+        val payerName = (row[NativePaymentDatabase.COL_SENDER] as? String)?.trim()?.take(MAX_PAYER_NAME)
+        val refs = Refs(firestore, businessId, offerId, amount, bank)
+
+        return try {
+            val tx = withTimeout(NETWORK_TIMEOUT_MS) {
+                firestore.runTransaction { t -> runPlan(t, refs, new, businessId, payerName, offset) }.await()
+            }
+            toRowResult(tx, offerId, attempts)
+        } catch (e: TimeoutCancellationException) {
+            // The commit may still land: the retry then finds the offer (ALREADY_PUBLISHED, R4).
+            Log.w(TAG, "OFFER_PUBLISH_TIMEOUT action=RETRY")
+            retryOrFail(attempts, System.currentTimeMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // Rules refused (daily limit, or anything else) → owner review. Q3 must still hold.
+                Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
+                if (safetyDowngrade(firestore, refs, offset)) {
+                    RowResult(NativePaymentDatabase.OFFER_DENIED, null, null, attempts + 1)
+                } else {
+                    // Q3 not yet guaranteed for earlier offers → try again (bounded).
+                    retryOrFail(attempts, System.currentTimeMillis())
+                }
+            } else {
+                Log.w(TAG, "OFFER_PUBLISH_FAILED code=${e.code} action=RETRY")
+                retryOrFail(attempts, System.currentTimeMillis())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_PUBLISH_FAILED error=${e.javaClass.simpleName} action=RETRY")
+            retryOrFail(attempts, System.currentTimeMillis())
+        }
+    }
+
+    private fun toRowResult(tx: TxResult, offerId: String, attempts: Int): RowResult {
+        val plan = tx.plan
+        return when (plan.outcome) {
+            OfferPlanner.Outcome.PUBLISH ->
+                RowResult(plan.status ?: NativePaymentDatabase.OFFER_PUBLISHED, offerId, null, attempts + 1)
+            OfferPlanner.Outcome.ALREADY_PUBLISHED -> {
+                val state = when (tx.ownStatus) {
+                    OfferPlanner.STATUS_OPEN -> NativePaymentDatabase.OFFER_OPEN
+                    OfferPlanner.STATUS_REVIEW -> NativePaymentDatabase.OFFER_REVIEW
+                    OfferPlanner.STATUS_CLAIMED -> NativePaymentDatabase.OFFER_CLAIMED
+                    else -> NativePaymentDatabase.OFFER_PUBLISHED
+                }
+                RowResult(state, offerId, null, attempts + 1)
+            }
+            OfferPlanner.Outcome.LATE -> RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts + 1)
+            OfferPlanner.Outcome.NO_CODE -> RowResult(NativePaymentDatabase.OFFER_NO_CODE, null, null, attempts + 1)
+            OfferPlanner.Outcome.OVERFLOW -> RowResult(NativePaymentDatabase.OFFER_OVERFLOW, null, null, attempts + 1)
+            OfferPlanner.Outcome.TRY_LATER -> {
+                val wait = ((plan.retryAtServerMs ?: tx.serverNowMs) - tx.serverNowMs).coerceAtLeast(0L)
+                RowResult(NativePaymentDatabase.OFFER_RETRY, null, System.currentTimeMillis() + wait, attempts)
+            }
+        }
+    }
+
+    /** Inside the transaction: read by id only, decide, write. May run several times (contention). */
+    private fun runPlan(
+        t: Transaction,
+        refs: Refs,
+        new: OfferPlanner.NewOffer,
+        businessId: String,
+        payerName: String?,
+        offset: Long,
+    ): TxResult {
+        val own = t.get(refs.offer)
+        val serverNowAtStart = System.currentTimeMillis() + offset
+        if (own.exists()) {
+            return TxResult(OfferPlanner.Plan(OfferPlanner.Outcome.ALREADY_PUBLISHED), own.getString("status"), serverNowAtStart)
+        }
+        val counterSnap = t.get(refs.counter)
+        val indexSnap = t.get(refs.index)
+        val entries = readEntries(indexSnap)
+        val serverNow = System.currentTimeMillis() + offset
+        val existing = HashMap<String, OfferPlanner.ExistingOffer>()
+        for (entry in OfferPlanner.liveEntries(entries, serverNow)) {
+            if (entry.offerId == new.offerId || existing.containsKey(entry.offerId)) continue
+            val o = t.get(refs.offerDoc(entry.offerId))
+            if (!o.exists()) continue
+            val s = t.get(refs.secretDoc(entry.offerId))
+            existing[entry.offerId] = OfferPlanner.ExistingOffer(
+                entry.offerId, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
+            )
+        }
+        val requests = HashMap<String, OfferPlanner.RemoteRequest>()
+        for (c in new.candidates.distinctBy { it.requestId }.take(OfferPlanner.MAX_CANDIDATES)) {
+            val r = t.get(refs.requestDoc(c.requestId))
+            if (!r.exists()) continue
+            requests[c.requestId] = OfferPlanner.RemoteRequest(
+                requestId = c.requestId,
+                employeeId = r.getString("employeeId"),
+                status = r.getString("status"),
+                amountMinor = r.get("amountMinor") as? Long,
+                bank = r.getString("bank"),
+                createdAtMs = r.getTimestamp("createdAt")?.toDate()?.time,
+                extensions = ((r.get("extensions") as? Long) ?: 0L).toInt(),
+                attempts = listOfNotNull(r.getString("attempt1"), r.getString("attempt2")),
+            )
+        }
+        val day = counterSnap.get("day") as? Long
+        val count = counterSnap.get("count") as? Long
+        val counter = if (counterSnap.exists() && day != null && count != null) OfferPlanner.Counter(day, count) else null
+        val overflowUntil = indexSnap.getTimestamp("overflowUntil")?.toDate()?.time
+
+        val plan = OfferPlanner.plan(new, false, serverNow, requests, entries, overflowUntil, existing, counter)
+        write(t, refs, plan, new, businessId, payerName)
+        return TxResult(plan, null, serverNow)
+    }
+
+    private fun write(
+        t: Transaction,
+        refs: Refs,
+        plan: OfferPlanner.Plan,
+        new: OfferPlanner.NewOffer,
+        businessId: String,
+        payerName: String?,
+    ) {
+        for (id in plan.downgrade) {
+            t.update(refs.offerDoc(id), downgradeFields())
+        }
+        for (id in plan.review) {
+            t.update(
+                refs.offerDoc(id),
+                downgradeFields() + mapOf(
+                    "status" to OfferPlanner.STATUS_REVIEW,
+                    "reviewReason" to OfferPlanner.REASON_EQUAL_CODE,
+                ),
+            )
+        }
+        plan.indexEntries?.let { entries ->
+            val data = hashMapOf<String, Any>(
+                "entries" to entries.map { mapOf("id" to it.offerId, "at" to Timestamp(Date(it.paidAtMs))) },
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            plan.overflowUntilMs?.let { data["overflowUntil"] = Timestamp(Date(it)) }
+            t.set(refs.index, data) // full overwrite: a past overflowUntil disappears
+        }
+        if (plan.outcome != OfferPlanner.Outcome.PUBLISH) return
+
+        val code = new.code ?: return
+        val counter = plan.counter ?: return
+        val status = plan.status ?: return
+        val mode = plan.mode ?: return
+        val offer = hashMapOf<String, Any>(
+            "offerId" to new.offerId,
+            "businessId" to businessId,
+            "amountMinor" to new.amountMinor,
+            "bank" to new.bank,
+            "paidAt" to Timestamp(Date(new.paidAtMs)),
+            "mode" to mode,
+            "codeKind" to OfferPlanner.kindName(code.kind),
+            "candidateRequestIds" to plan.candidates.map { it.requestId },
+            "candidateEmployeeIds" to plan.candidates.map { it.employeeId }.distinct(),
+            "status" to status,
+            "createdAt" to FieldValue.serverTimestamp(),
+        )
+        // §3j: the payer name is shown only for an open name check (ONE_TAP).
+        if (mode == OfferPlanner.MODE_ONE_TAP && status == OfferPlanner.STATUS_OPEN && !payerName.isNullOrEmpty()) {
+            offer["payerName"] = payerName
+        }
+        if (status == OfferPlanner.STATUS_REVIEW) offer["reviewReason"] = plan.reviewReason ?: OfferPlanner.REASON_EQUAL_CODE
+        val claimedRequestId = plan.claimedRequestId
+        val claimedBy = plan.claimedBy
+        if (status == OfferPlanner.STATUS_CLAIMED) {
+            // Rules re-check that this request's entry equals the secret written below.
+            // Never commit a half plan: aborting the transaction → bounded RETRY.
+            if (claimedRequestId == null || claimedBy == null) throw IllegalStateException("claimed plan without request")
+            offer["claimedRequestId"] = claimedRequestId
+            offer["claimedBy"] = claimedBy
+            offer["claimedAt"] = FieldValue.serverTimestamp()
+            offer["autoMatched"] = true
+            t.update(
+                refs.requestDoc(claimedRequestId),
+                mapOf(
+                    "status" to "confirmed",
+                    "matchedOfferId" to new.offerId,
+                    "matchedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+        }
+        t.set(refs.offer, offer)
+        t.set(refs.secret, mapOf("kind" to OfferPlanner.kindName(code.kind), "code" to code.value))
+        t.set(
+            refs.counter,
+            mapOf(
+                "day" to counter.day,
+                "count" to counter.count,
+                "lastOfferId" to new.offerId,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+    }
+
+    private fun downgradeFields(): Map<String, Any> = mapOf(
+        "mode" to OfferPlanner.MODE_LAST_FOUR,
+        "payerName" to FieldValue.delete(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun readEntries(index: DocumentSnapshot): List<OfferPlanner.IndexEntry> {
+        if (!index.exists()) return emptyList()
+        val raw = index.get("entries") as? List<*> ?: return emptyList()
+        return raw.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val id = map["id"] as? String ?: return@mapNotNull null
+            val at = (map["at"] as? Timestamp)?.toDate()?.time ?: return@mapNotNull null
+            OfferPlanner.IndexEntry(id, at)
+        }
+    }
+
+    /** One read by id: an old row whose offer exists keeps its published state; else LATE. */
+    private suspend fun reconcileOld(refs: Refs, offerId: String, attempts: Int): RowResult {
+        return try {
+            val snap = withTimeout(NETWORK_TIMEOUT_MS) { refs.offer.get(Source.SERVER).await() }
+            if (!snap.exists()) {
+                RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts)
+            } else {
+                val state = when (snap.getString("status")) {
+                    OfferPlanner.STATUS_OPEN -> NativePaymentDatabase.OFFER_OPEN
+                    OfferPlanner.STATUS_REVIEW -> NativePaymentDatabase.OFFER_REVIEW
+                    OfferPlanner.STATUS_CLAIMED -> NativePaymentDatabase.OFFER_CLAIMED
+                    else -> NativePaymentDatabase.OFFER_PUBLISHED
+                }
+                RowResult(state, offerId, null, attempts)
+            }
+        } catch (e: TimeoutCancellationException) {
+            retryOrFail(attempts, System.currentTimeMillis())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_RECONCILE_FAILED error=${e.javaClass.simpleName} action=RETRY")
+            retryOrFail(attempts, System.currentTimeMillis())
+        }
+    }
+
+    /** After a denied publish: keep Q3 true for offers already out there. True = done. */
+    private suspend fun safetyDowngrade(firestore: FirebaseFirestore, refs: Refs, offset: Long): Boolean {
+        return try {
+            val changed = withTimeout(NETWORK_TIMEOUT_MS) {
+                firestore.runTransaction { t ->
+                    val index = t.get(refs.index)
+                    val serverNow = System.currentTimeMillis() + offset
+                    val entries = readEntries(index)
+                    val existing = HashMap<String, OfferPlanner.ExistingOffer>()
+                    for (entry in OfferPlanner.liveEntries(entries, serverNow)) {
+                        val o = t.get(refs.offerDoc(entry.offerId))
+                        if (o.exists()) {
+                            existing[entry.offerId] = OfferPlanner.ExistingOffer(
+                                entry.offerId, o.getString("status"), o.getString("mode"), null, null,
+                            )
+                        }
+                    }
+                    val ids = OfferPlanner.safetyDowngrade(entries, existing, serverNow)
+                    for (id in ids) t.update(refs.offerDoc(id), downgradeFields())
+                    ids.size
+                }.await()
+            }
+            Log.i(TAG, "OFFER_SAFETY_DOWNGRADE changed=$changed")
+            true
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            Log.w(TAG, "OFFER_SAFETY_DOWNGRADE_TIMEOUT")
+            false
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_SAFETY_DOWNGRADE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+}

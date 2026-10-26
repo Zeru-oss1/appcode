@@ -271,6 +271,63 @@ Tests before device: rules emulator for every allow/deny above; JUnit for code/a
 - **Same codes on same-amount payments (AI finding, part B):** two open offers of the same amount + bank can share the same code (2 chars: 1/1,296; 4 digits: 1/10,000 per pair). First-claim-wins would then give one of them to the wrong customer. **Rule:** the owner phone (it knows the secrets) marks every open offer whose code equals another open offer of the same amount + bank as `owner_review` — no employee claim; the employee sees "call the owner 📞".
 - How same-amount payments stay unambiguous for the employee (summary): LAST_FOUR whenever 2+ same payments/requests exist (Q3 also downgrades an earlier ONE_TAP) · employee sees amount, bank, time only · the customer's own code picks the payment · equal codes → owner (above) · late SMS → owner (Q1).
 
+## 3r. Part B detailed plan — ⏳ waiting for owner approval (no code) — 2026-10-26
+
+Base: `main` after owner applied v6 final (phone tests passed 2026-10-26: 5-min timer, +5 ×2, airplane mode, Telebirr chip). Rules = §3j + §3k + §3m + §3p + §3q. Nothing from V2.
+
+**Scope decisions (from code facts, not new ideas)**
+- **`paymentEvents` and `FirestoreSyncWorker` are NOT touched** (D27: changing the worker is a separate owner-approved task = O3). Part B shares payments through new `offers` docs only. Consequence: the old worker still uploads every payment owner-only (O3/O74 stay open).
+- **Daily 20/50 limit gets its own working counter** `businesses/{b}/dailyCounters/offers` (`day`, `count`), +1 per offer in the same transaction. Reason: today's `todayEventCount` never increments (rules deny the update in `sync_queue_service.dart` l.~558) → limits never block; reusing it would also start blocking the old worker's uploads. Limit numbers in rules from `subscriptionTier` (same pattern as `isDailyLimitReached`); the app reads `entitlements.dailyPaymentLimit` for the message only.
+- Day = server UTC day (same as existing rules) → resets 03:00 Ethiopian time.
+
+**Firestore (all under `businesses/{b}/`)**
+- `offers/{offerId}` — `offerId = sha256(businessId|reference)` (R1). Fields: `amountMinor, bank, paidAt, mode (one_tap|last_four), codeKind (phone|reference), candidateRequestIds[], candidateEmployeeIds[], status (open|claimed|owner_review), claimedRequestId, claimedBy, createdAt`; `payerName` only while `mode == one_tap`. Never phone/account/reference digits. Read: owner, or employee in `candidateEmployeeIds`.
+- `offerSecrets/{offerId}` — `{ code }` (4 digits or 2 chars, normalized). Owner-only; rules read it with `get()`.
+- `dailyCounters/offers` — owner-only, changed only together with a new offer.
+- `entryCounters/{uid}` — `{ day, dayWrong, streak }`; rules-counted wrong entries (§3q).
+- `paymentRequests/{id}` gets `attempt1`, `attempt2` (immutable once written), and on success `status: confirmed`, `matchedOfferId`. `confirmed` already frees the slot.
+
+**Owner phone (Kotlin, background, after part A decided ONE_TAP / LAST_FOUR)**
+- SQLite v10: `match_candidates` (request ids, ≤10), `offer_id`, `offer_state` (pending|published|limit|owner_review|failed), `publish_attempts`. Migration with `addColumnIfMissing` (O75 pattern).
+- `OfferPublisher` — one Firestore transaction per payment: read counter, candidate requests (still pending, still claimable), open offers of same amount+bank (+ their secrets); then:
+  1. limit reached → no offer, `offer_state = limit` (owner review);
+  2. **equal code** with another open offer of same amount+bank → both `owner_review` (§3q);
+  3. **Q3**: an open `one_tap` offer of same amount+bank → becomes `last_four`, `payerName` deleted, candidates merged;
+  4. **late-SMS auto-match (§3m d)**: a candidate request already has `attemptN == code` → offer created `claimed` + request `confirmed` in the same transaction (no re-typing);
+  5. else create `offer` + `offerSecret` + counter +1.
+  Bounded retries (finite backoff, then `failed` → owner review). Runs under the existing match `Mutex`. Logs: counts/enums only.
+
+**Employee phone (Dart)**
+- `OfferService`: one listener `offers where candidateEmployeeIds array-contains uid, status == open, limit 10`, only while the employee has an open request; `onError` mandatory; disposed on logout / no open request.
+- **ONE_TAP card** (on the matching pending card): payer name + "⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።" + [✅ አረጋግጥ] → batch: offer `claimed` + request `confirmed`; [❌ የእኔ አይደለም] → offer `owner_review`, request stays pending.
+- **LAST_FOUR card**: amount, bank, time only + "ለማጽደቅ የደንበኛውን ስልክ/አካውንት የመጨረሻ 4 ቁጥሮች ያስገቡ (0–9)" (numeric keypad) or, for `codeKind = reference`, "የክፍያ ቁጥሩን (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ"; tries left; [📞 ደንበኛው SMS የለውም → ለባለቤቱ ይደውሉ] (`tel:` via existing `url_launcher`).
+  - **Step 1 (A2):** write `attemptN` on own request + `entryCounters/{uid}` +1 (`dayWrong`, `streak`) in one batch. Rules deny when `dayWrong ≥ 5` or `streak ≥ 3` or both attempts used → "call the owner 📞".
+  - **Step 2:** try a claim batch on each open offer it can see with same amount+bank: offer `open → claimed` + request `pending → confirmed` + counter `dayWrong −1, streak = 0`. Rules check `attemptN == offerSecrets.code`, request in `candidateRequestIds`, same employee, `request.time ≤ expiresAt + 2 min`. No hit → attempt kept; the owner-phone step 4 auto-matches a late SMS.
+- Normalization identical to `PaymentMatcher.normalizeEntry` (Dart copy + shared test vectors).
+- **UI clarity (owner request 2026-10-26):** the 5-min dialog's first line shows `#<queue> · <amount> ብር · <bank> (<note>)`, note cut to one line.
+
+**Rules guarantees (emulator tests for each allow + deny)**
+First claim wins (offer must be `open`) · claim only with the right code / right ONE_TAP request · an employee can never read secrets, other employees' offers, digits or references · attempts immutable, max 2 per request · wrong-entry limit server-counted · counter only +1 with a new offer, reset only on a new day · Q3 switch and employee confirm cannot both win (transaction) · `owner_review` is terminal for employees.
+
+**Tests:** JUnit (publisher decisions, equal-code, Q3, auto-match), rules emulator (every rule above), Dart model/normalization tests (owner runs `flutter test`). **Reads per payment:** ≈ 2–6, all bounded.
+
+**Not in Part B:** owner review screen (Task 7), FCM (O53), stopping the old full upload (O3), CBE, O77.
+
+**Plan revision after independent review (2026-10-26, OpenAI model; 4 BLOCKER + 3 SHOULD-FIX, all accepted) — supersedes the lines above where they differ**
+- **R1 Counters carry operation identity.** `entryCounters/{uid}` gets `last = "<requestId>:<n>"`, `lastDay`; a request's `attemptN` write is allowed only if the same batch sets `last` to exactly that attempt and raises `dayWrong`/`streak` by 1 → one increment can never cover two attempts. `dailyCounters/offers` gets `lastOfferId`; an offer create needs `getAfter(counter).lastOfferId == offerId` and `count == before + 1` (or `1` on a new day). Delete denied; create only with first values; no standalone refund.
+- **R2 Wrong-entry settlement:** a successful employee claim may refund exactly one: `dayWrong − 1` only if the attempt's day (`attemptNAt`) is today, `streak = 0` only if that attempt is the latest one (`last`). Owner auto-match of a late SMS does not refund (stays counted; rare, conservative). New day → `dayWrong = 1, streak = 1` with the first attempt. Locked = `dayWrong ≥ 5` or `streak ≥ 3` → denied until the next day.
+- **R3 No queries inside transactions:** per amount+bank one owner-only index doc `offerIndex/{amountMinor}_{bank}` lists recent offer ids (≤ 10, last 20 min). The publish transaction reads it **by id**, then each listed offer + secret by id, decides, and rewrites the index → Firestore serializes competing publishers (also two owner devices). > 10 recent same offers → fail closed (owner review). Worst case ≈ 33 reads per payment (counter 1 + index 1 + 10 offers + 10 secrets + own offer 1 + ≤ 10 requests); typical 4–6.
+- **R4 Idempotent publication:** the transaction first reads its own `offers/{offerId}`; if it exists → only record the outcome in SQLite (no counter, no overwrite, no review change). Offer + secret + counter (+ auto-claim) always in one transaction. Tests: lost acknowledgement, app killed before SQLite update.
+- **R5 No candidate merging:** on Q3 the older offer keeps/recomputes its **own** candidates with the same window rule (`PaymentMatcher.candidatesFor`); claims need the request in that offer's `candidateRequestIds` and the employee still active (`isActiveEmployee`).
+- **R6 Equal codes:** the check includes `owner_review` offers in the index window, not only `open` → A, B, C with one code all go to owner review; already claimed offers untouched.
+- **R7 Listener completeness:** `offers where candidateEmployeeIds array-contains uid and createdAt ≥ now − 20 min, orderBy createdAt, limit 10` (no status filter: the card shows open → enter code, owner_review → "📞 call owner", claimed → done). 10 results = possible overflow → card says "call owner" (fail closed).
+- **Rules budget:** employee claim batch ≈ 6–8 distinct `get`/`getAfter` docs (limit 20) — measured in the emulator tests.
+- **Second review (same day): 1 BLOCKER + 2 SHOULD-FIX, accepted:**
+  - **R8 Refund identity:** counter field `settled = "<requestId>:<n>:<offerId>"`. A refund is allowed only if the same batch moves that request `pending → confirmed` (`matchedOfferId == offerId`) and that offer `open → claimed` (`claimedRequestId == requestId`), the attempt equals the secret, `attemptNAt` is today; `last` stays unchanged; `streak = 0` only when `settled` names the attempt in `last`. A second refund for the same claim is impossible (the offer is no longer `open`).
+  - **R9 Overflow quarantine:** if the index already holds 10 recent offers, the new payment → owner review and the index gets `overflowUntil = now + 20 min`; until then every new same amount+bank payment → owner review (nothing is published without a complete equal-code check).
+  - **R10 Listener cutoff refresh:** the employee listener re-subscribes with a fresh `now − 20 min` cutoff every 5 min and whenever a request is created or ends; overflow is judged only on offers younger than 20 min.
+  - Rules tests also check the **10 access calls per single-document operation** limit, not only 20 per batch.
+
 ## 7b. Part A v6 — what was built (2026-10-25, not phone-tested)
 
 - v5 diff committed unchanged (`0be80a2`), then v6 on top (same branch).
@@ -285,6 +342,32 @@ Tests before device: rules emulator for every allow/deny above; JUnit for code/a
 - ✅ Verified after round 14: JUnit 36/36; rules emulator 38/38; Dart files parse.
 - **Round 15:** `PaymentMatcher.verificationCode` / `normalizeEntry`: PHONE_OR_ACCOUNT 4 digits, REFERENCE 2 characters (`CodeKind.length`). ✅ JUnit 37/37.
 - 📋 Not run: flutter analyze/test (Rule 14), Gradle/Kotlin Android compile of runner/DB, device, rules/index deploy.
+
+## 7c. Part B1 — what was built (2026-10-26, not phone-tested)
+
+Owner approved §3r (incl. R1–R10) and all 3 questions on 2026-10-26 ("በሙሉ ተስማምቻለሁ"): day = UTC day (03:00 EAT, same as existing rules); late owner auto-match does not refund a wrong entry; delivery in two diffs B1 → B2.
+
+- **Owner phone:** `OfferPlanner.kt` (pure decisions, JUnit) + `OfferPublisher.kt` (one Firestore transaction per ONE_TAP / LAST_FOUR row, reads by id only): offer + owner-only secret + daily counter + `offerIndex`; Q3 downgrade, equal-code → owner review (incl. earlier review offers), overflow quarantine, idempotent retry (existing offer = done), UTC-midnight guard, denied → Q3 safety pass + `denied` (owner review), bounded retries → `failed`.
+- **SQLite v10:** `match_candidates`, `match_paid_at`, `offer_id`, `offer_state`, `offer_attempts`, `offer_next_at`; part-A rows from before v10 → `late` (never published).
+- **Runner/worker:** part A saves candidates + payment time; > 10 candidates → owner review; publisher runs under the same match lock; publish retries share the worker schedule.
+- **Rules:** `offers` (owner create/update only, strict fields, payer name only on open ONE_TAP, owner may only downgrade / send to review), `offerSecrets` (owner-only, 4 digits or 2 upper-case chars, immutable), `dailyCounters/offers` (+1 bound to exactly one new offer, new UTC day → 1, ≤ 20 / 50 from `subscriptionTier` + `premiumExpiresAt` like `Entitlements.fromBusinessMap`), `offerIndex` (owner-only, ≤ 10 entries). Employees: no access yet (B2).
+- **Moved to B2 (needs employee attempts):** late-SMS auto-match (§3m d), employee read/claim, wrong-entry counter, UI, dialog first line.
+- **Note:** the existing `isDailyLimitReached()` for `paymentEvents` ignores `premiumExpiresAt`; not changed (old upload path, O3).
+- **Review round 2 (Claude, 2026-10-26, code reading only):** the 6 round-1 fixes checked and accepted — quarantine refresh (`overflowUntil = max(old, now + window)`), denied → safety downgrade, else bounded retry, save failure → `failed` → worker retry, R4 read before the age cut-off (`reconcileOld`), worker schedule from run start, near-midnight retry on the next day. One change: publish retries now cover the ~20-min claim window (10 attempts, backoff capped at 2 min, ≈ 14 min) instead of 4 attempts in ≈ 2 min, so a short network drop no longer sends a payment to owner review. **Open before B2 (owner decision):** `offerId = sha256(businessId|reference)` has no secret; once employees can read offers, a 10-character Telebirr reference can be guessed offline from the id → keyed id (HMAC, owner-only key) needed before B2 opens employee reads → **owner decision 2026-10-26: not in V1, registered as O78 (V2, revisit if reference-code offers appear).** Not run: JUnit/rules emulator after this change, flutter, Gradle, device.
+
+## 7d. Part B2-1 — what was built (2026-10-26, not run, not phone-tested)
+
+Owner approved the B2 plan (B2-1 server + owner phone, then B2-2 employee UI) on 2026-10-26, with two points: ❌ on ONE_TAP never touches the request (stays pending); entry +1 / claim refund −1 exactly as R8, within the rules access-call limits. Owner order: **no test run by the AI** (kotlinc, emulator, flutter, Gradle) — tests are written in the diff; the owner runs them elsewhere.
+
+- **Rules — employee read:** `offers` get/list only when the caller is in `candidateEmployeeIds` (list `limit ≤ 10`); `offerSecrets`, `dailyCounters`, `offerIndex` stay owner-only. Index `offers (candidateEmployeeIds CONTAINS, createdAt DESC)` for the B2-2 listener.
+- **Rules — step 1 entry:** `attempt1` then `attempt2` (4 digits or 2 upper-case chars, written once, own pending request, live = expiry + 2 min, still-active employee) only in the same commit as `entryCounters/{uid}` +1 (`dayWrong`, `streak`; new UTC day → 1/1; locked at `dayWrong ≥ 5` or `streak ≥ 3`). R1 identity = `lastRequestId` + `lastN` (two fields instead of one `"<requestId>:<n>"` string, so the rules never parse ids); the counter rule checks that exactly that entry is written in the same commit.
+- **Rules — step 2 claim:** offer `open → claimed` (`claimedRequestId`, `claimedBy`, `claimedAt`) + request `pending → confirmed` (`matchedOfferId`, `matchedAt`) in one commit; request in the offer's candidates, same employee, same amount + bank, live, still-active employee. LAST_FOUR: an entry equals the secret and the same commit refunds exactly one (R8: `settledOfferId` = offer; `dayWrong − 1` only for an entry made today; `streak = 0` only if it is the latest entry). ONE_TAP: single candidate, no code, no counter change.
+- **Rules — ONE_TAP ❌:** offer → `owner_review` (`reviewReason = not_mine`, payer name removed); the request is not touched.
+- **Owner phone — late SMS (§3m d):** `OfferPlanner` claims the offer at publish time for the one still-claimable candidate whose earlier entry equals the code (no refund, R2); two such → `owner_review` (`ambiguous`); equal code with another offer wins (review, no auto-match). `OfferPublisher` reads `attempt1/2`, writes the claimed offer + confirms the request in the same transaction (aborts on an inconsistent plan → bounded retry). Rules re-check entry = secret and that the request's employee is still active; otherwise the publish is denied → owner review.
+- **Access calls (by reading the rules, not measured):** employee claim offer rule ≤ 7 docs, batch ≤ 9; entry batch ≤ 5; owner auto-claim offer rule ≤ 9 (limit 10 per operation, 20 per batch).
+- **Review round 1 (other AI, gpt-6.1-sol, 2026-10-26, money/fraud only):** BLOCKER accepted — a removed employee could still write an entry and be auto-matched → entries and owner auto-claim now require the request's employee to be active. SHOULD-FIX accepted — tests for one counter step covering two entries, two offers on one request, one offer on two requests. Not taken: reading connections inside the publish transaction (extra reads per payment); the rare case "removed after a correct entry, then the SMS" is denied by the rules → owner review (fail closed, nothing lost).
+- **Tests written, not run (owner order):** `OfferPlannerTest.kt` +7 (auto-match, ambiguous, equal-code wins, cancelled request, reference code); `offers-rules.test.cjs` +12 B2 tests, and the B1 isolation test changed (a listed employee may now read the offer). `node --check` syntax only.
+- **Not in B2-1:** employee UI/listener/normalization (B2-2), owner review screen (Task 7), FCM, O3, CBE, O77.
 
 ## 4. Facts checked in code (2026-10-21, read only)
 

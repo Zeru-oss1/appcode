@@ -474,23 +474,59 @@ service cloud.firestore {
                          isActiveEmployee(request.resource.data.connectionId,
                                           request.resource.data.ownerId);
 
-        // Employee may only cancel his own pending request. Owner-side status
-        // changes (matched/confirmed/rejected) arrive with Task 6/7.
+        // Employee may only cancel his own pending request, add time, write an
+        // entry (B2) or confirm it together with a claimed offer (B2). The owner
+        // may confirm it only with a late-SMS auto-matched offer (B2).
         // [+5 ደቂቃ ጨምር]: extensions 0→1→2 only, while the request is live or within
         // 2 min after it ran out (the dialog appears exactly at expiry). Same 2 min
         // as slot release, so a released slot's request can never be revived.
-        allow update: if isSignedIn() &&
-                         resource.data.employeeId == request.auth.uid &&
-                         resource.data.status == 'pending' &&
-                         request.resource.data.updatedAt == request.time &&
-                         ((request.resource.data.status == 'cancelled' &&
-                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extensions', 'updatedAt']) &&
-                           request.resource.data.extensions is int &&
-                           request.resource.data.extensions == resource.data.get('extensions', 0) + 1 &&
-                           request.resource.data.extensions <= 2 &&
-                           request.time <= resource.data.createdAt +
-                             duration.value(5 * (1 + resource.data.get('extensions', 0)) + 2, 'm')));
+        // B2 step 1 (A2): one entry, written once, counted in the same commit (R1).
+        function isEntryWrite(n) {
+          let d = request.resource.data;
+          let field = 'attempt' + string(n);
+          let c = getAfter(entryCounterPath(request.auth.uid)).data;
+          return d.diff(resource.data).affectedKeys().hasOnly([field, field + 'At', 'updatedAt']) &&
+                 !(field in resource.data) &&
+                 (n == 1 || 'attempt1' in resource.data) &&
+                 d[field] is string &&
+                 (d[field].matches('^[0-9]{4}$') || d[field].matches('^[A-Z0-9]{2}$')) &&
+                 d[field + 'At'] == request.time &&
+                 requestLive(resource.data) &&
+                 isActiveRequester(resource.data) &&
+                 c.lastRequestId == requestId && c.lastN == n;
+        }
+        // B2 step 2 / ONE_TAP / late SMS: pending → confirmed only in the commit
+        // that claims the offer naming this request (the offer rule checks the rest).
+        function isClaimConfirm(byOwner) {
+          let d = request.resource.data;
+          let o = offerPath(d.matchedOfferId);
+          return d.diff(resource.data).affectedKeys().hasOnly(['status', 'matchedOfferId', 'matchedAt', 'updatedAt']) &&
+                 d.status == 'confirmed' &&
+                 d.matchedAt == request.time &&
+                 d.matchedOfferId is string &&
+                 getAfter(o).data.status == 'claimed' &&
+                 getAfter(o).data.claimedRequestId == requestId &&
+                 (byOwner ? (!exists(o) && getAfter(o).data.get('autoMatched', false) == true)
+                          : get(o).data.status == 'open');
+        }
+        allow update: if (isSignedIn() &&
+                          resource.data.employeeId == request.auth.uid &&
+                          resource.data.status == 'pending' &&
+                          request.resource.data.updatedAt == request.time &&
+                          ((request.resource.data.status == 'cancelled' &&
+                            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['extensions', 'updatedAt']) &&
+                            request.resource.data.extensions is int &&
+                            request.resource.data.extensions == resource.data.get('extensions', 0) + 1 &&
+                            request.resource.data.extensions <= 2 &&
+                            request.time <= resource.data.createdAt +
+                              duration.value(5 * (1 + resource.data.get('extensions', 0)) + 2, 'm')) ||
+                           isEntryWrite(1) || isEntryWrite(2) ||
+                           isClaimConfirm(false))) ||
+                         (isBusinessOwner() &&
+                          resource.data.status == 'pending' &&
+                          request.resource.data.updatedAt == request.time &&
+                          isClaimConfirm(true));
 
         allow delete: if false;
       }
@@ -535,6 +571,315 @@ service cloud.firestore {
                          resource.data.employeeId == request.auth.uid &&
                          isSlotReleased() &&
                          isValidSlotWrite();
+        allow delete: if false;
+      }
+
+      // ====================================================================
+      // TASK 6 PART B1 - OFFERS (owner phone publishes; STEP4-TASK6.md §3r)
+      // An offer shares ONE matched payment with the employees whose requests
+      // fit it: amount, bank, time, mode, code kind - never phone/account/
+      // reference digits (payer name only for an open ONE_TAP). The code lives
+      // in owner-only offerSecrets. Every offer counts once in today's counter
+      // (20/50, same rule as the app's entitlements). Employee read/claim
+      // arrives with part B2; until then employees are denied everything here.
+      // ====================================================================
+      function offerPath(id) {
+        return /databases/$(database)/documents/businesses/$(businessId)/offers/$(id);
+      }
+      function offerSecretPath(id) {
+        return /databases/$(database)/documents/businesses/$(businessId)/offerSecrets/$(id);
+      }
+      function offerCounterPath() {
+        return /databases/$(database)/documents/businesses/$(businessId)/dailyCounters/offers;
+      }
+      function utcDay() {
+        return int(request.time.toMillis() / 86400000);
+      }
+      // Mirrors Entitlements.fromBusinessMap (Dart): premium only with a valid,
+      // unexpired premiumExpiresAt (or none); anything malformed = free.
+      function offerDailyLimit() {
+        let b = get(/databases/$(database)/documents/businesses/$(businessId)).data;
+        let tier = b.get('subscriptionTier', 'free');
+        let exp = b.get('premiumExpiresAt', null);
+        let premium = tier is string && tier.trim().lower() == 'premium' &&
+                      (exp == null || (exp is timestamp && exp > request.time));
+        return premium ? 50 : 20;
+      }
+      // R1: the counter written in this same batch names exactly this offer and
+      // goes up by exactly one (or starts at 1 on a new UTC day), within limit.
+      function countsThisOffer(offerId) {
+        let after = getAfter(offerCounterPath()).data;
+        let before = exists(offerCounterPath()) ? get(offerCounterPath()).data : {'day': -1, 'count': 0};
+        return after.lastOfferId == offerId &&
+               after.day == utcDay() &&
+               after.count == (before.day == utcDay() ? before.count + 1 : 1) &&
+               after.count <= offerDailyLimit();
+      }
+      function isValidNewOffer(offerId) {
+        let d = request.resource.data;
+        return d.keys().hasAll(['offerId', 'businessId', 'amountMinor', 'bank', 'paidAt', 'mode',
+                                'codeKind', 'candidateRequestIds', 'candidateEmployeeIds',
+                                'status', 'createdAt']) &&
+               d.keys().hasOnly(['offerId', 'businessId', 'amountMinor', 'bank', 'paidAt', 'mode',
+                                 'codeKind', 'candidateRequestIds', 'candidateEmployeeIds',
+                                 'status', 'createdAt', 'payerName', 'reviewReason',
+                                 'claimedRequestId', 'claimedBy', 'claimedAt', 'autoMatched']) &&
+               d.offerId == offerId &&
+               offerId.matches('^[0-9a-f]{64}$') &&
+               d.businessId == businessId &&
+               d.amountMinor is int && d.amountMinor >= 1000 && d.amountMinor <= 5000000 &&
+               d.bank in ['telebirr', 'cbe', 'awash', 'dashen', 'boa'] &&
+               d.paidAt is timestamp &&
+               d.paidAt <= request.time + duration.value(5, 'm') &&
+               d.paidAt >= request.time - duration.value(1, 'd') &&
+               d.mode in ['one_tap', 'last_four'] &&
+               d.codeKind in ['phone', 'reference'] &&
+               d.candidateRequestIds is list && d.candidateRequestIds.size() >= 1 && d.candidateRequestIds.size() <= 10 &&
+               d.candidateEmployeeIds is list && d.candidateEmployeeIds.size() >= 1 && d.candidateEmployeeIds.size() <= 10 &&
+               d.status in ['open', 'owner_review', 'claimed'] &&
+               d.createdAt == request.time &&
+               (!('payerName' in d) ||
+                (d.mode == 'one_tap' && d.status == 'open' && d.payerName is string &&
+                 d.payerName.size() > 0 && d.payerName.size() <= 60)) &&
+               (d.mode == 'last_four' || d.status == 'open') &&
+               (d.status == 'owner_review') == ('reviewReason' in d) &&
+               (!('reviewReason' in d) || d.reviewReason in ['equal_code', 'ambiguous']) &&
+               (d.status == 'claimed' ? isOwnerAutoClaim(offerId) :
+                 !d.keys().hasAny(['claimedRequestId', 'claimedBy', 'claimedAt', 'autoMatched'])) &&
+               existsAfter(offerSecretPath(offerId));
+      }
+
+      // ====================================================================
+      // TASK 6 PART B2-1 - EMPLOYEE CLAIMS (STEP4-TASK6.md §3r, R1/R2/R5/R8)
+      // Step 1: an entry (attempt1/attempt2) is written once on the employee's
+      // own request, counted in entryCounters in the same commit.
+      // Step 2: claim = offer open → claimed + request pending → confirmed
+      // (+ one refund for LAST_FOUR) in one commit; first claim wins.
+      // ====================================================================
+      function requestPath(id) {
+        return /databases/$(database)/documents/businesses/$(businessId)/paymentRequests/$(id);
+      }
+      function entryCounterPath(uid) {
+        return /databases/$(database)/documents/businesses/$(businessId)/entryCounters/$(uid);
+      }
+      // Same window as the paymentRequests update rule: expiry + 2 min.
+      function requestLive(req) {
+        return request.time <= req.createdAt + duration.value(5 * (1 + req.get('extensions', 0)) + 2, 'm');
+      }
+      function entryEquals(req, code) {
+        return code is string && code.size() > 0 &&
+               (req.get('attempt1', '') == code || req.get('attempt2', '') == code);
+      }
+      // Copy of paymentRequests' isActiveEmployee (functions of a nested match
+      // are not visible here): the caller still works for this shop.
+      function isActiveRequester(req) {
+        let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
+        return conn.status == 'accepted' &&
+               conn.employeeUid == request.auth.uid &&
+               conn.employeePhoneNumber == request.auth.token.phone_number &&
+               conn.ownerUid == req.ownerId &&
+               conn.ownerBusinessId == businessId &&
+               get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == req.ownerId;
+      }
+      // The request's employee (not the caller) still works for this shop.
+      function isRequesterStillActive(req) {
+        let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
+        return conn.status == 'accepted' &&
+               conn.employeeUid == req.employeeId &&
+               conn.ownerUid == req.ownerId &&
+               conn.ownerBusinessId == businessId;
+      }
+      // §3m d late SMS: the owner phone creates the offer already claimed for the
+      // one request whose earlier entry equals the code (no refund, R2). A removed
+      // employee is denied here too → the publish is refused → owner review.
+      function isOwnerAutoClaim(offerId) {
+        let d = request.resource.data;
+        let rid = d.claimedRequestId;
+        let req = get(requestPath(rid)).data;
+        let reqAfter = getAfter(requestPath(rid)).data;
+        return d.keys().hasAll(['claimedRequestId', 'claimedBy', 'claimedAt', 'autoMatched']) &&
+               d.autoMatched == true &&
+               d.claimedAt == request.time &&
+               rid is string && rid in d.candidateRequestIds &&
+               d.claimedBy == req.employeeId && d.claimedBy in d.candidateEmployeeIds &&
+               req.status == 'pending' &&
+               req.amountMinor == d.amountMinor && req.bank == d.bank &&
+               requestLive(req) &&
+               reqAfter.status == 'confirmed' && reqAfter.matchedOfferId == offerId &&
+               isRequesterStillActive(req) &&
+               entryEquals(req, getAfter(offerSecretPath(offerId)).data.code);
+      }
+      // R8: the claim refunds exactly the matching entry: dayWrong − 1 only if
+      // that entry was made today, streak = 0 only if it is the latest entry.
+      function codeClaimSettles(offerId, rid, req) {
+        let code = get(offerSecretPath(offerId)).data.code;
+        let n = req.get('attempt2', '') == code ? 2 : 1;
+        let at = n == 2 ? req.attempt2At : req.attempt1At;
+        let before = get(entryCounterPath(request.auth.uid)).data;
+        let after = getAfter(entryCounterPath(request.auth.uid)).data;
+        return entryEquals(req, code) &&
+               after.settledOfferId == offerId &&
+               after.day == before.day &&
+               after.lastRequestId == before.lastRequestId &&
+               after.lastN == before.lastN &&
+               after.dayWrong == ((int(at.toMillis() / 86400000) == utcDay() && before.day == utcDay())
+                                  ? before.dayWrong - 1 : before.dayWrong) &&
+               after.streak == ((before.lastRequestId == rid && before.lastN == n) ? 0 : before.streak);
+      }
+      function isEmployeeClaim(offerId) {
+        let o = resource.data;
+        let d = request.resource.data;
+        let rid = d.claimedRequestId;
+        let req = get(requestPath(rid)).data;
+        let reqAfter = getAfter(requestPath(rid)).data;
+        return o.status == 'open' &&
+               d.diff(o).affectedKeys().hasOnly(['status', 'claimedRequestId', 'claimedBy', 'claimedAt', 'updatedAt']) &&
+               d.status == 'claimed' &&
+               d.claimedBy == request.auth.uid &&
+               d.claimedAt == request.time &&
+               d.updatedAt == request.time &&
+               rid is string && rid in o.candidateRequestIds &&
+               request.auth.uid in o.candidateEmployeeIds &&
+               req.employeeId == request.auth.uid &&
+               req.status == 'pending' &&
+               req.amountMinor == o.amountMinor && req.bank == o.bank &&
+               requestLive(req) &&
+               reqAfter.status == 'confirmed' && reqAfter.matchedOfferId == offerId &&
+               isActiveRequester(req) &&
+               (o.mode == 'one_tap' ? o.candidateRequestIds.size() == 1 : codeClaimSettles(offerId, rid, req));
+      }
+      // ONE_TAP [❌ የእኔ አይደለም]: offer → owner review, name removed. The
+      // request is NOT touched: it stays pending for the employee's own payment.
+      function isEmployeeReject() {
+        let o = resource.data;
+        let d = request.resource.data;
+        let req = get(requestPath(o.candidateRequestIds[0])).data;
+        return o.status == 'open' && o.mode == 'one_tap' &&
+               request.auth.uid in o.candidateEmployeeIds &&
+               d.diff(o).affectedKeys().hasOnly(['status', 'reviewReason', 'payerName', 'updatedAt']) &&
+               d.status == 'owner_review' && d.reviewReason == 'not_mine' &&
+               !('payerName' in d) &&
+               d.updatedAt == request.time &&
+               req.employeeId == request.auth.uid &&
+               isActiveRequester(req);
+      }
+      // Owner may only make an OPEN offer safer: ONE_TAP → LAST_FOUR (name
+      // removed) and/or → owner_review (equal code). Never back, never other fields.
+      function isOwnerOfferUpdate() {
+        let d = request.resource.data;
+        return resource.data.status == 'open' &&
+               d.diff(resource.data).affectedKeys().hasOnly(['mode', 'payerName', 'status', 'reviewReason', 'updatedAt']) &&
+               d.updatedAt == request.time &&
+               d.mode == 'last_four' &&
+               !('payerName' in d) &&
+               ((d.status == 'open' && !('reviewReason' in d)) ||
+                (d.status == 'owner_review' && d.reviewReason == 'equal_code'));
+      }
+
+      match /offers/{offerId} {
+        // B2: an employee reads only offers that name him (no digits in an offer).
+        allow get: if isBusinessOwner() ||
+                      (isSignedIn() && request.auth.uid in resource.data.candidateEmployeeIds);
+        allow list: if isBusinessOwner() ||
+                       (isSignedIn() && request.query.limit <= 10 &&
+                        request.auth.uid in resource.data.candidateEmployeeIds);
+        allow create: if isBusinessOwner() && isValidNewOffer(offerId) && countsThisOffer(offerId);
+        allow update: if (isBusinessOwner() && isOwnerOfferUpdate()) ||
+                         (isSignedIn() && (isEmployeeClaim(offerId) || isEmployeeReject()));
+        allow delete: if false;
+      }
+
+      // Owner-only code (4 digits or 2 characters), created together with its
+      // offer, never changed.
+      match /offerSecrets/{offerId} {
+        allow read: if isBusinessOwner();
+        allow create: if isBusinessOwner() &&
+                         request.resource.data.keys().hasOnly(['kind', 'code']) &&
+                         request.resource.data.keys().hasAll(['kind', 'code']) &&
+                         request.resource.data.code is string &&
+                         ((request.resource.data.kind == 'phone' &&
+                           request.resource.data.code.matches('^[0-9]{4}$')) ||
+                          (request.resource.data.kind == 'reference' &&
+                           request.resource.data.code.matches('^[A-Z0-9]{2}$'))) &&
+                         !exists(offerPath(offerId)) &&
+                         existsAfter(offerPath(offerId)) &&
+                         getAfter(offerPath(offerId)).data.codeKind == request.resource.data.kind;
+        allow update, delete: if false;
+      }
+
+      // R1: today's offer counter; written only together with the new offer it names.
+      match /dailyCounters/{counterId} {
+        allow read: if isBusinessOwner();
+        allow create, update: if isBusinessOwner() &&
+                                 counterId == 'offers' &&
+                                 request.resource.data.keys().hasOnly(['day', 'count', 'lastOfferId', 'updatedAt']) &&
+                                 request.resource.data.keys().hasAll(['day', 'count', 'lastOfferId', 'updatedAt']) &&
+                                 request.resource.data.day is int &&
+                                 request.resource.data.count is int &&
+                                 request.resource.data.updatedAt == request.time &&
+                                 request.resource.data.lastOfferId is string &&
+                                 !exists(offerPath(request.resource.data.lastOfferId)) &&
+                                 existsAfter(offerPath(request.resource.data.lastOfferId));
+        allow delete: if false;
+      }
+
+      // R3/R9: recent offer ids per amount + bank (owner phone's serialization
+      // point; equal-code check). Owner-only, bounded.
+      match /offerIndex/{indexKey} {
+        allow read: if isBusinessOwner();
+        allow create, update: if isBusinessOwner() &&
+                                 request.resource.data.keys().hasOnly(['entries', 'overflowUntil', 'updatedAt']) &&
+                                 request.resource.data.keys().hasAll(['entries', 'updatedAt']) &&
+                                 request.resource.data.entries is list &&
+                                 request.resource.data.entries.size() <= 10 &&
+                                 request.resource.data.updatedAt == request.time &&
+                                 (!('overflowUntil' in request.resource.data) ||
+                                  request.resource.data.overflowUntil is timestamp);
+        allow delete: if false;
+      }
+
+      // B2 (§3q, R1/R2/R8): wrong entries counted by the rules, never by the phone.
+      // Every entry is +1 (5 a UTC day or 3 in a row → locked until the next day);
+      // a successful LAST_FOUR claim refunds exactly one (checked in the offer rule).
+      match /entryCounters/{uid} {
+        function isEntryCount(before) {
+          let d = request.resource.data;
+          let sameDay = before.day == utcDay();
+          let field = 'attempt' + string(d.lastN);
+          let rb = get(requestPath(d.lastRequestId)).data;
+          let ra = getAfter(requestPath(d.lastRequestId)).data;
+          return d.keys().hasAll(['day', 'dayWrong', 'streak', 'lastRequestId', 'lastN', 'updatedAt']) &&
+                 d.keys().hasOnly(['day', 'dayWrong', 'streak', 'lastRequestId', 'lastN', 'settledOfferId', 'updatedAt']) &&
+                 d.updatedAt == request.time &&
+                 d.day == utcDay() &&
+                 d.lastN in [1, 2] &&
+                 d.lastRequestId is string && d.lastRequestId.size() > 0 &&
+                 !(d.lastRequestId == before.lastRequestId && d.lastN == before.lastN) &&
+                 (!sameDay || (before.dayWrong < 5 && before.streak < 3)) &&
+                 d.dayWrong == (sameDay ? before.dayWrong + 1 : 1) &&
+                 d.streak == (sameDay ? before.streak + 1 : 1) &&
+                 d.get('settledOfferId', null) == before.get('settledOfferId', null) &&
+                 ra.employeeId == request.auth.uid &&
+                 !(field in rb) && (field in ra);
+        }
+        // Only together with a LAST_FOUR offer this caller claims in the same commit.
+        function isSettlement() {
+          let d = request.resource.data;
+          let o = offerPath(d.settledOfferId);
+          return d.diff(resource.data).affectedKeys().hasOnly(['dayWrong', 'streak', 'settledOfferId', 'updatedAt']) &&
+                 d.updatedAt == request.time &&
+                 d.settledOfferId is string &&
+                 get(o).data.status == 'open' &&
+                 getAfter(o).data.status == 'claimed' &&
+                 getAfter(o).data.claimedBy == request.auth.uid &&
+                 getAfter(o).data.mode == 'last_four';
+        }
+        allow get: if isSignedIn() && (uid == request.auth.uid || isBusinessOwner());
+        allow list: if false;
+        allow create: if isSignedIn() && uid == request.auth.uid &&
+                         isEntryCount({'day': -1, 'dayWrong': 0, 'streak': 0, 'lastRequestId': '', 'lastN': 0});
+        allow update: if isSignedIn() && uid == request.auth.uid &&
+                         (isEntryCount(resource.data) || isSettlement());
         allow delete: if false;
       }
     }

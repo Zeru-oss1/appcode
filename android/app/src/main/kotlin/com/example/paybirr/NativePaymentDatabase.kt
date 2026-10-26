@@ -28,7 +28,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 9 // 9: Task 6 part A match columns + bank_event_time
+        private const val DATABASE_VERSION = 10 // 10: Task 6 part B1 offer columns; 9: part A match columns
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -61,6 +61,25 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         // rebuilt in server time even if the phone clock is changed before matching.
         const val COL_CAPTURE_ELAPSED = "capture_elapsed"
         const val COL_CAPTURE_BOOT = "capture_boot"
+
+        // Task 6 part B1 (v10): what the owner phone published for a ONE_TAP / LAST_FOUR row.
+        const val COL_MATCH_CANDIDATES = "match_candidates" // "reqId:empId,…" (≤ 10), from part A
+        const val COL_MATCH_PAID_AT = "match_paid_at" // payment time, server ms, from part A
+        const val COL_OFFER_ID = "offer_id"
+        const val COL_OFFER_STATE = "offer_state" // null = not published yet; else OFFER_*
+        const val COL_OFFER_ATTEMPTS = "offer_attempts"
+        const val COL_OFFER_NEXT_AT = "offer_next_at" // phone ms; when a RETRY publish runs again
+
+        const val OFFER_OPEN = "open"
+        const val OFFER_REVIEW = "owner_review"
+        const val OFFER_CLAIMED = "claimed"
+        const val OFFER_PUBLISHED = "published" // existed already, status unreadable
+        const val OFFER_LATE = "late" // no candidate request still claimable → owner review
+        const val OFFER_NO_CODE = "no_code"
+        const val OFFER_OVERFLOW = "overflow"
+        const val OFFER_DENIED = "denied" // rules refused (e.g. daily limit) → owner review
+        const val OFFER_RETRY = "retry"
+        const val OFFER_FAILED = "failed" // gave up after bounded retries → owner review
 
         // v6 (2026-10-25). v5's "matched"/"suggested" were never written on a device; any such
         // row is simply final, like every non-null status except RETRY.
@@ -182,7 +201,13 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 $COL_MATCH_ATTEMPTS INTEGER NOT NULL DEFAULT 0,
                 $COL_MATCH_NEXT_AT  INTEGER,
                 $COL_CAPTURE_ELAPSED INTEGER,
-                $COL_CAPTURE_BOOT   INTEGER
+                $COL_CAPTURE_BOOT   INTEGER,
+                $COL_MATCH_CANDIDATES TEXT,
+                $COL_MATCH_PAID_AT  INTEGER,
+                $COL_OFFER_ID       TEXT,
+                $COL_OFFER_STATE    TEXT,
+                $COL_OFFER_ATTEMPTS INTEGER NOT NULL DEFAULT 0,
+                $COL_OFFER_NEXT_AT  INTEGER
             )
         """.trimIndent())
 
@@ -191,6 +216,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         db.execSQL("CREATE INDEX idx_auth ON $TABLE_EVENTS($COL_AUTH_UID)")
         db.execSQL("CREATE INDEX idx_created ON $TABLE_EVENTS($COL_CREATED_AT DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_match ON $TABLE_EVENTS($COL_MATCH_STATUS)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_offer ON $TABLE_EVENTS($COL_OFFER_STATE)")
 
         // processed_transactions table
         db.execSQL("""
@@ -242,6 +268,21 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_match ON $TABLE_EVENTS($COL_MATCH_STATUS)")
             db.execSQL("UPDATE $TABLE_EVENTS SET $COL_MATCH_STATUS = '$MATCH_LEGACY' WHERE $COL_MATCH_STATUS IS NULL")
             Log.d(TAG, "✅ v9 match columns added")
+        }
+        if (oldVersion < 10) {
+            addColumnIfMissing(db, "$COL_MATCH_CANDIDATES TEXT")
+            addColumnIfMissing(db, "$COL_MATCH_PAID_AT INTEGER")
+            addColumnIfMissing(db, "$COL_OFFER_ID TEXT")
+            addColumnIfMissing(db, "$COL_OFFER_STATE TEXT")
+            addColumnIfMissing(db, "$COL_OFFER_ATTEMPTS INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "$COL_OFFER_NEXT_AT INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_offer ON $TABLE_EVENTS($COL_OFFER_STATE)")
+            // Rows decided by part A before v10 have no candidates: never published (owner review).
+            db.execSQL(
+                "UPDATE $TABLE_EVENTS SET $COL_OFFER_STATE = '$OFFER_LATE' WHERE $COL_OFFER_STATE IS NULL AND " +
+                    "$COL_MATCH_STATUS IN ('$MATCH_ONE_TAP', '$MATCH_LAST_FOUR')"
+            )
+            Log.d(TAG, "✅ v10 offer columns added")
         }
     }
 
@@ -536,6 +577,71 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Part B1: ONE_TAP / LAST_FOUR rows not yet published (or whose RETRY time has come),
+     * oldest payment first. Bounded by [limit].
+     */
+    fun getRowsToPublish(businessId: String, authUid: String, nowMs: Long, limit: Int): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        return try {
+            val cursor = readableDatabase.query(
+                TABLE_EVENTS,
+                arrayOf(
+                    COL_ID, COL_AMOUNT, COL_PROVIDER, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
+                    COL_MATCH_STATUS, COL_MATCH_CANDIDATES, COL_MATCH_PAID_AT, COL_OFFER_ATTEMPTS,
+                ),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS IN (?, ?) AND " +
+                    "($COL_OFFER_STATE IS NULL OR ($COL_OFFER_STATE = ? AND ($COL_OFFER_NEXT_AT IS NULL OR $COL_OFFER_NEXT_AT <= ?)))",
+                arrayOf(businessId, authUid, MATCH_ONE_TAP, MATCH_LAST_FOUR, OFFER_RETRY, nowMs.toString()),
+                null, null,
+                "$COL_MATCH_PAID_AT ASC",
+                limit.toString()
+            )
+            cursorToMapList(cursor)
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_ROWS_QUERY_FAILED error=${e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    /** Earliest phone time a RETRY publish is due, or null. */
+    fun nextOfferRetryAt(businessId: String, authUid: String): Long? {
+        if (businessId.isBlank() || authUid.isBlank()) return null
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT MIN($COL_OFFER_NEXT_AT) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND " +
+                    "$COL_AUTH_UID = ? AND $COL_OFFER_STATE = ?",
+                arrayOf(businessId, authUid, OFFER_RETRY)
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_NEXT_RETRY_QUERY_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /**
+     * Stores one publish result. Only a row not yet published (or in RETRY) is changed, so a
+     * late result of an overlapping run can never overwrite a final state. Returns true if saved.
+     */
+    fun saveOfferResult(id: String, offerId: String?, state: String, attempts: Int, nextAtMs: Long?): Boolean {
+        return try {
+            val cv = ContentValues().apply {
+                put(COL_OFFER_ID, offerId)
+                put(COL_OFFER_STATE, state)
+                put(COL_OFFER_ATTEMPTS, attempts)
+                put(COL_OFFER_NEXT_AT, nextAtMs)
+            }
+            writableDatabase.update(
+                TABLE_EVENTS, cv,
+                "$COL_ID = ? AND ($COL_OFFER_STATE IS NULL OR $COL_OFFER_STATE = ?)",
+                arrayOf(id, OFFER_RETRY)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** Request ids already given to a local payment of this owner (one request = one payment). */
     fun getTakenRequestIds(businessId: String, authUid: String, sinceCreatedMs: Long): Set<String> {
         if (businessId.isBlank() || authUid.isBlank()) return emptySet()
@@ -659,6 +765,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         employeeId: String?,
         attempts: Int,
         nextAtMs: Long?,
+        candidates: String? = null,
+        paidAtMs: Long? = null,
     ): Boolean {
         val db = writableDatabase
         db.beginTransaction()
@@ -681,6 +789,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 put(COL_MATCH_EMPLOYEE_ID, employeeId)
                 put(COL_MATCH_ATTEMPTS, attempts)
                 put(COL_MATCH_NEXT_AT, nextAtMs)
+                put(COL_MATCH_CANDIDATES, candidates)
+                put(COL_MATCH_PAID_AT, paidAtMs)
             }
             val updated = db.update(
                 TABLE_EVENTS, cv,

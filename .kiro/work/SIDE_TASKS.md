@@ -18,7 +18,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.** If two issues look alike — both stay, linked through `Note`.
-2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-10-16** the highest used is `O55` (in `QUICK_TASKS.md`), so the next free is **`O56`** · `S8` · `R7`. An existing number is never reused.
+2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-10-26** the highest used is `O78` (in this file), so the next free is **`O79`** · `S9` · `R8`. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` in this document are **not the same** as `S1-1`…`S2-10` (= Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md). Do not run a global find-and-replace.
 5. `O24` is **unused** (withdrawn 2026-10-11, unverified).
@@ -184,6 +184,8 @@
 - [ ] **O76** ⏸️ V2 | Order: 76 | Found in: external critic of Task 6 part A (owner-supplied) | Date: 2026-10-23
       Show the chosen bank on the employee pending card (and keep it after restore): `lib/models/payment_request.dart` / `pending_payment.dart` do not read `bank`. No data loss — Firestore keeps `bank`, matching reads it there. Note: UX only → V2 by owner rule (not money/security/crash) → [STEP4-TASK6](STEP4-TASK6.md) §3d
       **Status 2026-10-23 — owner: not V2, needed for V1; code written (not tested):** `PaymentRequest.bank` read on restore, `PendingPayment.bank`, card shows "amount · bank" → [STEP4-TASK6](STEP4-TASK6.md) §3e
+- [ ] **O78** ⏸️ V2 🟡 | Order: 78 | Found in: Step 4 / Task 6 part B1 review round 2 | Date: 2026-10-26
+      `OfferPlanner.offerId` = sha256(businessId|reference) has no secret. Once B2 lets employees read `offers`, they can see the document id (SDK/REST with their own login) and they know `businessId`; a Telebirr reference has ~8 unknown characters (36^8 ≈ 2.8 × 10^12 — minutes on one gaming GPU), so the full reference — and with it a REFERENCE code — can be recovered offline; wrong-entry limits do not help against offline guessing. Only `codeKind = reference` offers (SMS without a payer number) are affected; phone/account codes are not in the id. Note: owner + external review 2026-10-26: not built in V1 (approved design; Telebirr and CBE samples always show a payer number). Revisit before launch if reference-code offers appear on devices. Cheapest fix if needed: random offer id saved in SQLite before the first publish (no key doc, no extra Firestore reads; check the two-owner-device case) → [STEP4-TASK6](STEP4-TASK6.md) §7c
 
 ---
 

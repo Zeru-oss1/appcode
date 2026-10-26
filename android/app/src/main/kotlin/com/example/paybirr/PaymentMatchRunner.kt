@@ -89,7 +89,23 @@ object PaymentMatchRunner {
         authUid: String,
     ): RunResult {
         return try {
-            runLock.withLock { runInternal(context, firestore, sqliteDb, businessId, authUid) }
+            runLock.withLock {
+                val matched = try {
+                    runInternal(context, firestore, sqliteDb, businessId, authUid)
+                } catch (e: CancellationException) {
+                    if (e is TimeoutCancellationException) RunResult(0, true, failed = true) else throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "MATCH_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNDECIDED")
+                    RunResult(0, true, failed = true)
+                }
+                // Part B1: publish what this and earlier runs decided (same lock: one writer).
+                val published = OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
+                RunResult(
+                    matched.decided + published.saved,
+                    matched.more || published.more,
+                    matched.failed || published.failed,
+                )
+            }
         } catch (e: TimeoutCancellationException) {
             Log.w(TAG, "MATCH_RUN_TIMEOUT action=KEEP_UNDECIDED")
             RunResult(0, true, failed = true)
@@ -260,14 +276,24 @@ object PaymentMatchRunner {
             counts[decision.outcome.ordinal]++
             val attempts = row.attempts + 1
             val saved = when (decision.outcome) {
-                PaymentMatcher.Outcome.ONE_TAP -> {
-                    val request = decision.request ?: continue
-                    sqliteDb.saveMatchDecision(
-                        row.id, NativePaymentDatabase.MATCH_ONE_TAP, request.requestId, request.employeeId, attempts, null,
-                    )
+                PaymentMatcher.Outcome.ONE_TAP, PaymentMatcher.Outcome.LAST_FOUR -> {
+                    val candidates = decision.candidates.map { OfferPlanner.Candidate(it.requestId, it.employeeId) }
+                    if (candidates.isEmpty() || candidates.size > OfferPlanner.MAX_CANDIDATES) {
+                        // More fitting requests than an offer can name → owner review (fail closed).
+                        sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_CONFLICT, null, null, attempts, null)
+                    } else if (decision.outcome == PaymentMatcher.Outcome.ONE_TAP) {
+                        val request = decision.request ?: continue
+                        sqliteDb.saveMatchDecision(
+                            row.id, NativePaymentDatabase.MATCH_ONE_TAP, request.requestId, request.employeeId, attempts, null,
+                            OfferPlanner.encodeCandidates(candidates), paidAt,
+                        )
+                    } else {
+                        sqliteDb.saveMatchDecision(
+                            row.id, NativePaymentDatabase.MATCH_LAST_FOUR, null, null, attempts, null,
+                            OfferPlanner.encodeCandidates(candidates), paidAt,
+                        )
+                    }
                 }
-                PaymentMatcher.Outcome.LAST_FOUR ->
-                    sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_LAST_FOUR, null, null, attempts, null)
                 PaymentMatcher.Outcome.LATE ->
                     sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_LATE, null, null, attempts, null)
                 PaymentMatcher.Outcome.AWAIT_EXTENSION -> {
@@ -336,7 +362,7 @@ object PaymentMatchRunner {
         BankEventTime.paymentTime(arrivalServerMs(row, clock), row.bankTimeMs, row.bank)
 
     /** Server time minus phone time, from a fresh ID token's issue time (no Firestore read). */
-    private suspend fun serverOffsetMs(authUid: String): Long? {
+    internal suspend fun serverOffsetMs(authUid: String): Long? {
         return try {
             val user = FirebaseAuth.getInstance().currentUser ?: return null
             if (user.uid != authUid) return null
