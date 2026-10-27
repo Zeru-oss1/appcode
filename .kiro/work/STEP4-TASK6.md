@@ -384,6 +384,16 @@ Owner (2026-10-26): continue with B2-2 under all rules; money/critical reviews b
 - **Found, not fixed (registered):** O79 demo long-press confirm still on the employee card; O80 stale header status of this file.
 - **O79 + O80 done in code (2026-10-26, owner: "do what must be done, then tell me"):** long-press demo confirm removed from the employee card (`onDemoConfirm`, `_confirmPayment`, `_confirming`); the only way to show "ተረጋግጧል" is now a server-confirmed claim. Header status line above corrected. Not run, not phone-tested.
 
+## 7f. First owner phone test of Part B — findings + HANDOFF (2026-10-27)
+
+- **Applied by owner:** all diffs up to O79/O80, pushed to `main` (`85573b7` = identical to the AI's code). Rules + indexes deployed (Console: `offers`, `paymentRequests` indexes Enabled).
+- **Found 1 — two shops:** the employee had accepted an invitation of the owner's 2nd business doc; requests went to the other shop → never matched (Rule 18, by design). Owner re-invited in "Ab shop" → requests now land in the right shop.
+- **Found 2 — phone date wrong:** Telebirr SMS said 26/10 12:13:59, the owner phone said 27/10 12:14:08 → bank time 24 h off arrival → `BankEventTime` SUSPECT → owner review, no offer (owner rule 2026-10-23 works as designed). Owner fixed date/time → **payment reached the employee** (first end-to-end success, 2026-10-27).
+- **Open A — DELAY (owner: customer waits too long):** suspected cause (code read, NOT proven): `PaymentMatchWorker` is a plain OneTimeWork (no `setExpedited`, unlike `FirestoreSyncWorker`), so Android/WorkManager may defer it (Tecno/Infinix battery savers). Owner log showed no `PaybirrMatch`/`PaybirrOffer` line for 5 min after capture. Other time costs per run: forced ID-token refresh (`serverOffsetMs`), requests query, employee-count query, then one publish transaction. Next AI: measure with logcat timestamps first, then propose a fix to the owner (e.g. expedited match work).
+- **Open B — no pop-up (owner):** the employee sees only the card button `💰 ክፍያ ደርሷል · ያረጋግጡ`; the owner wants the offer dialog to open by itself when an offer arrives. UX change → owner approval of the exact behaviour first.
+- **Open C — other UI issues:** owner noticed several; not yet listed. Register them (QUICK/SIDE) before fixing.
+- **Not yet tested on phone:** see PROGRESS row 2026-10-27.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
