@@ -34,6 +34,9 @@ object OfferPublisher {
     private const val BASE_BACKOFF_MS = 15_000L
     private const val MAX_BACKOFF_MS = 120_000L
     private const val MAX_PAYER_NAME = 60
+    // Requests named by earlier offers, read to tell live competitors from closed ones
+    // (owner 2026-10-29). Over budget → unread → treated as live (fail closed).
+    private const val MAX_OTHER_REQUEST_READS = 10
 
     class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false)
 
@@ -224,26 +227,13 @@ object OfferPublisher {
             if (entry.offerId == new.offerId || existing.containsKey(entry.offerId)) continue
             val o = t.get(refs.offerDoc(entry.offerId))
             if (!o.exists()) continue
-            val s = t.get(refs.secretDoc(entry.offerId))
-            existing[entry.offerId] = OfferPlanner.ExistingOffer(
-                entry.offerId, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
-            )
+            existing[entry.offerId] = toExisting(entry.offerId, o, t.get(refs.secretDoc(entry.offerId)))
         }
         val requests = HashMap<String, OfferPlanner.RemoteRequest>()
         for (c in new.candidates.distinctBy { it.requestId }.take(OfferPlanner.MAX_CANDIDATES)) {
-            val r = t.get(refs.requestDoc(c.requestId))
-            if (!r.exists()) continue
-            requests[c.requestId] = OfferPlanner.RemoteRequest(
-                requestId = c.requestId,
-                employeeId = r.getString("employeeId"),
-                status = r.getString("status"),
-                amountMinor = r.get("amountMinor") as? Long,
-                bank = r.getString("bank"),
-                createdAtMs = r.getTimestamp("createdAt")?.toDate()?.time,
-                extensions = ((r.get("extensions") as? Long) ?: 0L).toInt(),
-                attempts = listOfNotNull(r.getString("attempt1"), r.getString("attempt2")),
-            )
+            requests[c.requestId] = toRemote(c.requestId, t.get(refs.requestDoc(c.requestId)))
         }
+        readOtherRequests(t, refs, existing.values, requests)
         val day = counterSnap.get("day") as? Long
         val count = counterSnap.get("count") as? Long
         val counter = if (counterSnap.exists() && day != null && count != null) OfferPlanner.Counter(day, count) else null
@@ -345,6 +335,47 @@ object OfferPublisher {
         "updatedAt" to FieldValue.serverTimestamp(),
     )
 
+    private fun toExisting(id: String, o: DocumentSnapshot, s: DocumentSnapshot) = OfferPlanner.ExistingOffer(
+        id, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
+        (o.get("candidateRequestIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+    )
+
+    /** A missing request becomes all-null fields: never claimable, never live. */
+    private fun toRemote(id: String, r: DocumentSnapshot): OfferPlanner.RemoteRequest =
+        if (!r.exists()) {
+            OfferPlanner.RemoteRequest(id, null, null, null, null, null, 0)
+        } else {
+            OfferPlanner.RemoteRequest(
+                requestId = id,
+                employeeId = r.getString("employeeId"),
+                status = r.getString("status"),
+                amountMinor = r.get("amountMinor") as? Long,
+                bank = r.getString("bank"),
+                createdAtMs = r.getTimestamp("createdAt")?.toDate()?.time,
+                extensions = ((r.get("extensions") as? Long) ?: 0L).toInt(),
+                attempts = listOfNotNull(r.getString("attempt1"), r.getString("attempt2")),
+            )
+        }
+
+    /** Requests of earlier open / review offers, by id, within [MAX_OTHER_REQUEST_READS]. */
+    private fun readOtherRequests(
+        t: Transaction,
+        refs: Refs,
+        offers: Collection<OfferPlanner.ExistingOffer>,
+        into: MutableMap<String, OfferPlanner.RemoteRequest>,
+    ) {
+        var reads = 0
+        for (o in offers) {
+            if (o.status != OfferPlanner.STATUS_OPEN && o.status != OfferPlanner.STATUS_REVIEW) continue
+            for (id in o.candidateRequestIds) {
+                if (into.containsKey(id) || id.isBlank() || id.contains('/')) continue
+                if (reads >= MAX_OTHER_REQUEST_READS) return
+                into[id] = toRemote(id, t.get(refs.requestDoc(id)))
+                reads++
+            }
+        }
+    }
+
     private fun readEntries(index: DocumentSnapshot): List<OfferPlanner.IndexEntry> {
         if (!index.exists()) return emptyList()
         val raw = index.get("entries") as? List<*> ?: return emptyList()
@@ -398,13 +429,12 @@ object OfferPublisher {
                     for (entry in OfferPlanner.liveEntries(entries, serverNow)) {
                         val o = t.get(refs.offerDoc(entry.offerId))
                         if (o.exists()) {
-                            val s = t.get(refs.secretDoc(entry.offerId))
-                            existing[entry.offerId] = OfferPlanner.ExistingOffer(
-                                entry.offerId, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
-                            )
+                            existing[entry.offerId] = toExisting(entry.offerId, o, t.get(refs.secretDoc(entry.offerId)))
                         }
                     }
-                    val plan = OfferPlanner.safetyDowngrade(entries, existing, code, serverNow)
+                    val requests = HashMap<String, OfferPlanner.RemoteRequest>()
+                    readOtherRequests(t, refs, existing.values, requests)
+                    val plan = OfferPlanner.safetyDowngrade(entries, existing, code, serverNow, requests)
                     for (id in plan.downgrade) t.update(refs.offerDoc(id), downgradeFields())
                     for (id in plan.review) {
                         t.update(

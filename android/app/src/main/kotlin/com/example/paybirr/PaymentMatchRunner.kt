@@ -11,6 +11,8 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -49,10 +51,16 @@ object PaymentMatchRunner {
     private const val MAX_CLUSTER_SPAN_MS = 2L * 60L * 60L * 1000L
 
 
-    // A request may be sent up to the grace AFTER the payment: look once more after it.
-    private const val RECHECK_DELAY_MS = PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 30_000L
+    // A request may be sent up to the grace AFTER the payment: first check + the F2 rechecks
+    // (PaymentMatcher.NO_CANDIDATE_RECHECKS_MS) + 2 spare, so a clock re-reading never ends the
+    // window early; the time window is the real bound, this only stops a pathological loop.
+    private val MAX_ATTEMPTS = 1 + PaymentMatcher.NO_CANDIDATE_RECHECKS_MS.size + 2
     private const val RECHECK_MARGIN_MS = 15_000L
-    private const val MAX_ATTEMPTS = 2
+
+    // F3: one forced ID-token refresh serves the match run, the publish step and the
+    // rechecks of the next few minutes.
+    private const val CLOCK_CACHE_MS = 5L * 60L * 1000L
+    @Volatile private var clockSample: ServerClockSample? = null
 
     // AWAIT_EXTENSION rechecks: each request can open at most 2 [+5] decisions, so a few
     // checks suffice; afterwards the row goes to owner review (never loops).
@@ -119,7 +127,7 @@ object PaymentMatchRunner {
 
     /**
      * When the next run should start (phone ms), or null for "wait for the next payment".
-     * Bounded: a continuation needs progress, and RETRY rows become final after 2 checks.
+     * Bounded: a continuation needs progress, and RETRY rows become final after a few checks.
      */
     fun nextRunAt(result: RunResult, nextRetryAt: Long?, nowMs: Long): Long? = when {
         result.decided > 0 && result.more -> nowMs + CONTINUE_DELAY_MS
@@ -218,15 +226,22 @@ object PaymentMatchRunner {
 
         // What the request query can see: requests created up to about this moment.
         val fetchServerStart = System.currentTimeMillis() + offset
-        val fetched = fetchPendingRequests(
-            firestore,
-            businessId,
-            fromMs = firstPaidAt - PaymentMatcher.MAX_LIFE_MS,
-            toMs = cluster.last().second + PaymentMatcher.GRACE_BEFORE_REQUEST_MS,
-        )
+        // F4: the two independent server reads run side by side. A failed or timed-out request
+        // read still fails the whole run, exactly as before.
+        val (fetched, employees) = coroutineScope {
+            val requests = async {
+                fetchPendingRequests(
+                    firestore,
+                    businessId,
+                    fromMs = firstPaidAt - PaymentMatcher.MAX_LIFE_MS,
+                    toMs = cluster.last().second + PaymentMatcher.GRACE_BEFORE_REQUEST_MS,
+                )
+            }
+            val count = async { fetchAcceptedEmployeeCount(firestore, businessId, authUid) }
+            requests.await() to count.await()
+        }
         val taken = sqliteDb.getTakenRequestIds(businessId, authUid, phoneNow - LOOKBACK_MS)
         val recentOffers = sqliteDb.getRecentOfferKeys(businessId, authUid, phoneNow - OFFER_LOOKBACK_MS)
-        val employees = fetchAcceptedEmployeeCount(firestore, businessId, authUid)
 
         // Requests we could not see might also fit. Owner review, not an offer: an offer for
         // a payment no request fits would show a private payment to employees (D27).
@@ -309,13 +324,12 @@ object PaymentMatchRunner {
                 PaymentMatcher.Outcome.INELIGIBLE ->
                     sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_INELIGIBLE, null, null, attempts, null)
                 PaymentMatcher.Outcome.NO_CANDIDATE -> {
-                    // Only worth a second look while a request may still legally arrive. Judged
-                    // at query start: a request created during a slow read was not in the result.
-                    val requestMayStillCome = fetchServerStart < paidAt + PaymentMatcher.GRACE_BEFORE_REQUEST_MS + RECHECK_MARGIN_MS
-                    if (attempts < MAX_ATTEMPTS && requestMayStillCome) {
-                        sqliteDb.saveMatchDecision(
-                            row.id, NativePaymentDatabase.MATCH_RETRY, null, null, attempts, phoneNow + RECHECK_DELAY_MS,
-                        )
+                    // F2: only worth another look while a request may still legally arrive.
+                    val recheckAt = PaymentMatcher.nextNoCandidateRecheck(paidAt, arrivalServerMs(row, clock), fetchServerStart)
+                    if (attempts < MAX_ATTEMPTS && recheckAt != null) {
+                        // Server frame → phone time (same pair as the decision).
+                        val nextAt = decidePhoneNow + (recheckAt - decideServerNow).coerceAtLeast(0L)
+                        sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_RETRY, null, null, attempts, nextAt)
                     } else {
                         sqliteDb.saveMatchDecision(row.id, NativePaymentDatabase.MATCH_NONE, null, null, attempts, null)
                     }
@@ -361,16 +375,29 @@ object PaymentMatchRunner {
     private fun paymentTime(row: Row, clock: ClockNow): BankEventTime.PaymentTime =
         BankEventTime.paymentTime(arrivalServerMs(row, clock), row.bankTimeMs, row.bank)
 
-    /** Server time minus phone time, from a fresh ID token's issue time (no Firestore read). */
+    /**
+     * Server time minus phone time, from a fresh ID token's issue time (no Firestore read).
+     * F3: reused for [CLOCK_CACHE_MS] as a (server ms, elapsedRealtime) pair, so a phone-clock
+     * change in between cannot skew it; the offset itself is always taken against the clock NOW.
+     */
     internal suspend fun serverOffsetMs(authUid: String): Long? {
         return try {
             val user = FirebaseAuth.getInstance().currentUser ?: return null
             if (user.uid != authUid) return null
+            val cached = clockSample?.serverNowMs(authUid, SystemClock.elapsedRealtime(), CLOCK_CACHE_MS)
+            if (cached != null) return cached - System.currentTimeMillis()
             val before = System.currentTimeMillis()
+            val elapsedBefore = SystemClock.elapsedRealtime()
             val token = withTimeout(NETWORK_TIMEOUT_MS) { user.getIdToken(true).await() }
             val after = System.currentTimeMillis()
+            val elapsedAfter = SystemClock.elapsedRealtime()
             val issuedAtSec = token.issuedAtTimestamp
-            if (issuedAtSec <= 0L) null else issuedAtSec * 1000L - (before + after) / 2
+            if (issuedAtSec <= 0L) {
+                null
+            } else {
+                clockSample = ServerClockSample(authUid, issuedAtSec * 1000L, (elapsedBefore + elapsedAfter) / 2)
+                issuedAtSec * 1000L - (before + after) / 2
+            }
         } catch (e: TimeoutCancellationException) {
             null
         } catch (e: CancellationException) {
@@ -466,5 +493,19 @@ object PaymentMatchRunner {
             Log.w(TAG, "MATCH_REQUEST_UNREADABLE error=${e.javaClass.simpleName}")
             null
         }
+    }
+}
+
+/**
+ * F3: one server-clock reading tied to the boot clock (elapsedRealtime). Valid only for the same
+ * signed-in user and for [maxAgeMs]; a reading from the future (elapsed went back) is refused.
+ * The object lives in memory only, so a reboot or a new process always measures again.
+ */
+internal class ServerClockSample(val uid: String, val serverMs: Long, val elapsedMs: Long) {
+    fun serverNowMs(uid: String, elapsedNowMs: Long, maxAgeMs: Long): Long? {
+        if (uid != this.uid) return null
+        val age = elapsedNowMs - elapsedMs
+        if (age < 0L || age > maxAgeMs) return null
+        return serverMs + age
     }
 }

@@ -49,6 +49,12 @@ class OfferService extends ChangeNotifier {
   int _errors = 0;
   List<Offer> _offers = const [];
   bool _mayOverflow = false;
+  // Owner 2026-10-29: UTC day on which this employee's 4-digit entries are
+  // locked (5 wrong / 3 in a row). Memory only; the rules stay the authority.
+  int? _lockedDay;
+
+  bool isEntryLockedOn(DateTime serverNow) => _lockedDay == utcDay(serverNow);
+  void markEntryLocked(DateTime serverNow) => _lockedDay = utcDay(serverNow);
 
   /// Called after every change of [offers] / [mayOverflow].
   VoidCallback? onChanged;
@@ -197,6 +203,32 @@ class OfferService extends ChangeNotifier {
     }
   }
 
+  /// One server read of the caller's own entry counter: locked today?
+  /// Null when it cannot be read (offline) — the entry itself is then refused
+  /// by the rules if locked.
+  Future<bool?> readLockedToday({
+    required String businessId,
+    required DateTime serverNow,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || businessId.isEmpty) return null;
+    try {
+      final snap = await _business(businessId)
+          .collection('entryCounters')
+          .doc(uid)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_timeout);
+      final locked = EntryCounter.fromMap(snap.data()).isLockedOn(utcDay(serverNow));
+      // The server is the authority: an unlocked read clears a stale cache
+      // (e.g. a saved right entry refunded the wrong count — review 2026-10-29).
+      _lockedDay = locked ? utcDay(serverNow) : null;
+      return locked;
+    } catch (e) {
+      debugPrint('[OfferService] counter read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
   // ── step 1: entry ─────────────────────────────────────────────────────
 
   /// Writes the normalized [entry] as the next attempt on the caller's own
@@ -238,6 +270,7 @@ class OfferService extends ChangeNotifier {
             n: n,
           );
           if (after == null) {
+            markEntryLocked(serverNow);
             return const OfferEntryResult(OfferEntryOutcome.locked);
           }
           tx.update(requestRef, <String, dynamic>{
@@ -271,6 +304,8 @@ class OfferService extends ChangeNotifier {
     required String requestId,
     required List<Offer> candidates,
     required DateTime serverNow,
+    int latestEntry = maxEntriesPerRequest,
+    Set<String> latestOnlyFor = const {},
   }) async {
     var outcome = OfferClaimOutcome.notMatched;
     for (final offer in candidates.take(listLimit)) {
@@ -279,8 +314,13 @@ class OfferService extends ChangeNotifier {
         requestId: requestId,
         offerId: offer.id,
         serverNow: serverNow,
+        order: claimOrderFor(offer.id, latestEntry, latestOnlyFor),
       );
-      if (result == OfferClaimOutcome.claimed) return result;
+      if (result == OfferClaimOutcome.claimed) {
+        // The claim refunded the matching entry: a cached lock may be stale.
+        _lockedDay = null;
+        return result;
+      }
       if (result == OfferClaimOutcome.failed) outcome = result;
     }
     return outcome;
@@ -291,6 +331,7 @@ class OfferService extends ChangeNotifier {
     required String requestId,
     required String offerId,
     required DateTime serverNow,
+    required List<int> order,
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return OfferClaimOutcome.failed;
@@ -299,8 +340,9 @@ class OfferService extends ChangeNotifier {
     final requestRef = business.collection('paymentRequests').doc(requestId);
     final counterRef = business.collection('entryCounters').doc(uid);
     // The rules use the entry that equals the code: attempt2 if it does, else
-    // attempt1. The phone cannot know which, so it tries attempt2 first.
-    for (final n in const [2, 1]) {
+    // attempt1. The phone cannot know which: [order] tries the entry just
+    // written first, the other only if that one is not the code.
+    for (final n in order) {
       try {
         final result = await _firestore.runTransaction<OfferClaimOutcome?>(
           (tx) async {
@@ -354,6 +396,25 @@ class OfferService extends ChangeNotifier {
     }
     return OfferClaimOutcome.notMatched;
   }
+
+  /// Owner 2026-10-28 (speed): the entry just written is the likely code, so
+  /// it is claimed first — one transaction instead of two for a first entry.
+  /// The other entry stays as a fallback (e.g. both entries equal the code:
+  /// the rules then settle attempt2).
+  static List<int> claimOrder(int latestEntry) =>
+      latestEntry == 1 ? const [1, 2] : const [2, 1];
+
+  /// Owner 2026-10-30 (speed): an offer the earlier entries were already
+  /// tried on (and failed) needs only the new entry — one transaction, not
+  /// two. A NEW offer still gets every entry (the old one may fit it).
+  static List<int> claimOrderFor(
+    String offerId,
+    int latestEntry,
+    Set<String> latestOnlyFor,
+  ) =>
+      latestOnlyFor.contains(offerId) && (latestEntry == 1 || latestEntry == 2)
+      ? [latestEntry]
+      : claimOrder(latestEntry);
 
   /// ONE_TAP [✅ አረጋግጥ]: no code, no counter (rules: single candidate only).
   Future<OfferClaimOutcome> confirmOneTap({

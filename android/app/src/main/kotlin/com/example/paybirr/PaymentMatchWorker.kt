@@ -1,28 +1,39 @@
 package com.example.paybirr
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 /**
  * Task 6 part A — background matching on the owner's phone (matching only, no upload).
  *
- * - [scheduleNow]: after every captured payment, and whenever sync is scheduled.
- * - one delayed re-check: for payments whose request may still arrive (up to 2 min after
- *   the customer paid) and for a backlog larger than one run. Bounded — see
+ * - [scheduleNow]: after every captured payment, and whenever sync is scheduled. Expedited
+ *   (delay fix F1, owner 2026-10-27): the customer is waiting at the counter.
+ * - re-checks: for payments whose request may still arrive (2 s … 135 s after the customer
+ *   paid, F2/P4; steps ≤ 5 s away are awaited inside the run) and for a backlog larger than
+ *   one run. Bounded — see
  *   PaymentMatchRunner.nextRunAt. Two overlapping runs are safe: SQLite refuses to give
  *   one request to two payments or to decide one row twice.
  * Cancelled together with sync on sign-out (FirestoreSyncWorker.cancel).
@@ -40,9 +51,20 @@ class PaymentMatchWorker(
         // next payment or sync schedules matching again.
         private const val MAX_RETRY_ATTEMPTS = 4
 
+        // Shown only while expedited work runs as a foreground service (Android 11 and lower):
+        // the sync worker's silent channel, its own id so the two never replace each other.
+        private const val MATCH_NOTIFICATION_ID = 4712
+
+        // P4 (owner 2026-10-29): WorkManager does not keep delays of a few seconds on many
+        // phones (observed ~10 s), so a recheck due within SHORT_WAIT_MS is awaited inside this
+        // run. Bounded by LOOP_BUDGET_MS (covers the 3…30 s steps); longer waits use WorkManager.
+        private const val SHORT_WAIT_MS = 5_000L
+        private const val LOOP_BUDGET_MS = 35_000L
+        private const val MIN_LOOP_DELAY_MS = 300L
+
         fun scheduleNow(context: Context) {
             // APPEND_OR_REPLACE: a run that is busy finishes first; nothing is dropped.
-            enqueue(context, WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, 0L)
+            enqueue(context, WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, 0L, expedited = true)
         }
 
         private fun scheduleAt(context: Context, atMs: Long) {
@@ -51,16 +73,27 @@ class PaymentMatchWorker(
             enqueue(context, WORK_LATER, ExistingWorkPolicy.REPLACE, delay)
         }
 
-        private fun enqueue(context: Context, name: String, policy: ExistingWorkPolicy, delayMs: Long) {
+        private fun enqueue(
+            context: Context,
+            name: String,
+            policy: ExistingWorkPolicy,
+            delayMs: Long,
+            expedited: Boolean = false,
+        ) {
             try {
-                val request = OneTimeWorkRequestBuilder<PaymentMatchWorker>()
+                val builder = OneTimeWorkRequestBuilder<PaymentMatchWorker>()
                     .setConstraints(
                         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
                     )
-                    .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                    .build()
-                WorkManager.getInstance(context).enqueueUniqueWork(name, policy, request)
+                // WorkManager rejects a delayed expedited request, so only an immediate run is
+                // expedited. Out of quota → it runs as normal work, never dropped.
+                if (expedited && delayMs <= 0L) {
+                    builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                } else {
+                    builder.setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                }
+                WorkManager.getInstance(context).enqueueUniqueWork(name, policy, builder.build())
             } catch (e: Exception) {
                 Log.e(TAG, "MATCH_SCHEDULE_FAILED error=${e.javaClass.simpleName}")
             }
@@ -70,6 +103,55 @@ class PaymentMatchWorker(
             val wm = WorkManager.getInstance(context)
             wm.cancelUniqueWork(WORK_NOW)
             wm.cancelUniqueWork(WORK_LATER)
+        }
+    }
+
+    /**
+     * F1: required for expedited work below Android 12 (CoroutineWorker's default throws
+     * "Not implemented", which once crashed the sync worker). WorkManager 2.9.1 calls this
+     * inside `scope.launch` on a bare Job with no handler, so an ordinary exception here kills
+     * the process. On failure: queue a normal (non-expedited) run so matching still happens,
+     * then end with a CancellationException, which only fails this attempt. Rows stay in SQLite.
+     */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        try {
+            return foregroundInfo()
+        } catch (e: Exception) {
+            Log.e(TAG, "MATCH_FOREGROUND_INFO_FAILED error=${e.javaClass.simpleName} action=RUN_NOT_EXPEDITED")
+            enqueue(applicationContext, WORK_LATER, ExistingWorkPolicy.REPLACE, 0L)
+            throw CancellationException("MATCH_FOREGROUND_INFO_FAILED").apply { initCause(e) }
+        }
+    }
+
+    private fun foregroundInfo(): ForegroundInfo {
+        val channelId = FirestoreSyncWorker.SYNC_NOTIFICATION_CHANNEL_ID
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Same values as FirestoreSyncWorker: re-creating an existing channel changes nothing.
+            val channel = NotificationChannel(channelId, "Background Sync", NotificationManager.IMPORTANCE_MIN).apply {
+                description = "Silently syncs payment data in the background"
+                setShowBadge(false)
+            }
+            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+            // Android rejects a foreground notification on a missing channel later, outside
+            // this try/catch (crash): refuse here instead.
+            checkNotNull(manager.getNotificationChannel(channelId)) { "channel missing" }
+        }
+        val notification: Notification =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(applicationContext, channelId)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(applicationContext)
+            }
+                .setContentTitle("PayBirr")
+                .setSmallIcon(R.mipmap.launcher_icon)
+                .setOngoing(true)
+                .build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(MATCH_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(MATCH_NOTIFICATION_ID, notification)
         }
     }
 
@@ -84,23 +166,19 @@ class PaymentMatchWorker(
             val businessId = EncryptedPrefsManager.getScopedBusinessId(applicationContext, authUid)
             if (businessId.isNullOrBlank()) return ListenableWorker.Result.success()
 
-            val sqliteDb = NativePaymentDatabase(applicationContext)
-            // Rows due before this moment were picked by this run; anything due later is
-            // still in the future relative to it, so it is always scheduled (review 2026-10-26).
-            val startedAt = System.currentTimeMillis()
-            val result: PaymentMatchRunner.RunResult
-            val nextAt = try {
-                result = PaymentMatchRunner.run(
-                    applicationContext, FirebaseFirestore.getInstance(), sqliteDb, businessId, authUid,
-                )
-                // Match rechecks and part B1 publish retries share one schedule (earliest wins).
-                val retryAt = listOfNotNull(
-                    sqliteDb.nextRetryAt(businessId, authUid),
-                    sqliteDb.nextOfferRetryAt(businessId, authUid),
-                ).minOrNull()
-                PaymentMatchRunner.nextRunAt(result, retryAt, startedAt)
-            } finally {
-                sqliteDb.close()
+            val loopStart = SystemClock.elapsedRealtime()
+            var (result, nextAt) = runOnce(businessId, authUid)
+            // A new payment captured meanwhile is picked up by the next pass of this loop.
+            while (!result.failed && nextAt != null) {
+                val wait = nextAt - System.currentTimeMillis()
+                val elapsed = SystemClock.elapsedRealtime() - loopStart
+                if (wait > SHORT_WAIT_MS || elapsed + wait > LOOP_BUDGET_MS) break
+                // Due now but nothing was decided: let WorkManager take it (no busy loop).
+                if (wait <= 0L && result.decided == 0) break
+                delay(wait.coerceAtLeast(MIN_LOOP_DELAY_MS))
+                val next = runOnce(businessId, authUid)
+                result = next.first
+                nextAt = next.second
             }
             if (result.failed && runAttemptCount < MAX_RETRY_ATTEMPTS) {
                 return ListenableWorker.Result.retry()
@@ -112,6 +190,27 @@ class PaymentMatchWorker(
         } catch (e: Exception) {
             Log.e(TAG, "MATCH_WORK_FAILED error=${e.javaClass.simpleName}")
             ListenableWorker.Result.success()
+        }
+    }
+
+    /** One matching + publishing pass and when the next one is due (phone ms, or null). */
+    private suspend fun runOnce(businessId: String, authUid: String): Pair<PaymentMatchRunner.RunResult, Long?> {
+        val sqliteDb = NativePaymentDatabase(applicationContext)
+        // Rows due before this moment were picked by this run; anything due later is
+        // still in the future relative to it, so it is always scheduled (review 2026-10-26).
+        val startedAt = System.currentTimeMillis()
+        try {
+            val result = PaymentMatchRunner.run(
+                applicationContext, FirebaseFirestore.getInstance(), sqliteDb, businessId, authUid,
+            )
+            // Match rechecks and part B1 publish retries share one schedule (earliest wins).
+            val retryAt = listOfNotNull(
+                sqliteDb.nextRetryAt(businessId, authUid),
+                sqliteDb.nextOfferRetryAt(businessId, authUid),
+            ).minOrNull()
+            return result to PaymentMatchRunner.nextRunAt(result, retryAt, startedAt)
+        } finally {
+            sqliteDb.close()
         }
     }
 }

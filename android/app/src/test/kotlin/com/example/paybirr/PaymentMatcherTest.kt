@@ -313,4 +313,102 @@ class PaymentMatcherTest {
         assertNull(BankEventTime.telebirrMs("ከ A 1.00 ብር በ 07/10/2026 25:49:37 ተቀብለዋል"))
         assertNull(BankEventTime.telebirrMs("Thanks for Banking with CBE."))
     }
+
+    // ── F2/P4 (owner 2026-10-27…30): NO_CANDIDATE rechecks every 3 s for 30 s from SMS arrival ──
+
+    private val sec = 1_000L
+    private fun next(paid: Long, arrival: Long?, queryStart: Long) =
+        PaymentMatcher.nextNoCandidateRecheck(paid, arrival, queryStart)
+
+    @Test fun noCandidateRecheckIsTheNextStepAfterTheQueryStart() {
+        val paid = t0
+        assertEquals(paid + 3 * sec, next(paid, paid, paid))
+        assertEquals(paid + 6 * sec, next(paid, paid, paid + 3 * sec))
+        assertEquals(paid + 12 * sec, next(paid, paid, paid + 9 * sec))
+        assertEquals(paid + 30 * sec, next(paid, paid, paid + 27 * sec))
+        assertEquals(paid + 45 * sec, next(paid, paid, paid + 30 * sec))
+        // A late worker skips missed steps instead of running them all.
+        assertEquals(paid + 135 * sec, next(paid, paid, paid + 100 * sec))
+    }
+
+    @Test fun stepsCountFromSmsArrivalNotFromTheBankTime() {
+        // Owner phone test 2026-10-30: the SMS reached the phone 20 s after the bank time.
+        val paid = t0
+        val arrival = t0 + 20 * sec
+        assertEquals(arrival + 3 * sec, next(paid, arrival, arrival))
+        assertEquals(arrival + 6 * sec, next(paid, arrival, arrival + 3 * sec))
+        // Unknown arrival → bank time, as before.
+        assertEquals(paid + 3 * sec, next(paid, null, paid))
+        // A bank time AFTER arrival (phone clock skew) never moves the steps earlier.
+        assertEquals(paid + 3 * sec, next(paid, paid - 10 * sec, paid))
+    }
+
+    @Test fun lateArrivalKeepsTheOldEndPaidAtPlusGracePlusFifteen() {
+        val last = t0 + PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 15_000L
+        // Arrival 100 s late: anchor+45 = 145 s and later steps are past the end → the end itself.
+        val arrival = t0 + 100 * sec
+        assertEquals(arrival + 30 * sec, next(t0, arrival, arrival + 27 * sec))
+        assertEquals(last, next(t0, arrival, arrival + 31 * sec))
+        assertNull(next(t0, arrival, last))
+        // Arrival after the end: nothing to wait for.
+        assertNull(next(t0, last + 5 * sec, last + 5 * sec))
+    }
+
+    @Test fun runDueAtAStepWithAnEarlierClockReadingCountsAsThatStep() {
+        // Review F2: a fresh token reading may put "now" up to ~1 s early. Never the same step twice.
+        assertEquals(t0 + 9 * sec, next(t0, t0, t0 + 5_200L))
+        assertEquals(t0 + 18 * sec, next(t0, t0, t0 + 14 * sec))
+        assertEquals(t0 + 60 * sec, next(t0, t0, t0 + 44 * sec))
+    }
+
+    @Test fun noCandidateRechecksEndAtGracePlusFifteenSecondsMinusTolerance() {
+        val last = t0 + PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 15_000L
+        val tol = PaymentMatcher.RECHECK_STEP_TOLERANCE_MS
+        assertEquals(last, next(t0, t0, last - tol - 1))
+        assertNull(next(t0, t0, last - tol))
+        assertNull(next(t0, t0, t0 + 10 * min))
+        // The final query still starts well after the last legal request (paidAt + grace).
+        assertTrue(last - tol > t0 + PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 10 * sec)
+    }
+
+    @Test fun noCandidateRecheckBeforeThePaymentTimeStartsAtTheFirstStep() {
+        // Clock offset can put the query start slightly before paidAt.
+        assertEquals(t0 + 3 * sec, next(t0, t0, t0 - 5 * sec))
+    }
+
+    @Test fun noCandidateRecheckStepsAreIncreasingAndInsideTheBoundOfTheOldSingleRecheck() {
+        val steps = PaymentMatcher.NO_CANDIDATE_RECHECKS_MS
+        assertEquals(14, steps.size)
+        assertEquals(3_000L, steps.first())
+        for (i in 1 until 10) assertEquals(3_000L, steps[i] - steps[i - 1])
+        for (i in 1 until steps.size) assertTrue(steps[i] - steps[i - 1] > PaymentMatcher.RECHECK_STEP_TOLERANCE_MS)
+        // Old single recheck was grace + 30 s: the window never gets longer.
+        assertTrue(steps.last() < PaymentMatcher.GRACE_BEFORE_REQUEST_MS + 30_000L)
+        assertTrue(steps.last() > PaymentMatcher.GRACE_BEFORE_REQUEST_MS)
+    }
+
+    // ── owner 2026-10-30: only offers not yet published block ONE_TAP locally ──
+
+    @Test fun onlyUnpublishedOrRetryingOffersCountLocally() {
+        assertTrue(PaymentMatcher.isLocalOnlyOffer(null))
+        assertTrue(PaymentMatcher.isLocalOnlyOffer(NativePaymentDatabase.OFFER_RETRY))
+        for (published in listOf(
+            NativePaymentDatabase.OFFER_OPEN, NativePaymentDatabase.OFFER_CLAIMED, NativePaymentDatabase.OFFER_REVIEW,
+            NativePaymentDatabase.OFFER_PUBLISHED, NativePaymentDatabase.OFFER_LATE, NativePaymentDatabase.OFFER_NO_CODE,
+            NativePaymentDatabase.OFFER_OVERFLOW, NativePaymentDatabase.OFFER_DENIED, NativePaymentDatabase.OFFER_FAILED,
+        )) {
+            assertFalse(published, PaymentMatcher.isLocalOnlyOffer(published))
+        }
+    }
+
+    @Test fun afterAConfirmedOneTapTheNextSamePaymentIsOneTapAgain() {
+        // Owner phone test 2026-10-30: 10 birr confirmed by ONE_TAP; queue empty; 10 birr again.
+        // The first row is published (state "open"/"claimed") → not a local key → ONE_TAP;
+        // OfferPlanner then sees the earlier offer claimed → not active (OfferPlannerTest).
+        val p = pay(amount = 1_000)
+        val r = req("r2", amount = 1_000)
+        assertEquals(Outcome.ONE_TAP, one(p, listOf(r)).outcome)
+        val stillLocal = decide(listOf(p), listOf(r), offers = setOf(PaymentMatcher.offerKey(1_000, "telebirr"))).single()
+        assertEquals(Outcome.LAST_FOUR, stillLocal.outcome)
+    }
 }

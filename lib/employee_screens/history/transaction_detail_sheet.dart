@@ -98,10 +98,12 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
                 value: transaction.senderName,
               ),
-              _DetailRow(
-                label: isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
-                value: transaction.senderPhone,
-              ),
+              // Never a made-up number: shown only when there is a real one.
+              if (transaction.senderPhone.trim().isNotEmpty)
+                _DetailRow(
+                  label: isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
+                  value: transaction.senderPhone,
+                ),
               _DetailRow(
                 label: isAmharic ? 'ባንክ' : 'Bank',
                 value: transaction.bank.label,
@@ -114,24 +116,26 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ሰዓት' : 'Time',
                 value: DateFormat('hh:mm a').format(transaction.dateTime),
               ),
-              _DetailRow(
-                label: 'Reference Number',
-                value: transaction.refNumber,
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
-                  onPressed: () {
-                    Clipboard.setData(
-                      ClipboardData(text: transaction.refNumber),
-                    );
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
-                        duration: const Duration(seconds: 1),
-                      ),
-                    );
-                  },
+              if (transaction.refNumber.trim().isNotEmpty &&
+                  transaction.refNumber.trim() != '—')
+                _DetailRow(
+                  label: 'Reference Number',
+                  value: transaction.refNumber,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
+                    onPressed: () {
+                      Clipboard.setData(
+                        ClipboardData(text: transaction.refNumber),
+                      );
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
+                          duration: const Duration(seconds: 1),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
               _DetailRow(
                 label: isAmharic ? 'ገንዘቡን የተቀበለው' : 'Received By',
                 value: transaction.cashierName,

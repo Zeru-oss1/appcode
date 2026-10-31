@@ -57,6 +57,8 @@ object OfferPlanner {
         val mode: String?,
         val codeKind: String?,
         val code: String?,
+        /** Requests it names; empty = unknown → treated as still active (fail closed). */
+        val candidateRequestIds: List<String> = emptyList(),
     )
 
     data class Counter(val day: Long, val count: Long)
@@ -131,6 +133,37 @@ object OfferPlanner {
             if (bits.size == 2 && bits[0].isNotBlank() && bits[1].isNotBlank()) Candidate(bits[0], bits[1]) else null
         }
 
+    /**
+     * Owner 2026-10-29: an earlier offer competes with a new payment only while an employee
+     * could still claim it — open / owner review AND one of its requests still pending and
+     * live. Cancelled, confirmed or expired requests no longer block a new payment.
+     * A request that was not read (read budget) counts as live (fail closed).
+     */
+    fun isActive(o: ExistingOffer, requests: Map<String, RemoteRequest>, serverNowMs: Long): Boolean {
+        if (o.status != STATUS_OPEN && o.status != STATUS_REVIEW) return false
+        if (o.candidateRequestIds.isEmpty()) return true
+        return o.candidateRequestIds.any { id ->
+            val r = requests[id] ?: return@any true
+            requestStillOpen(r, serverNowMs)
+        }
+    }
+
+    /** Pending and not past expiry + grace (the rules' requestLive). Missing doc = status null. */
+    fun requestStillOpen(r: RemoteRequest, serverNowMs: Long): Boolean {
+        if (r.status != "pending") return false
+        val createdAt = r.createdAtMs ?: return true
+        val expiresAt = PaymentMatcher.Request(r.requestId, "", 0L, null, createdAt, r.extensions).expiresAtMs
+        return serverNowMs <= expiresAt + PaymentMatcher.GRACE_AFTER_EXPIRY_MS
+    }
+
+    /**
+     * Owner 2026-10-29 (P1): equal phone/account digits come from the same payer number, so any
+     * of those payments fits the request (same amount + bank) → normal LAST_FOUR, no owner
+     * review. A 2-character reference code collides between different customers → review stays.
+     */
+    fun equalCodeNeedsReview(code: PaymentMatcher.VerificationCode?): Boolean =
+        code?.kind == PaymentMatcher.CodeKind.REFERENCE
+
     /** Still pending, same amount + bank, payment inside its window, still claimable now. */
     fun stillClaimable(new: NewOffer, c: Candidate, r: RemoteRequest?, serverNowMs: Long): Boolean {
         if (r == null || r.status != "pending" || r.employeeId != c.employeeId) return false
@@ -156,13 +189,17 @@ object OfferPlanner {
 
         val live = liveEntries(index, serverNowMs).filter { it.offerId != new.offerId }
         val others = live.mapNotNull { existing[it.offerId] }
+        // An indexed offer that could not be read may still be live (fail closed).
+        val unreadable = live.any { existing[it.offerId] == null }
+        // Owner 2026-10-29: only offers an employee can still claim compete with this payment.
+        val active = others.filter { isActive(it, requests, serverNowMs) }
         // Q3 applies whatever happens to this payment: a same amount + bank payment exists now,
         // so an earlier offer must not stay a name-only ONE_TAP (also when this one is not offered).
-        val oneTapOthers = others.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }.map { it.offerId }
+        val oneTapOthers = active.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP }.map { it.offerId }
         // §3q: an open offer with this payment's code must leave employee hands even when this
         // payment is NOT offered (late, overflow, wait, denied) — else this customer's code could
-        // claim the other payment (review B2-1 round 2, 2026-10-26).
-        val equalOpen = equalOpenOffers(others, new.code)
+        // claim the other payment (review B2-1 round 2, 2026-10-26). Reference codes only (P1).
+        val equalOpen = equalOpenOffers(active, new.code)
         val safeDowngrade = oneTapOthers.filter { it !in equalOpen }
 
         val rem = Math.floorMod(serverNowMs, DAY_MS)
@@ -196,15 +233,17 @@ object OfferPlanner {
         if (live.size >= INDEX_MAX) return quarantine()
 
         // §3q / R6: equal code among open AND owner-review offers (3 equal → all review).
+        // P1: equal phone/account digits stay a normal LAST_FOUR (no review).
         val kind = kindName(code.kind)
-        val equal = others.filter {
+        val sameCode = active.filter {
             (it.status == STATUS_OPEN || it.status == STATUS_REVIEW) && it.codeKind == kind && it.code == code.value
         }
+        val equal = if (equalCodeNeedsReview(code)) sameCode else emptyList()
         val review = equal.filter { it.status == STATUS_OPEN }.map { it.offerId }
         val downgrade = oneTapOthers.filter { it !in review }
         // §3m d / R2: an employee already typed this code before the SMS came → claim it now
         // (no re-typing, no wrong-entry refund). Two such requests → owner review (fail closed).
-        val hits = if (equal.isEmpty()) {
+        val hits = if (sameCode.isEmpty()) {
             valid.filter { requests[it.requestId]?.attempts?.contains(code.value) == true }
         } else {
             emptyList()
@@ -220,8 +259,8 @@ object OfferPlanner {
             equal.isNotEmpty() -> REASON_EQUAL_CODE
             else -> REASON_AMBIGUOUS
         }
-        // Any other recent same offer (any status, even unreadable) → never name-only.
-        val oneTap = new.wantOneTap && live.isEmpty() && valid.size == 1 && status == STATUS_OPEN
+        // Any other still-claimable same offer (or an unreadable one) → never name-only.
+        val oneTap = new.wantOneTap && active.isEmpty() && !unreadable && valid.size == 1 && status == STATUS_OPEN
 
         val today = Math.floorDiv(serverNowMs, DAY_MS)
         val nextCount = if (counter != null && counter.day == today) counter.count + 1 else 1L
@@ -243,7 +282,7 @@ object OfferPlanner {
 
     /** Open offers whose secret equals [code] (same kind) — they go to owner review. */
     fun equalOpenOffers(others: List<ExistingOffer>, code: PaymentMatcher.VerificationCode?): List<String> {
-        if (code == null) return emptyList()
+        if (code == null || !equalCodeNeedsReview(code)) return emptyList()
         val kind = kindName(code.kind)
         return others.filter { it.status == STATUS_OPEN && it.codeKind == kind && it.code == code.value }.map { it.offerId }
     }
@@ -259,8 +298,10 @@ object OfferPlanner {
         existing: Map<String, ExistingOffer>,
         code: PaymentMatcher.VerificationCode?,
         serverNowMs: Long,
+        requests: Map<String, RemoteRequest> = emptyMap(),
     ): SafetyPlan {
         val others = liveEntries(index, serverNowMs).mapNotNull { existing[it.offerId] }
+            .filter { isActive(it, requests, serverNowMs) }
         val review = equalOpenOffers(others, code)
         val downgrade = others.filter { it.status == STATUS_OPEN && it.mode == MODE_ONE_TAP && it.offerId !in review }
             .map { it.offerId }

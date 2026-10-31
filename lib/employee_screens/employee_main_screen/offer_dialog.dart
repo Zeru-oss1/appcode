@@ -30,8 +30,10 @@ String formatBirr(int amountMinor) {
   return cents == 0 ? '$whole' : '$whole.${cents.toString().padLeft(2, '0')}';
 }
 
-/// What the card shows for one request.
-enum OfferCardHint { none, open, callOwner }
+/// What the card shows for one request. [callOwner] = the list may be cut
+/// off (temporary); [ownerReview] = an offer for it went to owner review
+/// (terminal: the request stops — owner 2026-10-29).
+enum OfferCardHint { none, open, callOwner, ownerReview }
 
 /// Offers that name [p] with its amount and bank (the rules check the same).
 List<Offer> offersForRequest(List<Offer> offers, PendingPayment p) => offers
@@ -43,8 +45,10 @@ List<Offer> offersForRequest(List<Offer> offers, PendingPayment p) => offers
     )
     .toList(growable: false);
 
-/// R7: open → act; owner review, or a list that may be cut off (10) → call
-/// the owner (fail closed); claimed by someone else → nothing.
+/// R7: open → act; a list that may be cut off (10) → call the owner (fail
+/// closed); owner review → [OfferCardHint.ownerReview]; claimed by someone
+/// else → nothing. An offer the employee himself marked ❌ not mine is
+/// ignored — the request keeps waiting for its own payment (owner 2026-10-28).
 OfferCardHint offerHintFor(
   List<Offer> mine, {
   required bool mayOverflow,
@@ -53,10 +57,35 @@ OfferCardHint offerHintFor(
   if (!requestOpen) return OfferCardHint.none;
   if (mayOverflow) return OfferCardHint.callOwner;
   if (mine.any((o) => o.isOpen)) return OfferCardHint.open;
-  if (mine.any((o) => o.status == OfferStatus.ownerReview)) {
-    return OfferCardHint.callOwner;
+  if (mine.any(
+    (o) =>
+        o.status == OfferStatus.ownerReview &&
+        o.reviewReason != Offer.reasonNotMine,
+  )) {
+    return OfferCardHint.ownerReview;
   }
   return OfferCardHint.none;
+}
+
+/// Owner 2026-10-27: the first open request whose card would say "verify"
+/// and that has an open offer not yet auto-opened. Null = nothing new, or
+/// the list may be cut off (call owner instead — never a pop-up).
+PendingPayment? autoOpenTarget(
+  Iterable<PendingPayment> openRequests,
+  List<Offer> offers, {
+  required bool mayOverflow,
+  required Set<String> shownOfferIds,
+}) {
+  if (mayOverflow) return null;
+  for (final p in openRequests) {
+    final mine = offersForRequest(offers, p);
+    if (offerHintFor(mine, mayOverflow: false, requestOpen: true) !=
+        OfferCardHint.open) {
+      continue;
+    }
+    if (mine.any((o) => o.isOpen && !shownOfferIds.contains(o.id))) return p;
+  }
+  return null;
 }
 
 class OfferDialogResult {
@@ -77,6 +106,7 @@ Future<OfferDialogResult?> showOfferDialog({
   required OfferService service,
   required DateTime Function() serverNow,
   required VoidCallback onCallOwner,
+  VoidCallback? onVerificationFailed,
 }) {
   final open = offers.where((o) => o.isOpen).toList();
   if (open.isEmpty) return Future.value(null);
@@ -98,6 +128,7 @@ Future<OfferDialogResult?> showOfferDialog({
             service: service,
             serverNow: serverNow,
             onCallOwner: onCallOwner,
+            onVerificationFailed: onVerificationFailed,
           ),
   );
 }
@@ -264,37 +295,39 @@ class _OneTapDialogState extends State<_OneTapDialog> {
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: _title(widget.payment, am),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _paidAtLine(live, am),
-              style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
-            ),
-            if (usable) ...[
-              const SizedBox(height: 10),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                am ? 'የከፋዩ ስም፦' : 'Payer name:',
+                _paidAtLine(live, am),
                 style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
               ),
-              Text(
-                live!.payerName!,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                am
-                    ? '⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።'
-                    : '⚠️ Let the customer say the name he paid with. Never say the name yourself.',
-                style: const TextStyle(fontSize: 13.5, height: 1.4, color: Colors.orange),
-              ),
+              if (usable) ...[
+                const SizedBox(height: 10),
+                Text(
+                  am ? 'የከፋዩ ስም፦' : 'Payer name:',
+                  style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+                ),
+                Text(
+                  live!.payerName!,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  am
+                      ? '⚠️ ደንበኛው የከፈለበትን ስም ራሱ ይናገር። ስሙን እርስዎ በፍጹም አይናገሩ።'
+                      : '⚠️ Let the customer say the name he paid with. Never say the name yourself.',
+                  style: const TextStyle(fontSize: 13.5, height: 1.4, color: Colors.orange),
+                ),
+              ],
+              if (message != null) ...[
+                const SizedBox(height: 10),
+                Text(message, style: const TextStyle(fontSize: 13, color: AppColors.error)),
+              ],
             ],
-            if (message != null) ...[
-              const SizedBox(height: 10),
-              Text(message, style: const TextStyle(fontSize: 13, color: AppColors.error)),
-            ],
-          ],
+          ),
         ),
         actions: [
           TextButton(
@@ -337,6 +370,7 @@ class _LastFourDialog extends StatefulWidget {
     required this.service,
     required this.serverNow,
     required this.onCallOwner,
+    this.onVerificationFailed,
   });
 
   final PendingPayment payment;
@@ -344,6 +378,10 @@ class _LastFourDialog extends StatefulWidget {
   final OfferService service;
   final DateTime Function() serverNow;
   final VoidCallback onCallOwner;
+
+  /// No entry can verify this request any more (both tries wrong or locked
+  /// today) → the request stops and its card says "call owner".
+  final VoidCallback? onVerificationFailed;
 
   @override
   State<_LastFourDialog> createState() => _LastFourDialogState();
@@ -362,6 +400,12 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   // The request (or a timed-out entry) could not be read: read it again.
   bool _needsReconcile = false;
   bool _done = false;
+  // Owner 2026-10-29 (speed): the code can be typed while the request is read.
+  bool _reconciling = false;
+  // Offers every saved entry has already been tried on (and failed): the
+  // next entry is tried alone on them (owner 2026-10-30, speed).
+  final Set<String> _checkedOffers = {};
+  EntryCounter? _lastCounter;
   OfferCodeKind? _kind;
 
   int get _entriesLeft => OfferService.maxEntriesPerRequest - _knownEntries;
@@ -419,13 +463,22 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     final am = widget.isAmharic;
     setState(() {
       _busy = true;
+      _reconciling = true;
       _message = null;
     });
-    final read = await widget.service.readEntries(
+    // Both reads start at once (no extra wait for the lock check).
+    final readFuture = widget.service.readEntries(
       businessId: widget.payment.businessId,
       requestId: widget.payment.id,
     );
+    final lockedFuture = widget.service.readLockedToday(
+      businessId: widget.payment.businessId,
+      serverNow: widget.serverNow(),
+    );
+    final read = await readFuture;
+    final locked = await lockedFuture;
     if (!mounted) return;
+    _reconciling = false;
     if (read == null) {
       setState(() {
         _busy = false;
@@ -443,10 +496,27 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     }
     _knownEntries = read.entries;
     if (read.entries > 0) {
+      // A saved entry may still be right: claiming needs no new entry.
       await _claim();
+    } else if (locked == true ||
+        (locked == null && widget.service.isEntryLockedOn(widget.serverNow()))) {
+      _lockedOut();
     } else if (mounted) {
       setState(() => _busy = false);
     }
+  }
+
+  /// Owner 2026-10-29: locked today (5 wrong / 3 in a row) → no code box;
+  /// this request stops and the card says "call owner".
+  void _lockedOut() {
+    widget.service.markEntryLocked(widget.serverNow());
+    widget.onVerificationFailed?.call();
+    _controller.clear();
+    _finish(
+      widget.isAmharic
+          ? '🔒 ዛሬ ብዙ ጊዜ ስለተሳሳቱ የ4-ቁጥር ማረጋገጫ ተቆልፏል (እስከ ጠዋቱ 3:00)። 📞 ለባለቤቱ ይደውሉ'
+          : '🔒 4-digit verification is locked for today (until 03:00) after too many wrong entries. 📞 Call the owner',
+    );
   }
 
   Future<void> _submit() async {
@@ -477,13 +547,10 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       case OfferEntryOutcome.saved:
         _controller.clear();
         _knownEntries = OfferService.maxEntriesPerRequest - saved.entriesLeftOnRequest;
+        _lastCounter = saved.counter;
         await _claim();
       case OfferEntryOutcome.locked:
-        _finish(
-          am
-              ? '🔒 ዛሬ ብዙ የተሳሳቱ ቁጥሮች ገብተዋል። እስከ ነገ ማስገባት አይቻልም። ለባለቤቱ ይደውሉ 📞'
-              : '🔒 Too many wrong entries today. Locked until tomorrow. Call the owner 📞',
-        );
+        _lockedOut();
       case OfferEntryOutcome.noAttemptsLeft:
         // Both entries exist: they may still match an offer → try them.
         _knownEntries = OfferService.maxEntriesPerRequest;
@@ -549,6 +616,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       requestId: widget.payment.id,
       candidates: candidates,
       serverNow: widget.serverNow(),
+      latestEntry: _knownEntries,
+      latestOnlyFor: _checkedOffers,
     );
     if (!mounted) return;
     switch (outcome) {
@@ -564,8 +633,20 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         });
       case OfferClaimOutcome.notMatched:
         _claimPending = false;
+        _checkedOffers.addAll(candidates.map((o) => o.id));
         final left = _entriesLeft;
+        // The wrong entry just saved may have reached 3 in a row / 5 today.
+        final lastCounter = _lastCounter;
+        if (lastCounter != null &&
+            lastCounter.isLockedOn(OfferService.utcDay(widget.serverNow()))) {
+          widget.service.markEntryLocked(widget.serverNow());
+        }
+        if (left > 0 && widget.service.isEntryLockedOn(widget.serverNow())) {
+          _lockedOut();
+          return;
+        }
         if (left <= 0) {
+          widget.onVerificationFailed?.call();
           _finish(
             am
                 ? 'ቁጥሩ አልገጠመም። በዚህ ጥያቄ ሙከራ አልቀረም። ለባለቤቱ ይደውሉ 📞'
@@ -607,7 +688,9 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     final kind = _effectiveKind;
     final kinds = _open.map((o) => o.codeKind).toSet();
     final isPhone = kind != OfferCodeKind.reference;
-    final canType = !_done && !_claimPending && !_needsReconcile && !_blocked && kind != null;
+    // Known locked today → no code box, not even while the request is read.
+    final canType = !_done && !_claimPending && !_needsReconcile && !_blocked && kind != null &&
+        !widget.service.isEntryLockedOn(widget.serverNow());
     final blockedText = _blocked && !_done
         ? (am
               ? 'አሁን የሚጸድቅ ክፍያ አይታይም። ለባለቤቱ ይደውሉ 📞'
@@ -619,78 +702,81 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: _title(widget.payment, am),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _paidAtLine(_open.lastOrNull, am),
-              style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
-            ),
-            if (kinds.length > 1 && canType) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final k in OfferCodeKind.values)
-                    ChoiceChip(
-                      label: Text(
-                        k == OfferCodeKind.phone
-                            ? (am ? '📱 ስልክ · 4 ቁጥር' : '📱 Phone · 4 digits')
-                            : (am ? '🧾 Reference · 2' : '🧾 Reference · 2'),
+        // The keyboard shrinks the dialog: scroll instead of overflowing.
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _paidAtLine(_open.lastOrNull, am),
+                style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+              ),
+              if (kinds.length > 1 && canType) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final k in OfferCodeKind.values)
+                      ChoiceChip(
+                        label: Text(
+                          k == OfferCodeKind.phone
+                              ? (am ? '📱 ስልክ · 4 ቁጥር' : '📱 Phone · 4 digits')
+                              : (am ? '🧾 Reference · 2' : '🧾 Reference · 2'),
+                        ),
+                        selected: kind == k,
+                        onSelected: _busy
+                            ? null
+                            : (_) => setState(() {
+                                _kind = k;
+                                _controller.clear();
+                              }),
                       ),
-                      selected: kind == k,
-                      onSelected: _busy
-                          ? null
-                          : (_) => setState(() {
-                              _kind = k;
-                              _controller.clear();
-                            }),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 10),
-            Text(
-              isPhone
-                  ? (am
-                        ? 'ለማጽደቅ ደንበኛው የከፈለበትን ስልክ (ወይም አካውንት) የመጨረሻ 4 ቁጥሮች ይጠይቁና ያስገቡ (0–9)።'
-                        : 'Ask the customer for the last 4 digits of the phone (or account) he paid from (0–9).')
-                  : (am
-                        ? 'ደንበኛው በSMS ያገኘውን የክፍያ ቁጥር (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ።'
-                        : 'Enter the last 2 letters/digits of the reference in the customer\'s SMS.'),
-              style: const TextStyle(fontSize: 13.5, height: 1.4),
-            ),
-            if (canType) ...[
-              const SizedBox(height: 10),
-              TextField(
-                key: ValueKey('offer_code_field_${kind!.name}'),
-                controller: _controller,
-                enabled: !_busy,
-                autofocus: true,
-                maxLength: kind!.length,
-                keyboardType: isPhone ? TextInputType.number : TextInputType.visiblePassword,
-                textCapitalization: TextCapitalization.characters,
-                inputFormatters: [
-                  isPhone
-                      ? FilteringTextInputFormatter.digitsOnly
-                      : FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
-                ],
-                decoration: InputDecoration(
-                  hintText: isPhone ? '••••' : '••',
-                  border: const OutlineInputBorder(),
+                  ],
                 ),
+              ],
+              const SizedBox(height: 10),
+              Text(
+                isPhone
+                    ? (am
+                          ? 'ለማጽደቅ ደንበኛው የከፈለበትን ስልክ (ወይም አካውንት) የመጨረሻ 4 ቁጥሮች ይጠይቁና ያስገቡ (0–9)።'
+                          : 'Ask the customer for the last 4 digits of the phone (or account) he paid from (0–9).')
+                    : (am
+                          ? 'ደንበኛው በSMS ያገኘውን የክፍያ ቁጥር (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ።'
+                          : 'Enter the last 2 letters/digits of the reference in the customer\'s SMS.'),
+                style: const TextStyle(fontSize: 13.5, height: 1.4),
               ),
+              if (canType) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  key: ValueKey('offer_code_field_${kind!.name}'),
+                  controller: _controller,
+                  enabled: !_busy || _reconciling,
+                  autofocus: true,
+                  maxLength: kind!.length,
+                  keyboardType: isPhone ? TextInputType.number : TextInputType.visiblePassword,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [
+                    isPhone
+                        ? FilteringTextInputFormatter.digitsOnly
+                        : FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
+                  ],
+                  decoration: InputDecoration(
+                    hintText: isPhone ? '••••' : '••',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+              if (_busy) ...[
+                const SizedBox(height: 8),
+                const LinearProgressIndicator(),
+              ],
+              for (final text in [if (_message != null) _message!, if (blockedText != null) blockedText]) ...[
+                const SizedBox(height: 6),
+                Text(text, style: const TextStyle(fontSize: 13, color: AppColors.error)),
+              ],
             ],
-            if (_busy) ...[
-              const SizedBox(height: 8),
-              const LinearProgressIndicator(),
-            ],
-            for (final text in [if (_message != null) _message!, if (blockedText != null) blockedText]) ...[
-              const SizedBox(height: 6),
-              Text(text, style: const TextStyle(fontSize: 13, color: AppColors.error)),
-            ],
-          ],
+          ),
         ),
         actions: [
           TextButton(

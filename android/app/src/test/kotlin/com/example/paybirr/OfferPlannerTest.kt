@@ -20,6 +20,8 @@ class OfferPlannerTest {
     private val t0 = day * OfferPlanner.DAY_MS + 10L * 60L * min
 
     private val phone = PaymentMatcher.verificationCode("2519****1641", "DJD3R1UW8P")
+    // Same payment without a payer number → reference code "8P" (P1: these still go to review).
+    private val refCode = PaymentMatcher.verificationCode(null, "DJD3R1UW8P")
     private val c1 = Candidate("r1", "e1")
     private val c2 = Candidate("r2", "e2")
 
@@ -133,31 +135,106 @@ class OfferPlannerTest {
         assertEquals(2, p.indexEntries?.size)
     }
 
-    @Test fun claimedEarlierOfferIsUntouchedButNewIsStillLastFour() {
+    @Test fun claimedEarlierOfferNoLongerCompetes() {
+        // Owner 2026-10-29: a claimed offer can never be claimed again → it does not block ONE_TAP.
         val p = plan(index = oldIdx, existing = mapOf("old" to ExistingOffer("old", "claimed", "one_tap", "phone", "1641")))
-        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
-        assertEquals(OfferPlanner.STATUS_OPEN, p.status) // claimed equal code does not matter
+        assertEquals(OfferPlanner.MODE_ONE_TAP, p.mode)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
         assertTrue(p.downgrade.isEmpty())
         assertTrue(p.review.isEmpty())
     }
 
-    @Test fun equalCodeSendsBothToOwnerReview() {
+    @Test fun equalPhoneCodeStaysLastFourWithoutOwnerReview() {
+        // P1 (owner 2026-10-29): same payer number → either payment fits → ask the 4 digits.
         val p = plan(index = oldIdx, existing = mapOf("old" to ExistingOffer("old", "open", "one_tap", "phone", "1641")))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
+        assertNull(p.reviewReason)
+        assertTrue(p.review.isEmpty())
+        assertEquals(listOf("old"), p.downgrade) // Q3 still removes the earlier name
+    }
+
+    @Test fun equalReferenceCodeSendsBothToOwnerReview() {
+        val p = plan(
+            new = offer(code = refCode),
+            index = oldIdx,
+            existing = mapOf("old" to ExistingOffer("old", "open", "one_tap", "reference", "8P")),
+        )
         assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
+        assertEquals(OfferPlanner.REASON_EQUAL_CODE, p.reviewReason)
         assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
         assertEquals(listOf("old"), p.review)
         assertTrue(p.downgrade.isEmpty()) // review already removes the name
     }
 
-    @Test fun thirdEqualCodeAlsoReviewWhenEarlierTwoAreAlreadyInReview() {
+    @Test fun thirdEqualReferenceCodeAlsoReviewWhenEarlierTwoAreAlreadyInReview() {
         val idx = listOf(IndexEntry("a", t0 + min), IndexEntry("b", t0 + min))
         val ex = mapOf(
-            "a" to ExistingOffer("a", "owner_review", "last_four", "phone", "1641"),
-            "b" to ExistingOffer("b", "owner_review", "last_four", "phone", "1641"),
+            "a" to ExistingOffer("a", "owner_review", "last_four", "reference", "8P"),
+            "b" to ExistingOffer("b", "owner_review", "last_four", "reference", "8P"),
         )
-        val p = plan(index = idx, existing = ex)
+        val p = plan(new = offer(code = refCode), index = idx, existing = ex)
         assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
         assertTrue(p.review.isEmpty())
+    }
+
+    // ── owner 2026-10-29: only still-claimable earlier offers compete ──
+
+    private fun oldOffer(status: String = "open", mode: String = "last_four", kind: String = "reference", code: String = "8P") =
+        mapOf("old" to ExistingOffer("old", status, mode, kind, code, candidateRequestIds = listOf("rOld")))
+
+    private fun withOld(old: RemoteRequest?) =
+        mapOf("r1" to req(c1), "r2" to req(c2)) + (if (old == null) emptyMap() else mapOf("rOld" to old))
+
+    private val cOld = Candidate("rOld", "e1")
+
+    @Test fun earlierOfferWhoseRequestWasCancelledNoLongerConflicts() {
+        val p = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(req(cOld, status = "cancelled")))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertTrue(p.review.isEmpty())
+        assertEquals(OfferPlanner.MODE_ONE_TAP, p.mode) // nothing live competes any more
+    }
+
+    @Test fun earlierOfferWhoseRequestIsConfirmedOrMissingNoLongerConflicts() {
+        val confirmed = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(req(cOld, status = "confirmed")))
+        assertEquals(OfferPlanner.STATUS_OPEN, confirmed.status)
+        val missing = RemoteRequest("rOld", null, null, null, null, null, 0)
+        val gone = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(missing))
+        assertEquals(OfferPlanner.STATUS_OPEN, gone.status)
+    }
+
+    @Test fun earlierOfferWhoseRequestExpiredPastGraceNoLongerConflicts() {
+        // Request created at t0 - 6 min: expires t0 - 1 min, grace until t0 + 1 min; now = t0 + 3 min.
+        val p = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(req(cOld, at = t0 - 6 * min)))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertTrue(p.review.isEmpty())
+    }
+
+    @Test fun earlierOfferWithALivePendingRequestStillConflicts() {
+        val p = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(req(cOld)))
+        assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
+        assertEquals(listOf("old"), p.review)
+    }
+
+    @Test fun earlierOfferWhoseRequestWasNotReadCountsAsLive() {
+        // Read budget exceeded → unknown → fail closed (old behaviour).
+        val p = plan(new = offer(code = refCode), index = oldIdx, existing = oldOffer(), requests = withOld(null))
+        assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
+    }
+
+    @Test fun closedEarlierOneTapIsNotDowngradedAndDoesNotBlockOneTap() {
+        val p = plan(index = oldIdx, existing = oldOffer(mode = "one_tap", kind = "phone", code = "9999"),
+            requests = withOld(req(cOld, status = "cancelled")))
+        assertTrue(p.downgrade.isEmpty())
+        assertEquals(OfferPlanner.MODE_ONE_TAP, p.mode)
+    }
+
+    @Test fun ownerTestPhoneSameDigitsAfterCancelledRequestIsAnOpenOffer() {
+        // Owner phone test 2026-10-28: one test phone, same amount, earlier request cancelled.
+        val p = plan(index = oldIdx, existing = oldOffer(kind = "phone", code = "1641"), requests = withOld(req(cOld, status = "cancelled")))
+        assertEquals(Outcome.PUBLISH, p.outcome)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertNull(p.reviewReason)
     }
 
     @Test fun sameDigitsOfDifferentKindAreNotEqual() {
@@ -261,14 +338,25 @@ class OfferPlannerTest {
         assertNull(p.claimedRequestId)
     }
 
-    @Test fun equalCodeReviewWinsOverAutoMatch() {
+    @Test fun equalReferenceCodeReviewWinsOverAutoMatch() {
         val idx = listOf(IndexEntry("old", t0 + min))
-        val ex = mapOf("old" to ExistingOffer("old", OfferPlanner.STATUS_OPEN, OfferPlanner.MODE_LAST_FOUR, OfferPlanner.KIND_PHONE, "1641"))
-        val p = plan(requests = mapOf("r1" to req(c1).copy(attempts = listOf("1641"))), index = idx, existing = ex)
+        val ex = mapOf("old" to ExistingOffer("old", OfferPlanner.STATUS_OPEN, OfferPlanner.MODE_LAST_FOUR, OfferPlanner.KIND_REFERENCE, "8P"))
+        val p = plan(new = offer(code = refCode), requests = mapOf("r1" to req(c1).copy(attempts = listOf("8P"))), index = idx, existing = ex)
         assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
         assertEquals(OfferPlanner.REASON_EQUAL_CODE, p.reviewReason)
         assertNull(p.claimedRequestId)
         assertEquals(listOf("old"), p.review)
+    }
+
+    @Test fun liveEqualPhoneCodeSkipsAutoMatchButStaysOpen() {
+        // P1: no review, but with a live same-code offer the entry is not auto-claimed (conservative);
+        // the employee's dialog claims it with the saved entry.
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val ex = mapOf("old" to ExistingOffer("old", OfferPlanner.STATUS_OPEN, OfferPlanner.MODE_LAST_FOUR, OfferPlanner.KIND_PHONE, "1641"))
+        val p = plan(requests = mapOf("r1" to req(c1).copy(attempts = listOf("1641"))), index = idx, existing = ex)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertNull(p.claimedRequestId)
+        assertTrue(p.review.isEmpty())
     }
 
     @Test fun entryOnARequestNoLongerClaimableNeverAutoMatches() {
@@ -293,24 +381,33 @@ class OfferPlannerTest {
 
     // ── review B2-1 round 2: equal code also when this payment is NOT offered (§3q) ──
 
-    private val equalOld = mapOf("old" to ExistingOffer("old", "open", "one_tap", "phone", "1641"))
+    private val equalOld = mapOf("old" to ExistingOffer("old", "open", "one_tap", "reference", "8P"))
 
     @Test fun latePaymentWithEqualCodeSendsOpenOfferToReview() {
-        val p = plan(requests = emptyMap(), index = oldIdx, existing = equalOld)
+        val p = plan(new = offer(code = refCode), requests = emptyMap(), index = oldIdx, existing = equalOld)
         assertEquals(Outcome.LATE, p.outcome)
         assertEquals(listOf("old"), p.review)
         assertTrue(p.downgrade.isEmpty()) // review already removes the name
     }
 
+    @Test fun latePaymentWithEqualPhoneCodeOnlyDowngrades() {
+        // P1: same payer number → no review; Q3 still removes the earlier name.
+        val ex = mapOf("old" to ExistingOffer("old", "open", "one_tap", "phone", "1641"))
+        val p = plan(requests = emptyMap(), index = oldIdx, existing = ex)
+        assertEquals(Outcome.LATE, p.outcome)
+        assertTrue(p.review.isEmpty())
+        assertEquals(listOf("old"), p.downgrade)
+    }
+
     @Test fun overflowPaymentWithEqualCodeSendsOpenOfferToReview() {
-        val p = plan(index = oldIdx, existing = equalOld, overflowUntil = t0 + 60 * min)
+        val p = plan(new = offer(code = refCode), index = oldIdx, existing = equalOld, overflowUntil = t0 + 60 * min)
         assertEquals(Outcome.OVERFLOW, p.outcome)
         assertEquals(listOf("old"), p.review)
     }
 
     @Test fun nearMidnightWaitStillReviewsEqualCode() {
         val nearMidnight = (day + 1) * OfferPlanner.DAY_MS - 30_000L
-        val p = OfferPlanner.plan(offer(paidAt = nearMidnight - min), false, nearMidnight,
+        val p = OfferPlanner.plan(offer(paidAt = nearMidnight - min, code = refCode), false, nearMidnight,
             mapOf("r1" to req(c1, at = nearMidnight - 2 * min)), listOf(IndexEntry("old", nearMidnight - 2 * min)), null, equalOld, null)
         assertEquals(Outcome.TRY_LATER, p.outcome)
         assertEquals(listOf("old"), p.review)
@@ -319,14 +416,25 @@ class OfferPlannerTest {
     @Test fun deniedSafetyPassReviewsEqualCodeAndDowngradesOthers() {
         val idx = listOf(IndexEntry("eq", t0 + min), IndexEntry("tap", t0 + min), IndexEntry("done", t0 + min))
         val ex = mapOf(
-            "eq" to ExistingOffer("eq", "open", "last_four", "phone", "1641"),
+            "eq" to ExistingOffer("eq", "open", "last_four", "reference", "8P"),
             "tap" to ExistingOffer("tap", "open", "one_tap", "phone", "9999"),
-            "done" to ExistingOffer("done", "claimed", "last_four", "phone", "1641"),
+            "done" to ExistingOffer("done", "claimed", "last_four", "reference", "8P"),
         )
-        val s = OfferPlanner.safetyDowngrade(idx, ex, phone, t0 + 3 * min)
+        val s = OfferPlanner.safetyDowngrade(idx, ex, refCode, t0 + 3 * min)
         assertEquals(listOf("eq"), s.review)
         assertEquals(listOf("tap"), s.downgrade)
         assertTrue(OfferPlanner.safetyDowngrade(idx, ex, null, t0 + 3 * min).review.isEmpty())
+        // P1: an equal phone code is never sent to review by the safety pass either.
+        assertTrue(OfferPlanner.safetyDowngrade(idx, ex, phone, t0 + 3 * min).review.isEmpty())
+    }
+
+    @Test fun deniedSafetyPassIgnoresOffersWhoseRequestsAreClosed() {
+        val idx = listOf(IndexEntry("tap", t0 + min))
+        val ex = mapOf("tap" to ExistingOffer("tap", "open", "one_tap", "phone", "9999", candidateRequestIds = listOf("rOld")))
+        val closed = mapOf("rOld" to req(Candidate("rOld", "e1"), status = "cancelled"))
+        assertTrue(OfferPlanner.safetyDowngrade(idx, ex, phone, t0 + 3 * min, closed).downgrade.isEmpty())
+        // Not read → still downgraded (fail closed).
+        assertEquals(listOf("tap"), OfferPlanner.safetyDowngrade(idx, ex, phone, t0 + 3 * min).downgrade)
     }
 
     @Test fun differentCodeOnLatePaymentReviewsNothing() {

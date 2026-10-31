@@ -15,6 +15,7 @@ Map<String, dynamic> _offerMap({
   Object amount = 50000,
   List<String> requests = const ['r1'],
   String? payerName,
+  String? reviewReason,
 }) => {
   'amountMinor': amount,
   'bank': 'telebirr',
@@ -25,6 +26,7 @@ Map<String, dynamic> _offerMap({
   'candidateEmployeeIds': ['e1'],
   'status': status,
   if (payerName != null) 'payerName': payerName,
+  if (reviewReason != null) 'reviewReason': reviewReason,
 };
 
 PendingPayment _pending({
@@ -143,9 +145,9 @@ void main() {
     final open = Offer.fromMap('a', _offerMap())!;
     final review = Offer.fromMap('b', _offerMap(status: 'owner_review'))!;
     final claimed = Offer.fromMap('c', _offerMap(status: 'claimed'))!;
-    test('open → verify; review → call owner; claimed by others → nothing', () {
+    test('open → verify; review → owner review (request stops); claimed by others → nothing', () {
       expect(offerHintFor([open], mayOverflow: false, requestOpen: true), OfferCardHint.open);
-      expect(offerHintFor([review], mayOverflow: false, requestOpen: true), OfferCardHint.callOwner);
+      expect(offerHintFor([review], mayOverflow: false, requestOpen: true), OfferCardHint.ownerReview);
       expect(offerHintFor([claimed], mayOverflow: false, requestOpen: true), OfferCardHint.none);
       expect(offerHintFor([], mayOverflow: false, requestOpen: true), OfferCardHint.none);
     });
@@ -158,6 +160,107 @@ void main() {
       final amount = Offer.fromMap('e', _offerMap(amount: 60000))!;
       expect(offersForRequest([open, other, amount], _pending()).map((o) => o.id), ['a']);
       expect(offersForRequest([open], _pending(bank: 'cbe')), isEmpty);
+    });
+  });
+
+  group('card hint fixes (owner phone test 2026-10-28)', () {
+    final open = Offer.fromMap('a', _offerMap())!;
+    final notMine = Offer.fromMap(
+      'b',
+      _offerMap(mode: 'one_tap', status: 'owner_review', reviewReason: 'not_mine'),
+    )!;
+    final equalCode = Offer.fromMap(
+      'c',
+      _offerMap(status: 'owner_review', reviewReason: 'equal_code'),
+    )!;
+    test('reviewReason is read', () {
+      expect(notMine.reviewReason, Offer.reasonNotMine);
+      expect(open.reviewReason, isNull);
+    });
+    test('own ❌ not mine → no call-owner button: the request keeps waiting', () {
+      expect(offerHintFor([notMine], mayOverflow: false, requestOpen: true), OfferCardHint.none);
+      // A later real offer for the same request still opens.
+      expect(offerHintFor([notMine, open], mayOverflow: false, requestOpen: true), OfferCardHint.open);
+    });
+    test('other owner-review reasons (or none) still → owner review (fail closed)', () {
+      expect(offerHintFor([equalCode], mayOverflow: false, requestOpen: true), OfferCardHint.ownerReview);
+      expect(offerHintFor([notMine, equalCode], mayOverflow: false, requestOpen: true), OfferCardHint.ownerReview);
+    });
+    test('a failed request stops: no timer dialog, no +5, holds no slot (owner 2026-10-29)', () {
+      final p = _pending();
+      final now = DateTime.utc(2026, 10, 26, 10, 2);
+      expect(p.holdsActiveSlotAt(now), isTrue);
+      expect(p.markVerificationFailed(now), isTrue);
+      expect(p.verificationFailed, isTrue);
+      expect(p.verificationFailedAt, now);
+      expect(p.canExtend, isFalse);
+      expect(p.holdsActiveSlotAt(now), isFalse);
+      // Life over later: still no [+5 / cancel] dialog for it.
+      expect(p.isLifeOverAt(DateTime.utc(2026, 10, 26, 10, 6)), isFalse);
+      // A late server +5 reply never revives it.
+      p.applyServerExtensions(1);
+      expect(p.extensions, 0);
+      // Marked once only.
+      expect(p.markVerificationFailed(now.add(const Duration(minutes: 1))), isFalse);
+      expect(p.verificationFailedAt, now);
+    });
+    test('confirmed or cancelled requests never become failed', () {
+      final now = DateTime.utc(2026, 10, 26, 10, 2);
+      final confirmed = _pending()..status = PendingPaymentStatus.confirmed;
+      expect(confirmed.markVerificationFailed(now), isFalse);
+      final cancelled = _pending()..cancelByEmployee();
+      expect(cancelled.markVerificationFailed(now), isFalse);
+    });
+    test('owner 2026-10-30: an offer already tried gets only the new entry; a new offer gets both', () {
+      expect(OfferService.claimOrderFor('x', 2, {'x'}), [2]);
+      expect(OfferService.claimOrderFor('y', 2, {'x'}), [2, 1]);
+      expect(OfferService.claimOrderFor('x', 1, {'x'}), [1]);
+      expect(OfferService.claimOrderFor('x', 0, {'x'}), [2, 1]); // unknown → both
+      expect(OfferService.claimOrderFor('x', 2, const {}), [2, 1]);
+    });
+    test('owner 2026-10-30: a "cancelling" request stops: no +5, no dialog, holds no slot', () {
+      final p = _pending()..cancelPendingOffline = true;
+      final now = DateTime.utc(2026, 10, 26, 10, 2);
+      expect(p.canExtend, isFalse);
+      expect(p.holdsActiveSlotAt(now), isFalse);
+      expect(p.isLifeOverAt(DateTime.utc(2026, 10, 26, 10, 6)), isFalse);
+      p.applyServerExtensions(1);
+      expect(p.extensions, 0);
+    });
+    test('claim order: the entry just written first, the other as fallback', () {
+      expect(OfferService.claimOrder(1), [1, 2]);
+      expect(OfferService.claimOrder(2), [2, 1]);
+      expect(OfferService.claimOrder(0), [2, 1]);
+    });
+  });
+
+  group('auto pop-up (owner 2026-10-27)', () {
+    final open = Offer.fromMap('a', _offerMap())!;
+    final review = Offer.fromMap('b', _offerMap(status: 'owner_review'))!;
+    final claimed = Offer.fromMap('c', _offerMap(status: 'claimed'))!;
+    final oneTap = Offer.fromMap('d', _offerMap(mode: 'one_tap'))!;
+    test('a new open offer (LAST_FOUR or ONE_TAP) opens its request once', () {
+      final r1 = _pending();
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {}), r1);
+      expect(autoOpenTarget([r1], [oneTap], mayOverflow: false, shownOfferIds: {}), r1);
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {'a'}), isNull);
+    });
+    test('owner review, claimed, possible overflow or no open request → never', () {
+      final r1 = _pending();
+      expect(autoOpenTarget([r1], [review], mayOverflow: false, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([r1], [claimed], mayOverflow: false, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([r1], [open], mayOverflow: true, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget(<PendingPayment>[], [open], mayOverflow: false, shownOfferIds: {}), isNull);
+    });
+    test('only offers naming the request with its amount and bank; first open request wins', () {
+      final r1 = _pending();
+      final r2 = _pending(id: 'r2', queue: 2);
+      final forR2 = Offer.fromMap('e', _offerMap(requests: ['r2']))!;
+      expect(autoOpenTarget([r1], [forR2], mayOverflow: false, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([r1, r2], [forR2], mayOverflow: false, shownOfferIds: {}), r2);
+      expect(autoOpenTarget([r1, r2], [open, forR2], mayOverflow: false, shownOfferIds: {}), r1);
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {}), r1);
+      expect(autoOpenTarget([_pending(bank: 'cbe')], [open], mayOverflow: false, shownOfferIds: {}), isNull);
     });
   });
 

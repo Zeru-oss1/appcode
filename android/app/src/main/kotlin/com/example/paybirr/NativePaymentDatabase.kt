@@ -667,8 +667,9 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * "amount|bank" keys ([PaymentMatcher.offerKey]) of payments already offered (ONE_TAP or
-     * LAST_FOUR) since [sinceCreatedMs]: a new same-amount payment must not be ONE_TAP then.
+     * "amount|bank" keys ([PaymentMatcher.offerKey]) of payments offered (ONE_TAP or LAST_FOUR)
+     * since [sinceCreatedMs] and still only on this phone ([PaymentMatcher.isLocalOnlyOffer]):
+     * a new same-amount payment must not be ONE_TAP then. Published ones: OfferPlanner decides.
      */
     fun getRecentOfferKeys(businessId: String, authUid: String, sinceCreatedMs: Long): Set<String> {
         if (businessId.isBlank() || authUid.isBlank()) return emptySet()
@@ -676,7 +677,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             readableDatabase.query(
                 true,
                 TABLE_EVENTS,
-                arrayOf(COL_AMOUNT, COL_PROVIDER),
+                arrayOf(COL_AMOUNT, COL_PROVIDER, COL_OFFER_STATE),
                 "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS IN (?, ?) AND $COL_CREATED_AT >= ?",
                 arrayOf(businessId, authUid, MATCH_ONE_TAP, MATCH_LAST_FOUR, sinceCreatedMs.toString()),
                 null, null, null,
@@ -685,6 +686,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 val keys = HashSet<String>()
                 while (c.moveToNext()) {
                     if (c.isNull(0)) continue
+                    if (!PaymentMatcher.isLocalOnlyOffer(c.getString(2))) continue
                     val bank = PaymentMatcher.bankForProvider(c.getString(1)) ?: continue
                     keys.add(PaymentMatcher.offerKey(c.getLong(0), bank))
                 }
@@ -714,9 +716,11 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         val db = writableDatabase
         db.beginTransaction()
         try {
+            // Only rows not yet published: a published offer is downgraded on the server by
+            // OfferPlanner (Q3), only while its request is still pending (owner 2026-10-30).
             val earlier = db.query(
                 TABLE_EVENTS,
-                arrayOf(COL_ID, COL_AMOUNT, COL_PROVIDER),
+                arrayOf(COL_ID, COL_AMOUNT, COL_PROVIDER, COL_OFFER_STATE),
                 "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS = ? AND $COL_CREATED_AT >= ?",
                 arrayOf(businessId, authUid, MATCH_ONE_TAP, sinceCreatedMs.toString()),
                 null, null, null, "200"
@@ -725,6 +729,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 while (c.moveToNext()) {
                     val id = c.getString(0) ?: continue
                     if (c.isNull(1)) continue
+                    if (!PaymentMatcher.isLocalOnlyOffer(c.getString(3))) continue
                     val bank = PaymentMatcher.bankForProvider(c.getString(2)) ?: continue
                     list += PaymentMatcher.EarlierOffer(id, PaymentMatcher.offerKey(c.getLong(1), bank))
                 }
@@ -739,8 +744,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 }
                 changed += db.update(
                     TABLE_EVENTS, cv,
-                    "$COL_ID = ? AND $COL_MATCH_STATUS = ?",
-                    arrayOf(id, MATCH_ONE_TAP)
+                    "$COL_ID = ? AND $COL_MATCH_STATUS = ? AND ($COL_OFFER_STATE IS NULL OR $COL_OFFER_STATE = ?)",
+                    arrayOf(id, MATCH_ONE_TAP, OFFER_RETRY)
                 )
             }
             db.setTransactionSuccessful()

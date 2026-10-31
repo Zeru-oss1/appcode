@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/core/app_colors.dart';
@@ -86,6 +88,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // Limit stream subscription — UI ዝናብ ለ count changes
   StreamSubscription<int>? _countSub;
   StreamSubscription<bool>? _premiumSub;
+  // Owner 2026-10-30: a queued server cancel is sent as soon as the internet returns.
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   StreamSubscription<Entitlements>? _entitlementsSub;
 
   final _transactionService = SharedTransactionService();
@@ -94,6 +98,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // Task 6 B2-2: offers for this employee's open requests (one listener).
   final _offerService = OfferService();
   bool _offerDialogOpen = false;
+  // Owner 2026-10-27: a new open offer opens its dialog by itself, once per
+  // offer; after that only the card button reopens it. Static: this tab is
+  // rebuilt on every tab switch (O83) and must not pop the same offer again.
+  static final Set<String> _autoOpenedOfferIds = <String>{};
+  static const int _autoOpenedMax = 200;
+  // Owner 2026-10-29: a request whose verification failed shows "call owner"
+  // this long, then leaves the queue (its server request is already closed).
+  static const Duration _failedCardStays = Duration(minutes: 5);
+  // "Is this the correct owner?" once per shop + owner per app session.
+  static final Set<String> _ownerConfirmedKeys = <String>{};
+  // Server cancels that could not be sent (offline): retried every
+  // [_cancelRetryEvery] ticks and after a restart (saved on the phone).
+  static const String _pendingCancelsKey = 'paybirr_pending_server_cancels_v1';
+  static const int _pendingCancelsMax = 10;
+  static const int _cancelRetryEvery = 15;
+  // Process-wide: this tab is rebuilt on every tab switch (O83); loaded once.
+  static final List<_PendingServerCancel> _pendingServerCancels = [];
+  static Future<void>? _pendingCancelsLoad;
+  static bool _retryingCancels = false;
+  int _cancelRetryCountdown = _cancelRetryEvery;
+  bool _autoOpenScheduled = false;
   // From the accepted invitation; for [📞 ለባለቤቱ ይደውሉ].
   String _ownerPhone = '';
   // Swiped away, Undo still possible: server cancel not sent yet.
@@ -164,12 +189,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   @override
   void initState() {
     super.initState();
-    _transactionService.seedDemoData(widget.employeeName, widget.employeePhone);
     // Bind the accepted employee invitation; never initialize a cached scope.
     unawaited(_transactionService.prepareEntitlements());
     WidgetsBinding.instance.addObserver(this);
     unawaited(_anchorClock());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _pendingCancelsLoad ??= _loadPendingServerCancels();
+    try {
+      _connectivitySub = Connectivity().onConnectivityChanged.listen(
+        (results) {
+          if (results.any((r) => r != ConnectivityResult.none)) {
+            unawaited(_retryServerCancels());
+          }
+        },
+        onError: (Object e) =>
+            debugPrint('⚠️ [EmployeeHomeTab] connectivity stream failed: ${e.runtimeType}'),
+      );
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] connectivity listen failed: ${e.runtimeType}');
+    }
     unawaited(_restorePendingRequests());
     _offerService.onChanged = _onOffersChanged;
 
@@ -328,6 +366,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _offerService.stop();
     _offerService.dispose();
     _countSub?.cancel();
+    _connectivitySub?.cancel();
     _premiumSub?.cancel();
     _entitlementsSub?.cancel();
     _amountController.dispose();
@@ -343,13 +382,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       return;
     }
     final now = _clock.now();
+    if (_pendingServerCancels.isEmpty) {
+      // Sent by another screen instance or after a restart: drop its card.
+      if (_pendingQueue.any((p) => p.cancelPendingOffline)) _removeFinishedCancels();
+    } else if (--_cancelRetryCountdown <= 0) {
+      // Faster while a "⏳ cancelling" card is on screen.
+      _cancelRetryCountdown =
+          _pendingQueue.any((p) => p.cancelPendingOffline) ? 5 : _cancelRetryEvery;
+      unawaited(_retryServerCancels());
+    }
+    _removeOldFailedCards(now);
+    // Past expiry + grace nothing can match it any more: the card can go.
+    for (final p in List.of(_pendingQueue)) {
+      if (p.cancelPendingOffline && p.isExpiredAt(now)) _removeFromQueue(p);
+    }
     PendingPayment? timedOut;
     setState(() {
       for (final p in _pendingQueue) {
         final isOpen =
             p.status == PendingPaymentStatus.waiting ||
             p.status == PendingPaymentStatus.awaitingDecision;
-        if (isOpen && p.isExpiredAt(now)) {
+        if (isOpen && !p.verificationFailed && p.isExpiredAt(now)) {
           p.status = PendingPaymentStatus.expired;
         }
       }
@@ -366,6 +419,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _syncOffers(now);
     final payment = timedOut;
     if (payment != null) _showWaitDecisionDialog(payment);
+    // An offer that arrived while another dialog was open opens once it closes.
+    _maybeAutoOpenOffer();
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -373,6 +428,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ══════════════════════════════════════════════════════════════
   bool _isOpenRequest(PendingPayment p, DateTime now) =>
       p.businessId.isNotEmpty &&
+      !p.verificationFailed &&
+      !p.cancelPendingOffline &&
       (p.status == PendingPaymentStatus.waiting ||
           p.status == PendingPaymentStatus.awaitingDecision) &&
       !p.isExpiredAt(now);
@@ -403,7 +460,101 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         }
       }
     }
+    // An offer for one of our requests went to owner review → that request stops.
+    final now = _clock.now();
+    for (final p in List.of(_pendingQueue)) {
+      if (_isOpenRequest(p, now) && _offerHint(p) == OfferCardHint.ownerReview) {
+        _failVerification(p);
+      }
+    }
     setState(() {});
+    _scheduleAutoOpen();
+  }
+
+  /// Owner 2026-10-29: this request can no longer be verified here. The card
+  /// stops (no timer, no +5, no dialog) and says "call owner"; the server
+  /// request is closed so it never meets a new payment or holds a slot.
+  void _failVerification(PendingPayment p) {
+    if (!p.markVerificationFailed(_clock.now())) return;
+    if (mounted) setState(() {});
+    unawaited(_cancelOnServer(p, silent: true));
+  }
+
+  void _removeOldFailedCards(DateTime now) {
+    for (final p in List.of(_pendingQueue)) {
+      final at = p.verificationFailedAt;
+      if (at != null && now.difference(at) >= _failedCardStays) {
+        _removeFromQueue(p);
+      }
+    }
+  }
+
+  /// Leaves the queue at once, no Undo (used for failed requests).
+  void _removeFromQueue(PendingPayment p) {
+    final index = _pendingQueue.indexOf(p);
+    if (index == -1) return;
+    _closedRequestIds.add(p.id);
+    setState(() => _pendingQueue.removeAt(index));
+    _pendingListKey.currentState?.removeItem(
+      index,
+      (context, animation) => _buildPendingCardAnimated(p, animation),
+      duration: const Duration(milliseconds: 250),
+    );
+  }
+
+  /// After the frame that shows the new card: never opens a dialog from
+  /// inside a listener callback or a build.
+  void _scheduleAutoOpen() {
+    if (_autoOpenScheduled) return;
+    _autoOpenScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoOpenScheduled = false;
+      _maybeAutoOpenOffer();
+    });
+  }
+
+  /// Opens only in the foreground, on this screen, with no other dialog or
+  /// sheet on top and a trusted clock. Never calls the owner by itself: only
+  /// a card that says "verify" opens.
+  void _maybeAutoOpenOffer() {
+    if (!mounted ||
+        _offerDialogOpen ||
+        _waitDecisionDialogOpen ||
+        _timersHeld ||
+        _wasBackgrounded) {
+      return;
+    }
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final now = _clock.now();
+    final target = autoOpenTarget(
+      _pendingQueue.where((p) => _isOpenRequest(p, now)),
+      _offerService.offers,
+      mayOverflow: _offerService.mayOverflow,
+      shownOfferIds: _autoOpenedOfferIds,
+    );
+    if (target == null || _offerHint(target) != OfferCardHint.open) return;
+    // Marked before opening: closing the dialog never reopens it by itself.
+    for (final o in offersForRequest(_offerService.offers, target)) {
+      if (o.isOpen) _autoOpenedOfferIds.add(o.id);
+    }
+    while (_autoOpenedOfferIds.length > _autoOpenedMax) {
+      _autoOpenedOfferIds.remove(_autoOpenedOfferIds.first);
+    }
+    unawaited(_offerArrivedFeedback());
+    unawaited(_openOffer(target, auto: true));
+  }
+
+  /// Short vibration (follows the phone's touch-vibration setting). Sound is
+  /// O82: SystemSound has no alert sound on Android.
+  Future<void> _offerArrivedFeedback() async {
+    try {
+      await HapticFeedback.vibrate();
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] offer vibration failed: ${e.runtimeType}');
+    }
   }
 
   OfferCardHint _offerHint(PendingPayment p) => offerHintFor(
@@ -412,11 +563,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     requestOpen: _isOpenRequest(p, _clock.now()),
   );
 
-  Future<void> _openOffer(PendingPayment payment) async {
+  /// [auto] = the pop-up: if the card no longer says "verify" it just
+  /// returns — only the employee's own tap may call the owner.
+  Future<void> _openOffer(PendingPayment payment, {bool auto = false}) async {
     if (_offerDialogOpen) return;
     final mine = offersForRequest(_offerService.offers, payment);
-    if (_offerHint(payment) != OfferCardHint.open) {
-      await _callOwner();
+    final hint = _offerHint(payment);
+    if (hint == OfferCardHint.ownerReview) _failVerification(payment);
+    if (hint != OfferCardHint.open) {
+      if (!auto) await _callOwner();
       return;
     }
     _offerDialogOpen = true;
@@ -430,6 +585,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         service: _offerService,
         serverNow: _clock.now,
         onCallOwner: () => unawaited(_callOwner()),
+        onVerificationFailed: () => _failVerification(payment),
       );
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] offer dialog failed: ${e.runtimeType}');
@@ -474,6 +630,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       return;
     }
     setState(() => payment.status = PendingPaymentStatus.confirmed);
+    _showConfirmedSnackBar(payment);
     // Direct insert, once per request: addTransaction would re-judge the
     // legacy local limit and could drop a payment the server confirmed.
     if (!_transactionService.allTransactions.any((t) => t.id == payment.id)) {
@@ -492,7 +649,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         ),
       );
     }
-    await Future.delayed(const Duration(milliseconds: 900));
+    await Future.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
     final index = _pendingQueue.indexOf(payment);
     if (index == -1) return;
@@ -503,6 +660,32 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       (context, animation) => _buildPendingCardAnimated(payment, animation),
       duration: const Duration(milliseconds: 300),
     );
+  }
+
+  /// Owner 2026-10-28: every server confirmation (ONE_TAP, LAST_FOUR, late-SMS
+  /// auto-match) says so clearly. Amount only; it is the employee's own request.
+  void _showConfirmedSnackBar(PendingPayment payment) {
+    if (!mounted) return;
+    final birr = formatBirr(payment.amountMinor);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.blue,
+          duration: const Duration(seconds: 4),
+          content: Text(
+            widget.isAmharic
+                ? '✅ የ $birr ብር ክፍያ ተረጋግጧል!'
+                : '✅ Payment of $birr ETB confirmed!',
+            style: const TextStyle(
+              color: AppColors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -611,6 +794,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         businessId: businessId,
         now: _clock.now,
       );
+      // Requests cancelled offline before a restart must not come back;
+      // online now, so send those cancels right away.
+      await _pendingCancelsLoad;
+      unawaited(_retryServerCancels());
       if (!mounted ||
           uid != FirebaseAuth.instance.currentUser?.uid ||
           generation != AppSession.scopeGeneration) {
@@ -651,33 +838,155 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   bool _isKnownRequest(String requestId) =>
       _closedRequestIds.contains(requestId) ||
       _pendingQueue.any((p) => p.id == requestId) ||
-      _undoPendingCancels.any((p) => p.id == requestId);
+      _undoPendingCancels.any((p) => p.id == requestId) ||
+      _pendingServerCancels.any((c) => c.requestId == requestId);
 
-  /// Frees the server slot. On failure the employee is told; the request
-  /// still ends by itself (server time, ≤ 15 min), so no retry loop.
-  Future<void> _cancelOnServer(PendingPayment payment) async {
+  /// Frees the server slot. Offline: the request stays off the queue and the
+  /// cancel is retried (also after a restart) until the server has it, so a
+  /// payment can never land on a request the employee removed (owner 2026-10-29).
+  Future<void> _cancelOnServer(
+    PendingPayment payment, {
+    bool silent = false,
+  }) async {
     _closedRequestIds.add(payment.id);
     if (payment.businessId.isEmpty) return;
-    final ok = await _requestService.cancel(
+    // Intent first: an app killed during the call still cancels after restart.
+    final entry = await _queueServerCancel(payment);
+    final result = await _requestService.cancelRequest(
       businessId: payment.businessId,
       requestId: payment.id,
     );
-    if (ok) return;
-    debugPrint(
-      '⚠️ [EmployeeHomeTab] server cancel failed; slot frees at expiry',
-    );
-    if (!mounted) return;
+    if (result != PaymentRequestCancelResult.failed) {
+      if (entry != null && _pendingServerCancels.remove(entry)) {
+        await _savePendingServerCancels();
+      }
+      return;
+    }
+    debugPrint('⚠️ [EmployeeHomeTab] server cancel failed; queued for retry');
+    if (!mounted || silent) return;
+    _showCancelling(payment);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
+        backgroundColor: Colors.orange.shade800,
         content: Text(
           widget.isAmharic
-              ? 'ጥያቄውን ሰርቨር ላይ መሰረዝ አልተቻለም። ኢንተርኔት አረጋግጡ። ጥያቄው በጥቂት ደቂቃዎች ውስጥ በራሱ ያበቃል።'
-              : 'Could not cancel the request on the server. Check the internet. It ends by itself within minutes.',
+              ? 'ጥያቄውን መሰረዝ አልተሳካም። እባክዎ ኢንተርኔት ያረጋግጡ — ኢንተርኔት ሲገኝ ወዲያው ይሰረዛል።'
+              : 'Could not cancel the request. Please check the internet — it is cancelled as soon as the internet returns.',
         ),
       ),
     );
+  }
+
+  /// Owner 2026-10-30: the card stays (or comes back) as "⏳ cancelling"
+  /// until the server has the cancel — the queue never hides a request the
+  /// server still holds.
+  void _showCancelling(PendingPayment payment) {
+    if (!_pendingServerCancels.any((c) => c.requestId == payment.id)) return;
+    if (payment.isExpiredAt(_clock.now())) return;
+    setState(() => payment.cancelPendingOffline = true);
+    if (_pendingQueue.contains(payment)) return;
+    setState(() => _pendingQueue.add(payment));
+    _pendingListKey.currentState?.insertItem(
+      _pendingQueue.length - 1,
+      duration: const Duration(milliseconds: 250),
+    );
+  }
+
+  /// "⏳ cancelling" cards whose cancel is no longer queued (done or dropped).
+  void _removeFinishedCancels() {
+    if (!mounted) return;
+    for (final p in List.of(_pendingQueue)) {
+      if (p.cancelPendingOffline &&
+          !_pendingServerCancels.any((c) => c.requestId == p.id)) {
+        _removeFromQueue(p);
+      }
+    }
+  }
+
+  Future<_PendingServerCancel?> _queueServerCancel(PendingPayment payment) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return null;
+    await _pendingCancelsLoad;
+    final entry = _PendingServerCancel(
+      uid: uid,
+      businessId: payment.businessId,
+      requestId: payment.id,
+      expiresAtMs: payment.expiresAt.millisecondsSinceEpoch,
+    );
+    _pendingServerCancels.removeWhere((c) => c.requestId == payment.id);
+    _pendingServerCancels.add(entry);
+    while (_pendingServerCancels.length > _pendingCancelsMax) {
+      _pendingServerCancels.removeAt(0);
+    }
+    await _savePendingServerCancels();
+    return entry;
+  }
+
+  /// Sends the queued cancels; drops those the server no longer needs
+  /// (done, closed, other account, or past expiry + grace: nothing can match
+  /// them any more). Stops at the first network failure (still offline).
+  Future<void> _retryServerCancels() async {
+    await _pendingCancelsLoad;
+    if (_retryingCancels || _pendingServerCancels.isEmpty) return;
+    _retryingCancels = true;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final nowMs = _clock.now().millisecondsSinceEpoch;
+      final graceMs = PaymentRequest.expiryGrace.inMilliseconds;
+      for (final c in List.of(_pendingServerCancels)) {
+        if (c.uid != uid || nowMs > c.expiresAtMs + graceMs) {
+          _pendingServerCancels.remove(c);
+          continue;
+        }
+        final result = await _requestService.cancelRequest(
+          businessId: c.businessId,
+          requestId: c.requestId,
+        );
+        if (result == PaymentRequestCancelResult.failed) break;
+        _pendingServerCancels.remove(c);
+      }
+      await _savePendingServerCancels();
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] cancel retry failed: ${e.runtimeType}');
+    } finally {
+      _retryingCancels = false;
+      _removeFinishedCancels();
+    }
+  }
+
+  static Future<void> _loadPendingServerCancels() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_pendingCancelsKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw);
+      if (list is! List) return;
+      for (final item in list.take(_pendingCancelsMax)) {
+        final c = _PendingServerCancel.fromJson(item);
+        if (c != null && !_pendingServerCancels.any((x) => x.requestId == c.requestId)) {
+          _pendingServerCancels.add(c);
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] pending cancels load failed: ${e.runtimeType}');
+    }
+  }
+
+  static Future<void> _savePendingServerCancels() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_pendingServerCancels.isEmpty) {
+        await prefs.remove(_pendingCancelsKey);
+      } else {
+        await prefs.setString(
+          _pendingCancelsKey,
+          jsonEncode([for (final c in _pendingServerCancels) c.toJson()]),
+        );
+      }
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] pending cancels save failed: ${e.runtimeType}');
+    }
   }
 
   /// Sends every Undo-pending cancel now so its slot is free before a new
@@ -687,7 +996,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final pending = _undoPendingCancels.toList();
     _undoPendingCancels.clear();
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await Future.wait(pending.map(_cancelOnServer));
+    await Future.wait(pending.map((p) => _cancelOnServer(p)));
   }
 
   void _showMaxActiveRequests() {
@@ -1129,24 +1438,18 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
 
-      final confirmed = await _showOwnerVerificationDialog(
-        ownerContact,
-        amountMinor: amountMinor,
-        bank: bank,
-        note: note,
-      );
-      if (!mounted) return;
-      if (!confirmed) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: Colors.orange,
-            content: Text(
-              widget.isAmharic ? 'ክፍያ አልተመዘገበም' : 'Payment request cancelled',
-            ),
-          ),
+      // Owner 2026-10-29: asked once per shop + owner per app session (it
+      // catches a wrong-shop invitation); "No" just returns, amount kept.
+      final ownerKey = '$requestBusinessId|$requestOwnerUid';
+      if (!_ownerConfirmedKeys.contains(ownerKey)) {
+        final confirmed = await _showOwnerVerificationDialog(
+          ownerContact,
+          amountMinor: amountMinor,
+          bank: bank,
+          note: note,
         );
-        return;
+        if (!mounted || !confirmed) return;
+        _ownerConfirmedKeys.add(ownerKey);
       }
 
       if (submitUid != FirebaseAuth.instance.currentUser?.uid ||
@@ -1158,6 +1461,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       // ── O52: server first; only a saved request enters the queue ──
       await _flushUndoPendingCancels();
+      await _retryServerCancels();
       if (!mounted) return;
       final createStartedAt = DateTime.now();
       final created = await _requestService.create(
@@ -1330,10 +1634,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           payment: payment,
           now: _clock.now(),
           isAmharic: widget.isAmharic,
-          onCancel: () => _cancelPending(index),
+          // A "⏳ cancelling" card has no ✕: it leaves when the server has the cancel.
+          onCancel: () {
+            if (payment.cancelPendingOffline) return;
+            if (payment.verificationFailed) {
+              _removeFromQueue(payment);
+            } else {
+              _cancelPending(index);
+            }
+          },
           onExtendWait: () => _extendWait(payment),
           offerHint: _offerHint(payment),
-          onOffer: () => unawaited(_openOffer(payment)),
+          onOffer: () => payment.verificationFailed
+              ? unawaited(_callOwner())
+              : unawaited(_openOffer(payment)),
         ),
       ),
     );
@@ -1455,7 +1769,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return TransactionModel(
       id: t.id,
       senderName: t.senderName,
-      senderPhone: '+251 91 234 5678',
+      senderPhone: '',
       amount: t.amount,
       dateTime: t.time,
       refNumber: t.refNumber,
@@ -1625,7 +1939,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                         ),
                         const SizedBox(height: 10),
                         SizedBox(
-                          height: 178,
+                          // Room for the offer button (178 overflowed).
+                          height: 216,
                           child: AnimatedList(
                             key: _pendingListKey,
                             scrollDirection: Axis.horizontal,
@@ -1721,5 +2036,36 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         ),
       ),
     );
+  }
+}
+
+/// A server cancel still to send (owner 2026-10-29). Ids only — no payment data.
+class _PendingServerCancel {
+  const _PendingServerCancel({
+    required this.uid,
+    required this.businessId,
+    required this.requestId,
+    required this.expiresAtMs,
+  });
+
+  final String uid;
+  final String businessId;
+  final String requestId;
+  // Server frame (RequestClock); after this + grace nothing can match it.
+  final int expiresAtMs;
+
+  Map<String, Object> toJson() => {
+    'u': uid,
+    'b': businessId,
+    'r': requestId,
+    'e': expiresAtMs,
+  };
+
+  static _PendingServerCancel? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final u = json['u'], b = json['b'], r = json['r'], e = json['e'];
+    if (u is! String || b is! String || r is! String || e is! int) return null;
+    if (u.isEmpty || b.isEmpty || r.isEmpty) return null;
+    return _PendingServerCancel(uid: u, businessId: b, requestId: r, expiresAtMs: e);
   }
 }

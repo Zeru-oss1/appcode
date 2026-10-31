@@ -200,32 +200,44 @@ class PaymentRequestService {
   Future<bool> cancel({
     required String businessId,
     required String requestId,
+  }) async =>
+      await cancelRequest(businessId: businessId, requestId: requestId) ==
+      PaymentRequestCancelResult.cancelled;
+
+  /// Like [cancel], but tells "no longer pending" ([closed]: nothing left to
+  /// cancel) from "could not reach the server" ([failed]: try again later).
+  Future<PaymentRequestCancelResult> cancelRequest({
+    required String businessId,
+    required String requestId,
   }) async {
-    if (_auth.currentUser == null ||
-        businessId.trim().isEmpty ||
-        requestId.trim().isEmpty) {
-      return false;
+    if (_auth.currentUser == null) return PaymentRequestCancelResult.failed;
+    if (businessId.trim().isEmpty || requestId.trim().isEmpty) {
+      return PaymentRequestCancelResult.closed;
     }
     try {
       final ref = _requests(businessId.trim()).doc(requestId.trim());
-      return await _firestore.runTransaction<bool>(
+      return await _firestore.runTransaction<PaymentRequestCancelResult>(
         (tx) async {
           final snap = await tx.get(ref);
           final status = snap.data()?['status'];
-          if (status == PaymentRequestStatus.cancelled.value) return true;
-          if (status != PaymentRequestStatus.pending.value) return false;
+          if (status == PaymentRequestStatus.cancelled.value) {
+            return PaymentRequestCancelResult.cancelled;
+          }
+          if (status != PaymentRequestStatus.pending.value) {
+            return PaymentRequestCancelResult.closed;
+          }
           tx.update(ref, <String, dynamic>{
             'status': PaymentRequestStatus.cancelled.value,
             'updatedAt': FieldValue.serverTimestamp(),
           });
-          return true;
+          return PaymentRequestCancelResult.cancelled;
         },
         timeout: _timeout,
         maxAttempts: 3,
       );
     } catch (e) {
       debugPrint('[PaymentRequestService] cancel failed: ${e.runtimeType}');
-      return false;
+      return PaymentRequestCancelResult.failed;
     }
   }
 
@@ -365,6 +377,8 @@ class _SlotPick {
 }
 
 enum PaymentRequestCreateFailure { invalidInput, noFreeSlot, failed }
+
+enum PaymentRequestCancelResult { cancelled, closed, failed }
 
 class PaymentRequestExtendResult {
   const PaymentRequestExtendResult.extended(int this.extensions)

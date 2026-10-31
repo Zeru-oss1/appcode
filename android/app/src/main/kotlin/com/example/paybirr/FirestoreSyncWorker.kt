@@ -69,7 +69,7 @@ class FirestoreSyncWorker(
 
         // Foreground notification shown while expedited work runs as a foreground
         // service (required on API < 31, and as WorkManager's general fallback).
-        private const val SYNC_NOTIFICATION_CHANNEL_ID = "paybirr_sync_channel"
+        internal const val SYNC_NOTIFICATION_CHANNEL_ID = "paybirr_sync_channel"
         private const val SYNC_NOTIFICATION_ID = 4711
 
         /**

@@ -40,6 +40,10 @@ class PendingPaymentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final isExpired = payment.status == PendingPaymentStatus.expired;
     final isConfirmed = payment.status == PendingPaymentStatus.confirmed;
+    // Owner 2026-10-29: stopped — no timer, no +5; only "call owner".
+    final isFailed = payment.verificationFailed && !isConfirmed;
+    // Owner 2026-10-30: cancel not on the server yet (offline).
+    final isCancelling = payment.cancelPendingOffline && !isConfirmed && !isFailed;
 
     Color bgColor;
     Color borderColor;
@@ -49,7 +53,11 @@ class PendingPaymentCard extends StatelessWidget {
       bgColor = AppColors.blue.withValues(alpha: 0.06);
       borderColor = AppColors.blue.withValues(alpha: 0.35);
       accentColor = AppColors.blue;
-    } else if (isExpired) {
+    } else if (isCancelling) {
+      bgColor = AppColors.greyLight.withValues(alpha: 0.35);
+      borderColor = AppColors.greyMedium.withValues(alpha: 0.5);
+      accentColor = AppColors.greyDark;
+    } else if (isExpired || isFailed) {
       bgColor = AppColors.error.withValues(alpha: 0.05);
       borderColor = AppColors.error.withValues(alpha: 0.3);
       accentColor = AppColors.error;
@@ -64,7 +72,7 @@ class PendingPaymentCard extends StatelessWidget {
       curve: Curves.easeOut,
       width: 168,
       margin: const EdgeInsets.only(right: 12),
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(20),
@@ -115,14 +123,15 @@ class PendingPaymentCard extends StatelessWidget {
                   ],
                 ),
               ),
-              GestureDetector(
-                onTap: onCancel,
-                child: const Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: AppColors.greyMedium,
+              if (!isCancelling)
+                GestureDetector(
+                  onTap: onCancel,
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: AppColors.greyMedium,
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -149,7 +158,8 @@ class PendingPaymentCard extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 10),
+          // Status + offer button sit at the bottom of the fixed-height card.
+          const Spacer(),
           if (isConfirmed)
             Row(
               children: [
@@ -164,6 +174,40 @@ class PendingPaymentCard extends StatelessWidget {
                   ),
                 ),
               ],
+            )
+          else if (isCancelling)
+            Row(
+              children: [
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.8),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    isAmharic ? '⏳ በመሰረዝ ላይ · ኢንተርኔት ያረጋግጡ' : '⏳ Cancelling · check internet',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else if (isFailed)
+            Text(
+              isAmharic ? '⚠️ ማረጋገጥ አልተቻለም' : '⚠️ Verification failed',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: AppColors.error,
+              ),
             )
           else if (isExpired)
             Row(
@@ -201,8 +245,11 @@ class PendingPaymentCard extends StatelessWidget {
                 _buildExtendButton(accentColor),
               ],
             ),
-          if (!isConfirmed && !isExpired && offerHint != OfferCardHint.none) ...[
-            const SizedBox(height: 8),
+          if (isFailed) ...[
+            const SizedBox(height: 10),
+            _buildCallOwnerButton(AppColors.error),
+          ] else if (!isConfirmed && !isExpired && !isCancelling && offerHint != OfferCardHint.none) ...[
+            const SizedBox(height: 10),
             _buildOfferButton(),
           ],
         ],
@@ -213,30 +260,58 @@ class PendingPaymentCard extends StatelessWidget {
   }
 
   /// Open → verify the payment; owner review / possible overflow → call owner.
+  /// Owner 2026-10-28: never "payment arrived" before the 4 digits / name
+  /// check — "unverified · tap to verify", unlike the blue "confirmed".
   Widget _buildOfferButton() {
     final open = offerHint == OfferCardHint.open;
-    final color = open ? AppColors.blue : Colors.orange;
+    if (!open) return _buildCallOwnerButton(Colors.orange);
+    final color = Colors.orange.shade800;
     return GestureDetector(
       key: ValueKey('offer_${payment.id}'),
       onTap: onOffer,
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
         decoration: BoxDecoration(
-          color: open ? color : color.withValues(alpha: 0.12),
+          color: color,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: color.withValues(alpha: 0.5)),
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            open
-                ? (isAmharic ? '💰 ክፍያ ደርሷል · ያረጋግጡ' : '💰 Payment in · verify')
-                : (isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner'),
+            isAmharic ? '🔒 ያልተረጋገጠ · ለማረጋገጥ ይጫኑ' : '🔒 Unverified · Tap to verify',
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: AppColors.white,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCallOwnerButton(Color color) {
+    return GestureDetector(
+      key: ValueKey('call_owner_${payment.id}'),
+      onTap: onOffer,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.5)),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner',
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w800,
-              color: open ? AppColors.white : color,
+              color: color,
             ),
           ),
         ),

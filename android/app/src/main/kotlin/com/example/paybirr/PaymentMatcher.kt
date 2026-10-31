@@ -23,6 +23,21 @@ object PaymentMatcher {
     // expiry; the slot frees after it. Same as PaymentRequest.expiryGrace (Dart).
     const val GRACE_AFTER_EXPIRY_MS = 2L * 60L * 1000L
 
+    // Owner decisions 2026-10-27…30 (delay fix F2/P4): a payment that no request fits yet is
+    // looked at again at these times after the SMS reached the owner phone (see
+    // [nextNoCandidateRecheck]). Every 3 s for 30 s (the worker waits in-process for steps ≤ 5 s
+    // away, see PaymentMatchWorker), then slower. The last one is the grace + 15 s, so a request
+    // created at the very end of the grace is already visible.
+    val NO_CANDIDATE_RECHECKS_MS = longArrayOf(
+        3_000L, 6_000L, 9_000L, 12_000L, 15_000L, 18_000L, 21_000L, 24_000L, 27_000L, 30_000L,
+        45_000L, 60_000L, 90_000L, GRACE_BEFORE_REQUEST_MS + 15_000L,
+    )
+
+    // A fresh server-clock reading can land up to ~1 s earlier (token time is whole seconds):
+    // a run due at a step must count as that step, not schedule it a second time (review F2).
+    // Must stay below the smallest gap between steps (3 s).
+    const val RECHECK_STEP_TOLERANCE_MS = 1_500L
+
     // O68 / D7: payments under 10 birr stay on the owner's phone and are never matched.
     const val MIN_MATCH_AMOUNT_MINOR = 1000L
 
@@ -181,6 +196,31 @@ object PaymentMatcher {
 
     /** Key for "a same-amount, same-bank payment was already offered". */
     fun offerKey(amountMinor: Long, bank: String): String = "$amountMinor|$bank"
+
+    /**
+     * F2: the next NO_CANDIDATE recheck (server ms) more than [RECHECK_STEP_TOLERANCE_MS] after
+     * [queryStartServerMs], or null when no request can still legally arrive. Judged at query
+     * start: a request created during a slow read was not in that result.
+     * Owner 2026-10-30: steps count from when the SMS reached the owner phone ([arrivalMs]), not
+     * from the bank's time — a late SMS no longer finds its fast steps already over. The end is
+     * still paidAt + grace + 15 s (the last legal request + 15 s).
+     */
+    fun nextNoCandidateRecheck(paidAtMs: Long, arrivalMs: Long?, queryStartServerMs: Long): Long? {
+        val anchor = maxOf(paidAtMs, arrivalMs ?: paidAtMs)
+        val last = paidAtMs + GRACE_BEFORE_REQUEST_MS + 15_000L
+        return (NO_CANDIDATE_RECHECKS_MS.map { anchor + it }.filter { it < last } + last)
+            .firstOrNull { it > queryStartServerMs + RECHECK_STEP_TOLERANCE_MS }
+    }
+
+    /**
+     * Owner 2026-10-30: only offers still on THIS phone (not yet published, or waiting to be
+     * retried) block ONE_TAP / are downgraded locally. A published offer is judged by
+     * [OfferPlanner] inside the server transaction, which knows whether its request is still
+     * pending — a confirmed, cancelled or expired one no longer turns the next payment into
+     * LAST_FOUR for 29 minutes.
+     */
+    fun isLocalOnlyOffer(offerState: String?): Boolean =
+        offerState == null || offerState == NativePaymentDatabase.OFFER_RETRY
 
     data class EarlierOffer(val id: String, val key: String)
 

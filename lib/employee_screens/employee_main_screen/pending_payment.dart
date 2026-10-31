@@ -24,6 +24,19 @@ class PendingPayment {
   int _extensions;
   PendingPaymentStatus status;
 
+  /// Owner 2026-10-29: set when this request can no longer be verified here
+  /// (both 4-digit tries wrong, locked today, or owner review). Terminal:
+  /// no timer, no +5, no dialog; the server request is cancelled.
+  DateTime? verificationFailedAt;
+  bool get verificationFailed => verificationFailedAt != null;
+
+  /// Owner 2026-10-30: the employee cancelled it but the server did not get
+  /// the cancel yet (offline). Shown as "⏳ cancelling" until the server has
+  /// it (or nothing can match it any more); no timer, no +5, no dialog.
+  bool cancelPendingOffline = false;
+
+  bool get _stopped => verificationFailed || cancelPendingOffline;
+
   // Owner Dashboard ላይ የትኛው ሰራተኛ እንደሰራ ለማሳየት (background only)
   final String cashierId;
   final String cashierName;
@@ -60,7 +73,9 @@ class PendingPayment {
 
   /// Dialog moment: the 5 (or 10/15) minutes are over.
   bool isLifeOverAt(DateTime now) =>
-      status == PendingPaymentStatus.waiting && !now.isBefore(expiresAt);
+      status == PendingPaymentStatus.waiting &&
+      !_stopped &&
+      !now.isBefore(expiresAt);
 
   /// Past the server's +5 grace: nothing can revive it any more.
   bool isExpiredAt(DateTime now) =>
@@ -70,6 +85,7 @@ class PendingPayment {
   bool get canExtend =>
       (status == PendingPaymentStatus.waiting ||
           status == PendingPaymentStatus.awaitingDecision) &&
+      !_stopped &&
       _extensions < PaymentRequest.maxExtensions;
 
   /// Applies the count the SERVER accepted (never a local guess). The reply
@@ -77,7 +93,8 @@ class PendingPayment {
   /// Cancelled/confirmed stay as they are.
   void applyServerExtensions(int serverExtensions) {
     if (status == PendingPaymentStatus.cancelled ||
-        status == PendingPaymentStatus.confirmed) {
+        status == PendingPaymentStatus.confirmed ||
+        _stopped) {
       return;
     }
     _extensions = serverExtensions.clamp(0, PaymentRequest.maxExtensions);
@@ -89,7 +106,20 @@ class PendingPayment {
   bool holdsActiveSlotAt(DateTime now) =>
       (status == PendingPaymentStatus.waiting ||
           status == PendingPaymentStatus.awaitingDecision) &&
+      !_stopped &&
       !isExpiredAt(now);
+
+  /// Only an open, unconfirmed request can fail; true when it changed now.
+  bool markVerificationFailed(DateTime now) {
+    if (verificationFailed ||
+        (status != PendingPaymentStatus.waiting &&
+            status != PendingPaymentStatus.awaitingDecision)) {
+      return false;
+    }
+    verificationFailedAt = now;
+    status = PendingPaymentStatus.waiting;
+    return true;
+  }
 
   /// [ጥያቄውን ሰርዝ]: terminal. A cancelled request never returns to any active state.
   void cancelByEmployee() {

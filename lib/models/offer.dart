@@ -31,7 +31,11 @@ class Offer {
     this.payerName,
     this.claimedRequestId,
     this.claimedBy,
+    this.reviewReason,
   });
+
+  /// ONE_TAP [❌ የእኔ አይደለም] (firestore.rules: only the employee's own reject).
+  static const String reasonNotMine = 'not_mine';
 
   final String id;
   final int amountMinor; // Rule 1: integer minor units
@@ -46,6 +50,9 @@ class Offer {
   final String? payerName;
   final String? claimedRequestId;
   final String? claimedBy;
+
+  /// Why an offer is in owner review: equal_code / ambiguous / not_mine.
+  final String? reviewReason;
 
   bool get isOpen => status == OfferStatus.open;
 
@@ -93,6 +100,7 @@ class Offer {
     final name = data['payerName'];
     final claimedRequestId = data['claimedRequestId'];
     final claimedBy = data['claimedBy'];
+    final reviewReason = data['reviewReason'];
     return Offer(
       id: id,
       amountMinor: amount,
@@ -105,6 +113,7 @@ class Offer {
       payerName: name is String && name.trim().isNotEmpty ? name.trim() : null,
       claimedRequestId: claimedRequestId is String ? claimedRequestId : null,
       claimedBy: claimedBy is String ? claimedBy : null,
+      reviewReason: reviewReason is String ? reviewReason : null,
     );
   }
 

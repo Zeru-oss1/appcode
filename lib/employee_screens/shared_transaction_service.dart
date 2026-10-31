@@ -202,7 +202,7 @@ class SharedTransactionService {
       return TransactionModel(
         id: t.id,
         senderName: t.senderName,
-        senderPhone: '+251 91 234 5678',
+        senderPhone: '',
         amount: t.amount,
         dateTime: t.time,
         refNumber: t.refNumber,
