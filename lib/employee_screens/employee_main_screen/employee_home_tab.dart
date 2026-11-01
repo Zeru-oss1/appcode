@@ -245,6 +245,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // inactive → resumed (dialog, notification shade) keeps any hold.
       if (!_wasBackgrounded) return;
       _wasBackgrounded = false;
+      _backgroundPause?.cancel();
+      _backgroundPause = null;
       unawaited(_reconcileKnownOnline());
       final generation = ++_lifecycleGeneration;
       unawaited(_resumeClock(generation));
@@ -254,10 +256,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _clock.pause();
       _wasBackgrounded = true;
       _timersHeld = true;
-      // No listener in the background (Spark quota); [_tick] restarts it.
-      _offerService.stop();
+      // Owner 2026-11-01 (§7l): the listener KEEPS running in the background
+      // (it costs reads only when an offer changes) — coming back shows the
+      // same list and code box at once, nothing is read again, and a payment
+      // that arrives meanwhile is ready. [_tick] is held in the background, so
+      // nothing re-subscribes there. Long away (> one offer window, all
+      // requests are over by then): it pauses; data stays for this user.
+      _backgroundPause?.cancel();
+      _backgroundPause = Timer(OfferService.window, () {
+        if (_wasBackgrounded) _offerService.pause();
+      });
     }
   }
+
+  Timer? _backgroundPause;
 
   /// Android boot clock in ms (counts deep sleep, ignores clock changes),
   /// or null (old native build, error).
@@ -378,6 +390,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     _undoPendingCancels.clear();
     _ticker?.cancel();
+    _backgroundPause?.cancel();
     _offerService.onChanged = null;
     _offerService.stop();
     _offerService.dispose();

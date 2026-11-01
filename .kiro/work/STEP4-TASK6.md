@@ -491,6 +491,14 @@ Base: `99d2d65` + `paybirr-phone-test-fixes-2026-10-30-v2.diff`. Diff `paybirr-p
 
 **Tests written, NOT run:** `PaymentMatcherTest` (300 boundary), `OfferPlannerTest` (sameCode, 3rd entry), `offers-rules.test.cjs` (3rd entry/claimedEntry 3, legacy attempt3, ONE_TAP < 300, sameCode, receipts, reference 5/3, widened lock), `task6_offer_test.dart` (limits, list completeness, live window, time-up card, fail reasons, auto pop-up per request).
 
+## 7m. Owner phone test of §7l — 3 small fixes (2026-11-01, not run, not phone-tested)
+
+Base `84a985e` (GitHub = 99d2d65 + v2 + part 1). Diff `paybirr-part1-fix-2026-11-01.diff`. Employee app only (no rules, no owner APK).
+- **Code box flash after Recent Apps (confirmed cause):** going to the background called `OfferService.stop()`, which emptied the offer list → the dialog saw "no payment" for a moment (call/close) until the re-subscribed listener answered, and every return re-read up to 10 offers. Now the listener **keeps running in the background** (reads only on change; `_tick` is held there, so nothing re-subscribes), pauses after one offer window away (data kept), and is re-subscribed only when the list is full and older than 5 min. The query key is shop + user only (a new request no longer re-reads it). Sign-out / other shop or user → everything (offers, names) cleared.
+- **Name → "ደንበኛ" (confirmed cause):** names were cleared with the list (background, or no open request after the claim). Now `pause()` keeps names; only `stop()` (sign-out / scope change / screen gone) clears them; the result screen also keeps the names read before the claim.
+- **Result screen (owner layout):** confirmed row on top (#n · first name · amount ✅, bank · time), then "⚠️ ያልተረጋገጡ" with each other payment (#n = the choice-list number · first name · amount · time) and either [ለጥያቄ #… አረጋግጥ] or "ለዚህ ክፍያ ክፍት ጥያቄ የለም · ለባለቤቱ ይደውሉ". A payment arriving meanwhile is added below. Owner approved keeping the choice-list numbers.
+- Self-review only (no money logic changed; owner rule: one external review per money change). Tests: none added (OfferService needs a Firebase instance; covered by the phone test).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

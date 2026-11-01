@@ -11,8 +11,8 @@ import '../models/payment_request.dart';
 ///
 /// - One listener, only while the employee has an open request: offers naming
 ///   him, created in the last [window], newest first, at most [listLimit].
-///   Re-subscribed with a fresh cutoff every [refreshEvery] and whenever the
-///   set of open requests changes. `onError` clears the offers (fail closed:
+///   Kept while the app is in the background; re-subscribed only when the
+///   list is full and older than [refreshEvery] (2026-11-01, see [sync]). `onError` clears the offers (fail closed:
 ///   no card) and retries after [_retryAfterError], at most [_maxErrors] times
 ///   for the same open requests.
 /// - A [ChangeNotifier]: an open offer dialog follows live changes (Q3
@@ -50,6 +50,9 @@ class OfferService extends ChangeNotifier {
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
   String? _key;
+  // Open request ids last seen (only resets the error budget; the query
+  // itself does not depend on them — 2026-11-01: no re-read per request).
+  String? _idsKey;
   DateTime? _startedAt;
   // Wall clock of the last listener error (not the server frame).
   DateTime? _failedAt;
@@ -102,32 +105,66 @@ class OfferService extends ChangeNotifier {
   DocumentReference<Map<String, dynamic>> _business(String businessId) =>
       _firestore.collection('businesses').doc(businessId);
 
-  /// Starts, keeps or refreshes the listener; stops it when nothing is open.
+  /// Starts, keeps or refreshes the listener; pauses it when nothing is open.
+  ///
+  /// Owner 2026-11-01 (§7l, reads): the query depends only on shop + user,
+  /// so a new request, a tab switch or coming back from the background never
+  /// re-reads it. It is re-subscribed (≤ 10 reads) only when the list is
+  /// full and older than [refreshEvery] (to drop old offers), or after an
+  /// error. Another shop/user → everything is cleared first.
   void sync({
     required String businessId,
     required String uid,
     required Set<String> openRequestIds,
     required DateTime serverNow,
   }) {
-    if (businessId.isEmpty || uid.isEmpty || openRequestIds.isEmpty) {
+    // Signed out → clear. Nothing open (the caller then passes no shop) →
+    // only pause: names and offers stay for this user.
+    if (uid.isEmpty) {
       stop();
       return;
     }
+    if (openRequestIds.isEmpty) {
+      pause();
+      return;
+    }
+    if (businessId.isEmpty) {
+      stop();
+      return;
+    }
+    final key = '$businessId|$uid';
+    if (_scopeKey != null && _scopeKey != key) stop(); // other shop/user
+    _scopeKey = key;
     final ids = openRequestIds.toList()..sort();
-    final key = '$businessId|$uid|${ids.join(',')}';
-    if (key != _key) _errors = 0;
+    final idsKey = ids.join(',');
+    if (idsKey != _idsKey) _errors = 0;
+    _idsKey = idsKey;
     final failedAt = _failedAt;
     if (key == _key && failedAt != null) {
       if (_errors >= _maxErrors) return; // stays off until the requests change
       if (DateTime.now().difference(failedAt).abs() < _retryAfterError) return;
     } else if (key == _key && _sub != null) {
       final startedAt = _startedAt;
-      if (startedAt != null &&
-          serverNow.difference(startedAt).abs() < refreshEvery) {
+      if (!_mayOverflow ||
+          (startedAt != null && serverNow.difference(startedAt).abs() < refreshEvery)) {
         return;
       }
     }
     _listen(businessId, uid, serverNow, key);
+  }
+
+  // Shop + user whose data (offers, names) this service holds.
+  String? _scopeKey;
+
+  /// No open request, or long in the background: the listener stops (no
+  /// reads, no socket) but offers and names stay for the same shop + user —
+  /// a result screen or the next request never flashes "ደንበኛ" / empty.
+  void pause() {
+    _sub?.cancel();
+    _sub = null;
+    _key = null;
+    _startedAt = null;
+    _failedAt = null;
   }
 
   void _listen(String businessId, String uid, DateTime serverNow, String key) {
@@ -193,10 +230,14 @@ class OfferService extends ChangeNotifier {
   }
 
   /// Logout, background, no open request: no listener (Spark quota).
+  /// Sign-out, account / shop change, screen gone: everything is cleared.
   void stop() {
     _sub?.cancel();
     _sub = null;
     _hints.clear();
+    _hintReads.clear();
+    _scopeKey = null;
+    _idsKey = null;
     _key = null;
     _startedAt = null;
     _failedAt = null;

@@ -486,9 +486,10 @@ class _PendingClaim {
 /// Owner 2026-11-01 (§7l): after a confirmation while other payments were
 /// open — each row keeps its own result; nothing else disappears with it.
 class _ResultView {
-  const _ResultView(this.claimedId, this.rows);
+  const _ResultView(this.claimedId, this.rows, this.names);
   final String claimedId;
   final List<Offer> rows; // numbered snapshot, taken before the claim
+  final Map<String, String> names; // first names read before the claim
 }
 
 /// Owner 2026-10-31 (§7k): one open payment → straight to the code box;
@@ -602,6 +603,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   void _onChange() {
     if (!mounted || _closed) return;
     if (_result != null) {
+      // A payment arriving now joins the list below: read its name if allowed.
+      widget.service.loadHints(businessId: widget.payment.businessId, offers: _open);
       setState(() {});
       return;
     }
@@ -917,7 +920,10 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         setState(() {
           _busy = false;
           _pendingClaim = null;
-          _result = _ResultView(claimedId, snapshot);
+          _result = _ResultView(claimedId, snapshot, {
+            for (final o in snapshot)
+              if (widget.service.hintFor(o.id) != null) o.id: widget.service.hintFor(o.id)!,
+          });
         });
       case OfferClaimOutcome.failed:
         setState(() {
@@ -1111,86 +1117,128 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     ];
   }
 
-  /// One row per payment of the snapshot: confirmed / taken / still open.
+  /// Owner 2026-11-01 (phone test): confirmed one on top, the others below
+  /// under "⚠️ not verified", first names only, numbers = the choice list's.
+  /// A payment that arrives while this is shown is added below.
   List<Widget> _resultStep(bool am, _ResultView view) {
-    final claimed = view.rows.where((o) => o.id == view.claimedId).firstOrNull;
+    final rows = _resultRows(view);
+    final claimed = rows.where((r) => r.offer.id == view.claimedId).firstOrNull;
+    final rest = rows.where((r) => r.offer.id != view.claimedId).toList();
     final others = widget.otherOpenRequests().where((r) => r.id != widget.payment.id).toList();
+    const divider = Divider(height: 18, color: AppColors.greyLight);
     return [
-      Text(
-        am
-            ? '✅ የ ${formatBirr(claimed?.amountMinor ?? widget.payment.amountMinor)} ብር ክፍያ ተረጋግጧል'
-            : '✅ Payment of ${formatBirr(claimed?.amountMinor ?? widget.payment.amountMinor)} ETB confirmed',
-        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.blue),
-      ),
-      const SizedBox(height: 6),
-      _warningLine(am ? 'ሌሎቹ ክፍያዎች አልተረጋገጡም።' : 'The other payments are NOT verified.'),
-      const SizedBox(height: 8),
-      for (var i = 0; i < view.rows.length; i++) ..._resultRow(am, i + 1, view.rows[i], view, others),
+      if (claimed != null) ...[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                '#${claimed.number} · ${_resultName(view, claimed.offer)} · '
+                '${formatBirr(claimed.offer.amountMinor)} ${am ? 'ብር' : 'ETB'}',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              am ? '✅ ተረጋግጧል' : '✅ Confirmed',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.blue),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '${PaymentInputSection.bankLabel(claimed.offer.bank, am)} · ${_clockLine(claimed.offer.paidAt)}',
+          style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+        ),
+      ],
+      if (rest.isNotEmpty) ...[
+        divider,
+        _warningLine(am ? 'ያልተረጋገጡ' : 'Not verified'),
+        const SizedBox(height: 6),
+        for (final r in rest) ..._unverifiedRow(am, r, view, others),
+      ],
     ];
   }
 
-  List<Widget> _resultRow(
+  /// Snapshot rows (numbers as in the choice list) + open payments for this
+  /// request that arrived after the claim (next numbers).
+  List<({int number, Offer offer})> _resultRows(_ResultView view) {
+    final rows = <({int number, Offer offer})>[
+      for (var i = 0; i < view.rows.length; i++) (number: i + 1, offer: view.rows[i]),
+    ];
+    final known = {for (final o in view.rows) o.id};
+    final added = numberedOffers(
+      offersForRequest(widget.service.offers, widget.payment)
+          .where((o) => o.isOpen && o.mode == OfferMode.lastFour && !known.contains(o.id))
+          .toList(),
+    );
+    for (final o in added) {
+      rows.add((number: rows.length + 1, offer: o));
+    }
+    return rows;
+  }
+
+  /// A name read before the claim stays (the listener may stop after it).
+  String _resultName(_ResultView view, Offer o) =>
+      view.names[o.id] ?? widget.service.hintFor(o.id) ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer');
+
+  List<Widget> _unverifiedRow(
     bool am,
-    int number,
-    Offer row,
+    ({int number, Offer offer}) r,
     _ResultView view,
     List<PendingPayment> others,
   ) {
-    final line = '#$number · 👤 ${_nameOf(row)} · ${_clockLine(row.paidAt)}';
-    if (row.id == view.claimedId) {
-      return [
-        Text(
-          '$line · ✅ ${am ? 'ተረጋግጧል' : 'Confirmed'}',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.blue),
-        ),
-        const SizedBox(height: 6),
-      ];
-    }
-    final live = widget.service.offers.where((o) => o.id == row.id).firstOrNull;
-    final PendingPayment? next = (live != null && live.isOpen && live.mode == OfferMode.lastFour)
+    final row = r.offer;
+    final live = widget.service.offers.where((o) => o.id == row.id).firstOrNull ?? row;
+    final taken = live.status == OfferStatus.claimed;
+    final PendingPayment? next = (live.isOpen && live.mode == OfferMode.lastFour)
         ? others
               .where(
-                (r) =>
-                    live.namesRequest(r.id) &&
-                    live.amountMinor == r.amountMinor &&
-                    live.bank == r.bank &&
-                    widget.service.listCompleteFor(r.createdAt),
+                (q) =>
+                    live.namesRequest(q.id) &&
+                    live.amountMinor == q.amountMinor &&
+                    live.bank == q.bank &&
+                    widget.service.listCompleteFor(q.createdAt),
               )
               .firstOrNull
         : null;
-    final taken = live != null && live.status == OfferStatus.claimed;
     return [
       Text(
-        '$line · ${taken ? (am ? '✅ በሌላ ጥያቄ ተረጋግጧል' : '✅ Confirmed on another request') : (am ? '⚠️ አልተረጋገጠም' : '⚠️ Not verified')}',
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-          color: taken ? AppColors.blue : AppColors.pending,
-        ),
+        '• #${r.number} · ${_resultName(view, row)} · ${formatBirr(row.amountMinor)} ${am ? 'ብር' : 'ETB'} · '
+        '${_clockLine(row.paidAt)}',
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
-      if (!taken && next != null)
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton(
-            key: ValueKey('offer_continue_${row.id}'),
-            onPressed: () => _pop(
-              OfferDialogResult(
-                offerId: view.claimedId,
-                continueRequestId: next.id,
-                preferOfferId: row.id,
+      Padding(
+        padding: const EdgeInsetsDirectional.only(start: 12, top: 2, bottom: 8),
+        child: taken
+            ? Text(
+                am ? '✅ በሌላ ጥያቄ ተረጋግጧል' : '✅ Confirmed on another request',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.blue),
+              )
+            : next != null
+            ? Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton(
+                  key: ValueKey('offer_continue_${row.id}'),
+                  onPressed: () => _pop(
+                    OfferDialogResult(
+                      offerId: view.claimedId,
+                      continueRequestId: next.id,
+                      preferOfferId: row.id,
+                    ),
+                  ),
+                  child: Text(
+                    am ? 'ለጥያቄ #${next.queueNumber} አረጋግጥ' : 'Verify for request #${next.queueNumber}',
+                  ),
+                ),
+              )
+            : Text(
+                am
+                    ? 'ለዚህ ክፍያ ክፍት ጥያቄ የለም · ለባለቤቱ ይደውሉ'
+                    : 'No open request for this payment · Call the owner',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
               ),
-            ),
-            child: Text(am ? 'ለጥያቄ #${next.queueNumber} አረጋግጥ' : 'Verify for request #${next.queueNumber}'),
-          ),
-        )
-      else if (!taken)
-        Text(
-          am
-              ? 'ይህ ጥያቄ ተረጋግጧል፤ ለዚህ ክፍያ ሌላ ክፍት ጥያቄ የለም። ለባለቤቱ ይደውሉ 📞'
-              : 'This request is confirmed; no other open request for this payment. Call the owner 📞',
-          style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
-        ),
-      const SizedBox(height: 6),
+      ),
     ];
   }
 
