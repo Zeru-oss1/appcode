@@ -355,6 +355,13 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         // Activity resume is not proof of a screen reload; correlate with query markers.
         Log.i("PaybirrCaptureDiag", "UI_ACTIVITY_RESUMED")
+        // Owner 2026-11-01 (§7l): opening the app also retries waiting payments (cheap when
+        // none wait: SQLite only). Never required — network and SMS triggers do the same.
+        try {
+            MatchKick.kick(applicationContext, "resume", expedite = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "RESUME_KICK_FAILED error=${e.javaClass.simpleName}")
+        }
     }
 
     override fun onDestroy() {

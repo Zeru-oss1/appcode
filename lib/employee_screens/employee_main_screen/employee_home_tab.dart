@@ -38,12 +38,25 @@ class EmployeeHomeTab extends StatefulWidget {
   final bool isAmharic;
   final VoidCallback? onNavigateToHistory;
 
+  /// Owner 2026-11-01 (§7l): the tab is kept alive (IndexedStack). While
+  /// another tab is shown it does no per-second redraw and opens no dialog.
+  final bool isActive;
+
+  /// A payment waits for verification while this tab is hidden (badge).
+  final ValueChanged<bool>? onAttentionChanged;
+
+  /// [ክፈት] on the "payment waiting" message: show this tab.
+  final VoidCallback? onRequestShow;
+
   const EmployeeHomeTab({
     super.key,
     required this.employeeName,
     required this.employeePhone,
     required this.isAmharic,
     this.onNavigateToHistory,
+    this.isActive = true,
+    this.onAttentionChanged,
+    this.onRequestShow,
   });
 
   @override
@@ -189,6 +202,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   @override
   void initState() {
     super.initState();
+    _transactionService.bindScope(FirebaseAuth.instance.currentUser?.uid ?? '');
     // Bind the accepted employee invitation; never initialize a cached scope.
     unawaited(_transactionService.prepareEntitlements());
     WidgetsBinding.instance.addObserver(this);
@@ -200,6 +214,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         (results) {
           if (results.any((r) => r != ConnectivityResult.none)) {
             unawaited(_retryServerCancels());
+            unawaited(_reconcileKnownOnline());
           }
         },
         onError: (Object e) =>
@@ -230,6 +245,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // inactive → resumed (dialog, notification shade) keeps any hold.
       if (!_wasBackgrounded) return;
       _wasBackgrounded = false;
+      unawaited(_reconcileKnownOnline());
       final generation = ++_lifecycleGeneration;
       unawaited(_resumeClock(generation));
     } else if (state == AppLifecycleState.hidden ||
@@ -394,19 +410,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _removeOldFailedCards(now);
     // Past expiry + grace nothing can match it any more: the card can go.
     for (final p in List.of(_pendingQueue)) {
-      if (p.cancelPendingOffline && p.isExpiredAt(now)) _removeFromQueue(p);
+      if ((p.cancelPendingOffline || p.cancelRequested) &&
+          !_undoPendingCancels.contains(p) &&
+          p.status != PendingPaymentStatus.confirmed &&
+          p.isExpiredAt(now)) {
+        _removeFromQueue(p);
+      }
     }
     PendingPayment? timedOut;
-    setState(() {
+    final justExpired = <PendingPayment>[];
+    void update() {
       for (final p in _pendingQueue) {
         final isOpen =
             p.status == PendingPaymentStatus.waiting ||
             p.status == PendingPaymentStatus.awaitingDecision;
         if (isOpen && !p.verificationFailed && p.isExpiredAt(now)) {
           p.status = PendingPaymentStatus.expired;
+          justExpired.add(p);
         }
       }
-      if (!_waitDecisionDialogOpen && !_offerDialogOpen) {
+      // Owner 2026-11-01: never a dialog over History/More — it waits for Home.
+      if (widget.isActive && !_waitDecisionDialogOpen && !_offerDialogOpen) {
         for (final p in _pendingQueue) {
           if (p.isLifeOverAt(now)) {
             p.status = PendingPaymentStatus.awaitingDecision;
@@ -415,12 +439,81 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           }
         }
       }
-    });
+    }
+
+    // Hidden (IndexedStack): state moves on, but no per-second redraw (battery).
+    if (widget.isActive) {
+      setState(update);
+    } else {
+      update();
+    }
+    // A confirmation missed while offline/hidden is read once, by id.
+    for (final p in justExpired) {
+      unawaited(_reconcileRequest(p, quiet: true));
+    }
     _syncOffers(now);
     final payment = timedOut;
     if (payment != null) _showWaitDecisionDialog(payment);
     // An offer that arrived while another dialog was open opens once it closes.
     _maybeAutoOpenOffer();
+    _updateAttention();
+  }
+
+  @override
+  void didUpdateWidget(covariant EmployeeHomeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      // Back on Home: catch up the screen, then a waiting payment pops up.
+      setState(() {});
+      _scheduleAutoOpen();
+    }
+  }
+
+  // Payments already announced while Home was hidden (once each).
+  final Set<String> _hiddenNoticeOfferIds = {};
+  bool _attention = false;
+
+  /// Owner 2026-11-01: on History/More a waiting payment gets a quiet badge
+  /// and ONE message with [ክፈት] — never a pop-up, never "confirmed".
+  void _updateAttention() {
+    if (!mounted) return;
+    final now = _clock.now();
+    final waiting = <Offer>[];
+    for (final p in _pendingQueue) {
+      if (!_isOpenRequest(p, now) || _offerHint(p) != OfferCardHint.open) continue;
+      waiting.addAll(offersForRequest(_offerService.offers, p).where((o) => o.isOpen));
+    }
+    final attention = !widget.isActive && waiting.isNotEmpty;
+    if (attention != _attention) {
+      _attention = attention;
+      widget.onAttentionChanged?.call(attention);
+    }
+    if (widget.isActive) {
+      _hiddenNoticeOfferIds.clear();
+      return;
+    }
+    final fresh = waiting.where((o) => _hiddenNoticeOfferIds.add(o.id)).isNotEmpty;
+    if (!fresh) return;
+    unawaited(_offerArrivedFeedback());
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.orange.shade800,
+          duration: const Duration(seconds: 6),
+          content: Text(
+            widget.isAmharic
+                ? '🔒 ያልተረጋገጠ ክፍያ ማረጋገጫ ይጠብቃል'
+                : '🔒 An unverified payment waits for verification',
+          ),
+          action: SnackBarAction(
+            label: widget.isAmharic ? 'ክፈት' : 'Open',
+            textColor: AppColors.white,
+            onPressed: () => widget.onRequestShow?.call(),
+          ),
+        ),
+      );
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -430,6 +523,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       p.businessId.isNotEmpty &&
       !p.verificationFailed &&
       !p.cancelPendingOffline &&
+      !p.cancelRequested &&
       (p.status == PendingPaymentStatus.waiting ||
           p.status == PendingPaymentStatus.awaitingDecision) &&
       !p.isExpiredAt(now);
@@ -455,7 +549,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         if (o.status != OfferStatus.claimed || o.claimedBy != uid) continue;
         for (final p in List.of(_pendingQueue)) {
           if (p.id == o.claimedRequestId) {
-            unawaited(_applyServerConfirm(p, payerName: o.payerName));
+            unawaited(_applyServerConfirm(p, payerName: o.payerName, offerId: o.id));
           }
         }
       }
@@ -464,8 +558,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final now = _clock.now();
     for (final p in List.of(_pendingQueue)) {
       if (_isOpenRequest(p, now) && _offerHint(p) == OfferCardHint.ownerReview) {
-        _failVerification(p);
+        _failVerification(p, VerificationFailReason.ownerReview);
       }
+    }
+    // Owner 2026-11-01: the time reminder is open but a payment for it came
+    // (or it was confirmed): close the reminder, the payment comes first.
+    final waitFor = _waitDecisionFor;
+    // Only a NEW payment (not one already shown and closed) — no flicker.
+    if (waitFor != null &&
+        (waitFor.status == PendingPaymentStatus.confirmed ||
+            (_offerHint(waitFor) == OfferCardHint.open &&
+                offersForRequest(_offerService.offers, waitFor)
+                    .any((o) => o.isOpen && !_autoOpenedOfferIds.contains(o.id))))) {
+      _closeWaitDecision(reopenLater: waitFor.status != PendingPaymentStatus.confirmed);
     }
     setState(() {});
     _scheduleAutoOpen();
@@ -474,8 +579,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Owner 2026-10-29: this request can no longer be verified here. The card
   /// stops (no timer, no +5, no dialog) and says "call owner"; the server
   /// request is closed so it never meets a new payment or holds a slot.
-  void _failVerification(PendingPayment p) {
-    if (!p.markVerificationFailed(_clock.now())) return;
+  void _failVerification(
+    PendingPayment p, [
+    VerificationFailReason reason = VerificationFailReason.triesUsed,
+  ]) {
+    if (!p.markVerificationFailed(_clock.now(), reason)) return;
     if (mounted) setState(() {});
     unawaited(_cancelOnServer(p, silent: true));
   }
@@ -485,15 +593,29 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final at = p.verificationFailedAt;
       if (at != null && now.difference(at) >= _failedCardStays) {
         _removeFromQueue(p);
+      } else if (at == null &&
+          p.isTimeUp &&
+          p.status != PendingPaymentStatus.confirmed &&
+          !p.cancelRequested &&
+          !p.cancelPendingOffline &&
+          !now.isBefore(p.timeUpCardUntil(_failedCardStays))) {
+        // Owner 2026-11-01: the "time over" card stays 5 min, then leaves the
+        // screen only (the bank payment record stays on the owner's phone).
+        // Its outcome is checked again by id when online (review 2026-11-01).
+        _removeFromQueue(p, forget: false);
+        unawaited(_reconcileKnownOnline());
       }
     }
   }
 
   /// Leaves the queue at once, no Undo (used for failed requests).
-  void _removeFromQueue(PendingPayment p) {
+  void _removeFromQueue(PendingPayment p, {bool forget = true}) {
     final index = _pendingQueue.indexOf(p);
     if (index == -1) return;
     _closedRequestIds.add(p.id);
+    // Its outcome is settled. [forget] false: a "time over" card whose server
+    // outcome is unknown (read failed offline) — kept to be read later.
+    if (forget && !p.cancelPendingOffline) _forgetKnownRequest(p.id);
     setState(() => _pendingQueue.removeAt(index));
     _pendingListKey.currentState?.removeItem(
       index,
@@ -518,6 +640,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// a card that says "verify" opens.
   void _maybeAutoOpenOffer() {
     if (!mounted ||
+        !widget.isActive ||
         _offerDialogOpen ||
         _waitDecisionDialogOpen ||
         _timersHeld ||
@@ -534,6 +657,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _offerService.offers,
       mayOverflow: _offerService.mayOverflow,
       shownOfferIds: _autoOpenedOfferIds,
+      listCompleteFor: (p) => _offerService.listCompleteFor(p.createdAt),
     );
     if (target == null || _offerHint(target) != OfferCardHint.open) return;
     // Marked before opening: closing the dialog never reopens it by itself.
@@ -557,19 +681,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
   }
 
+  // O89 (2026-11-01): "call owner" only for a request whose list may really
+  // be cut off — not for every card as soon as 10 offers exist.
   OfferCardHint _offerHint(PendingPayment p) => offerHintFor(
     offersForRequest(_offerService.offers, p),
-    mayOverflow: _offerService.mayOverflow,
+    mayOverflow: !_offerService.listCompleteFor(p.createdAt),
     requestOpen: _isOpenRequest(p, _clock.now()),
   );
 
   /// [auto] = the pop-up: if the card no longer says "verify" it just
   /// returns — only the employee's own tap may call the owner.
-  Future<void> _openOffer(PendingPayment payment, {bool auto = false}) async {
+  Future<void> _openOffer(
+    PendingPayment payment, {
+    bool auto = false,
+    String? preferOfferId,
+  }) async {
     if (_offerDialogOpen) return;
     final mine = offersForRequest(_offerService.offers, payment);
     final hint = _offerHint(payment);
-    if (hint == OfferCardHint.ownerReview) _failVerification(payment);
+    if (hint == OfferCardHint.ownerReview) {
+      _failVerification(payment, VerificationFailReason.ownerReview);
+    }
     if (hint != OfferCardHint.open) {
       if (!auto) await _callOwner();
       return;
@@ -585,15 +717,94 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         service: _offerService,
         serverNow: _clock.now,
         onCallOwner: () => unawaited(_callOwner()),
-        onVerificationFailed: () => _failVerification(payment),
+        otherOpenRequests: () {
+          final now = _clock.now();
+          return _pendingQueue.where((p) => _isOpenRequest(p, now)).toList();
+        },
+        preferOfferId: preferOfferId,
+        onVerificationFailed: (reason) => _failVerification(payment, reason),
       );
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] offer dialog failed: ${e.runtimeType}');
     } finally {
       _offerDialogOpen = false;
+      // Payments that arrived while it was open were seen in it: closing
+      // must not pop the same request up again; other requests still open.
+      for (final o in offersForRequest(_offerService.offers, payment)) {
+        if (o.isOpen) _autoOpenedOfferIds.add(o.id);
+      }
+      if (mounted) _scheduleAutoOpen();
     }
     if (!mounted || result == null) return;
-    await _applyServerConfirm(payment, payerName: result.payerName);
+    if (result.checkRequest) {
+      // Closed under the dialog: maybe confirmed by a tap whose answer was lost.
+      await _reconcileRequest(payment);
+      return;
+    }
+    var offerId = result.offerId;
+    var payerName = result.payerName;
+    if (offerId == null) {
+      // The dialog only saw the claim land: take it from the live offers.
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final claimed = _offerService.offers
+          .where(
+            (o) =>
+                o.status == OfferStatus.claimed &&
+                o.claimedRequestId == payment.id &&
+                o.claimedBy == uid,
+          )
+          .firstOrNull;
+      offerId = claimed?.id;
+      payerName ??= claimed?.payerName;
+    }
+    await _applyServerConfirm(payment, payerName: payerName, offerId: offerId);
+    // Owner 2026-11-01: a left-over payment that also names another open
+    // request of this employee → verify it there, the chosen payment first.
+    final nextId = result.continueRequestId;
+    if (nextId == null || !mounted) return;
+    final next = _pendingQueue.where((p) => p.id == nextId).firstOrNull;
+    if (next != null && _isOpenRequest(next, _clock.now())) {
+      await _openOffer(next, preferOfferId: result.preferOfferId);
+    }
+  }
+
+  /// Owner 2026-11-01 (§7l): what really happened to one request (one read
+  /// by id) after a lost answer, an expiry seen offline, or a restart.
+  /// Confirmed → ✅ + listed once; cancelled/closed → the card goes; still
+  /// pending → nothing changes; unreadable → nothing is assumed.
+  Future<void> _reconcileRequest(PendingPayment payment, {bool quiet = false}) async {
+    if (payment.businessId.isEmpty || payment.status == PendingPaymentStatus.confirmed) return;
+    final answer = await _requestService.fetchOutcome(
+      businessId: payment.businessId,
+      requestId: payment.id,
+    );
+    if (!mounted || answer == null) return;
+    switch (answer.result) {
+      case PaymentRequestCancelResult.confirmed:
+        final offer = _offerService.offers
+            .where((o) => o.id == answer.matchedOfferId)
+            .firstOrNull;
+        await _applyServerConfirm(
+          payment,
+          payerName: offer?.payerName,
+          offerId: answer.matchedOfferId,
+        );
+      case PaymentRequestCancelResult.cancelled:
+      case PaymentRequestCancelResult.closed:
+        if (quiet || payment.isTimeUp || payment.verificationFailed) {
+          _forgetKnownRequest(payment.id);
+          return; // its info card stays until it times out
+        }
+        _closedRequestIds.add(payment.id);
+        _forgetKnownRequest(payment.id);
+        _removeFromQueue(payment);
+        _showSnack(
+          widget.isAmharic ? 'ጥያቄው ተዘግቷል (አልተረጋገጠም)።' : 'The request is closed (not verified).',
+        );
+      case PaymentRequestCancelResult.pending:
+      case PaymentRequestCancelResult.failed:
+        break;
+    }
   }
 
   Future<void> _callOwner() async {
@@ -623,32 +834,18 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   Future<void> _applyServerConfirm(
     PendingPayment payment, {
     String? payerName,
+    String? offerId,
   }) async {
-    if (!_pendingQueue.contains(payment) ||
+    if (!mounted ||
+        !_pendingQueue.contains(payment) ||
         payment.status == PendingPaymentStatus.confirmed ||
         payment.status == PendingPaymentStatus.cancelled) {
       return;
     }
     setState(() => payment.status = PendingPaymentStatus.confirmed);
     _showConfirmedSnackBar(payment);
-    // Direct insert, once per request: addTransaction would re-judge the
-    // legacy local limit and could drop a payment the server confirmed.
-    if (!_transactionService.allTransactions.any((t) => t.id == payment.id)) {
-      _transactionService.addTransactionDirect(
-        CompletedTransaction(
-          id: payment.id,
-          senderName:
-              payerName ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer'),
-          // The reference never reaches an employee phone (privacy).
-          refNumber: '—',
-          bankTag: PaymentInputSection.bankLabel(payment.bank, widget.isAmharic),
-          amount: payment.amount,
-          time: DateTime.now(),
-          cashierId: payment.cashierId,
-          cashierName: payment.cashierName,
-        ),
-      );
-    }
+    _forgetKnownRequest(payment.id);
+    unawaited(_recordConfirmed(payment, payerName: payerName, offerId: offerId));
     await Future.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
     final index = _pendingQueue.indexOf(payment);
@@ -659,6 +856,60 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       index,
       (context, animation) => _buildPendingCardAnimated(payment, animation),
       duration: const Duration(milliseconds: 300),
+    );
+  }
+
+  /// Confirmed-payments list, once per request (status is set to confirmed
+  /// before this runs, so a listener and the dialog never both add it).
+  /// LAST_FOUR: the payer's first name, read only now — the rules show it
+  /// to the employee who claimed it, never before (owner 2026-10-31).
+  Future<void> _recordConfirmed(
+    PendingPayment payment, {
+    String? payerName,
+    String? offerId,
+  }) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final generation = AppSession.scopeGeneration;
+    final am = widget.isAmharic;
+    if (_transactionService.allTransactions.any((t) => t.id == payment.id)) return;
+    var name = payerName;
+    String? refTail;
+    DateTime? paidAt;
+    if (offerId != null && payment.businessId.isNotEmpty) {
+      paidAt = _offerService.offers.where((o) => o.id == offerId).firstOrNull?.paidAt;
+      // Owner 2026-11-01: name + last 4 receipt characters, read only now (the
+      // rules show them to the employee who claimed it, never before).
+      final reads = await Future.wait<String?>([
+        if (name == null)
+          _offerService.readHint(businessId: payment.businessId, offerId: offerId)
+        else
+          Future<String?>.value(name),
+        _offerService.readReceipt(businessId: payment.businessId, offerId: offerId),
+      ]);
+      name = reads[0];
+      refTail = reads[1];
+    }
+    // Signed out / other account meanwhile: never into another list.
+    if (uid != FirebaseAuth.instance.currentUser?.uid ||
+        generation != AppSession.scopeGeneration ||
+        _transactionService.allTransactions.any((t) => t.id == payment.id)) {
+      return;
+    }
+    // Direct insert: addTransaction would re-judge the legacy local limit
+    // and could drop a payment the server confirmed.
+    _transactionService.addTransactionDirect(
+      CompletedTransaction(
+        id: payment.id,
+        senderName: name ?? (am ? 'ደንበኛ' : 'Customer'),
+        // Last 4 characters only, after the claim — a cross-check, not an id.
+        refNumber: refTail == null ? '—' : '…$refTail',
+        bankTag: PaymentInputSection.bankLabel(payment.bank, am),
+        amount: payment.amount,
+        time: DateTime.now(),
+        paidAt: paidAt,
+        cashierId: payment.cashierId,
+        cashierName: payment.cashierName,
+      ),
     );
   }
 
@@ -692,79 +943,134 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // Life ran out (Task 6 §3m) — [+5 ደቂቃ ጨምር] or [ጥያቄውን ሰርዝ] only.
   // No answer: the request simply ends (no silent waiting).
   // ══════════════════════════════════════════════════════════════
+  // The open time reminder (owner 2026-11-01: closed when its payment comes).
+  PendingPayment? _waitDecisionFor;
+  BuildContext? _waitDecisionCtx;
+  bool _waitDecisionReopen = false;
+
+  void _closeWaitDecision({required bool reopenLater}) {
+    final ctx = _waitDecisionCtx;
+    if (ctx == null || !ctx.mounted) return;
+    _waitDecisionReopen = reopenLater;
+    Navigator.of(ctx).pop();
+  }
+
+  /// Owner 2026-11-01 (§7l): "the payment is not verified yet" — never "did
+  /// not arrive" (it may have arrived and wait for the code). While +5 is
+  /// possible: [+5 ደቂቃ] / [ጥያቄውን ሰርዝ]. At the last one: [📞] / [ዝጋ];
+  /// [ዝጋ] cancels nothing — the request keeps its server grace (a payment
+  /// made in time can still be verified) and the card says "time is over".
   Future<void> _showWaitDecisionDialog(PendingPayment payment) async {
     _waitDecisionDialogOpen = true;
+    _waitDecisionFor = payment;
+    _waitDecisionReopen = false;
     final canExtend = payment.canExtend;
-    bool? extend;
+    final am = widget.isAmharic;
+    String? choice;
     try {
-      extend = await showDialog<bool>(
+      choice = await showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            backgroundColor: AppColors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-            // Owner 2026-10-26: which request this is, at a glance.
-            title: Text(
-              offerRequestLine(payment, widget.isAmharic),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            content: Text(
-              widget.isAmharic
-                  ? (canExtend
-                        ? '⏱️ በ5 ደቂቃ ውስጥ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 ወይም [+5 ደቂቃ ጨምር] ይጫኑ።'
-                        : '⏱️ ክፍያው አልደረሰም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞')
-                  : (canExtend
-                        ? '⏱️ The payment did not arrive within 5 minutes. If the customer paid, call the owner 📞 or tap [+5 min].'
-                        : '⏱️ The payment did not arrive. If the customer paid, call the owner 📞'),
-              style: const TextStyle(fontSize: 14.5, height: 1.4),
-            ),
-            actions: [
-              if (canExtend)
-                ElevatedButton(
-                  key: const ValueKey('wait_decision_extend'),
-                  onPressed: () => Navigator.pop(ctx, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.blue,
-                    foregroundColor: AppColors.white,
-                  ),
-                  child: Text(widget.isAmharic ? '+5 ደቂቃ ጨምር' : '+5 min'),
-                ),
-              TextButton(
-                key: const ValueKey('wait_decision_cancel'),
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(
-                  widget.isAmharic ? 'ጥያቄውን ሰርዝ' : 'Cancel request',
-                  style: const TextStyle(color: AppColors.error),
-                ),
+        builder: (ctx) {
+          _waitDecisionCtx = ctx;
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              backgroundColor: AppColors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
-            ],
-          ),
-        ),
+              // Owner 2026-10-26: which request this is, at a glance.
+              title: Text(
+                offerRequestLine(payment, am),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              ),
+              content: Text(
+                am
+                    ? (canExtend
+                          ? '⏱️ ክፍያው ገና አልተረጋገጠም። ደንበኛው እየከፈለ ከሆነ [+5 ደቂቃ] ይጫኑ። ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞'
+                          : '⏱️ ክፍያው ገና አልተረጋገጠም፤ ጊዜ መጨመር አይቻልም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 — እቃ አይስጡ።')
+                    : (canExtend
+                          ? '⏱️ The payment is not verified yet. If the customer is still paying, tap [+5 min]. If he paid, call the owner 📞'
+                          : '⏱️ The payment is not verified yet; no more time can be added. If the customer paid, call the owner 📞 — do not hand over goods.'),
+                style: const TextStyle(fontSize: 14.5, height: 1.4),
+              ),
+              actions: canExtend
+                  ? [
+                      TextButton(
+                        key: const ValueKey('wait_decision_cancel'),
+                        onPressed: () => Navigator.pop(ctx, 'cancel'),
+                        child: Text(
+                          am ? 'ጥያቄውን ሰርዝ' : 'Cancel request',
+                          style: const TextStyle(color: AppColors.error),
+                        ),
+                      ),
+                      ElevatedButton(
+                        key: const ValueKey('wait_decision_extend'),
+                        onPressed: () => Navigator.pop(ctx, 'extend'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.blue,
+                          foregroundColor: AppColors.white,
+                        ),
+                        child: Text(am ? '+5 ደቂቃ' : '+5 min'),
+                      ),
+                    ]
+                  : [
+                      TextButton(
+                        key: const ValueKey('wait_decision_call'),
+                        onPressed: () => unawaited(_callOwner()),
+                        child: Text(am ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call owner'),
+                      ),
+                      ElevatedButton(
+                        key: const ValueKey('wait_decision_close'),
+                        onPressed: () => Navigator.pop(ctx, 'close'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.blue,
+                          foregroundColor: AppColors.white,
+                        ),
+                        child: Text(am ? 'ዝጋ' : 'Close'),
+                      ),
+                    ],
+            ),
+          );
+        },
       );
     } catch (e) {
       // No answer = the request ends by itself (server time); nothing to undo.
-      debugPrint('⚠️ [EmployeeHomeTab] wait-decision dialog failed: $e');
+      debugPrint('⚠️ [EmployeeHomeTab] wait-decision dialog failed: ${e.runtimeType}');
     } finally {
       _waitDecisionDialogOpen = false;
+      _waitDecisionFor = null;
+      _waitDecisionCtx = null;
     }
     if (!mounted) return;
+    if (choice == null) {
+      // Closed for a payment that came meanwhile: ask again after it, if still open.
+      if (_waitDecisionReopen && payment.status == PendingPaymentStatus.awaitingDecision) {
+        setState(() => payment.status = PendingPaymentStatus.waiting);
+      }
+      _scheduleAutoOpen();
+      return;
+    }
     // The +5 grace ended while the dialog was open: say so, never stay silent.
-    if (payment.status == PendingPaymentStatus.expired && extend == true) {
+    if (payment.status == PendingPaymentStatus.expired && choice == 'extend') {
       _showTimeOver();
       return;
     }
     if (payment.status != PendingPaymentStatus.awaitingDecision) return;
 
-    if (extend == true) {
-      await _extendWait(payment);
-    } else if (extend == false) {
-      _cancelPendingPermanently(payment);
+    switch (choice) {
+      case 'extend':
+        await _extendWait(payment);
+      case 'cancel':
+        _cancelPendingPermanently(payment);
+      case 'close':
+        setState(() {
+          payment.timeUpAt = _clock.now();
+          payment.status = PendingPaymentStatus.waiting;
+        });
     }
   }
 
@@ -804,16 +1110,26 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
       final now = _clock.now();
+      await (_knownLoad ??= _loadKnownRequests());
+      for (final k in _knownRequests) {
+        if (k.uid == uid && k.queueNumber > _queueCounter) _queueCounter = k.queueNumber;
+      }
+      final restoredIds = {for (final r in restored) r.requestId};
+      unawaited(_reconcileKnownRequests(uid, restoredIds));
       for (final request in restored) {
         if (_isKnownRequest(request.requestId)) continue;
-        _queueCounter += 1;
+        // Owner 2026-11-01: the same number as before a restart (#5 stays #5).
+        final known = _knownRequests
+            .where((k) => k.uid == uid && k.requestId == request.requestId)
+            .firstOrNull;
+        final number = known?.queueNumber ?? ++_queueCounter;
         final payment = PendingPayment(
           id: request.requestId,
           businessId: businessId,
           amountMinor: request.amountMinor,
           note: request.note,
           bank: request.bank,
-          queueNumber: _queueCounter,
+          queueNumber: number,
           createdAt: request.createdAt,
           extensions: request.extensions,
           cashierId: widget.employeePhone,
@@ -821,6 +1137,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         );
         // Ran out while the app was closed and past the +5 grace: not shown.
         if (payment.isExpiredAt(now)) continue;
+        _rememberKnownRequest(payment);
         setState(() => _pendingQueue.add(payment));
         _pendingListKey.currentState?.insertItem(
           _pendingQueue.length - 1,
@@ -849,17 +1166,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     bool silent = false,
   }) async {
     _closedRequestIds.add(payment.id);
-    if (payment.businessId.isEmpty) return;
+    if (payment.businessId.isEmpty) {
+      _finishCancelled(payment);
+      return;
+    }
     // Intent first: an app killed during the call still cancels after restart.
     final entry = await _queueServerCancel(payment);
-    final result = await _requestService.cancelRequest(
+    final answer = await _requestService.cancelRequestWithMatch(
       businessId: payment.businessId,
       requestId: payment.id,
     );
-    if (result != PaymentRequestCancelResult.failed) {
+    if (answer.result != PaymentRequestCancelResult.failed) {
       if (entry != null && _pendingServerCancels.remove(entry)) {
         await _savePendingServerCancels();
       }
+      _afterServerClosed(payment, answer.result, answer.matchedOfferId);
       return;
     }
     debugPrint('⚠️ [EmployeeHomeTab] server cancel failed; queued for retry');
@@ -878,19 +1199,76 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
   }
 
-  /// Owner 2026-10-30: the card stays (or comes back) as "⏳ cancelling"
-  /// until the server has the cancel — the queue never hides a request the
-  /// server still holds.
+  /// The server answered a cancel. If a claim won the race the request is
+  /// PAID: shown as confirmed, never as cancelled (owner 2026-10-31).
+  void _afterServerClosed(
+    PendingPayment payment,
+    PaymentRequestCancelResult result,
+    String? matchedOfferId,
+  ) {
+    if (!mounted) return;
+    if (result == PaymentRequestCancelResult.confirmed) {
+      final offer = _offerService.offers
+          .where((o) => o.id == matchedOfferId)
+          .firstOrNull;
+      unawaited(
+        _applyServerConfirm(
+          payment,
+          payerName: offer?.payerName,
+          offerId: matchedOfferId,
+        ),
+      );
+      return;
+    }
+    _finishCancelled(payment);
+  }
+
+  void _recordConfirmedWithoutCard(
+    String requestId,
+    String businessId,
+    PaymentRequestCancelAnswer answer, {
+    int queueNumber = 0,
+  }) {
+    final amountMinor = answer.amountMinor;
+    if (!mounted || amountMinor == null) return;
+    final payment = PendingPayment(
+      id: requestId,
+      businessId: businessId,
+      amountMinor: amountMinor,
+      note: '',
+      bank: answer.bank,
+      queueNumber: queueNumber,
+      createdAt: _clock.now(),
+      cashierId: widget.employeePhone,
+      cashierName: widget.employeeName,
+      status: PendingPaymentStatus.confirmed,
+    );
+    _showConfirmedSnackBar(payment);
+    unawaited(_recordConfirmed(payment, offerId: answer.matchedOfferId));
+  }
+
+  /// The server has the cancel (or there was nothing left to cancel): the
+  /// card leaves with its animation. A failed card keeps its 5 minutes.
+  void _finishCancelled(PendingPayment payment) {
+    _forgetKnownRequest(payment.id);
+    if (payment.status == PendingPaymentStatus.confirmed || payment.verificationFailed) {
+      return;
+    }
+    payment.cancelByEmployee();
+    if (mounted) _removeFromQueue(payment);
+  }
+
+  /// Owner 2026-10-30/31: the card stays where it is as "⏳ cancelling ·
+  /// check internet" until the server has the cancel — it never leaves and
+  /// comes back (no flicker).
   void _showCancelling(PendingPayment payment) {
     if (!_pendingServerCancels.any((c) => c.requestId == payment.id)) return;
-    if (payment.isExpiredAt(_clock.now())) return;
+    if (!_pendingQueue.contains(payment)) return;
+    if (payment.isExpiredAt(_clock.now())) {
+      _removeFromQueue(payment);
+      return;
+    }
     setState(() => payment.cancelPendingOffline = true);
-    if (_pendingQueue.contains(payment)) return;
-    setState(() => _pendingQueue.add(payment));
-    _pendingListKey.currentState?.insertItem(
-      _pendingQueue.length - 1,
-      duration: const Duration(milliseconds: 250),
-    );
   }
 
   /// "⏳ cancelling" cards whose cancel is no longer queued (done or dropped).
@@ -898,6 +1276,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (!mounted) return;
     for (final p in List.of(_pendingQueue)) {
       if (p.cancelPendingOffline &&
+          p.status != PendingPaymentStatus.confirmed &&
           !_pendingServerCancels.any((c) => c.requestId == p.id)) {
         _removeFromQueue(p);
       }
@@ -935,16 +1314,42 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final nowMs = _clock.now().millisecondsSinceEpoch;
       final graceMs = PaymentRequest.expiryGrace.inMilliseconds;
       for (final c in List.of(_pendingServerCancels)) {
-        if (c.uid != uid || nowMs > c.expiresAtMs + graceMs) {
+        if (c.uid != uid) {
           _pendingServerCancels.remove(c);
           continue;
         }
-        final result = await _requestService.cancelRequest(
+        // Still inside its 2-second Undo: not sent yet.
+        if (_undoPendingCancels.any((p) => p.id == c.requestId)) continue;
+        final card = _pendingQueue.where((p) => p.id == c.requestId).firstOrNull;
+        // Undone ([መልስ]) — its card is live again: the intent is stale.
+        if (card != null &&
+            !card.cancelRequested &&
+            !card.cancelPendingOffline &&
+            !card.verificationFailed) {
+          _pendingServerCancels.remove(c);
+          continue;
+        }
+        final expired = nowMs > c.expiresAtMs + graceMs;
+        final answer = await _requestService.cancelRequestWithMatch(
           businessId: c.businessId,
           requestId: c.requestId,
         );
-        if (result == PaymentRequestCancelResult.failed) break;
+        if (answer.result == PaymentRequestCancelResult.failed) {
+          // Past expiry + grace nothing can match it any more: drop it.
+          if (expired) {
+            _pendingServerCancels.remove(c);
+            continue;
+          }
+          break;
+        }
         _pendingServerCancels.remove(c);
+        if (card != null) {
+          _afterServerClosed(card, answer.result, answer.matchedOfferId);
+        } else if (answer.result == PaymentRequestCancelResult.confirmed) {
+          // A claim won before the cancel and the card is gone (restart):
+          // it is PAID — tell the employee and list it (owner 2026-10-31).
+          _recordConfirmedWithoutCard(c.requestId, c.businessId, answer);
+        }
       }
       await _savePendingServerCancels();
     } catch (e) {
@@ -952,6 +1357,137 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     } finally {
       _retryingCancels = false;
       _removeFinishedCancels();
+    }
+  }
+
+  // ── Owner 2026-11-01 (§7l): requests whose outcome this phone must learn ──
+  // Saved on the phone (ids + amount/bank/number only, no payment data), so
+  // a lost answer, offline time or a restart never hides a confirmation: on
+  // the next start each one not pending any more is read once, by id.
+  static const String _knownKey = 'paybirr_known_requests_v1';
+  static const int _knownMax = 10;
+  static const Duration _knownKeep = Duration(hours: 6);
+  static final List<_KnownRequest> _knownRequests = [];
+  static Future<void>? _knownLoad;
+
+  void _rememberKnownRequest(PendingPayment p) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || p.businessId.isEmpty) return;
+    _knownRequests.removeWhere((k) => k.requestId == p.id);
+    _knownRequests.add(
+      _KnownRequest(
+        uid: uid,
+        businessId: p.businessId,
+        requestId: p.id,
+        amountMinor: p.amountMinor,
+        bank: p.bank,
+        queueNumber: p.queueNumber,
+        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+    while (_knownRequests.length > _knownMax) {
+      _knownRequests.removeAt(0);
+    }
+    unawaited(_saveKnownRequests());
+  }
+
+  void _forgetKnownRequest(String requestId) {
+    final before = _knownRequests.length;
+    _knownRequests.removeWhere((k) => k.requestId == requestId);
+    if (_knownRequests.length != before) unawaited(_saveKnownRequests());
+  }
+
+  DateTime? _lastKnownReconcile;
+
+  /// Network back / app reopened / a card left: read the unresolved ones
+  /// that are no longer on screen (at most every 30 s; reads by id only).
+  Future<void> _reconcileKnownOnline() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final last = _lastKnownReconcile;
+    final now = DateTime.now();
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) return;
+    _lastKnownReconcile = now;
+    await (_knownLoad ??= _loadKnownRequests());
+    await _reconcileKnownRequests(uid, const {});
+  }
+
+  Future<void> _reconcileKnownRequests(String uid, Set<String> stillPending) async {
+    final cutoff = DateTime.now().subtract(_knownKeep).millisecondsSinceEpoch;
+    // Another account's rows on a shared phone are left alone (only aged out).
+    _knownRequests.removeWhere((k) => k.savedAtMs < cutoff);
+    final toCheck = _knownRequests
+        .where(
+          (k) =>
+              k.uid == uid &&
+              !stillPending.contains(k.requestId) &&
+              !_pendingQueue.any((p) => p.id == k.requestId),
+        )
+        .toList();
+    if (toCheck.isEmpty) {
+      await _saveKnownRequests();
+      return;
+    }
+    final answers = await Future.wait(
+      toCheck.map(
+        (k) => _requestService.fetchOutcome(businessId: k.businessId, requestId: k.requestId),
+      ),
+    );
+    if (!mounted || uid != FirebaseAuth.instance.currentUser?.uid) return;
+    for (var i = 0; i < toCheck.length; i++) {
+      final k = toCheck[i];
+      final answer = answers[i];
+      if (answer == null || answer.result == PaymentRequestCancelResult.pending) continue;
+      if (answer.result == PaymentRequestCancelResult.confirmed) {
+        _recordConfirmedWithoutCard(
+          k.requestId,
+          k.businessId,
+          PaymentRequestCancelAnswer(
+            answer.result,
+            matchedOfferId: answer.matchedOfferId,
+            amountMinor: answer.amountMinor ?? k.amountMinor,
+            bank: answer.bank.isEmpty ? k.bank : answer.bank,
+          ),
+          queueNumber: k.queueNumber,
+        );
+      }
+      _knownRequests.removeWhere((x) => x.requestId == k.requestId);
+    }
+    await _saveKnownRequests();
+  }
+
+  static Future<void> _loadKnownRequests() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_knownKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw);
+      if (list is! List) return;
+      for (final item in list.take(_knownMax)) {
+        final k = _KnownRequest.fromJson(item);
+        if (k != null && !_knownRequests.any((x) => x.requestId == k.requestId)) {
+          _knownRequests.add(k);
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] known requests load failed: ${e.runtimeType}');
+    }
+  }
+
+  static Future<void> _saveKnownRequests() async {
+    try {
+      await _knownLoad;
+      final prefs = await SharedPreferences.getInstance();
+      if (_knownRequests.isEmpty) {
+        await prefs.remove(_knownKey);
+      } else {
+        await prefs.setString(
+          _knownKey,
+          jsonEncode([for (final k in _knownRequests) k.toJson()]),
+        );
+      }
+    } catch (e) {
+      debugPrint('⚠️ [EmployeeHomeTab] known requests save failed: ${e.runtimeType}');
     }
   }
 
@@ -999,6 +1535,62 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     await Future.wait(pending.map((p) => _cancelOnServer(p)));
   }
 
+  /// Owner 2026-10-31: a locked employee cannot verify by 4 digits today.
+  /// From [Offer.oneTapBelowAmountMinor] up a payment always needs them →
+  /// no request (unknown lock counts as locked there). Below it, a second
+  /// request of the same amount + bank would also force 4 digits → none;
+  /// otherwise a warning only. ONE_TAP is still never promised (one
+  /// employee, a payer name and no similar payment are needed as well).
+  bool _lockAllowsRequest(bool? locked, int amountMinor, String bank) {
+    final am = widget.isAmharic;
+    final needsDigits = amountMinor >= Offer.oneTapBelowAmountMinor;
+    final limit = formatBirr(Offer.oneTapBelowAmountMinor);
+    String? block;
+    if (locked == null && needsDigits) {
+      block = am
+          ? 'የቁጥር ማረጋገጫ ሁኔታ አልታወቀም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ። ጥያቄው አልተላከም።'
+          : 'Could not check the number verification. Check the internet and try again. Request not sent.';
+    } else if (locked == true && needsDigits) {
+      block = am
+          ? '🔒 የቁጥር ማረጋገጫ ዛሬ ስለተቆለፈ የ$limit ብር እና ከዚያ በላይ ጥያቄ መላክ አይቻልም። ለባለቤቱ ይደውሉ።'
+          : '🔒 Number verification is locked today: requests of $limit ETB or more cannot be sent. Call the owner.';
+    } else if (locked == true) {
+      final now = _clock.now();
+      final same = _pendingQueue.any(
+        (p) => _isOpenRequest(p, now) && p.amountMinor == amountMinor && p.bank == bank,
+      );
+      if (same) {
+        block = am
+            ? '🔒 የቁጥር ማረጋገጫ ስለተቆለፈ ተመሳሳይ መጠንና ባንክ ያለው ሁለተኛ ጥያቄ መላክ አይቻልም። ለባለቤቱ ይደውሉ።'
+            : '🔒 Number verification is locked: a second request with the same amount and bank cannot be sent. Call the owner.';
+      }
+    }
+    if (block != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+          content: Text(block),
+        ),
+      );
+      return false;
+    }
+    if (locked == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.pending,
+          content: Text(
+            am
+                ? '⚠️ የቁጥር ማረጋገጫ ዛሬ ተቆልፏል። ይህ ክፍያ 4 ቁጥር ከጠየቀ ለባለቤቱ መደወል ይኖርብዎታል።'
+                : '⚠️ Number verification is locked today. If this payment asks for 4 digits, you will have to call the owner.',
+          ),
+        ),
+      );
+    }
+    return true;
+  }
+
   void _showMaxActiveRequests() {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1036,7 +1628,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         setState(() => payment.applyServerExtensions(next));
         return;
       }
-      if (result.closed || payment.isExpiredAt(_clock.now())) {
+      if (result.closed) {
+        // Not pending any more: maybe CONFIRMED meanwhile — read it, never guess.
+        await _reconcileRequest(payment, quiet: true);
+        if (mounted && payment.status != PendingPaymentStatus.confirmed) {
+          _expireWithNotice(payment);
+        }
+        return;
+      }
+      if (payment.isExpiredAt(_clock.now())) {
         _expireWithNotice(payment);
         return;
       }
@@ -1438,6 +2038,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
 
+      // Owner 2026-10-31: is this employee's number check locked today? Read
+      // from the server (the lock outlives an app restart), started now so it
+      // runs while the owner check / entitlements below are done.
+      final lockedFuture = _offerService.readLockedToday(
+        businessId: requestBusinessId,
+        serverNow: _clock.now(),
+      );
+
       // Owner 2026-10-29: asked once per shop + owner per app session (it
       // catches a wrong-shop invitation); "No" just returns, amount kept.
       final ownerKey = '$requestBusinessId|$requestOwnerUid';
@@ -1458,6 +2066,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
       if (!mounted) return;
+      final locked = await lockedFuture;
+      if (!mounted || !_lockAllowsRequest(locked, amountMinor, bank)) return;
 
       // ── O52: server first; only a saved request enters the queue ──
       await _flushUndoPendingCancels();
@@ -1550,6 +2160,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         cashierName: widget.employeeName,
       );
 
+      _rememberKnownRequest(payment);
       setState(() => _pendingQueue.add(payment));
       _pendingListKey.currentState?.insertItem(
         _pendingQueue.length - 1,
@@ -1636,11 +2247,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           isAmharic: widget.isAmharic,
           // A "⏳ cancelling" card has no ✕: it leaves when the server has the cancel.
           onCancel: () {
-            if (payment.cancelPendingOffline) return;
-            if (payment.verificationFailed) {
+            if (payment.cancelPendingOffline || payment.cancelRequested) return;
+            if (payment.verificationFailed ||
+                payment.status == PendingPaymentStatus.expired) {
+              // Failed: its server cancel is already saved and retried.
+              // Expired past grace: nothing can change it. Screen only.
               _removeFromQueue(payment);
             } else {
-              _cancelPending(index);
+              _cancelPending(payment);
             }
           },
           onExtendWait: () => _extendWait(payment),
@@ -1653,15 +2267,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
   }
 
-  void _cancelPending(int index) {
-    final removed = _pendingQueue[index];
-    _undoPendingCancels.add(removed);
-    setState(() => _pendingQueue.removeAt(index));
-    _pendingListKey.currentState?.removeItem(
-      index,
-      (context, animation) => _buildPendingCardAnimated(removed, animation),
-      duration: const Duration(milliseconds: 250),
-    );
+  /// ✕ (owner 2026-10-31): the card stays where it is as "⏳ cancelling…"
+  /// — it never jumps out and back. The server cancel starts only after the
+  /// 2-second [መልስ] (Undo); the intent is saved at once, so a phone that is
+  /// killed during those 2 seconds still cancels after the restart.
+  void _cancelPending(PendingPayment payment) {
+    if (payment.cancelRequested ||
+        payment.cancelPendingOffline ||
+        payment.status == PendingPaymentStatus.confirmed) {
+      return;
+    }
+    setState(() => payment.cancelRequested = true);
+    _undoPendingCancels.add(payment);
+    final queued = _queueServerCancel(payment);
 
     final messenger = ScaffoldMessenger.of(context);
     messenger.clearSnackBars();
@@ -1669,20 +2287,16 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       SnackBar(
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
-        content: Text(widget.isAmharic ? 'ከወረፋ ተወግዷል' : 'Removed from queue'),
+        content: Text(
+          widget.isAmharic ? '⏳ ጥያቄው በመሰረዝ ላይ…' : '⏳ Cancelling the request…',
+        ),
         action: SnackBarAction(
           label: widget.isAmharic ? 'መልስ' : 'Undo',
           onPressed: () {
-            if (!mounted || !_undoPendingCancels.remove(removed)) return;
-            if (_pendingQueue.any((p) => p.id == removed.id)) return;
-            final at = index <= _pendingQueue.length
-                ? index
-                : _pendingQueue.length;
-            setState(() => _pendingQueue.insert(at, removed));
-            _pendingListKey.currentState?.insertItem(
-              at,
-              duration: const Duration(milliseconds: 250),
-            );
+            if (!mounted || !_undoPendingCancels.remove(payment)) return;
+            setState(() => payment.cancelRequested = false);
+            _pendingServerCancels.removeWhere((c) => c.requestId == payment.id);
+            unawaited(_dropQueuedCancel(payment, queued));
           },
         ),
       ),
@@ -1695,40 +2309,38 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     unawaited(
       controller.closed.then((reason) {
         if (reason != SnackBarClosedReason.action &&
-            _undoPendingCancels.remove(removed)) {
-          return _cancelOnServer(removed);
+            _undoPendingCancels.remove(payment)) {
+          return _cancelOnServer(payment);
         }
       }),
     );
   }
 
-  /// [ይቅር] — removes the request for good: no Undo, never matched later.
+  /// [መልስ]: the saved cancel intent is dropped again (after it was written).
+  Future<void> _dropQueuedCancel(
+    PendingPayment payment,
+    Future<Object?> queued,
+  ) async {
+    await queued;
+    if (payment.cancelRequested) return; // ✕ pressed again meanwhile
+    _pendingServerCancels.removeWhere((c) => c.requestId == payment.id);
+    await _savePendingServerCancels();
+  }
+
+  /// [ጥያቄውን ሰርዝ] after the time ran out: no Undo, otherwise the same safe
+  /// path as ✕ — "⏳ cancelling" until the server has it (owner 2026-10-31).
   /// Only the employee's request is dropped; any real payment record stays
   /// on the owner's phone (Rule 6).
   void _cancelPendingPermanently(PendingPayment payment) {
-    _closedRequestIds.add(payment.id);
-    final index = _pendingQueue.indexOf(payment);
-    payment.cancelByEmployee();
-    if (payment.status == PendingPaymentStatus.cancelled) {
-      unawaited(_cancelOnServer(payment));
+    if (payment.cancelRequested ||
+        payment.cancelPendingOffline ||
+        payment.status == PendingPaymentStatus.confirmed) {
+      return;
     }
-    if (index == -1) return;
-    setState(() => _pendingQueue.removeAt(index));
-    _pendingListKey.currentState?.removeItem(
-      index,
-      (context, animation) => _buildPendingCardAnimated(payment, animation),
-      duration: const Duration(milliseconds: 250),
-    );
-
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.clearSnackBars();
-    messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 2),
-        behavior: SnackBarBehavior.floating,
-        content: Text(widget.isAmharic ? 'ጥያቄው ተሰርዟል' : 'Request cancelled'),
-      ),
-    );
+    if (_pendingQueue.contains(payment) && mounted) {
+      setState(() => payment.cancelRequested = true);
+    }
+    unawaited(_cancelOnServer(payment));
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -1772,6 +2384,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       senderPhone: '',
       amount: t.amount,
       dateTime: t.time,
+      paidAt: t.paidAt,
       refNumber: t.refNumber,
       bank: bank,
       status: status,
@@ -2067,5 +2680,66 @@ class _PendingServerCancel {
     if (u is! String || b is! String || r is! String || e is! int) return null;
     if (u.isEmpty || b.isEmpty || r.isEmpty) return null;
     return _PendingServerCancel(uid: u, businessId: b, requestId: r, expiresAtMs: e);
+  }
+}
+
+/// A request this phone created/restored whose final outcome it must learn
+/// (owner 2026-11-01). Ids, amount, bank and queue number only.
+class _KnownRequest {
+  const _KnownRequest({
+    required this.uid,
+    required this.businessId,
+    required this.requestId,
+    required this.amountMinor,
+    required this.bank,
+    required this.queueNumber,
+    required this.savedAtMs,
+  });
+
+  final String uid;
+  final String businessId;
+  final String requestId;
+  final int amountMinor;
+  final String bank;
+  final int queueNumber;
+  final int savedAtMs;
+
+  Map<String, dynamic> toJson() => {
+    'uid': uid,
+    'businessId': businessId,
+    'requestId': requestId,
+    'amountMinor': amountMinor,
+    'bank': bank,
+    'queueNumber': queueNumber,
+    'savedAtMs': savedAtMs,
+  };
+
+  static _KnownRequest? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final uid = json['uid'];
+    final businessId = json['businessId'];
+    final requestId = json['requestId'];
+    final amount = json['amountMinor'];
+    final bank = json['bank'];
+    final number = json['queueNumber'];
+    final savedAt = json['savedAtMs'];
+    if (uid is! String ||
+        businessId is! String ||
+        requestId is! String ||
+        amount is! int ||
+        bank is! String ||
+        number is! int ||
+        savedAt is! int) {
+      return null;
+    }
+    return _KnownRequest(
+      uid: uid,
+      businessId: businessId,
+      requestId: requestId,
+      amountMinor: amount,
+      bank: bank,
+      queueNumber: number,
+      savedAtMs: savedAt,
+    );
   }
 }

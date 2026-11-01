@@ -1,6 +1,7 @@
 package com.example.paybirr
 
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -27,18 +28,22 @@ import java.util.Date
 object OfferPublisher {
     private const val TAG = "PaybirrOffer"
     private const val MAX_ROWS_PER_RUN = 10
-    // Retries span most of the ~20 min claim window (15+30+60+120×6 s ≈ 14 min), so a short
-    // network drop does not send a payment to owner review; older rows are reconciled anyway.
-    private const val MAX_PUBLISH_ATTEMPTS = 10
+    // Owner 2026-11-01 (§7l): a failed publish is retried fast first (3, 6 s), then every
+    // 15–60 s. The bound is TIME, not a count: network-return triggers (MatchKick) may retry
+    // often, and a count would send a payment to owner review while it can still be offered.
+    // A row older than the claim window is first asked of the SERVER (reconcileOld: published,
+    // maybe claimed, or LATE) — never marked FAILED just because the network was down. Only a
+    // row still unanswered after [GIVE_UP_AFTER_MS] (a day: also survives a phone-clock jump)
+    // becomes FAILED (owner review).
     private const val NETWORK_TIMEOUT_MS = 20_000L
-    private const val BASE_BACKOFF_MS = 15_000L
-    private const val MAX_BACKOFF_MS = 120_000L
+    private val BACKOFF_MS = longArrayOf(3_000L, 6_000L, 15_000L, 30_000L, 60_000L)
+    private const val GIVE_UP_AFTER_MS = 24L * 60L * 60_000L
     private const val MAX_PAYER_NAME = 60
     // Requests named by earlier offers, read to tell live competitors from closed ones
     // (owner 2026-10-29). Over budget → unread → treated as live (fail closed).
     private const val MAX_OTHER_REQUEST_READS = 10
 
-    class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false)
+    class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false, val reached: Boolean = false)
 
     private class TxResult(val plan: OfferPlanner.Plan, val ownStatus: String?, val serverNowMs: Long)
 
@@ -51,6 +56,8 @@ object OfferPublisher {
         fun offerDoc(id: String): DocumentReference = business.collection("offers").document(id)
         fun secretDoc(id: String): DocumentReference = business.collection("offerSecrets").document(id)
         fun requestDoc(id: String): DocumentReference = business.collection("paymentRequests").document(id)
+        fun hintDoc(id: String): DocumentReference = business.collection("offerHints").document(id)
+        fun receiptDoc(id: String): DocumentReference = business.collection("offerReceipts").document(id)
     }
 
     suspend fun publishPending(
@@ -83,32 +90,43 @@ object OfferPublisher {
         val offset = PaymentMatchRunner.serverOffsetMs(authUid)
         var saved = 0
         var saveFailed = false
+        var reached = false
         val counts = HashMap<String, Int>()
         for (row in rows) {
             val id = row[NativePaymentDatabase.COL_ID] as? String ?: continue
             val attempts = (row[NativePaymentDatabase.COL_OFFER_ATTEMPTS] as? Long)?.toInt() ?: 0
-            val (state, offerId, nextAt, nextAttempts) = if (offset == null) {
-                retryOrFail(attempts, System.currentTimeMillis())
+            val res = if (offset == null) {
+                retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
             } else {
                 publishOne(firestore, row, businessId, offset, attempts)
             }
+            reached = reached || res.reached
+            val (state, offerId, nextAt, nextAttempts) = res
             counts[state] = (counts[state] ?: 0) + 1
             // Not saved = the row stays unpublished; the worker's bounded retry runs it again
             // (an offer that did commit is then found by id: ALREADY_PUBLISHED).
             if (sqliteDb.saveOfferResult(id, offerId, state, nextAttempts, nextAt)) saved++ else saveFailed = true
         }
         Log.i(TAG, "OFFER_RUN_DONE rows=${rows.size} " + counts.entries.joinToString(" ") { "${it.key}=${it.value}" } + " more=$more")
-        return PublishResult(saved, more, failed = saveFailed)
+        return PublishResult(saved, more, failed = saveFailed, reached = reached)
     }
 
-    private data class RowResult(val state: String, val offerId: String?, val nextAtMs: Long?, val attempts: Int)
+    private fun arrivalOf(row: Map<String, Any?>): Long? = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
 
-    private fun retryOrFail(attempts: Int, phoneNow: Long): RowResult {
+    private data class RowResult(
+        val state: String,
+        val offerId: String?,
+        val nextAtMs: Long?,
+        val attempts: Int,
+        val reached: Boolean = false,
+    )
+
+    private fun retryOrFail(attempts: Int, phoneNow: Long, arrivalMs: Long?): RowResult {
         val next = attempts + 1
-        return if (next >= MAX_PUBLISH_ATTEMPTS) {
+        return if (arrivalMs == null || phoneNow - arrivalMs > GIVE_UP_AFTER_MS) {
             RowResult(NativePaymentDatabase.OFFER_FAILED, null, null, next)
         } else {
-            val backoff = if (attempts >= 3) MAX_BACKOFF_MS else minOf(BASE_BACKOFF_MS shl attempts, MAX_BACKOFF_MS)
+            val backoff = BACKOFF_MS[attempts.coerceIn(0, BACKOFF_MS.size - 1)]
             RowResult(NativePaymentDatabase.OFFER_RETRY, null, phoneNow + backoff, next)
         }
     }
@@ -134,7 +152,7 @@ object OfferPublisher {
         // Too old for any live request. R4 first: an earlier commit whose result was never saved
         // (app killed) must be recorded as published, not as late (review 2026-10-26).
         if (paidAt < System.currentTimeMillis() + offset - OfferPlanner.WINDOW_MS) {
-            return reconcileOld(Refs(firestore, businessId, offerId, amount, bank), offerId, attempts)
+            return reconcileOld(Refs(firestore, businessId, offerId, amount, bank), offerId, attempts, arrivalOf(row))
         }
         val code = PaymentMatcher.verificationCode(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String, reference)
         val new = OfferPlanner.NewOffer(
@@ -147,17 +165,24 @@ object OfferPublisher {
             candidates = candidates,
         )
         val payerName = (row[NativePaymentDatabase.COL_SENDER] as? String)?.trim()?.take(MAX_PAYER_NAME)
+        val firstName = OfferPlanner.firstNameHint(row[NativePaymentDatabase.COL_SENDER] as? String)
         val refs = Refs(firestore, businessId, offerId, amount, bank)
 
         return try {
             val tx = withTimeout(NETWORK_TIMEOUT_MS) {
                 firestore.runTransaction { t -> runPlan(t, refs, new, businessId, payerName, offset) }.await()
             }
-            toRowResult(tx, offerId, attempts)
+            startSideWrites(refs, offerId, tx.plan, tx.ownStatus, firstName, refTail(reference))
+            // Timing only (ms since the SMS reached this phone): no id, name, amount or code.
+            val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
+            if (arrival != null && tx.plan.outcome == OfferPlanner.Outcome.PUBLISH) {
+                Log.i(TAG, "OFFER_TIMING smsToOfferMs=${System.currentTimeMillis() - arrival} status=${tx.plan.status}")
+            }
+            toRowResult(tx, offerId, attempts).copy(reached = true)
         } catch (e: TimeoutCancellationException) {
             // The commit may still land: the retry then finds the offer (ALREADY_PUBLISHED, R4).
             Log.w(TAG, "OFFER_PUBLISH_TIMEOUT action=RETRY")
-            retryOrFail(attempts, System.currentTimeMillis())
+            retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseFirestoreException) {
@@ -168,15 +193,15 @@ object OfferPublisher {
                     RowResult(NativePaymentDatabase.OFFER_DENIED, null, null, attempts + 1)
                 } else {
                     // Q3 not yet guaranteed for earlier offers → try again (bounded).
-                    retryOrFail(attempts, System.currentTimeMillis())
+                    retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
                 }
             } else {
                 Log.w(TAG, "OFFER_PUBLISH_FAILED code=${e.code} action=RETRY")
-                retryOrFail(attempts, System.currentTimeMillis())
+                retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
             }
         } catch (e: Exception) {
             Log.w(TAG, "OFFER_PUBLISH_FAILED error=${e.javaClass.simpleName} action=RETRY")
-            retryOrFail(attempts, System.currentTimeMillis())
+            retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
         }
     }
 
@@ -329,6 +354,65 @@ object OfferPublisher {
         )
     }
 
+    /**
+     * Owner 2026-10-31/11-01 (§7k/§7l): side documents, never in the offer and never in the
+     * money transaction (its rules already use most of their 20 document reads):
+     * - `offerHints/{id}` first name — readable with `showNames` (2+ similar open payments for
+     *   the employee's request) or by the employee who claimed it;
+     * - `offerReceipts/{id}` last 4 reference characters — readable ONLY by the employee who
+     *   claimed it, after the claim (before it, the reference may be the code itself);
+     * - `showNames` / `sameCode` flags on the open offers concerned.
+     * Not awaited (2026-11-01: a slow network must not hold the run lock and delay the next
+     * payment): Firestore keeps unsent writes on the phone and sends them when it can. If one
+     * fails (old rules, offer already claimed), the employee just sees "ደንበኛ" / no receipt —
+     * the offer and the claim are never affected.
+     */
+    private fun startSideWrites(
+        refs: Refs,
+        offerId: String,
+        plan: OfferPlanner.Plan,
+        ownStatus: String?,
+        firstName: String?,
+        refTail: String?,
+    ) {
+        val writes = ArrayList<Task<Void>>()
+        try {
+            // A commit whose answer was lost comes back as ALREADY_PUBLISHED: its side documents
+            // may be missing (rules refuse a second copy, so writing again is harmless).
+            val recover = plan.outcome == OfferPlanner.Outcome.ALREADY_PUBLISHED &&
+                (ownStatus == OfferPlanner.STATUS_OPEN || ownStatus == OfferPlanner.STATUS_CLAIMED)
+            val fresh = plan.outcome == OfferPlanner.Outcome.PUBLISH && plan.status == OfferPlanner.STATUS_OPEN
+            if (!recover && !fresh) return
+            if (firstName != null) {
+                writes += refs.hintDoc(offerId).set(mapOf("firstName" to firstName, "createdAt" to FieldValue.serverTimestamp()))
+            }
+            if (refTail != null) {
+                writes += refs.receiptDoc(offerId).set(mapOf("refTail" to refTail, "createdAt" to FieldValue.serverTimestamp()))
+            }
+            if (fresh && plan.showNames.isNotEmpty()) {
+                // Issued after the hint (one client keeps write order); each offer alone, so one
+                // claimed meanwhile (denied) does not stop the others.
+                val same = plan.sameCode.toSet()
+                for (id in plan.showNames + offerId) {
+                    val flag = hashMapOf<String, Any>("showNames" to true, "updatedAt" to FieldValue.serverTimestamp())
+                    if (same.isNotEmpty() && (id in same || id == offerId)) flag["sameCode"] = true
+                    writes += refs.offerDoc(id).update(flag)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_SIDE_WRITE_FAILED error=${e.javaClass.simpleName}")
+        }
+        for (w in writes) {
+            w.addOnFailureListener { e -> Log.w(TAG, "OFFER_SIDE_WRITE_FAILED error=${e.javaClass.simpleName} action=NAME_NOT_SHOWN") }
+        }
+    }
+
+    /** Last 4 letters/digits of the reference, upper case; null when shorter. Never logged. */
+    internal fun refTail(reference: String?): String? {
+        val clean = reference?.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }?.uppercase() ?: return null
+        return if (clean.length >= 4) clean.takeLast(4) else null
+    }
+
     private fun downgradeFields(): Map<String, Any> = mapOf(
         "mode" to OfferPlanner.MODE_LAST_FOUR,
         "payerName" to FieldValue.delete(),
@@ -353,7 +437,8 @@ object OfferPublisher {
                 bank = r.getString("bank"),
                 createdAtMs = r.getTimestamp("createdAt")?.toDate()?.time,
                 extensions = ((r.get("extensions") as? Long) ?: 0L).toInt(),
-                attempts = listOfNotNull(r.getString("attempt1"), r.getString("attempt2")),
+                // Owner 2026-11-01 (§7l): up to 3 entries per request.
+                attempts = listOfNotNull(r.getString("attempt1"), r.getString("attempt2"), r.getString("attempt3")),
             )
         }
 
@@ -388,11 +473,11 @@ object OfferPublisher {
     }
 
     /** One read by id: an old row whose offer exists keeps its published state; else LATE. */
-    private suspend fun reconcileOld(refs: Refs, offerId: String, attempts: Int): RowResult {
+    private suspend fun reconcileOld(refs: Refs, offerId: String, attempts: Int, arrivalMs: Long?): RowResult {
         return try {
             val snap = withTimeout(NETWORK_TIMEOUT_MS) { refs.offer.get(Source.SERVER).await() }
             if (!snap.exists()) {
-                RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts)
+                RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts, reached = true)
             } else {
                 val state = when (snap.getString("status")) {
                     OfferPlanner.STATUS_OPEN -> NativePaymentDatabase.OFFER_OPEN
@@ -400,15 +485,15 @@ object OfferPublisher {
                     OfferPlanner.STATUS_CLAIMED -> NativePaymentDatabase.OFFER_CLAIMED
                     else -> NativePaymentDatabase.OFFER_PUBLISHED
                 }
-                RowResult(state, offerId, null, attempts)
+                RowResult(state, offerId, null, attempts, reached = true)
             }
         } catch (e: TimeoutCancellationException) {
-            retryOrFail(attempts, System.currentTimeMillis())
+            retryOrFail(attempts, System.currentTimeMillis(), arrivalMs)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "OFFER_RECONCILE_FAILED error=${e.javaClass.simpleName} action=RETRY")
-            retryOrFail(attempts, System.currentTimeMillis())
+            retryOrFail(attempts, System.currentTimeMillis(), arrivalMs)
         }
     }
 

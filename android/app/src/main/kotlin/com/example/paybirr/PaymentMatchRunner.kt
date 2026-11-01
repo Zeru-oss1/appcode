@@ -54,12 +54,15 @@ object PaymentMatchRunner {
     // A request may be sent up to the grace AFTER the payment: first check + the F2 rechecks
     // (PaymentMatcher.NO_CANDIDATE_RECHECKS_MS) + 2 spare, so a clock re-reading never ends the
     // window early; the time window is the real bound, this only stops a pathological loop.
-    private val MAX_ATTEMPTS = 1 + PaymentMatcher.NO_CANDIDATE_RECHECKS_MS.size + 2
+    // 2026-11-01: +12 spare — a request arriving (owner listener) makes rechecks due at once.
+    private val MAX_ATTEMPTS = 1 + PaymentMatcher.NO_CANDIDATE_RECHECKS_MS.size + 12
     private const val RECHECK_MARGIN_MS = 15_000L
 
     // F3: one forced ID-token refresh serves the match run, the publish step and the
-    // rechecks of the next few minutes.
-    private const val CLOCK_CACHE_MS = 5L * 60L * 1000L
+    // rechecks of the next minutes. 2026-11-01: 30 min (was 5) — the sample is kept on the
+    // monotonic elapsedRealtime clock, so a phone-clock change cannot skew it, and the first
+    // SMS after a quiet spell no longer waits for a token refresh.
+    private const val CLOCK_CACHE_MS = 30L * 60L * 1000L
     @Volatile private var clockSample: ServerClockSample? = null
 
     // AWAIT_EXTENSION rechecks: each request can open at most 2 [+5] decisions, so a few
@@ -83,7 +86,13 @@ object PaymentMatchRunner {
      * [decided] rows were stored; [more] = undecided rows remain beyond this run;
      * [failed] = a network/clock error stopped the run (the worker retries with backoff).
      */
-    class RunResult(val decided: Int, val more: Boolean, val failed: Boolean = false)
+    class RunResult(
+        val decided: Int,
+        val more: Boolean,
+        val failed: Boolean = false,
+        /** 2026-11-01: the server answered in this run (only then is "check internet" cleared). */
+        val reached: Boolean = false,
+    )
 
     // WORK_NOW and WORK_LATER are different unique works and may run at the same time.
     // Q3 (downgrade) + saving must see one consistent SQLite state → one run at a time.
@@ -112,6 +121,7 @@ object PaymentMatchRunner {
                     matched.decided + published.saved,
                     matched.more || published.more,
                     matched.failed || published.failed,
+                    matched.reached || published.reached,
                 )
             }
         } catch (e: TimeoutCancellationException) {
@@ -252,7 +262,7 @@ object PaymentMatchRunner {
                 }
             }
             Log.i(TAG, "MATCH_RUN_DONE checked=${cluster.size} complete=false action=OWNER_REVIEW more=$more")
-            return RunResult(decided, more)
+            return RunResult(decided, more, reached = true)
         }
         // Network reads above may have taken seconds: expiry checks use time taken NOW,
         // as one phone/server pair (review 2026-10-25).
@@ -352,7 +362,7 @@ object PaymentMatchRunner {
                 PaymentMatcher.Outcome.values().joinToString(" ") { "${it.name.lowercase()}=${counts[it.ordinal]}" } +
                 " more=$more",
         )
-        return RunResult(decided, more)
+        return RunResult(decided, more, reached = true)
     }
 
     private class ClockNow(val serverNowMs: Long, val elapsedNowMs: Long, val boot: Long?, val offsetMs: Long)

@@ -191,6 +191,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     override fun onDestroy() {
         diagnostic("LISTENER_DESTROYED")
+        MatchKick.stopNetworkWatch(applicationContext)
         super.onDestroy()
     }
 
@@ -208,6 +209,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
         
         NotificationProcessor.start(applicationContext)
+        // Owner 2026-11-01 (§7l): network back → waiting payments go out at once.
+        MatchKick.startNetworkWatch(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -379,6 +382,14 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         // Task 6 part A: background matching (no upload). The immediate-sync
                         // path never schedules a worker on success, so it is started here.
                         PaymentMatchWorker.scheduleNow(applicationContext)
+                        if (result.status == NativePaymentParser.ParseStatus.PARSED) {
+                            // Owner 2026-11-01 (§7l): start matching here, without waiting for
+                            // WorkManager (the worker above stays as the durable backup), and
+                            // tell the owner at once if this phone cannot reach the server.
+                            OwnerWaitNotice.onSmsSaved(applicationContext)
+                            MatchKick.kick(applicationContext, "sms")
+                            MatchKick.noticeIfOffline(applicationContext)
+                        }
 
                         val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
                         val handoff = NotificationProcessor.channel.trySend(syncEvent)

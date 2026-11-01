@@ -25,6 +25,21 @@ class SharedTransactionService {
 
   final List<CompletedTransaction> _transactions = [];
 
+  // Owner 2026-10-31 (§7k): the list holds payer first names — another
+  // account signing in on this phone must never see them. Still memory
+  // only (durable per uid + shop = O87 / Task 10).
+  String? _scopeUid;
+
+  /// Bumped on every change: a visible History refreshes at once (2026-11-01).
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
+  void bindScope(String uid) {
+    if (_scopeUid == uid) return;
+    _scopeUid = uid;
+    _transactions.clear();
+    revision.value++;
+  }
+
   // PaymentLimitService singleton reference
   final _limitService = PaymentLimitService();
 
@@ -151,6 +166,7 @@ class SharedTransactionService {
   // ─────────────────────────────────────────────────────────────
   void addTransactionDirect(CompletedTransaction transaction) {
     _transactions.insert(0, transaction);
+    revision.value++;
   }
 
   void deleteTransaction(String id) {
@@ -205,6 +221,7 @@ class SharedTransactionService {
         senderPhone: '',
         amount: t.amount,
         dateTime: t.time,
+        paidAt: t.paidAt,
         refNumber: t.refNumber,
         bank: bank,
         status: status,

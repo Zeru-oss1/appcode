@@ -300,26 +300,28 @@ class OfferPlannerTest {
         assertNull(p.counter)
     }
 
-    // ── B2: late SMS auto-match (§3m d / R2) ────────────────────────────────────────
+    // ── Late SMS (owner 2026-10-31, §7k — replaces §3m d / R2): never claimed on publish ──
 
-    @Test fun earlierRightEntryClaimsTheRequestOnPublish() {
+    @Test fun earlierRightEntryLeavesAnOpenLastFourOfferNotAClaim() {
         val p = plan(
             new = offer(oneTap = false, candidates = listOf(c1, c2)),
             requests = mapOf("r1" to req(c1).copy(attempts = listOf("0000")), "r2" to req(c2).copy(attempts = listOf("9999", "1641"))),
         )
         assertEquals(Outcome.PUBLISH, p.outcome)
-        assertEquals(OfferPlanner.STATUS_CLAIMED, p.status)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
         assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
-        assertEquals("r2", p.claimedRequestId)
-        assertEquals("e2", p.claimedBy)
+        assertNull(p.claimedRequestId)
+        assertNull(p.claimedBy)
         assertNull(p.reviewReason)
-        assertEquals(1L, p.counter?.count) // still counts as one offer
+        assertEquals(listOf(c1, c2), p.candidates)
+        assertEquals(1L, p.counter?.count)
     }
 
-    @Test fun autoMatchIsNeverNameOnlyEvenWhenOneTapWanted() {
+    @Test fun earlierRightEntryIsNeverNameOnlyEvenWhenOneTapWanted() {
         val p = plan(requests = mapOf("r1" to req(c1).copy(attempts = listOf("1641"))))
-        assertEquals(OfferPlanner.STATUS_CLAIMED, p.status)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
         assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
+        assertNull(p.claimedRequestId)
     }
 
     @Test fun wrongEarlierEntriesLeaveTheOfferOpen() {
@@ -348,9 +350,8 @@ class OfferPlannerTest {
         assertEquals(listOf("old"), p.review)
     }
 
-    @Test fun liveEqualPhoneCodeSkipsAutoMatchButStaysOpen() {
-        // P1: no review, but with a live same-code offer the entry is not auto-claimed (conservative);
-        // the employee's dialog claims it with the saved entry.
+    @Test fun liveEqualPhoneCodeStaysOpenWithoutReview() {
+        // P1: no review; the employee confirms with the saved entry ([✅ አረጋግጥ], no new try).
         val idx = listOf(IndexEntry("old", t0 + min))
         val ex = mapOf("old" to ExistingOffer("old", OfferPlanner.STATUS_OPEN, OfferPlanner.MODE_LAST_FOUR, OfferPlanner.KIND_PHONE, "1641"))
         val p = plan(requests = mapOf("r1" to req(c1).copy(attempts = listOf("1641"))), index = idx, existing = ex)
@@ -373,10 +374,12 @@ class OfferPlannerTest {
     @Test fun referenceCodeAutoMatchUsesTheNormalizedTwoCharacters() {
         val ref = PaymentMatcher.verificationCode(null, "DJD3R1UW8P")
         val p = plan(new = offer(code = ref), requests = mapOf("r1" to req(c1).copy(attempts = listOf("8P"))))
-        assertEquals(OfferPlanner.STATUS_CLAIMED, p.status)
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode) // a hit → LAST_FOUR, never claimed
         // Same characters but a phone-length entry never equals a 2-character code.
         val q = plan(new = offer(code = ref), requests = mapOf("r1" to req(c1).copy(attempts = listOf("UW8P"))))
         assertEquals(OfferPlanner.STATUS_OPEN, q.status)
+        assertEquals(OfferPlanner.MODE_ONE_TAP, q.mode)
     }
 
     // ── review B2-1 round 2: equal code also when this payment is NOT offered (§3q) ──
@@ -440,5 +443,117 @@ class OfferPlannerTest {
     @Test fun differentCodeOnLatePaymentReviewsNothing() {
         val ex = mapOf("old" to ExistingOffer("old", "open", "last_four", "phone", "9999"))
         assertTrue(plan(requests = emptyMap(), index = oldIdx, existing = ex).review.isEmpty())
+    }
+
+    // ── First names only for 2+ similar open payments (owner 2026-10-31, §7k) ────────
+
+    private fun earlier(
+        id: String = "old",
+        mode: String = OfferPlanner.MODE_LAST_FOUR,
+        status: String = OfferPlanner.STATUS_OPEN,
+        kind: String = OfferPlanner.KIND_PHONE,
+        code: String = "1111",
+        requestIds: List<String> = listOf("r1"),
+    ) = ExistingOffer(id, status, mode, kind, code, requestIds)
+
+    @Test fun singlePaymentShowsNoNames() {
+        assertTrue(plan().showNames.isEmpty())
+    }
+
+    @Test fun secondOpenPaymentForTheSameRequestShowsNamesOnBoth() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val p = plan(index = idx, existing = mapOf("old" to earlier()))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
+        assertEquals(listOf("old"), p.showNames)
+    }
+
+    @Test fun earlierOneTapIsDowngradedAndShowsNamesToo() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val p = plan(index = idx, existing = mapOf("old" to earlier(mode = OfferPlanner.MODE_ONE_TAP)))
+        assertEquals(listOf("old"), p.downgrade)
+        assertEquals(listOf("old"), p.showNames)
+    }
+
+    @Test fun earlierPaymentForAnotherRequestOnlyShowsNoNames() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val p = plan(index = idx, existing = mapOf("old" to earlier(requestIds = listOf("r2"))))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertTrue(p.showNames.isEmpty())
+    }
+
+    @Test fun reviewedClosedOrEqualReferencePaymentsShowNoNames() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        // Earlier offer in owner review: not open → no names.
+        assertTrue(plan(index = idx, existing = mapOf("old" to earlier(status = OfferPlanner.STATUS_REVIEW))).showNames.isEmpty())
+        // Earlier offer whose only request is cancelled: not active → no names.
+        val closed = plan(
+            new = offer(candidates = listOf(c2)),
+            index = idx,
+            existing = mapOf("old" to earlier(requestIds = listOf("r9"))),
+            requests = mapOf("r2" to req(c2), "r9" to req(Candidate("r9", "e1"), status = "cancelled")),
+        )
+        assertTrue(closed.showNames.isEmpty())
+        // Equal reference code: both go to owner review, nobody sees names.
+        val ref = plan(
+            new = offer(code = refCode),
+            index = idx,
+            existing = mapOf("old" to earlier(kind = OfferPlanner.KIND_REFERENCE, code = "8P")),
+        )
+        assertEquals(OfferPlanner.STATUS_REVIEW, ref.status)
+        assertTrue(ref.showNames.isEmpty())
+    }
+
+    @Test fun firstNameHintIsTheFirstWordOfLettersOnly() {
+        assertEquals("ZERIHUN", OfferPlanner.firstNameHint("ZERIHUN WALELGN"))
+        assertEquals("ተስፋዬ", OfferPlanner.firstNameHint("  ተስፋዬ   ገብሩ "))
+        assertEquals("O'Neil", OfferPlanner.firstNameHint("O'Neil Smith"))
+        assertEquals("A".repeat(OfferPlanner.MAX_FIRST_NAME), OfferPlanner.firstNameHint("A".repeat(25) + " B"))
+        assertNull(OfferPlanner.firstNameHint(null))
+        assertNull(OfferPlanner.firstNameHint("   "))
+    }
+
+    @Test fun firstNameHintNeverCarriesADigitOfAnyScript() {
+        assertNull(OfferPlanner.firstNameHint("0911223344"))
+        assertNull(OfferPlanner.firstNameHint("Abebe2 Kebede"))
+        assertNull(OfferPlanner.firstNameHint("\uFF21\uFF42\uFF11")) // full-width "Ab1"
+        assertNull(OfferPlanner.firstNameHint("\u1369\u136A")) // Ethiopic numerals ፩፪
+        assertNull(OfferPlanner.firstNameHint("\u0661\u0662")) // Arabic-Indic digits
+        assertNull(OfferPlanner.firstNameHint("A****e")) // masked name: nothing useful, nothing sent
+        assertNull(OfferPlanner.firstNameHint("+251911"))
+    }
+
+    // ── Owner 2026-11-01 (§7l): equal phone digits stay open (P1) but are flagged ──
+
+    @Test fun equalPhoneDigitsForTheSameRequestAreFlaggedSameCode() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val p = plan(index = idx, existing = mapOf("old" to earlier(code = "1641")))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(listOf("old"), p.showNames)
+        assertEquals(listOf("old"), p.sameCode)
+    }
+
+    @Test fun differentDigitsOrAnotherRequestAreNotSameCode() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        assertTrue(plan(index = idx, existing = mapOf("old" to earlier(code = "1111"))).sameCode.isEmpty())
+        assertTrue(plan(index = idx, existing = mapOf("old" to earlier(code = "1641", requestIds = listOf("r2")))).sameCode.isEmpty())
+    }
+
+    @Test fun equalReferenceCodeIsReviewNotSameCode() {
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val p = plan(
+            new = offer(code = refCode),
+            index = idx,
+            existing = mapOf("old" to earlier(kind = OfferPlanner.KIND_REFERENCE, code = "8P")),
+        )
+        assertEquals(OfferPlanner.STATUS_REVIEW, p.status)
+        assertTrue(p.sameCode.isEmpty())
+    }
+
+    @Test fun aThirdEntryIsReadLikeTheOthers() {
+        // Owner 2026-11-01: up to 3 entries; one earlier hit still only opens the offer.
+        val p = plan(requests = mapOf("r1" to req(c1).copy(attempts = listOf("0000", "1111", "1641"))))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
     }
 }

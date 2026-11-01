@@ -112,14 +112,22 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ቀን' : 'Date',
                 value: DateFormat('MMM dd, yyyy').format(transaction.dateTime),
               ),
+              if (transaction.paidAt != null)
+                _DetailRow(
+                  label: isAmharic ? 'የተከፈለበት ሰዓት' : 'Paid at',
+                  value: DateFormat('hh:mm a').format(transaction.paidAt!.toLocal()),
+                ),
               _DetailRow(
-                label: isAmharic ? 'ሰዓት' : 'Time',
+                label: transaction.paidAt != null
+                    ? (isAmharic ? 'የተረጋገጠበት ሰዓት' : 'Confirmed at')
+                    : (isAmharic ? 'ሰዓት' : 'Time'),
                 value: DateFormat('hh:mm a').format(transaction.dateTime),
               ),
               if (transaction.refNumber.trim().isNotEmpty &&
                   transaction.refNumber.trim() != '—')
                 _DetailRow(
-                  label: 'Reference Number',
+                  // Owner 2026-11-01: last 4 characters only — a cross-check, not an id.
+                  label: isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)',
                   value: transaction.refNumber,
                   trailing: IconButton(
                     icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),

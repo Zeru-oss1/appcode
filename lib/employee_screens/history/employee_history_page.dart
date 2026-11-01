@@ -9,7 +9,11 @@ enum _DateRangeType { today, yesterday, thisWeek, thisMonth, custom }
 
 class EmployeeHistoryScreen extends StatefulWidget {
   final bool isAmharic;
-  const EmployeeHistoryScreen({super.key, required this.isAmharic});
+
+  /// Owner 2026-11-01: kept alive in an IndexedStack — refreshed each time it
+  /// is shown, never reloaded while hidden.
+  final bool isActive;
+  const EmployeeHistoryScreen({super.key, required this.isAmharic, this.isActive = true});
 
   @override
   State<EmployeeHistoryScreen> createState() => _EmployeeHistoryScreenState();
@@ -38,18 +42,30 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
     super.initState();
     _loadData();
     _scrollController.addListener(_onScroll);
+    _transactionService.revision.addListener(_onTransactionsChanged);
+  }
+
+  // A confirmation while History is on screen shows at once (2026-11-01).
+  void _onTransactionsChanged() {
+    if (widget.isActive) _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant EmployeeHistoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _loadData();
   }
 
   @override
   void dispose() {
+    _transactionService.revision.removeListener(_onTransactionsChanged);
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
+  // O87(b) (2026-11-01): no fake 0.5 s wait — the list is in memory.
   Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 500));
     if (!mounted) return;
     setState(() {
       _allTransactions = _transactionService.toTransactionModels();

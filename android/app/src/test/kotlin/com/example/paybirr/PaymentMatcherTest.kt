@@ -95,9 +95,12 @@ class PaymentMatcherTest {
         assertEquals(listOf("r1"), d.candidates.map { it.requestId })
     }
 
-    @Test fun fiveHundredBirrOrMoreIsLastFour() {
-        assertEquals(Outcome.ONE_TAP, one(pay(amount = 49_999), listOf(req("r1", amount = 49_999))).outcome)
-        assertEquals(Outcome.LAST_FOUR, one(pay(amount = 50_000), listOf(req("r1", amount = 50_000))).outcome)
+    // Owner 2026-11-01 (§7l): ONE_TAP only below 300 birr (was 500).
+    @Test fun threeHundredBirrOrMoreIsLastFour() {
+        assertEquals(Outcome.ONE_TAP, one(pay(amount = 29_999), listOf(req("r1", amount = 29_999))).outcome)
+        assertEquals(Outcome.LAST_FOUR, one(pay(amount = 30_000), listOf(req("r1", amount = 30_000))).outcome)
+        assertEquals(Outcome.LAST_FOUR, one(pay(amount = 30_001), listOf(req("r1", amount = 30_001))).outcome)
+        assertEquals(Outcome.LAST_FOUR, one(pay(amount = 49_999), listOf(req("r1", amount = 49_999))).outcome)
     }
 
     @Test fun twoSameRequestsForOnePaymentIsLastFourWithBothCandidates() {

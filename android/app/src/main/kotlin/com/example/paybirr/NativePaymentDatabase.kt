@@ -83,7 +83,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
 
         // v6 (2026-10-25). v5's "matched"/"suggested" were never written on a device; any such
         // row is simply final, like every non-null status except RETRY.
-        const val MATCH_ONE_TAP = "one_tap" // 1 employee, <500 birr, 1 request ↔ 1 payment
+        const val MATCH_ONE_TAP = "one_tap" // 1 employee, <300 birr, 1 request ↔ 1 payment
         const val MATCH_LAST_FOUR = "last_four" // customer's last 4 digits decide (part B)
         const val MATCH_CONFLICT = "conflict" // owner review
         const val MATCH_LATE = "late" // Q1: SMS too late for its request → owner review
@@ -589,6 +589,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 arrayOf(
                     COL_ID, COL_AMOUNT, COL_PROVIDER, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
                     COL_MATCH_STATUS, COL_MATCH_CANDIDATES, COL_MATCH_PAID_AT, COL_OFFER_ATTEMPTS,
+                    COL_SOURCE_TIME,
                 ),
                 "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS IN (?, ?) AND " +
                     "($COL_OFFER_STATE IS NULL OR ($COL_OFFER_STATE = ? AND ($COL_OFFER_NEXT_AT IS NULL OR $COL_OFFER_NEXT_AT <= ?)))",
@@ -601,6 +602,93 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         } catch (e: Exception) {
             Log.e(TAG, "OFFER_ROWS_QUERY_FAILED error=${e.javaClass.simpleName}")
             emptyList()
+        }
+    }
+
+    /**
+     * Owner 2026-11-01 (§7l): rows this phone still has to match or publish (undecided, a
+     * request recheck, or an unpublished / RETRY offer), captured in the last [sinceMs].
+     * Count only — the caller never sees payment data.
+     */
+    fun countWaiting(businessId: String, authUid: String, sinceMs: Long): Int {
+        if (businessId.isBlank() || authUid.isBlank()) return 0
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND " +
+                    "$COL_STATUS = ? AND $COL_SOURCE_TIME >= ? AND (" +
+                    "$COL_MATCH_STATUS IS NULL OR $COL_MATCH_STATUS = ? OR " +
+                    "($COL_MATCH_STATUS IN (?, ?) AND ($COL_OFFER_STATE IS NULL OR $COL_OFFER_STATE = ?)))",
+                arrayOf(
+                    businessId, authUid, NativePaymentParser.ParseStatus.PARSED.name, sinceMs.toString(),
+                    MATCH_RETRY, MATCH_ONE_TAP, MATCH_LAST_FOUR, OFFER_RETRY,
+                )
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        } catch (e: Exception) {
+            Log.e(TAG, "WAITING_COUNT_FAILED error=${e.javaClass.simpleName}")
+            0
+        }
+    }
+
+    /** Rows captured since [sinceMs] that ended for the owner to review (no request could take them). */
+    fun countEndedForReview(businessId: String, authUid: String, sinceMs: Long): Int {
+        if (businessId.isBlank() || authUid.isBlank()) return 0
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT COUNT(*) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND " +
+                    "$COL_SOURCE_TIME >= ? AND ($COL_MATCH_STATUS IN (?, ?, ?) OR " +
+                    "$COL_OFFER_STATE IN (?, ?, ?, ?, ?, ?))",
+                arrayOf(
+                    businessId, authUid, sinceMs.toString(), MATCH_LATE, MATCH_CONFLICT, MATCH_SUSPECT,
+                    OFFER_LATE, OFFER_REVIEW, OFFER_DENIED, OFFER_FAILED, OFFER_OVERFLOW, OFFER_NO_CODE,
+                )
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        } catch (e: Exception) {
+            Log.e(TAG, "REVIEW_COUNT_FAILED error=${e.javaClass.simpleName}")
+            0
+        }
+    }
+
+    /**
+     * Owner 2026-11-01 (§7l): the network is back (or a request arrived) — do not sit out an
+     * old backoff. RETRY publishes become due now; [alsoMatch] makes request rechecks due too.
+     */
+    fun expediteRetries(businessId: String, authUid: String, nowMs: Long, alsoMatch: Boolean): Int {
+        if (businessId.isBlank() || authUid.isBlank()) return 0
+        return try {
+            val db = writableDatabase
+            var changed = db.update(
+                TABLE_EVENTS,
+                ContentValues().apply { put(COL_OFFER_NEXT_AT, nowMs) },
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_OFFER_STATE = ? AND $COL_OFFER_NEXT_AT > ?",
+                arrayOf(businessId, authUid, OFFER_RETRY, nowMs.toString())
+            )
+            if (alsoMatch) {
+                changed += db.update(
+                    TABLE_EVENTS,
+                    ContentValues().apply { put(COL_MATCH_NEXT_AT, nowMs) },
+                    "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_MATCH_STATUS = ? AND $COL_MATCH_NEXT_AT > ?",
+                    arrayOf(businessId, authUid, MATCH_RETRY, nowMs.toString())
+                )
+            }
+            changed
+        } catch (e: Exception) {
+            Log.e(TAG, "EXPEDITE_FAILED error=${e.javaClass.simpleName}")
+            0
+        }
+    }
+
+    /** Latest arrival (phone ms) of a row still waiting for its request, or null. */
+    fun latestRecheckArrival(businessId: String, authUid: String): Long? {
+        if (businessId.isBlank() || authUid.isBlank()) return null
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT MAX($COL_SOURCE_TIME) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND " +
+                    "$COL_AUTH_UID = ? AND $COL_MATCH_STATUS = ?",
+                arrayOf(businessId, authUid, MATCH_RETRY)
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+        } catch (e: Exception) {
+            Log.e(TAG, "RECHECK_ARRIVAL_QUERY_FAILED error=${e.javaClass.simpleName}")
+            null
         }
     }
 

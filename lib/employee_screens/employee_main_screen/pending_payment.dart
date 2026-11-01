@@ -6,6 +6,9 @@ import '../../models/payment_request.dart';
 /// (Owner 2026-10-25, Task 6 §3m: the silent "keep waiting" state was removed.)
 enum PendingPaymentStatus { waiting, awaitingDecision, expired, confirmed, cancelled }
 
+/// Why a card says "call the owner" (owner 2026-11-01: the reason is shown).
+enum VerificationFailReason { triesUsed, locked, ownerReview }
+
 /// PayBirr - Pending Payment Model
 /// Firebase ሲገባ Firestore document ጋር mirror የሚያደርግ ውሂብ
 ///
@@ -29,13 +32,25 @@ class PendingPayment {
   /// no timer, no +5, no dialog; the server request is cancelled.
   DateTime? verificationFailedAt;
   bool get verificationFailed => verificationFailedAt != null;
+  VerificationFailReason failReason = VerificationFailReason.triesUsed;
+
+  /// Owner 2026-11-01 (§7l): the last reminder was closed with [ዝጋ] (no +5
+  /// left). NOT a cancel: the server request stays until expiry + grace, so a
+  /// payment made in time can still be verified; the card says "time is
+  /// over, not verified" and leaves 5 minutes later.
+  DateTime? timeUpAt;
 
   /// Owner 2026-10-30: the employee cancelled it but the server did not get
   /// the cancel yet (offline). Shown as "⏳ cancelling" until the server has
   /// it (or nothing can match it any more); no timer, no +5, no dialog.
   bool cancelPendingOffline = false;
 
-  bool get _stopped => verificationFailed || cancelPendingOffline;
+  /// Owner 2026-10-31: ✕ / [ጥያቄውን ሰርዝ] pressed; the card stays as
+  /// "⏳ cancelling…" (Undo still possible for 2 s) until the server has it.
+  /// Like [cancelPendingOffline]: no timer, no +5, no dialog, no slot.
+  bool cancelRequested = false;
+
+  bool get _stopped => verificationFailed || cancelPendingOffline || cancelRequested;
 
   // Owner Dashboard ላይ የትኛው ሰራተኛ እንደሰራ ለማሳየት (background only)
   final String cashierId;
@@ -75,6 +90,7 @@ class PendingPayment {
   bool isLifeOverAt(DateTime now) =>
       status == PendingPaymentStatus.waiting &&
       !_stopped &&
+      timeUpAt == null &&
       !now.isBefore(expiresAt);
 
   /// Past the server's +5 grace: nothing can revive it any more.
@@ -86,7 +102,20 @@ class PendingPayment {
       (status == PendingPaymentStatus.waiting ||
           status == PendingPaymentStatus.awaitingDecision) &&
       !_stopped &&
+      timeUpAt == null &&
       _extensions < PaymentRequest.maxExtensions;
+
+  /// Card shows "⚠️ time is over, not verified" (closed reminder or expired).
+  bool get isTimeUp => timeUpAt != null || status == PendingPaymentStatus.expired;
+
+  /// When a time-up card leaves the screen: 5 min after it was closed (never
+  /// before the server request ended — a late payment can still be checked).
+  DateTime timeUpCardUntil(Duration stay) {
+    final from = timeUpAt ?? expiresAt;
+    final end = from.add(stay);
+    final serverEnd = expiresAt.add(PaymentRequest.expiryGrace);
+    return end.isBefore(serverEnd) ? serverEnd : end;
+  }
 
   /// Applies the count the SERVER accepted (never a local guess). The reply
   /// may land after the local timer marked it expired; the server is right.
@@ -110,13 +139,17 @@ class PendingPayment {
       !isExpiredAt(now);
 
   /// Only an open, unconfirmed request can fail; true when it changed now.
-  bool markVerificationFailed(DateTime now) {
+  bool markVerificationFailed(
+    DateTime now, [
+    VerificationFailReason reason = VerificationFailReason.triesUsed,
+  ]) {
     if (verificationFailed ||
         (status != PendingPaymentStatus.waiting &&
             status != PendingPaymentStatus.awaitingDecision)) {
       return false;
     }
     verificationFailedAt = now;
+    failReason = reason;
     status = PendingPaymentStatus.waiting;
     return true;
   }

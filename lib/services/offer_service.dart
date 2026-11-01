@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/offer.dart';
+import '../models/payment_request.dart';
 
 /// Task 6 part B2-2 — the employee side of offers (STEP4-TASK6.md §3r, R7/R8/R10).
 ///
@@ -35,10 +36,16 @@ class OfferService extends ChangeNotifier {
   static const int _maxErrors = 3;
   static const Duration _timeout = Duration(seconds: 8);
 
-  // Owner rules (§3q): same for free and premium — security, not quota.
-  static const int maxEntriesPerRequest = 2;
-  static const int maxWrongPerDay = 5;
-  static const int maxWrongInARow = 3;
+  // Owner rules (§3q; widened 2026-11-01 §7l for a new app): same for free and
+  // premium — security, not quota. Must equal firestore.rules (isEntryWrite,
+  // isEntryCount): 3 different numbers per request; 10 wrong a UTC day or 6 in
+  // a row (two fully wrong requests) lock the code box until 03:00 EAT.
+  static const int maxEntriesPerRequest = 3;
+  static const int maxWrongPerDay = 10;
+  static const int maxWrongInARow = 6;
+  // A 2-character reference entry keeps the earlier, stricter 5 / 3.
+  static const int maxWrongPerDayReference = 5;
+  static const int maxWrongInARowReference = 3;
   static const int _dayMs = 86400000;
 
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
@@ -49,12 +56,21 @@ class OfferService extends ChangeNotifier {
   int _errors = 0;
   List<Offer> _offers = const [];
   bool _mayOverflow = false;
+  // createdAt of the oldest offer in a full (10) result; null when unknown.
+  DateTime? _oldestListed;
   // Owner 2026-10-29: UTC day on which this employee's 4-digit entries are
   // locked (5 wrong / 3 in a row). Memory only; the rules stay the authority.
   int? _lockedDay;
 
   bool isEntryLockedOn(DateTime serverNow) => _lockedDay == utcDay(serverNow);
   void markEntryLocked(DateTime serverNow) => _lockedDay = utcDay(serverNow);
+
+  // Owner 2026-10-31: payer first names (offerHints), only where the rules
+  // allow it (2+ similar open payments, or the employee's own claim).
+  // Memory only, never logged.
+  final Map<String, String> _hints = {};
+  final Set<String> _hintReads = {};
+  static const int _hintsMax = 50;
 
   /// Called after every change of [offers] / [mayOverflow].
   VoidCallback? onChanged;
@@ -63,6 +79,25 @@ class OfferService extends ChangeNotifier {
 
   /// 10 results: an offer for this employee may be missing → "call owner".
   bool get mayOverflow => _mayOverflow;
+
+  /// Owner 2026-11-01 (O89): is the list complete for a request created at
+  /// [requestCreatedAt]? An offer can name a request only after it exists,
+  /// and the list holds the newest 10 — so if even the oldest listed offer is
+  /// older than the request, nothing for it can be missing. Unknown → false.
+  bool listCompleteFor(DateTime requestCreatedAt) => listComplete(
+    mayOverflow: _mayOverflow,
+    oldestListed: _oldestListed,
+    requestCreatedAt: requestCreatedAt,
+  );
+
+  static bool listComplete({
+    required bool mayOverflow,
+    required DateTime? oldestListed,
+    required DateTime requestCreatedAt,
+  }) {
+    if (!mayOverflow) return true;
+    return oldestListed != null && oldestListed.isBefore(requestCreatedAt);
+  }
 
   DocumentReference<Map<String, dynamic>> _business(String businessId) =>
       _firestore.collection('businesses').doc(businessId);
@@ -120,6 +155,8 @@ class OfferService extends ChangeNotifier {
               .whereType<Offer>()
               .toList(growable: false);
           _mayOverflow = snap.docs.length >= listLimit;
+          final last = snap.docs.isEmpty ? null : snap.docs.last.data()['createdAt'];
+          _oldestListed = last is Timestamp ? last.toDate() : null;
           _errors = 0;
           _notify();
         },
@@ -151,6 +188,7 @@ class OfferService extends ChangeNotifier {
     final hadData = _offers.isNotEmpty || _mayOverflow;
     _offers = const [];
     _mayOverflow = false;
+    _oldestListed = null;
     if (hadData) _notify();
   }
 
@@ -158,6 +196,7 @@ class OfferService extends ChangeNotifier {
   void stop() {
     _sub?.cancel();
     _sub = null;
+    _hints.clear();
     _key = null;
     _startedAt = null;
     _failedAt = null;
@@ -173,11 +212,94 @@ class OfferService extends ChangeNotifier {
     super.dispose();
   }
 
-  /// One server read of the caller's own request: how many entries it holds
-  /// and whether it is still pending. Null when it cannot be read (offline).
-  /// Lets a reopened dialog retry an entry already saved instead of spending
-  /// another one (and checks whether a timed-out entry did land).
-  Future<({int entries, bool pending})?> readEntries({
+  /// Name already read for [offerId] (null = none / not allowed / not yet).
+  String? hintFor(String offerId) => _hints[offerId];
+
+  /// Reads the first names the rules allow for [offers] (showNames) in the
+  /// background; listeners are told when one arrives. A refused or failed
+  /// read is simply tried again on the next change ("ደንበኛ" meanwhile).
+  void loadHints({required String businessId, required Iterable<Offer> offers}) {
+    for (final o in offers) {
+      if (!o.showNames || _hints.containsKey(o.id) || _hintReads.contains(o.id)) continue;
+      _hintReads.add(o.id);
+      unawaited(
+        _readHint(businessId, o.id).then((name) {
+          _hintReads.remove(o.id);
+          if (name == null) return;
+          _putHint(o.id, name);
+          notifyListeners();
+        }),
+      );
+    }
+  }
+
+  /// The payer's first name of an offer this employee claimed (his
+  /// confirmed-payments list). Null when unknown or not allowed.
+  Future<String?> readHint({
+    required String businessId,
+    required String offerId,
+  }) async {
+    final cached = _hints[offerId];
+    if (cached != null) return cached;
+    final name = await _readHint(businessId, offerId);
+    if (name != null) _putHint(offerId, name);
+    return name;
+  }
+
+  /// Owner 2026-11-01: the last 4 reference characters of a payment THIS
+  /// employee claimed (rules: only him, only after the claim). Null when not
+  /// written yet / not allowed / offline.
+  Future<String?> readReceipt({
+    required String businessId,
+    required String offerId,
+  }) async {
+    if (_auth.currentUser == null || businessId.isEmpty || offerId.isEmpty) {
+      return null;
+    }
+    try {
+      final snap = await _business(businessId)
+          .collection('offerReceipts')
+          .doc(offerId)
+          .get()
+          .timeout(_timeout);
+      final tail = snap.data()?['refTail'];
+      return tail is String && tail.length == 4 ? tail : null;
+    } catch (e) {
+      debugPrint('[OfferService] receipt read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  void _putHint(String offerId, String name) {
+    _hints[offerId] = name;
+    while (_hints.length > _hintsMax) {
+      _hints.remove(_hints.keys.first);
+    }
+  }
+
+  Future<String?> _readHint(String businessId, String offerId) async {
+    if (_auth.currentUser == null || businessId.isEmpty || offerId.isEmpty) {
+      return null;
+    }
+    try {
+      final snap = await _business(businessId)
+          .collection('offerHints')
+          .doc(offerId)
+          .get()
+          .timeout(_timeout);
+      final name = snap.data()?['firstName'];
+      return name is String && name.trim().isNotEmpty ? name.trim() : null;
+    } catch (e) {
+      debugPrint('[OfferService] hint read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// One server read of the caller's own request: its saved entries
+  /// (attempt1, attempt2; null = unused) and whether it is still pending.
+  /// Null when it cannot be read (offline). The entries stay in memory only:
+  /// a number typed again is then reused instead of spending another try.
+  Future<({int entries, bool pending, List<String?> attempts})?> readEntries({
     required String businessId,
     required String requestId,
   }) async {
@@ -191,11 +313,14 @@ class OfferService extends ChangeNotifier {
           .get(const GetOptions(source: Source.server))
           .timeout(_timeout);
       final data = snap.data();
-      if (data == null) return (entries: 0, pending: false);
+      if (data == null) {
+        return (entries: 0, pending: false, attempts: const <String?>[null, null]);
+      }
       final n = nextAttemptNumber(data);
       return (
         entries: n == null ? maxEntriesPerRequest : n - 1,
         pending: data['status'] == 'pending',
+        attempts: savedAttempts(data),
       );
     } catch (e) {
       debugPrint('[OfferService] request read failed: ${e.runtimeType}');
@@ -233,6 +358,8 @@ class OfferService extends ChangeNotifier {
 
   /// Writes the normalized [entry] as the next attempt on the caller's own
   /// request together with the wrong-entry counter (+1), as the rules demand.
+  /// An entry the request already holds is never written again (owner
+  /// 2026-10-31): [OfferEntryOutcome.alreadySaved] with its number, no try.
   Future<OfferEntryResult> enterCode({
     required String businessId,
     required String requestId,
@@ -259,6 +386,18 @@ class OfferService extends ChangeNotifier {
               request['employeeId'] != uid) {
             return const OfferEntryResult(OfferEntryOutcome.closed);
           }
+          final saved = savedEntryNumber(savedAttempts(request), entry);
+          // Past expiry + grace the rules refuse a NEW entry: say so, never
+          // "no internet", never a counted try (a saved one is still usable).
+          if (saved == null && !requestLiveAt(request, serverNow)) {
+            return const OfferEntryResult(OfferEntryOutcome.expired);
+          }
+          if (saved != null) {
+            return OfferEntryResult(
+              OfferEntryOutcome.alreadySaved,
+              entryNumber: saved,
+            );
+          }
           final n = nextAttemptNumber(request);
           if (n == null) {
             return const OfferEntryResult(OfferEntryOutcome.noAttemptsLeft);
@@ -268,6 +407,7 @@ class OfferService extends ChangeNotifier {
             day: utcDay(serverNow),
             requestId: requestId,
             n: n,
+            reference: entry.length == OfferCodeKind.reference.length,
           );
           if (after == null) {
             markEntryLocked(serverNow);
@@ -283,10 +423,19 @@ class OfferService extends ChangeNotifier {
             OfferEntryOutcome.saved,
             entriesLeftOnRequest: maxEntriesPerRequest - n,
             counter: after,
+            entryNumber: n,
           );
         },
         timeout: _timeout,
         maxAttempts: 1,
+      );
+    } on FirebaseException catch (e) {
+      debugPrint('[OfferService] entry failed: ${e.code}');
+      // Denied is not a network problem (lock, removed employee, clock edge).
+      return OfferEntryResult(
+        e.code == 'permission-denied'
+            ? OfferEntryOutcome.refused
+            : OfferEntryOutcome.failed,
       );
     } catch (e) {
       debugPrint('[OfferService] entry failed: ${e.runtimeType}');
@@ -296,125 +445,185 @@ class OfferService extends ChangeNotifier {
 
   // ── step 2: claims ────────────────────────────────────────────────────
 
-  /// Tries the open LAST_FOUR [candidates] (already filtered to this request,
-  /// amount, bank and code kind) one by one; the rules decide which code is
-  /// right. First success wins.
-  Future<OfferClaimOutcome> claimWithCode({
+  /// Owner 2026-10-31: claims with saved entry [entryNumber] only — the
+  /// number the employee typed now, never another one he typed earlier — on
+  /// [targets] in order (the chosen payment first). The rules decide whether
+  /// it is the code; first success wins. A refusal (wrong number for that
+  /// payment) is told apart from a network failure and from a payment that
+  /// is no longer open, so only real refusals are remembered.
+  Future<OfferClaimResult> claimWithEntry({
     required String businessId,
     required String requestId,
-    required List<Offer> candidates,
+    required int entryNumber,
+    required List<Offer> targets,
     required DateTime serverNow,
-    int latestEntry = maxEntriesPerRequest,
-    Set<String> latestOnlyFor = const {},
   }) async {
-    var outcome = OfferClaimOutcome.notMatched;
-    for (final offer in candidates.take(listLimit)) {
+    final refused = <String>{};
+    var requestClosed = false;
+    var expired = false;
+    for (final offer in targets.take(listLimit)) {
       final result = await _claimLastFour(
         businessId: businessId,
         requestId: requestId,
         offerId: offer.id,
         serverNow: serverNow,
-        order: claimOrderFor(offer.id, latestEntry, latestOnlyFor),
+        n: entryNumber,
       );
-      if (result == OfferClaimOutcome.claimed) {
-        // The claim refunded the matching entry: a cached lock may be stale.
-        _lockedDay = null;
-        return result;
+      switch (result) {
+        case _ClaimTry.claimed:
+          // The claim refunded the matching entry: a cached lock may be stale.
+          _lockedDay = null;
+          return OfferClaimResult(
+            OfferClaimOutcome.claimed,
+            offerId: offer.id,
+            refused: refused,
+          );
+        case _ClaimTry.refused:
+          refused.add(offer.id);
+        case _ClaimTry.gone:
+          break;
+        case _ClaimTry.requestClosed:
+          requestClosed = true;
+        case _ClaimTry.expired:
+          expired = true;
+        case _ClaimTry.failed:
+          // Offline: stop here; [🔁 ድጋሚ] retries the same number.
+          return OfferClaimResult(OfferClaimOutcome.failed, refused: refused);
       }
-      if (result == OfferClaimOutcome.failed) outcome = result;
+      if (requestClosed || expired) break;
     }
-    return outcome;
+    final OfferClaimOutcome outcome;
+    if (requestClosed) {
+      outcome = OfferClaimOutcome.requestClosed;
+    } else if (expired) {
+      outcome = OfferClaimOutcome.expired;
+    } else if (refused.isNotEmpty) {
+      outcome = OfferClaimOutcome.notMatched;
+    } else {
+      // Every payment changed meanwhile (taken, reviewed): not a wrong number.
+      outcome = OfferClaimOutcome.changed;
+    }
+    return OfferClaimResult(outcome, refused: refused);
   }
 
-  Future<OfferClaimOutcome> _claimLastFour({
+  Future<_ClaimTry> _claimLastFour({
     required String businessId,
     required String requestId,
     required String offerId,
     required DateTime serverNow,
-    required List<int> order,
+    required int n,
   }) async {
     final uid = _auth.currentUser?.uid;
-    if (uid == null) return OfferClaimOutcome.failed;
+    if (uid == null) return _ClaimTry.failed;
     final business = _business(businessId);
     final offerRef = business.collection('offers').doc(offerId);
     final requestRef = business.collection('paymentRequests').doc(requestId);
     final counterRef = business.collection('entryCounters').doc(uid);
-    // The rules use the entry that equals the code: attempt2 if it does, else
-    // attempt1. The phone cannot know which: [order] tries the entry just
-    // written first, the other only if that one is not the code.
-    for (final n in order) {
-      try {
-        final result = await _firestore.runTransaction<OfferClaimOutcome?>(
-          (tx) async {
-            final offer = Offer.fromMap(offerId, (await tx.get(offerRef)).data());
-            final request = (await tx.get(requestRef)).data();
-            final counterSnap = await tx.get(counterRef);
-            if (offer == null ||
-                !offer.isOpen ||
-                offer.mode != OfferMode.lastFour ||
-                !offer.namesRequest(requestId) ||
-                request == null ||
-                request['status'] != 'pending' ||
-                !counterSnap.exists) {
-              return OfferClaimOutcome.notMatched;
-            }
-            final at = request['attempt${n}At'];
-            if (request['attempt$n'] is! String || at is! Timestamp) {
-              return null; // this entry does not exist → try the other one
-            }
-            final before = EntryCounter.fromMap(counterSnap.data());
-            final refund = before.afterRefund(
-              today: utcDay(serverNow),
-              entryDay: utcDay(at.toDate()),
-              requestId: requestId,
-              n: n,
-            );
-            tx.update(offerRef, _claimFields(uid, requestId));
-            tx.update(requestRef, _confirmFields(offerId));
-            tx.update(counterRef, <String, dynamic>{
-              'dayWrong': refund.dayWrong,
-              'streak': refund.streak,
-              'settledOfferId': offerId,
-              'updatedAt': FieldValue.serverTimestamp(),
-            });
-            return OfferClaimOutcome.claimed;
-          },
-          timeout: _timeout,
-          maxAttempts: 1,
-        );
-        if (result != null) return result;
-      } on FirebaseException catch (e) {
-        // Denied = this entry is not the code (or the offer is gone).
-        if (e.code != 'permission-denied') {
-          debugPrint('[OfferService] claim failed: ${e.code}');
-          return OfferClaimOutcome.failed;
-        }
-      } catch (e) {
-        debugPrint('[OfferService] claim failed: ${e.runtimeType}');
-        return OfferClaimOutcome.failed;
+    try {
+      return await _firestore.runTransaction<_ClaimTry>(
+        (tx) async {
+          final offer = Offer.fromMap(offerId, (await tx.get(offerRef)).data());
+          final request = (await tx.get(requestRef)).data();
+          final counterSnap = await tx.get(counterRef);
+          final at = request?['attempt${n}At'];
+          if (request == null || request['status'] != 'pending') {
+            return _ClaimTry.requestClosed;
+          }
+          if (request['attempt$n'] is! String || at is! Timestamp) return _ClaimTry.gone;
+          if (!requestLiveAt(request, serverNow)) return _ClaimTry.expired;
+          if (offer == null ||
+              !offer.isOpen ||
+              offer.mode != OfferMode.lastFour ||
+              !offer.namesRequest(requestId) ||
+              !counterSnap.exists) {
+            return _ClaimTry.gone;
+          }
+          final before = EntryCounter.fromMap(counterSnap.data());
+          final refund = before.afterRefund(
+            today: utcDay(serverNow),
+            entryDay: utcDay(at.toDate()),
+            requestId: requestId,
+            n: n,
+          );
+          // claimedEntry: the rules accept only this entry (owner 2026-10-31).
+          tx.update(offerRef, {..._claimFields(uid, requestId), 'claimedEntry': n});
+          tx.update(requestRef, _confirmFields(offerId));
+          tx.update(counterRef, <String, dynamic>{
+            'dayWrong': refund.dayWrong,
+            'streak': refund.streak,
+            'settledOfferId': offerId,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          return _ClaimTry.claimed;
+        },
+        timeout: _timeout,
+        maxAttempts: 1,
+      );
+    } on FirebaseException catch (e) {
+      // Denied = this number is not this payment's code (or the claim is
+      // not allowed any more). Anything else: unknown → retry later.
+      // Near the UTC day change (03:00) the refund day may differ from the
+      // rules' day: a denial there is not proof of a wrong number.
+      if (e.code == 'permission-denied') {
+        return nearUtcDayChange(serverNow) ? _ClaimTry.failed : _ClaimTry.refused;
       }
+      debugPrint('[OfferService] claim failed: ${e.code}');
+      return _ClaimTry.failed;
+    } catch (e) {
+      debugPrint('[OfferService] claim failed: ${e.runtimeType}');
+      return _ClaimTry.failed;
     }
-    return OfferClaimOutcome.notMatched;
   }
 
-  /// Owner 2026-10-28 (speed): the entry just written is the likely code, so
-  /// it is claimed first — one transaction instead of two for a first entry.
-  /// The other entry stays as a fallback (e.g. both entries equal the code:
-  /// the rules then settle attempt2).
-  static List<int> claimOrder(int latestEntry) =>
-      latestEntry == 1 ? const [1, 2] : const [2, 1];
+  /// attempt1..attempt3 of a request (null = unused). Memory only.
+  static List<String?> savedAttempts(Map<String, dynamic> request) => [
+    for (var n = 1; n <= maxEntriesPerRequest; n++)
+      request['attempt$n'] is String ? request['attempt$n'] as String : null,
+  ];
 
-  /// Owner 2026-10-30 (speed): an offer the earlier entries were already
-  /// tried on (and failed) needs only the new entry — one transaction, not
-  /// two. A NEW offer still gets every entry (the old one may fit it).
-  static List<int> claimOrderFor(
-    String offerId,
-    int latestEntry,
-    Set<String> latestOnlyFor,
-  ) =>
-      latestOnlyFor.contains(offerId) && (latestEntry == 1 || latestEntry == 2)
-      ? [latestEntry]
-      : claimOrder(latestEntry);
+  /// Which saved entry equals [entry] (both normalized): the latest one
+  /// (its refund also resets the in-a-row count). Null = not saved yet.
+  static int? savedEntryNumber(List<String?> attempts, String entry) {
+    for (var i = attempts.length - 1; i >= 0; i--) {
+      if (attempts[i] == entry) return i + 1;
+    }
+    return null;
+  }
+
+  /// Still inside the window in which the rules accept an entry or a claim
+  /// (expiry + grace, server time). Unknown createdAt → treated as live.
+  static bool requestLiveAt(Map<String, dynamic> request, DateTime serverNow) {
+    final created = request['createdAt'];
+    if (created is! Timestamp) return true;
+    final ext = request['extensions'];
+    final until = PaymentRequest.expiryFor(
+      created.toDate(),
+      ext is int ? ext : 0,
+    ).add(PaymentRequest.expiryGrace);
+    return !serverNow.isAfter(until);
+  }
+
+  /// Owner 2026-10-31: the chosen payment first, then the other open
+  /// LAST_FOUR payments of the same code kind for this request (newest
+  /// first), minus those that already refused this number.
+  static List<Offer> claimTargets(
+    List<Offer> open,
+    String? selectedId,
+    OfferCodeKind kind, {
+    Set<String> refused = const {},
+  }) {
+    final usable = open
+        .where(
+          (o) =>
+              o.isOpen &&
+              o.mode == OfferMode.lastFour &&
+              o.codeKind == kind &&
+              !refused.contains(o.id),
+        )
+        .toList();
+    final chosen = usable.where((o) => o.id == selectedId).toList();
+    return [...chosen, ...usable.where((o) => o.id != selectedId)];
+  }
 
   /// ONE_TAP [✅ አረጋግጥ]: no code, no counter (rules: single candidate only).
   Future<OfferClaimOutcome> confirmOneTap({
@@ -509,10 +718,19 @@ class OfferService extends ChangeNotifier {
   /// UTC day number, as `utcDay()` in firestore.rules (03:00 Ethiopian time).
   static int utcDay(DateTime t) => t.millisecondsSinceEpoch ~/ _dayMs;
 
-  /// 1 or 2 for the next entry on this request, null when both are used.
+  static const int _dayEdgeMs = 2 * 60 * 1000;
+
+  /// Within 2 minutes of the UTC day change (phone clock may differ a bit).
+  static bool nearUtcDayChange(DateTime t) {
+    final rem = t.millisecondsSinceEpoch % _dayMs;
+    return rem < _dayEdgeMs || rem > _dayMs - _dayEdgeMs;
+  }
+
+  /// 1..3 for the next entry on this request, null when all are used.
   static int? nextAttemptNumber(Map<String, dynamic> request) {
-    if (request['attempt1'] is! String) return 1;
-    if (request['attempt2'] is! String) return 2;
+    for (var n = 1; n <= maxEntriesPerRequest; n++) {
+      if (request['attempt$n'] is! String) return n;
+    }
     return null;
   }
 }
@@ -561,18 +779,27 @@ class EntryCounter {
     );
   }
 
-  bool isLockedOn(int today) =>
+  /// Locked for 4-digit entries ([reference]: for 2-character ones, which
+  /// lock earlier — 5 / 3 — because they are much easier to guess).
+  bool isLockedOn(int today, {bool reference = false}) =>
       day == today &&
-      (dayWrong >= OfferService.maxWrongPerDay ||
-          streak >= OfferService.maxWrongInARow);
+      (dayWrong >=
+              (reference
+                  ? OfferService.maxWrongPerDayReference
+                  : OfferService.maxWrongPerDay) ||
+          streak >=
+              (reference
+                  ? OfferService.maxWrongInARowReference
+                  : OfferService.maxWrongInARow));
 
   /// Counter after one more entry, or null when locked until the next day.
   EntryCounter? afterEntry({
     required int day,
     required String requestId,
     required int n,
+    bool reference = false,
   }) {
-    if (isLockedOn(day)) return null;
+    if (isLockedOn(day, reference: reference)) return null;
     final sameDay = this.day == day;
     return EntryCounter(
       day: day,
@@ -607,18 +834,70 @@ class EntryCounter {
   };
 }
 
-enum OfferEntryOutcome { saved, locked, noAttemptsLeft, closed, failed }
+enum OfferEntryOutcome {
+  saved,
+
+  /// The request already holds this number: reused, no new try (2026-10-31).
+  alreadySaved,
+  locked,
+  noAttemptsLeft,
+  closed,
+
+  /// Past expiry + grace: the rules take no new entry (2026-11-01).
+  expired,
+
+  /// The rules said no (not a network problem): lock, removed employee…
+  refused,
+
+  /// Unknown — offline / timeout: the entry may or may not have landed.
+  failed,
+}
 
 class OfferEntryResult {
   const OfferEntryResult(
     this.outcome, {
     this.entriesLeftOnRequest = 0,
     this.counter,
+    this.entryNumber,
   });
 
   final OfferEntryOutcome outcome;
   final int entriesLeftOnRequest;
   final EntryCounter? counter;
+
+  /// attempt1 / attempt2 holding the number (saved or alreadySaved).
+  final int? entryNumber;
 }
 
-enum OfferClaimOutcome { claimed, notMatched, failed }
+enum OfferClaimOutcome {
+  claimed,
+
+  /// The rules refused this number on at least one open payment.
+  notMatched,
+
+  /// Network / timeout: unknown — retry the same number.
+  failed,
+
+  /// This request is no longer pending (confirmed, cancelled) — 2026-11-01.
+  requestClosed,
+
+  /// Past expiry + grace: nothing can be confirmed for it any more.
+  expired,
+
+  /// The payments were taken / reviewed meanwhile: not a wrong number.
+  changed,
+}
+
+class OfferClaimResult {
+  const OfferClaimResult(this.outcome, {this.offerId, this.refused = const {}});
+
+  final OfferClaimOutcome outcome;
+
+  /// The payment that was confirmed (only when claimed).
+  final String? offerId;
+
+  /// Payments whose rules refused this number (wrong for them).
+  final Set<String> refused;
+}
+
+enum _ClaimTry { claimed, refused, gone, requestClosed, expired, failed }

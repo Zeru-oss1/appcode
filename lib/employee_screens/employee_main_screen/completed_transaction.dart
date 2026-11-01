@@ -7,6 +7,10 @@ class CompletedTransaction {
   final double amount;
   final DateTime time;
 
+  /// Owner 2026-11-01: when the customer paid (bank SMS time on the owner
+  /// phone); [time] is when it was confirmed here. Null = unknown.
+  final DateTime? paidAt;
+
   // Owner Dashboard ላይ ብቻ ጥቅም ላይ የሚውል - በUI አይታይም
   final String cashierId;
   final String cashierName;
@@ -21,6 +25,7 @@ class CompletedTransaction {
     required this.bankTag,
     required this.amount,
     required this.time,
+    this.paidAt,
     required this.cashierId,
     required this.cashierName,
     this.status = 'success',

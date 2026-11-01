@@ -38,12 +38,15 @@ class PendingPaymentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isExpired = payment.status == PendingPaymentStatus.expired;
+    // Owner 2026-11-01: time over (reminder closed or past grace) → info card.
+    final isExpired = payment.isTimeUp;
     final isConfirmed = payment.status == PendingPaymentStatus.confirmed;
     // Owner 2026-10-29: stopped — no timer, no +5; only "call owner".
     final isFailed = payment.verificationFailed && !isConfirmed;
     // Owner 2026-10-30: cancel not on the server yet (offline).
-    final isCancelling = payment.cancelPendingOffline && !isConfirmed && !isFailed;
+    final isCancelling = (payment.cancelPendingOffline || payment.cancelRequested) &&
+        !isConfirmed &&
+        !isFailed;
 
     Color bgColor;
     Color borderColor;
@@ -186,7 +189,9 @@ class PendingPaymentCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    isAmharic ? '⏳ በመሰረዝ ላይ · ኢንተርኔት ያረጋግጡ' : '⏳ Cancelling · check internet',
+                    payment.cancelPendingOffline
+                        ? (isAmharic ? '⏳ በመሰረዝ ላይ · ኢንተርኔት ያረጋግጡ' : '⏳ Cancelling · check internet')
+                        : (isAmharic ? '⏳ በመሰረዝ ላይ…' : '⏳ Cancelling…'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -200,8 +205,8 @@ class PendingPaymentCard extends StatelessWidget {
             )
           else if (isFailed)
             Text(
-              isAmharic ? '⚠️ ማረጋገጥ አልተቻለም' : '⚠️ Verification failed',
-              maxLines: 1,
+              _failText(),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 12.5,
@@ -211,6 +216,7 @@ class PendingPaymentCard extends StatelessWidget {
             )
           else if (isExpired)
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Icon(
                   Icons.hourglass_disabled_rounded,
@@ -218,12 +224,18 @@ class PendingPaymentCard extends StatelessWidget {
                   color: accentColor,
                 ),
                 const SizedBox(width: 4),
-                Text(
-                  isAmharic ? 'ጊዜው አልፏል' : 'Time expired',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
+                Expanded(
+                  child: Text(
+                    isAmharic
+                        ? '⚠️ ጊዜው አልፏል፤ ክፍያው አልተረጋገጠም'
+                        : '⚠️ Time is over; payment not verified',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
                   ),
                 ),
               ],
@@ -248,9 +260,13 @@ class PendingPaymentCard extends StatelessWidget {
           if (isFailed) ...[
             const SizedBox(height: 10),
             _buildCallOwnerButton(AppColors.error),
-          ] else if (!isConfirmed && !isExpired && !isCancelling && offerHint != OfferCardHint.none) ...[
+          ] else if (!isConfirmed && !isCancelling && offerHint != OfferCardHint.none) ...[
+            // A payment made in time may still arrive during the grace: verify it.
             const SizedBox(height: 10),
             _buildOfferButton(),
+          ] else if (isExpired && !isConfirmed && !isCancelling) ...[
+            const SizedBox(height: 10),
+            _buildCallOwnerButton(AppColors.error),
           ],
         ],
       ),
@@ -264,7 +280,14 @@ class PendingPaymentCard extends StatelessWidget {
   /// check — "unverified · tap to verify", unlike the blue "confirmed".
   Widget _buildOfferButton() {
     final open = offerHint == OfferCardHint.open;
-    if (!open) return _buildCallOwnerButton(Colors.orange);
+    if (!open) {
+      return _buildCallOwnerButton(
+        Colors.orange,
+        label: offerHint == OfferCardHint.callOwner
+            ? (isAmharic ? '📋 ብዙ ክፍያዎች · ለባለቤቱ ይደውሉ' : '📋 Many payments · Call owner')
+            : (isAmharic ? '👁 ባለቤቱ ይመርምር · ይደውሉ' : '👁 Owner must check · Call'),
+      );
+    }
     final color = Colors.orange.shade800;
     return GestureDetector(
       key: ValueKey('offer_${payment.id}'),
@@ -292,7 +315,18 @@ class PendingPaymentCard extends StatelessWidget {
     );
   }
 
-  Widget _buildCallOwnerButton(Color color) {
+  String _failText() {
+    switch (payment.failReason) {
+      case VerificationFailReason.locked:
+        return isAmharic ? '🔒 የቁጥር ማረጋገጫ ተቆልፏል' : '🔒 Code check locked';
+      case VerificationFailReason.ownerReview:
+        return isAmharic ? '👁 ባለቤቱ ይመርምር' : '👁 Owner must check';
+      case VerificationFailReason.triesUsed:
+        return isAmharic ? '⚠️ ማረጋገጥ አልተቻለም' : '⚠️ Verification failed';
+    }
+  }
+
+  Widget _buildCallOwnerButton(Color color, {String? label}) {
     return GestureDetector(
       key: ValueKey('call_owner_${payment.id}'),
       onTap: onOffer,
@@ -307,7 +341,7 @@ class PendingPaymentCard extends StatelessWidget {
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner',
+            label ?? (isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner'),
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w800,

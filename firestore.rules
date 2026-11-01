@@ -481,13 +481,14 @@ service cloud.firestore {
         // 2 min after it ran out (the dialog appears exactly at expiry). Same 2 min
         // as slot release, so a released slot's request can never be revived.
         // B2 step 1 (A2): one entry, written once, counted in the same commit (R1).
+        // Owner 2026-11-01 (§7l): up to 3 entries per request (was 2), in order.
         function isEntryWrite(n) {
           let d = request.resource.data;
           let field = 'attempt' + string(n);
           let c = getAfter(entryCounterPath(request.auth.uid)).data;
           return d.diff(resource.data).affectedKeys().hasOnly([field, field + 'At', 'updatedAt']) &&
                  !(field in resource.data) &&
-                 (n == 1 || 'attempt1' in resource.data) &&
+                 (n == 1 || ('attempt' + string(n - 1)) in resource.data) &&
                  d[field] is string &&
                  (d[field].matches('^[0-9]{4}$') || d[field].matches('^[A-Z0-9]{2}$')) &&
                  d[field + 'At'] == request.time &&
@@ -521,7 +522,7 @@ service cloud.firestore {
                             request.resource.data.extensions <= 2 &&
                             request.time <= resource.data.createdAt +
                               duration.value(5 * (1 + resource.data.get('extensions', 0)) + 2, 'm')) ||
-                           isEntryWrite(1) || isEntryWrite(2) ||
+                           isEntryWrite(1) || isEntryWrite(2) || isEntryWrite(3) ||
                            isClaimConfirm(false))) ||
                          (isBusinessOwner() &&
                           resource.data.status == 'pending' &&
@@ -642,6 +643,8 @@ service cloud.firestore {
                 (d.mode == 'one_tap' && d.status == 'open' && d.payerName is string &&
                  d.payerName.size() > 0 && d.payerName.size() <= 60)) &&
                (d.mode == 'last_four' || d.status == 'open') &&
+               // Owner 2026-11-01 (§7l): ONE_TAP only BELOW 300 birr (= Kotlin/Dart constant).
+               (d.mode == 'last_four' || d.amountMinor < 30000) &&
                (d.status == 'owner_review') == ('reviewReason' in d) &&
                (!('reviewReason' in d) || d.reviewReason in ['equal_code', 'ambiguous']) &&
                (d.status == 'claimed' ? isOwnerAutoClaim(offerId) :
@@ -668,7 +671,8 @@ service cloud.firestore {
       }
       function entryEquals(req, code) {
         return code is string && code.size() > 0 &&
-               (req.get('attempt1', '') == code || req.get('attempt2', '') == code);
+               (req.get('attempt1', '') == code || req.get('attempt2', '') == code ||
+                req.get('attempt3', '') == code);
       }
       // Copy of paymentRequests' isActiveEmployee (functions of a nested match
       // are not visible here): the caller still works for this shop.
@@ -711,13 +715,21 @@ service cloud.firestore {
       }
       // R8: the claim refunds exactly the matching entry: dayWrong − 1 only if
       // that entry was made today, streak = 0 only if it is the latest entry.
+      // Owner 2026-10-31 (§7k): a new app names the entry it claims with
+      // (claimedEntry 1/2 = the number typed NOW) and only that entry may
+      // equal the code — an older wrong entry can no longer confirm it.
+      // Without claimedEntry (older app) the earlier rule applies unchanged.
       function codeClaimSettles(offerId, rid, req) {
         let code = get(offerSecretPath(offerId)).data.code;
-        let n = req.get('attempt2', '') == code ? 2 : 1;
-        let at = n == 2 ? req.attempt2At : req.attempt1At;
+        let d = request.resource.data;
+        let named = 'claimedEntry' in d;
+        let n = named ? d.claimedEntry :
+                (req.get('attempt3', '') == code ? 3 : (req.get('attempt2', '') == code ? 2 : 1));
+        let at = n == 3 ? req.attempt3At : (n == 2 ? req.attempt2At : req.attempt1At);
         let before = get(entryCounterPath(request.auth.uid)).data;
         let after = getAfter(entryCounterPath(request.auth.uid)).data;
         return entryEquals(req, code) &&
+               (!named || ((n == 1 || n == 2 || n == 3) && req.get('attempt' + string(n), '') == code)) &&
                after.settledOfferId == offerId &&
                after.day == before.day &&
                after.lastRequestId == before.lastRequestId &&
@@ -733,8 +745,9 @@ service cloud.firestore {
         let req = get(requestPath(rid)).data;
         let reqAfter = getAfter(requestPath(rid)).data;
         return o.status == 'open' &&
-               d.diff(o).affectedKeys().hasOnly(['status', 'claimedRequestId', 'claimedBy', 'claimedAt', 'updatedAt']) &&
+               d.diff(o).affectedKeys().hasOnly(['status', 'claimedRequestId', 'claimedBy', 'claimedAt', 'claimedEntry', 'updatedAt']) &&
                d.status == 'claimed' &&
+               (o.mode == 'last_four' || !('claimedEntry' in d)) &&
                d.claimedBy == request.auth.uid &&
                d.claimedAt == request.time &&
                d.updatedAt == request.time &&
@@ -765,13 +778,21 @@ service cloud.firestore {
       }
       // Owner may only make an OPEN offer safer: ONE_TAP → LAST_FOUR (name
       // removed) and/or → owner_review (equal code). Never back, never other fields.
+      // Owner 2026-10-31 (§7k): or switch first names on (showNames: true, once,
+      // never off) when 2+ similar payments are open; the name itself stays in
+      // offerHints, never in the offer.
       function isOwnerOfferUpdate() {
         let d = request.resource.data;
         return resource.data.status == 'open' &&
-               d.diff(resource.data).affectedKeys().hasOnly(['mode', 'payerName', 'status', 'reviewReason', 'updatedAt']) &&
+               d.diff(resource.data).affectedKeys().hasOnly(['mode', 'payerName', 'status', 'reviewReason', 'showNames', 'sameCode', 'updatedAt']) &&
                d.updatedAt == request.time &&
                d.mode == 'last_four' &&
                !('payerName' in d) &&
+               (!('showNames' in d) || d.showNames == true) &&
+               (!('showNames' in resource.data) || 'showNames' in d) &&
+               // 2026-11-01: equal phone digits (P1) are flagged, only on, only with names.
+               (!('sameCode' in d) || (d.sameCode == true && d.get('showNames', false) == true)) &&
+               (!('sameCode' in resource.data) || 'sameCode' in d) &&
                ((d.status == 'open' && !('reviewReason' in d)) ||
                 (d.status == 'owner_review' && d.reviewReason == 'equal_code'));
       }
@@ -804,6 +825,64 @@ service cloud.firestore {
                          !exists(offerPath(offerId)) &&
                          existsAfter(offerPath(offerId)) &&
                          getAfter(offerPath(offerId)).data.codeKind == request.resource.data.kind;
+        allow update, delete: if false;
+      }
+
+      // Owner 2026-10-31 (§7k): the payer's first name (letters only, ≤ 20),
+      // written once by the owner phone after the offer exists (open, or
+      // already claimed if the claim was faster). An employee
+      // named by the offer reads it only while the offer is open with
+      // showNames (2+ similar payments for his request), or after HE claimed
+      // it (his confirmed-payments list). Never listed, changed or deleted.
+      match /offerHints/{offerId} {
+        function hintReadable() {
+          let o = get(offerPath(offerId)).data;
+          return request.auth.uid in o.candidateEmployeeIds &&
+                 ((o.status == 'open' && o.get('showNames', false) == true) ||
+                  // 2026-11-01: after the claim only while still this shop's employee.
+                  (o.status == 'claimed' && o.get('claimedBy', '') == request.auth.uid &&
+                   isActiveRequester(get(requestPath(o.claimedRequestId)).data)));
+        }
+        allow get: if isBusinessOwner() ||
+                      (isSignedIn() && exists(offerPath(offerId)) && hintReadable());
+        allow list: if false;
+        allow create: if isBusinessOwner() &&
+                         request.resource.data.keys().hasOnly(['firstName', 'createdAt']) &&
+                         request.resource.data.keys().hasAll(['firstName', 'createdAt']) &&
+                         request.resource.data.firstName is string &&
+                         request.resource.data.firstName.size() >= 1 &&
+                         request.resource.data.firstName.size() <= 20 &&
+                         !request.resource.data.firstName.matches('.*[0-9].*') &&
+                         request.resource.data.createdAt == request.time &&
+                         exists(offerPath(offerId)) &&
+                         get(offerPath(offerId)).data.status in ['open', 'claimed'];
+        allow update, delete: if false;
+      }
+
+      // Owner 2026-11-01 (§7l): the receipt reference (last 4 letters/digits) of a payment,
+      // written once by the owner phone. Readable ONLY by the employee who claimed it, after
+      // the claim, while he is still this shop's accepted employee — before the claim the
+      // reference may be the very code being asked (2-character codes).
+      match /offerReceipts/{offerId} {
+        function receiptReadable() {
+          let o = get(offerPath(offerId)).data;
+          let req = get(requestPath(o.claimedRequestId)).data;
+          return o.status == 'claimed' &&
+                 o.get('claimedBy', '') == request.auth.uid &&
+                 req.employeeId == request.auth.uid &&
+                 isActiveRequester(req);
+        }
+        allow get: if isBusinessOwner() ||
+                      (isSignedIn() && exists(offerPath(offerId)) && receiptReadable());
+        allow list: if false;
+        allow create: if isBusinessOwner() &&
+                         request.resource.data.keys().hasOnly(['refTail', 'createdAt']) &&
+                         request.resource.data.keys().hasAll(['refTail', 'createdAt']) &&
+                         request.resource.data.refTail is string &&
+                         request.resource.data.refTail.matches('^[A-Z0-9]{4}$') &&
+                         request.resource.data.createdAt == request.time &&
+                         exists(offerPath(offerId)) &&
+                         get(offerPath(offerId)).data.status in ['open', 'claimed'];
         allow update, delete: if false;
       }
 
@@ -852,10 +931,17 @@ service cloud.firestore {
                  d.keys().hasOnly(['day', 'dayWrong', 'streak', 'lastRequestId', 'lastN', 'settledOfferId', 'updatedAt']) &&
                  d.updatedAt == request.time &&
                  d.day == utcDay() &&
-                 d.lastN in [1, 2] &&
+                 d.lastN in [1, 2, 3] &&
                  d.lastRequestId is string && d.lastRequestId.size() > 0 &&
                  !(d.lastRequestId == before.lastRequestId && d.lastN == before.lastN) &&
-                 (!sameDay || (before.dayWrong < 5 && before.streak < 3)) &&
+                 // Owner 2026-11-01 (§7l, widened for a new app): 10 wrong a UTC day or 6 in
+                 // a row (= two fully wrong requests) → locked until the next UTC day. A
+                 // 2-character reference entry (36² = 1296 values, far easier to guess than
+                 // 4 digits) keeps the earlier 5 / 3 (review 2026-11-01).
+                 (!sameDay ||
+                  (ra.get(field, '').size() == 2
+                     ? (before.dayWrong < 5 && before.streak < 3)
+                     : (before.dayWrong < 10 && before.streak < 6))) &&
                  d.dayWrong == (sameDay ? before.dayWrong + 1 : 1) &&
                  d.streak == (sameDay ? before.streak + 1 : 1) &&
                  d.get('settledOfferId', null) == before.get('settledOfferId', null) &&

@@ -62,6 +62,11 @@ class PaymentMatchWorker(
         private const val LOOP_BUDGET_MS = 35_000L
         private const val MIN_LOOP_DELAY_MS = 300L
 
+        // Owner 2026-11-01 (§7l): a network failure is retried at once twice (2 s, 4 s) inside
+        // this run before WorkManager's backoff; afterwards every 60 s while payments wait.
+        private val QUICK_RETRY_MS = longArrayOf(2_000L, 4_000L)
+        private const val WAITING_RECHECK_MS = 60_000L
+
         fun scheduleNow(context: Context) {
             // APPEND_OR_REPLACE: a run that is busy finishes first; nothing is dropped.
             enqueue(context, WORK_NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, 0L, expedited = true)
@@ -103,6 +108,40 @@ class PaymentMatchWorker(
             val wm = WorkManager.getInstance(context)
             wm.cancelUniqueWork(WORK_NOW)
             wm.cancelUniqueWork(WORK_LATER)
+            MatchKick.stopAll(context)
+        }
+
+        /**
+         * After an in-process run (MatchKick): the same follow-up schedule a worker run would
+         * set (request rechecks, publish retries; earliest wins). While payments still wait
+         * after a network failure, check again in [WAITING_RECHECK_MS] (the worker only starts
+         * when Android sees a network, so no wake-ups without one; bounded by the window).
+         */
+        fun scheduleFollowUp(
+            context: Context,
+            sqliteDb: NativePaymentDatabase,
+            businessId: String,
+            authUid: String,
+            result: PaymentMatchRunner.RunResult,
+            startedAt: Long,
+        ) {
+            try {
+                val retryAt = listOfNotNull(
+                    sqliteDb.nextRetryAt(businessId, authUid),
+                    sqliteDb.nextOfferRetryAt(businessId, authUid),
+                ).minOrNull()
+                var nextAt = PaymentMatchRunner.nextRunAt(result, retryAt, startedAt)
+                if (result.failed && sqliteDb.countWaiting(
+                        businessId, authUid, System.currentTimeMillis() - MatchKick.WAIT_LOOKBACK_MS,
+                    ) > 0
+                ) {
+                    val waitingAt = System.currentTimeMillis() + WAITING_RECHECK_MS
+                    nextAt = if (nextAt == null) waitingAt else minOf(nextAt, waitingAt)
+                }
+                if (nextAt != null) scheduleAt(context, nextAt)
+            } catch (e: Exception) {
+                Log.e(TAG, "MATCH_FOLLOW_UP_FAILED error=${e.javaClass.simpleName}")
+            }
         }
     }
 
@@ -167,7 +206,16 @@ class PaymentMatchWorker(
             if (businessId.isNullOrBlank()) return ListenableWorker.Result.success()
 
             val loopStart = SystemClock.elapsedRealtime()
+            val startedAt = System.currentTimeMillis()
             var (result, nextAt) = runOnce(businessId, authUid)
+            // Fast first retries while Android says the network works (slow / flaky link).
+            for (wait in QUICK_RETRY_MS) {
+                if (!result.failed || !MatchKick.networkValidated(applicationContext)) break
+                delay(wait)
+                val next = runOnce(businessId, authUid)
+                result = next.first
+                nextAt = next.second
+            }
             // A new payment captured meanwhile is picked up by the next pass of this loop.
             while (!result.failed && nextAt != null) {
                 val wait = nextAt - System.currentTimeMillis()
@@ -180,10 +228,20 @@ class PaymentMatchWorker(
                 result = next.first
                 nextAt = next.second
             }
-            if (result.failed && runAttemptCount < MAX_RETRY_ATTEMPTS) {
-                return ListenableWorker.Result.retry()
+            val db = NativePaymentDatabase(applicationContext)
+            try {
+                val s = MatchKick.Scope(businessId, authUid)
+                OwnerWaitNotice.afterRun(applicationContext, db, s, result.failed, result.reached)
+                RequestWatch.update(applicationContext, db, s)
+                if (result.failed && runAttemptCount < MAX_RETRY_ATTEMPTS) {
+                    return ListenableWorker.Result.retry()
+                }
+                // Past the retry budget: never stop while payments still wait (was: nothing
+                // scheduled until the next SMS). Same schedule as an in-process run.
+                scheduleFollowUp(applicationContext, db, businessId, authUid, result, startedAt)
+            } finally {
+                db.close()
             }
-            if (nextAt != null) scheduleAt(applicationContext, nextAt)
             ListenableWorker.Result.success()
         } catch (e: CancellationException) {
             throw e

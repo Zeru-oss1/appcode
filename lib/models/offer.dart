@@ -32,10 +32,18 @@ class Offer {
     this.claimedRequestId,
     this.claimedBy,
     this.reviewReason,
+    this.showNames = false,
+    this.sameCode = false,
+    this.createdAt,
   });
 
   /// ONE_TAP [❌ የእኔ አይደለም] (firestore.rules: only the employee's own reject).
   static const String reasonNotMine = 'not_mine';
+
+  /// = `PaymentMatcher.ONE_TAP_BELOW_AMOUNT_MINOR` (Kotlin) and firestore.rules,
+  /// must stay equal. ONE_TAP only BELOW it: 300 ብር itself needs the code
+  /// (owner 2026-11-01, was 500).
+  static const int oneTapBelowAmountMinor = 30000;
 
   final String id;
   final int amountMinor; // Rule 1: integer minor units
@@ -53,6 +61,18 @@ class Offer {
 
   /// Why an offer is in owner review: equal_code / ambiguous / not_mine.
   final String? reviewReason;
+
+  /// Owner 2026-10-31: 2+ similar open payments for one request → the
+  /// payer's first name (offerHints) may be read; never otherwise.
+  final bool showNames;
+
+  /// Owner 2026-11-01: another open payment for the same request has the
+  /// same last 4 digits — the digits alone cannot tell them apart.
+  final bool sameCode;
+
+  /// Server time the owner phone published it (orders the list; proves the
+  /// 10-offer list is complete for a request created before the oldest).
+  final DateTime? createdAt;
 
   bool get isOpen => status == OfferStatus.open;
 
@@ -114,6 +134,11 @@ class Offer {
       claimedRequestId: claimedRequestId is String ? claimedRequestId : null,
       claimedBy: claimedBy is String ? claimedBy : null,
       reviewReason: reviewReason is String ? reviewReason : null,
+      showNames: data['showNames'] == true,
+      sameCode: data['sameCode'] == true,
+      createdAt: data['createdAt'] is Timestamp
+          ? (data['createdAt'] as Timestamp).toDate()
+          : null,
     );
   }
 

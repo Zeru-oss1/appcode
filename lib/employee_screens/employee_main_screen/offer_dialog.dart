@@ -75,9 +75,11 @@ PendingPayment? autoOpenTarget(
   List<Offer> offers, {
   required bool mayOverflow,
   required Set<String> shownOfferIds,
+  bool Function(PendingPayment p)? listCompleteFor,
 }) {
-  if (mayOverflow) return null;
+  if (mayOverflow && listCompleteFor == null) return null;
   for (final p in openRequests) {
+    if (listCompleteFor != null && !listCompleteFor(p)) continue;
     final mine = offersForRequest(offers, p);
     if (offerHintFor(mine, mayOverflow: false, requestOpen: true) !=
         OfferCardHint.open) {
@@ -89,10 +91,29 @@ PendingPayment? autoOpenTarget(
 }
 
 class OfferDialogResult {
-  const OfferDialogResult({this.payerName});
+  const OfferDialogResult({
+    this.payerName,
+    this.offerId,
+    this.checkRequest = false,
+    this.continueRequestId,
+    this.preferOfferId,
+  });
 
-  /// Only from a ONE_TAP check; LAST_FOUR never shows a name.
+  /// The request is no longer pending and the dialog cannot tell why (an
+  /// earlier tap may have confirmed it, answer lost): the caller reads it.
+  final bool checkRequest;
+
+  /// Owner 2026-11-01: after this confirmation, verify a left-over payment
+  /// for another open request of the employee ([preferOfferId] first).
+  final String? continueRequestId;
+  final String? preferOfferId;
+
+  /// Only from a ONE_TAP check (its full name was already on screen).
   final String? payerName;
+
+  /// The payment the server confirmed; null when the dialog only saw the
+  /// claim land (then the caller looks it up in the live offers).
+  final String? offerId;
 }
 
 /// Returns a result only when the server confirmed the claim. Both dialogs
@@ -106,7 +127,9 @@ Future<OfferDialogResult?> showOfferDialog({
   required OfferService service,
   required DateTime Function() serverNow,
   required VoidCallback onCallOwner,
-  VoidCallback? onVerificationFailed,
+  required List<PendingPayment> Function() otherOpenRequests,
+  String? preferOfferId,
+  void Function(VerificationFailReason reason)? onVerificationFailed,
 }) {
   final open = offers.where((o) => o.isOpen).toList();
   if (open.isEmpty) return Future.value(null);
@@ -128,6 +151,8 @@ Future<OfferDialogResult?> showOfferDialog({
             service: service,
             serverNow: serverNow,
             onCallOwner: onCallOwner,
+            otherOpenRequests: otherOpenRequests,
+            preferOfferId: preferOfferId,
             onVerificationFailed: onVerificationFailed,
           ),
   );
@@ -188,7 +213,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
       o.isOpen &&
       o.mode == OfferMode.oneTap &&
       o.payerName != null &&
-      !widget.service.mayOverflow;
+      widget.service.listCompleteFor(widget.payment.createdAt);
 
   @override
   void initState() {
@@ -214,6 +239,12 @@ class _OneTapDialogState extends State<_OneTapDialog> {
   void _pop([OfferDialogResult? result]) {
     if (_closed) return;
     _closed = true;
+    // The "not verified" warning may be on top (claim landed meanwhile):
+    // close it first, so the result reaches THIS dialog's route.
+    final own = ModalRoute.of(context);
+    if (own != null && !own.isCurrent) {
+      Navigator.of(context).popUntil((route) => route == own);
+    }
     Navigator.pop(context, result);
   }
 
@@ -229,7 +260,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
     );
     if (!mounted) return;
     if (outcome == OfferClaimOutcome.claimed) {
-      _pop(OfferDialogResult(payerName: name));
+      _pop(OfferDialogResult(payerName: name, offerId: widget.offerId));
       return;
     }
     final am = widget.isAmharic;
@@ -243,6 +274,21 @@ class _OneTapDialogState extends State<_OneTapDialog> {
                 ? 'ይህ ክፍያ ተቀይሯል። ዝግተው ካርዱን እንደገና ይጫኑ፣ ወይም ለባለቤቱ ይደውሉ 📞'
                 : 'This payment changed. Close and tap the card again, or call the owner 📞');
     });
+  }
+
+  bool _askingClose = false;
+
+  /// Back while the name check is open asks first (owner 2026-10-31).
+  Future<void> _requestClose() async {
+    if (_closed || _busy || _askingClose) return;
+    if (!_usable(_live)) {
+      _pop();
+      return;
+    }
+    _askingClose = true;
+    final leave = await confirmCloseUnverified(context, widget.isAmharic);
+    _askingClose = false;
+    if (leave && mounted) _pop();
   }
 
   Future<void> _reject() async {
@@ -290,7 +336,10 @@ class _OneTapDialogState extends State<_OneTapDialog> {
                   ? 'ይህ ክፍያ ተቀይሯል። ዝግተው ካርዱን እንደገና ይጫኑ፣ ወይም ለባለቤቱ ይደውሉ 📞'
                   : 'This payment changed. Close and tap the card again, or call the owner 📞'));
     return PopScope(
-      canPop: !_busy,
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_requestClose());
+      },
       child: AlertDialog(
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
@@ -363,6 +412,89 @@ class _OneTapDialogState extends State<_OneTapDialog> {
   }
 }
 
+/// Owner 2026-10-31: [ዝጋ]/Back while a payment is still open asks first —
+/// worded strongly so the step is not skipped. Closing never cancels and
+/// never confirms. True = close anyway.
+Future<bool> confirmCloseUnverified(BuildContext context, bool isAmharic) async {
+  final leave = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        isAmharic ? '⚠️ ክፍያው አልተረጋገጠም!' : '⚠️ Payment NOT verified!',
+        style: const TextStyle(fontWeight: FontWeight.w800, color: AppColors.error),
+      ),
+      content: Text(
+        isAmharic
+            ? 'ይህን ክፍያ ካላረጋገጡት እንዳልተከፈለ ይቆጠራል። ክፍያው ሳይረጋገጥ እቃ አይስጡ።'
+            : 'If you do not verify it, it counts as NOT paid. Do not hand over goods before it is verified.',
+        style: const TextStyle(fontSize: 14.5, height: 1.4),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('offer_close_anyway'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: Text(
+            isAmharic ? 'ሳላረጋግጥ ዝጋ' : 'Close without verifying',
+            style: const TextStyle(color: AppColors.error),
+          ),
+        ),
+        ElevatedButton(
+          key: const ValueKey('offer_back_to_verify'),
+          onPressed: () => Navigator.pop(ctx, false),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.blue,
+            foregroundColor: AppColors.white,
+          ),
+          child: Text(isAmharic ? 'ተመልሼ ላረጋግጥ' : 'Go back and verify'),
+        ),
+      ],
+    ),
+  );
+  return leave == true;
+}
+
+String _clockLine(DateTime? at) {
+  final t = at?.toLocal();
+  if (t == null) return '--:--';
+  return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+/// Open LAST_FOUR payments for one request, oldest first = #1, #2 … (the
+/// order the customers paid in).
+List<Offer> numberedOffers(List<Offer> open) {
+  final list = List<Offer>.of(open);
+  list.sort((a, b) {
+    final x = a.paidAt, y = b.paidAt;
+    if (x == null || y == null) return a.id.compareTo(b.id);
+    final c = x.compareTo(y);
+    return c != 0 ? c : a.id.compareTo(b.id);
+  });
+  return list;
+}
+
+/// The number typed now and the entry slot holding it, kept when the claim
+/// could not reach the server: [🔁 ድጋሚ] retries exactly this.
+class _PendingClaim {
+  const _PendingClaim(this.entry, this.entryNumber);
+  final String entry;
+  final int entryNumber;
+}
+
+/// Owner 2026-11-01 (§7l): after a confirmation while other payments were
+/// open — each row keeps its own result; nothing else disappears with it.
+class _ResultView {
+  const _ResultView(this.claimedId, this.rows);
+  final String claimedId;
+  final List<Offer> rows; // numbered snapshot, taken before the claim
+}
+
+/// Owner 2026-10-31 (§7k): one open payment → straight to the code box;
+/// two or more → step 1 list (first names, since they must be told apart),
+/// then step 2 code box for the chosen one. Nothing is ever confirmed by
+/// opening, listing or choosing — only [✅ አረጋግጥ] and the server's yes.
 class _LastFourDialog extends StatefulWidget {
   const _LastFourDialog({
     required this.payment,
@@ -370,6 +502,8 @@ class _LastFourDialog extends StatefulWidget {
     required this.service,
     required this.serverNow,
     required this.onCallOwner,
+    required this.otherOpenRequests,
+    this.preferOfferId,
     this.onVerificationFailed,
   });
 
@@ -379,60 +513,82 @@ class _LastFourDialog extends StatefulWidget {
   final DateTime Function() serverNow;
   final VoidCallback onCallOwner;
 
-  /// No entry can verify this request any more (both tries wrong or locked
-  /// today) → the request stops and its card says "call owner".
-  final VoidCallback? onVerificationFailed;
+  /// The employee's other open requests (for a payment left over after a
+  /// confirmation that already names one of them).
+  final List<PendingPayment> Function() otherOpenRequests;
+  final String? preferOfferId;
+
+  /// No entry can verify this request any more (tries used up or locked).
+  final void Function(VerificationFailReason reason)? onVerificationFailed;
 
   @override
   State<_LastFourDialog> createState() => _LastFourDialogState();
 }
 
 class _LastFourDialogState extends State<_LastFourDialog> {
+  static const Duration _slowAfter = Duration(seconds: 4);
+
   final TextEditingController _controller = TextEditingController();
   bool _busy = false;
   bool _closed = false;
+  bool _askingClose = false;
   String? _message;
-  // Entries the server holds for this request (read on open, review B2-2):
-  // an entry already saved is retried as a claim, never typed again.
-  int _knownEntries = 0;
-  // The claim of a saved entry could not reach the server: retry it only.
-  bool _claimPending = false;
-  // The request (or a timed-out entry) could not be read: read it again.
+  // attempt1..3 as the server holds them (memory only, never logged): a
+  // number typed again is reused instead of spending a try.
+  List<String?> _saved = List<String?>.filled(OfferService.maxEntriesPerRequest, null);
   bool _needsReconcile = false;
-  bool _done = false;
-  // Owner 2026-10-29 (speed): the code can be typed while the request is read.
   bool _reconciling = false;
-  // Offers every saved entry has already been tried on (and failed): the
-  // next entry is tried alone on them (owner 2026-10-30, speed).
-  final Set<String> _checkedOffers = {};
+  bool _done = false;
+  bool _locked = false;
+  String? _selectedId;
+  _PendingClaim? _pendingClaim;
+  _ResultView? _result;
+  DateTime? _checkingSince;
+  // payment id → numbers its rules refused (memory; the server counts tries).
+  final Map<String, Set<String>> _refused = {};
   EntryCounter? _lastCounter;
-  OfferCodeKind? _kind;
 
-  int get _entriesLeft => OfferService.maxEntriesPerRequest - _knownEntries;
+  int get _entriesLeft => _saved.where((a) => a == null).length;
 
-  /// Live open LAST_FOUR offers for this request, newest first.
+  /// Live open LAST_FOUR payments for this request, newest first.
   List<Offer> get _open => offersForRequest(widget.service.offers, widget.payment)
       .where((o) => o.isOpen && o.mode == OfferMode.lastFour)
       .toList(growable: false);
 
-  bool get _blocked => widget.service.mayOverflow || _open.isEmpty;
+  /// O89 (2026-11-01): only when a payment for THIS request may be missing.
+  bool get _listIncomplete => !widget.service.listCompleteFor(widget.payment.createdAt);
 
-  /// Kind to ask for: the chosen one while it still exists, else the oldest
-  /// offer's. Both kinds present → the employee picks (review B2-2).
-  OfferCodeKind? get _effectiveKind {
-    final kinds = _open.map((o) => o.codeKind).toSet();
-    if (kinds.isEmpty) return null;
-    final chosen = _kind;
-    if (chosen != null && kinds.contains(chosen)) return chosen;
-    return _open.last.codeKind;
+  bool get _blocked => _listIncomplete || _open.isEmpty;
+
+  Offer? get _selected {
+    final open = _open;
+    final chosen = open.where((o) => o.id == _selectedId).firstOrNull;
+    if (chosen != null) return chosen;
+    return open.length == 1 ? open.first : null;
   }
+
+  bool get _showList =>
+      !_done && !_blocked && !_needsReconcile && _selected == null && _open.length > 1;
+
+  /// Names only where they must be told apart (owner 2026-10-31).
+  bool get _namesShown => _open.length > 1;
+
+  String _nameOf(Offer o) =>
+      widget.service.hintFor(o.id) ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer');
+
+  String get _noInternet => widget.isAmharic
+      ? 'ኢንተርኔት የለም። እባክዎ ኢንተርኔት ያረጋግጡ።'
+      : 'No internet. Please check the internet.';
 
   @override
   void initState() {
     super.initState();
+    _selectedId = widget.preferOfferId;
     widget.service.addListener(_onChange);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_reconcile());
+      if (!mounted) return;
+      _loadNames();
+      unawaited(_reconcile());
     });
   }
 
@@ -445,28 +601,70 @@ class _LastFourDialogState extends State<_LastFourDialog> {
 
   void _onChange() {
     if (!mounted || _closed) return;
+    if (_result != null) {
+      setState(() {});
+      return;
+    }
     if (!_busy && _claimedForRequest(widget.service, widget.payment)) {
       _pop(const OfferDialogResult());
       return;
     }
+    _loadNames();
     setState(() {});
+  }
+
+  void _loadNames() {
+    if (!_namesShown) return;
+    widget.service.loadHints(businessId: widget.payment.businessId, offers: _open);
   }
 
   void _pop([OfferDialogResult? result]) {
     if (_closed) return;
     _closed = true;
+    // The "not verified" warning may be on top (claim landed meanwhile):
+    // close it first, so the result reaches THIS dialog's route.
+    final own = ModalRoute.of(context);
+    if (own != null && !own.isCurrent) {
+      Navigator.of(context).popUntil((route) => route == own);
+    }
     Navigator.pop(context, result);
   }
 
-  /// Reads the request: closed → done; earlier entries → try them as claims.
+  /// "Checking…" now; "taking long…" if no answer within [_slowAfter].
+  void _startChecking() {
+    _checkingSince ??= DateTime.now();
+    Timer(_slowAfter, () {
+      if (mounted && _busy) setState(() {});
+    });
+  }
+
+  /// [ዝጋ] / Back: asks first while a payment is still open and not locked.
+  Future<void> _requestClose() async {
+    if (_closed || _busy || _askingClose) return;
+    final result = _result;
+    if (result != null) {
+      _pop(OfferDialogResult(offerId: result.claimedId));
+      return;
+    }
+    final warn = !_done && !_locked && !_blocked && !_needsReconcile;
+    if (!warn) {
+      _pop();
+      return;
+    }
+    _askingClose = true;
+    final leave = await confirmCloseUnverified(context, widget.isAmharic);
+    _askingClose = false;
+    if (leave && mounted) _pop();
+  }
+
+  /// Reads the request (closed? saved entries?) and the lock, together.
+  /// Never claims by itself (owner 2026-10-31): only [✅ አረጋግጥ] does.
   Future<void> _reconcile() async {
-    final am = widget.isAmharic;
     setState(() {
       _busy = true;
       _reconciling = true;
       _message = null;
     });
-    // Both reads start at once (no extra wait for the lock check).
     final readFuture = widget.service.readEntries(
       businessId: widget.payment.businessId,
       requestId: widget.payment.id,
@@ -483,46 +681,53 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       setState(() {
         _busy = false;
         _needsReconcile = true;
-        _message = am
-            ? 'ኢንተርኔት አረጋግጠው [🔁 ድጋሚ] ይጫኑ።'
-            : 'Check the internet and tap [🔁 Retry].';
+        _message = '$_noInternet ${widget.isAmharic ? '[🔁 ድጋሚ] ይጫኑ።' : 'Tap [🔁 Retry].'}';
       });
       return;
     }
     _needsReconcile = false;
     if (!read.pending) {
-      _finish(am ? 'ጥያቄው ተዘግቷል።' : 'The request is closed.');
+      // Maybe confirmed by an earlier tap whose answer was lost: the caller checks.
+      _pop(const OfferDialogResult(checkRequest: true));
       return;
     }
-    _knownEntries = read.entries;
-    if (read.entries > 0) {
-      // A saved entry may still be right: claiming needs no new entry.
-      await _claim();
-    } else if (locked == true ||
+    _saved = read.attempts;
+    if (locked == true ||
         (locked == null && widget.service.isEntryLockedOn(widget.serverNow()))) {
       _lockedOut();
-    } else if (mounted) {
-      setState(() => _busy = false);
+      return;
     }
+    setState(() => _busy = false);
   }
 
-  /// Owner 2026-10-29: locked today (5 wrong / 3 in a row) → no code box;
-  /// this request stops and the card says "call owner".
+  /// Locked today (10 wrong / 6 in a row since 2026-11-01) → only the lock
+  /// text, [📞] and [ዝጋ]; this request stops and the card says why. The
+  /// server keeps the lock: reopening the app never lifts it.
   void _lockedOut() {
     widget.service.markEntryLocked(widget.serverNow());
-    widget.onVerificationFailed?.call();
+    widget.onVerificationFailed?.call(VerificationFailReason.locked);
     _controller.clear();
+    _locked = true;
     _finish(
       widget.isAmharic
-          ? '🔒 ዛሬ ብዙ ጊዜ ስለተሳሳቱ የ4-ቁጥር ማረጋገጫ ተቆልፏል (እስከ ጠዋቱ 3:00)። 📞 ለባለቤቱ ይደውሉ'
-          : '🔒 4-digit verification is locked for today (until 03:00) after too many wrong entries. 📞 Call the owner',
+          ? '🔒 ብዙ የተሳሳቱ ሙከራዎች ስለነበሩ የቁጥር ማረጋገጫ ለጊዜው ተቆልፏል። ለባለቤቱ ይደውሉ።'
+          : '🔒 Number verification is locked for now after too many wrong tries. Call the owner.',
+    );
+  }
+
+  void _expired() {
+    _finish(
+      widget.isAmharic
+          ? '⏱️ የጥያቄው ጊዜ አልፏል፤ ከዚህ በኋላ ማረጋገጥ አይቻልም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞'
+          : '⏱️ The request time is over; it can no longer be verified. If the customer paid, call the owner 📞',
     );
   }
 
   Future<void> _submit() async {
     final am = widget.isAmharic;
-    final kind = _effectiveKind;
-    if (kind == null || _blocked) return;
+    final chosen = _selected;
+    if (chosen == null || _blocked) return;
+    final kind = chosen.codeKind;
     final entry = Offer.normalizeEntry(_controller.text, kind);
     if (entry == null) {
       setState(
@@ -532,10 +737,27 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       );
       return;
     }
+    // Owner 2026-10-31: a number every open payment already refused is not
+    // sent again — no server call, no try spent.
+    if (OfferService.claimTargets(_open, chosen.id, kind, refused: _refusedFor(entry)).isEmpty) {
+      setState(
+        () => _message = am
+            ? 'ይህ ቁጥር በዚህ ክፍያ ላይ አልገጠመም። ከደንበኛው ጋር ደግመው ያረጋግጡ።'
+            : 'This number did not match this payment. Check again with the customer.',
+      );
+      return;
+    }
+    // Typed before (e.g. before this SMS came): reuse it, no new try.
+    final savedN = OfferService.savedEntryNumber(_saved, entry);
+    if (savedN != null) {
+      await _claim(_PendingClaim(entry, savedN));
+      return;
+    }
     setState(() {
       _busy = true;
       _message = null;
     });
+    _startChecking();
     final saved = await widget.service.enterCode(
       businessId: widget.payment.businessId,
       requestId: widget.payment.id,
@@ -545,27 +767,66 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     if (!mounted) return;
     switch (saved.outcome) {
       case OfferEntryOutcome.saved:
-        _controller.clear();
-        _knownEntries = OfferService.maxEntriesPerRequest - saved.entriesLeftOnRequest;
-        _lastCounter = saved.counter;
-        await _claim();
+      case OfferEntryOutcome.alreadySaved:
+        final n = saved.entryNumber;
+        if (n == null) {
+          await _afterEntryFailure(entry);
+          return;
+        }
+        _remember(entry, n);
+        if (saved.outcome == OfferEntryOutcome.saved) _lastCounter = saved.counter;
+        await _claim(_PendingClaim(entry, n));
       case OfferEntryOutcome.locked:
         _lockedOut();
       case OfferEntryOutcome.noAttemptsLeft:
-        // Both entries exist: they may still match an offer → try them.
-        _knownEntries = OfferService.maxEntriesPerRequest;
-        await _claim();
+        _noTriesLeft();
       case OfferEntryOutcome.closed:
-        _finish(am ? 'ጥያቄው ተዘግቷል።' : 'The request is closed.');
+        _pop(const OfferDialogResult(checkRequest: true));
+      case OfferEntryOutcome.expired:
+        _expired();
+      case OfferEntryOutcome.refused:
+        await _afterEntryRefused();
       case OfferEntryOutcome.failed:
-        await _afterEntryFailure();
+        await _afterEntryFailure(entry);
     }
   }
 
+  Set<String> _refusedFor(String entry) => {
+    for (final e in _refused.entries)
+      if (e.value.contains(entry)) e.key,
+  };
+
+  void _remember(String entry, int n) {
+    final next = List<String?>.of(_saved);
+    while (next.length < OfferService.maxEntriesPerRequest) {
+      next.add(null);
+    }
+    next[n - 1] = entry;
+    _saved = next;
+  }
+
+  /// The rules refused the entry itself (not the network): a lock reached
+  /// meanwhile, or this employee is no longer allowed — never "no internet".
+  Future<void> _afterEntryRefused() async {
+    final locked = await widget.service.readLockedToday(
+      businessId: widget.payment.businessId,
+      serverNow: widget.serverNow(),
+    );
+    if (!mounted) return;
+    if (locked == true) {
+      _lockedOut();
+      return;
+    }
+    _finish(
+      widget.isAmharic
+          ? 'ቁጥሩን መላክ አልተፈቀደም። ለባለቤቱ ይደውሉ 📞'
+          : 'The number was not accepted. Call the owner 📞',
+    );
+  }
+
   /// A failed/timed-out entry may still have landed: check before saying so.
-  Future<void> _afterEntryFailure() async {
+  Future<void> _afterEntryFailure(String entry) async {
     final am = widget.isAmharic;
-    final before = _knownEntries;
     final read = await widget.service.readEntries(
       businessId: widget.payment.businessId,
       requestId: widget.payment.id,
@@ -576,82 +837,124 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         _busy = false;
         _needsReconcile = true;
         _message = am
-            ? 'ቁጥሩ መድረሱ አልታወቀም። ኢንተርኔት አረጋግጠው [🔁 ድጋሚ] ይጫኑ (ቁጥሩን እንደገና አይጻፉ)።'
-            : 'Unknown whether it was sent. Check the internet and tap [🔁 Retry] (do not type it again).';
+            ? '$_noInternet ከዚያ [🔁 ድጋሚ] ይጫኑ (ቁጥሩን እንደገና አይጻፉ)።'
+            : '$_noInternet Then tap [🔁 Retry] (do not type it again).';
       });
       return;
     }
     if (!read.pending) {
-      _finish(am ? 'ጥያቄው ተዘግቷል።' : 'The request is closed.');
+      _pop(const OfferDialogResult(checkRequest: true));
       return;
     }
-    _knownEntries = read.entries;
-    if (read.entries > before) {
-      _controller.clear();
-      await _claim();
+    _saved = read.attempts;
+    final n = OfferService.savedEntryNumber(_saved, entry);
+    if (n != null) {
+      await _claim(_PendingClaim(entry, n));
       return;
     }
     setState(() {
       _busy = false;
-      _message = am
-          ? 'ቁጥሩ አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-          : 'Not sent. Check the internet and try again.';
+      _message = am ? '$_noInternet ቁጥሩ አልተላከም፤ እንደገና ይሞክሩ።' : '$_noInternet Not sent; try again.';
     });
   }
 
-  Future<void> _claim() async {
+  /// The chosen payment first, then the other open ones, with this number
+  /// only (owner 2026-10-31). One number = at most one try, however many
+  /// payments it is checked on.
+  Future<void> _claim(_PendingClaim pending) async {
     final am = widget.isAmharic;
-    final candidates = _open;
-    if (widget.service.mayOverflow || candidates.isEmpty) {
-      if (!mounted) return;
+    final chosen = _selected;
+    final kind = chosen?.codeKind ?? _open.firstOrNull?.codeKind;
+    if (_listIncomplete || kind == null) {
       setState(() {
         _busy = false;
-        _claimPending = false;
+        _pendingClaim = null;
       });
       return; // the build shows "call the owner"
     }
-    setState(() => _busy = true);
-    final outcome = await widget.service.claimWithCode(
+    final snapshot = numberedOffers(_open);
+    final targets = OfferService.claimTargets(
+      _open,
+      chosen?.id,
+      kind,
+      refused: _refusedFor(pending.entry),
+    );
+    if (targets.isEmpty) {
+      setState(() {
+        _busy = false;
+        _pendingClaim = null;
+        _message = am
+            ? 'ይህ ቁጥር በዚህ ክፍያ ላይ አልገጠመም። ከደንበኛው ጋር ደግመው ያረጋግጡ።'
+            : 'This number did not match this payment. Check again with the customer.';
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
+    _startChecking();
+    final result = await widget.service.claimWithEntry(
       businessId: widget.payment.businessId,
       requestId: widget.payment.id,
-      candidates: candidates,
+      entryNumber: pending.entryNumber,
+      targets: targets,
       serverNow: widget.serverNow(),
-      latestEntry: _knownEntries,
-      latestOnlyFor: _checkedOffers,
     );
     if (!mounted) return;
-    switch (outcome) {
+    for (final id in result.refused) {
+      (_refused[id] ??= <String>{}).add(pending.entry);
+    }
+    switch (result.outcome) {
       case OfferClaimOutcome.claimed:
-        _pop(const OfferDialogResult());
+        final claimedId = result.offerId;
+        final others = snapshot.where((o) => o.id != claimedId).toList();
+        if (claimedId == null || others.isEmpty) {
+          _pop(OfferDialogResult(offerId: claimedId));
+          return;
+        }
+        // Owner 2026-11-01: only THIS payment is confirmed — show each row.
+        setState(() {
+          _busy = false;
+          _pendingClaim = null;
+          _result = _ResultView(claimedId, snapshot);
+        });
       case OfferClaimOutcome.failed:
         setState(() {
           _busy = false;
-          _claimPending = true;
+          _pendingClaim = pending;
           _message = am
-              ? 'ቁጥሩ ተመዝግቧል፤ ማረጋገጥ ግን አልተቻለም። ኢንተርኔት አረጋግጠው [🔁 ድጋሚ] ይጫኑ።'
-              : 'Saved, but could not confirm. Check the internet and tap [🔁 Retry].';
+              ? '$_noInternet ከዚያ [🔁 ድጋሚ] ይጫኑ (ቁጥሩ እንደገና አይቆጠርም)።'
+              : '$_noInternet Then tap [🔁 Retry] (not counted again).';
+        });
+      case OfferClaimOutcome.requestClosed:
+        // Often: an earlier tap DID confirm it and only the answer was lost.
+        _pop(const OfferDialogResult(checkRequest: true));
+      case OfferClaimOutcome.expired:
+        _expired();
+      case OfferClaimOutcome.changed:
+        setState(() {
+          _busy = false;
+          _pendingClaim = null;
+          _message = am
+              ? 'ክፍያው ተቀይሯል (በሌላ ጥያቄ ተወስዷል ወይም ለባለቤቱ ተልኳል)። ዝርዝሩን ይመልከቱ።'
+              : 'The payment changed (taken by another request or sent to the owner). Check the list.';
         });
       case OfferClaimOutcome.notMatched:
-        _claimPending = false;
-        _checkedOffers.addAll(candidates.map((o) => o.id));
-        final left = _entriesLeft;
-        // The wrong entry just saved may have reached 3 in a row / 5 today.
+        _pendingClaim = null;
+        _controller.clear();
         final lastCounter = _lastCounter;
         if (lastCounter != null &&
             lastCounter.isLockedOn(OfferService.utcDay(widget.serverNow()))) {
           widget.service.markEntryLocked(widget.serverNow());
         }
-        if (left > 0 && widget.service.isEntryLockedOn(widget.serverNow())) {
-          _lockedOut();
+        final left = _entriesLeft;
+        if (left <= 0) {
+          _noTriesLeft();
           return;
         }
-        if (left <= 0) {
-          widget.onVerificationFailed?.call();
-          _finish(
-            am
-                ? 'ቁጥሩ አልገጠመም። በዚህ ጥያቄ ሙከራ አልቀረም። ለባለቤቱ ይደውሉ 📞'
-                : 'No match. No tries left for this request. Call the owner 📞',
-          );
+        if (widget.service.isEntryLockedOn(widget.serverNow())) {
+          _lockedOut();
           return;
         }
         setState(() {
@@ -663,12 +966,21 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     }
   }
 
+  void _noTriesLeft() {
+    widget.onVerificationFailed?.call(VerificationFailReason.triesUsed);
+    _finish(
+      widget.isAmharic
+          ? 'ቁጥሩ አልገጠመም። በዚህ ጥያቄ ሙከራ አልቀረም። ለባለቤቱ ይደውሉ 📞'
+          : 'No match. No tries left for this request. Call the owner 📞',
+    );
+  }
+
   void _finish(String message) {
     if (!mounted) return;
     setState(() {
       _busy = false;
       _done = true;
-      _claimPending = false;
+      _pendingClaim = null;
       _needsReconcile = false;
       _message = message;
     });
@@ -677,117 +989,293 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   VoidCallback? get _primaryAction {
     if (_busy || _done) return null;
     if (_needsReconcile) return () => unawaited(_reconcile());
-    if (_blocked) return null;
-    if (_claimPending) return () => unawaited(_claim());
+    if (_blocked || _selected == null) return null;
+    final pending = _pendingClaim;
+    if (pending != null) return () => unawaited(_claim(pending));
     return () => unawaited(_submit());
+  }
+
+  Widget _warningLine(String text, {Color color = AppColors.pending}) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(Icons.warning_amber_rounded, size: 18, color: color),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          text,
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color),
+        ),
+      ),
+    ],
+  );
+
+  String get _sameCodeText => widget.isAmharic
+      ? 'ተመሳሳይ የመጨረሻ 4 ቁጥር ያላቸው ክፍያዎች አሉ። ደንበኛውን ስሙንና የከፈለበትን ሰዓት ይጠይቁ፤ ስሙን እርስዎ አይናገሩ።'
+      : 'Payments with the same last 4 digits exist. Ask the customer his name and the time he paid; never say the name yourself.';
+
+  List<Widget> _listStep(bool am) {
+    final rows = numberedOffers(_open);
+    return [
+      _warningLine(am ? 'እነዚህ ክፍያዎች ገና አልተረጋገጡም።' : 'These payments are not verified yet.'),
+      if (rows.any((o) => o.sameCode)) ...[
+        const SizedBox(height: 6),
+        _warningLine(_sameCodeText, color: AppColors.error),
+      ],
+      const SizedBox(height: 6),
+      Text(
+        am ? 'ደንበኛው የከፈለበትን ክፍያ ይምረጡ።' : 'Choose the payment this customer made.',
+        style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+      ),
+      const SizedBox(height: 8),
+      for (var i = 0; i < rows.length; i++)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '#${i + 1} · 👤 ${_nameOf(rows[i])} · ${_clockLine(rows[i].paidAt)}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(
+                key: ValueKey('offer_pick_${rows[i].id}'),
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _selectedId = rows[i].id;
+                        _message = null;
+                      }),
+                child: Text(am ? 'አረጋግጥ' : 'Verify'),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _codeStep(bool am, Offer chosen) {
+    final isPhone = chosen.codeKind == OfferCodeKind.phone;
+    final canType = !_done && _pendingClaim == null && !_needsReconcile && !_blocked &&
+        !widget.service.isEntryLockedOn(widget.serverNow());
+    final numbered = numberedOffers(_open);
+    final number = numbered.indexWhere((o) => o.id == chosen.id) + 1;
+    final who = _namesShown ? '#$number · 👤 ${_nameOf(chosen)} · ' : '';
+    return [
+      _warningLine(am ? 'ይህ ክፍያ ገና አልተረጋገጠም።' : 'This payment is not verified yet.'),
+      if (chosen.sameCode) ...[
+        const SizedBox(height: 6),
+        _warningLine(_sameCodeText, color: AppColors.error),
+      ],
+      const SizedBox(height: 6),
+      Text(
+        '$who${formatBirr(chosen.amountMinor)} ${am ? 'ብር' : 'ETB'} · '
+        '${am ? 'ክፍያ የደረሰበት ሰዓት፦' : 'Paid at'} ${_clockLine(chosen.paidAt)}',
+        style: const TextStyle(fontSize: 13.5, color: AppColors.greyDark),
+      ),
+      const SizedBox(height: 10),
+      Text(
+        isPhone
+            ? (am
+                  ? 'ደንበኛው የከፈለበትን ስልክ/አካውንት የመጨረሻ 4 ቁጥሮች ያስገቡ።'
+                  : 'Enter the last 4 digits of the phone/account the customer paid from.')
+            : (am
+                  ? 'ደንበኛው በSMS ያገኘውን የክፍያ ቁጥር (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ።'
+                  : 'Enter the last 2 letters/digits of the reference in the customer\'s SMS.'),
+        style: const TextStyle(fontSize: 13.5, height: 1.4),
+      ),
+      if (canType || _pendingClaim != null) ...[
+        const SizedBox(height: 10),
+        TextField(
+          key: ValueKey('offer_code_field_${chosen.codeKind.name}'),
+          controller: _controller,
+          enabled: canType && (!_busy || _reconciling),
+          autofocus: true,
+          maxLength: chosen.codeKind.length,
+          keyboardType: isPhone ? TextInputType.number : TextInputType.visiblePassword,
+          textCapitalization: TextCapitalization.characters,
+          inputFormatters: [
+            isPhone
+                ? FilteringTextInputFormatter.digitsOnly
+                : FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
+          ],
+          decoration: InputDecoration(
+            hintText: isPhone ? '••••' : '••',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+      ],
+    ];
+  }
+
+  /// One row per payment of the snapshot: confirmed / taken / still open.
+  List<Widget> _resultStep(bool am, _ResultView view) {
+    final claimed = view.rows.where((o) => o.id == view.claimedId).firstOrNull;
+    final others = widget.otherOpenRequests().where((r) => r.id != widget.payment.id).toList();
+    return [
+      Text(
+        am
+            ? '✅ የ ${formatBirr(claimed?.amountMinor ?? widget.payment.amountMinor)} ብር ክፍያ ተረጋግጧል'
+            : '✅ Payment of ${formatBirr(claimed?.amountMinor ?? widget.payment.amountMinor)} ETB confirmed',
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppColors.blue),
+      ),
+      const SizedBox(height: 6),
+      _warningLine(am ? 'ሌሎቹ ክፍያዎች አልተረጋገጡም።' : 'The other payments are NOT verified.'),
+      const SizedBox(height: 8),
+      for (var i = 0; i < view.rows.length; i++) ..._resultRow(am, i + 1, view.rows[i], view, others),
+    ];
+  }
+
+  List<Widget> _resultRow(
+    bool am,
+    int number,
+    Offer row,
+    _ResultView view,
+    List<PendingPayment> others,
+  ) {
+    final line = '#$number · 👤 ${_nameOf(row)} · ${_clockLine(row.paidAt)}';
+    if (row.id == view.claimedId) {
+      return [
+        Text(
+          '$line · ✅ ${am ? 'ተረጋግጧል' : 'Confirmed'}',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.blue),
+        ),
+        const SizedBox(height: 6),
+      ];
+    }
+    final live = widget.service.offers.where((o) => o.id == row.id).firstOrNull;
+    final PendingPayment? next = (live != null && live.isOpen && live.mode == OfferMode.lastFour)
+        ? others
+              .where(
+                (r) =>
+                    live.namesRequest(r.id) &&
+                    live.amountMinor == r.amountMinor &&
+                    live.bank == r.bank &&
+                    widget.service.listCompleteFor(r.createdAt),
+              )
+              .firstOrNull
+        : null;
+    final taken = live != null && live.status == OfferStatus.claimed;
+    return [
+      Text(
+        '$line · ${taken ? (am ? '✅ በሌላ ጥያቄ ተረጋግጧል' : '✅ Confirmed on another request') : (am ? '⚠️ አልተረጋገጠም' : '⚠️ Not verified')}',
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: taken ? AppColors.blue : AppColors.pending,
+        ),
+      ),
+      if (!taken && next != null)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton(
+            key: ValueKey('offer_continue_${row.id}'),
+            onPressed: () => _pop(
+              OfferDialogResult(
+                offerId: view.claimedId,
+                continueRequestId: next.id,
+                preferOfferId: row.id,
+              ),
+            ),
+            child: Text(am ? 'ለጥያቄ #${next.queueNumber} አረጋግጥ' : 'Verify for request #${next.queueNumber}'),
+          ),
+        )
+      else if (!taken)
+        Text(
+          am
+              ? 'ይህ ጥያቄ ተረጋግጧል፤ ለዚህ ክፍያ ሌላ ክፍት ጥያቄ የለም። ለባለቤቱ ይደውሉ 📞'
+              : 'This request is confirmed; no other open request for this payment. Call the owner 📞',
+          style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
+        ),
+      const SizedBox(height: 6),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
     final am = widget.isAmharic;
-    final kind = _effectiveKind;
-    final kinds = _open.map((o) => o.codeKind).toSet();
-    final isPhone = kind != OfferCodeKind.reference;
-    // Known locked today → no code box, not even while the request is read.
-    final canType = !_done && !_claimPending && !_needsReconcile && !_blocked && kind != null &&
-        !widget.service.isEntryLockedOn(widget.serverNow());
-    final blockedText = _blocked && !_done
-        ? (am
-              ? 'አሁን የሚጸድቅ ክፍያ አይታይም። ለባለቤቱ ይደውሉ 📞'
-              : 'No payment to verify right now. Call the owner 📞')
+    final chosen = _selected;
+    final result = _result;
+    final blockedText = _blocked && !_done && result == null
+        ? (_listIncomplete
+              ? (am
+                    ? '📋 ብዙ ክፍያዎች ስላሉ ሁሉም አይታዩም። ለባለቤቱ ይደውሉ 📞'
+                    : '📋 Too many payments to show them all. Call the owner 📞')
+              : (am
+                    ? 'አሁን የሚጸድቅ ክፍያ አይታይም። ለባለቤቱ ይደውሉ 📞'
+                    : 'No payment to verify right now. Call the owner 📞'))
         : null;
+    final checking = _busy && !_reconciling;
+    final since = _checkingSince;
+    final slow = checking && since != null && DateTime.now().difference(since) >= _slowAfter;
+    if (!_busy) _checkingSince = null;
+    final List<Widget> body;
+    if (result != null) {
+      body = _resultStep(am, result);
+    } else if (_locked) {
+      // Owner 2026-10-31: locked → the lock text only.
+      body = [
+        Text(
+          _message ?? '',
+          style: const TextStyle(fontSize: 14.5, height: 1.4, color: AppColors.error),
+        ),
+      ];
+    } else {
+      body = [
+        if (_showList) ..._listStep(am) else if (chosen != null && !_done) ..._codeStep(am, chosen),
+        if (_busy) ...[
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(),
+          if (checking) ...[
+            const SizedBox(height: 4),
+            Text(
+              slow
+                  ? (am
+                        ? '⏳ ማረጋገጫው ዘግይቷል፤ እያጣራን ነው… (ተረጋግጧል ብለው አይቁጠሩት)'
+                        : '⏳ Verification is slow; still checking… (not confirmed yet)')
+                  : (am ? 'ማረጋገጫው እየተፈተሸ ነው…' : 'Checking the verification…'),
+              style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
+            ),
+          ],
+        ],
+        for (final text in [if (_message != null) _message!, if (blockedText != null) blockedText]) ...[
+          const SizedBox(height: 6),
+          Text(text, style: const TextStyle(fontSize: 13, color: AppColors.error)),
+        ],
+      ];
+    }
+    final showCall = result != null || _locked || _done || _showList || _blocked;
     return PopScope(
-      canPop: !_busy,
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_requestClose());
+      },
       child: AlertDialog(
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: _title(widget.payment, am),
-        // The keyboard shrinks the dialog: scroll instead of overflowing.
+        // The keyboard shrinks the dialog: the body scrolls, the buttons stay.
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _paidAtLine(_open.lastOrNull, am),
-                style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
-              ),
-              if (kinds.length > 1 && canType) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final k in OfferCodeKind.values)
-                      ChoiceChip(
-                        label: Text(
-                          k == OfferCodeKind.phone
-                              ? (am ? '📱 ስልክ · 4 ቁጥር' : '📱 Phone · 4 digits')
-                              : (am ? '🧾 Reference · 2' : '🧾 Reference · 2'),
-                        ),
-                        selected: kind == k,
-                        onSelected: _busy
-                            ? null
-                            : (_) => setState(() {
-                                _kind = k;
-                                _controller.clear();
-                              }),
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 10),
-              Text(
-                isPhone
-                    ? (am
-                          ? 'ለማጽደቅ ደንበኛው የከፈለበትን ስልክ (ወይም አካውንት) የመጨረሻ 4 ቁጥሮች ይጠይቁና ያስገቡ (0–9)።'
-                          : 'Ask the customer for the last 4 digits of the phone (or account) he paid from (0–9).')
-                    : (am
-                          ? 'ደንበኛው በSMS ያገኘውን የክፍያ ቁጥር (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ።'
-                          : 'Enter the last 2 letters/digits of the reference in the customer\'s SMS.'),
-                style: const TextStyle(fontSize: 13.5, height: 1.4),
-              ),
-              if (canType) ...[
-                const SizedBox(height: 10),
-                TextField(
-                  key: ValueKey('offer_code_field_${kind!.name}'),
-                  controller: _controller,
-                  enabled: !_busy || _reconciling,
-                  autofocus: true,
-                  maxLength: kind!.length,
-                  keyboardType: isPhone ? TextInputType.number : TextInputType.visiblePassword,
-                  textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [
-                    isPhone
-                        ? FilteringTextInputFormatter.digitsOnly
-                        : FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
-                  ],
-                  decoration: InputDecoration(
-                    hintText: isPhone ? '••••' : '••',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ],
-              if (_busy) ...[
-                const SizedBox(height: 8),
-                const LinearProgressIndicator(),
-              ],
-              for (final text in [if (_message != null) _message!, if (blockedText != null) blockedText]) ...[
-                const SizedBox(height: 6),
-                Text(text, style: const TextStyle(fontSize: 13, color: AppColors.error)),
-              ],
-            ],
+            children: body,
           ),
         ),
         actions: [
+          if (showCall)
+            TextButton(
+              onPressed: _busy ? null : widget.onCallOwner,
+              child: Text(am ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call owner'),
+            ),
           TextButton(
-            onPressed: _busy ? null : widget.onCallOwner,
-            child: Text(am ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call owner'),
-          ),
-          TextButton(
-            onPressed: _busy ? null : () => _pop(),
+            onPressed: _busy ? null : () => unawaited(_requestClose()),
             child: Text(am ? 'ዝጋ' : 'Close'),
           ),
-          if (!_done)
+          if (result == null && !_done && !_locked && !_showList && !_blocked)
             ElevatedButton(
               key: const ValueKey('offer_code_submit'),
               onPressed: _primaryAction,
@@ -796,9 +1284,9 @@ class _LastFourDialogState extends State<_LastFourDialog> {
                 foregroundColor: AppColors.white,
               ),
               child: Text(
-                (_claimPending || _needsReconcile)
+                (_pendingClaim != null || _needsReconcile)
                     ? (am ? '🔁 ድጋሚ' : '🔁 Retry')
-                    : (am ? 'አረጋግጥ' : 'Verify'),
+                    : (am ? '✅ አረጋግጥ' : '✅ Verify'),
               ),
             ),
         ],

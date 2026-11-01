@@ -36,6 +36,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     with WidgetsBindingObserver {
   late String _currentLanguage;
   int _selectedIndex = 0;
+  bool _homeAttention = false;
 
   // TODO(Firebase): ይህን ከ Firestore/Connectivity listener ጋር አገናኝ
   final bool _isOnline = true;
@@ -330,8 +331,15 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
         employeePhone: widget.employeePhone,
         isAmharic: isAmharic,
         onNavigateToHistory: () => setState(() => _selectedIndex = 1),
+        isActive: _selectedIndex == 0,
+        onAttentionChanged: (v) {
+          if (mounted && v != _homeAttention) setState(() => _homeAttention = v);
+        },
+        onRequestShow: () {
+          if (mounted) setState(() => _selectedIndex = 0);
+        },
       ),
-      EmployeeHistoryScreen(isAmharic: isAmharic),
+      EmployeeHistoryScreen(isAmharic: isAmharic, isActive: _selectedIndex == 1),
       EmployeeMorePage(
         isAmharic: isAmharic,
         currentLanguage: _currentLanguage,
@@ -457,7 +465,9 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
             );
           },
         ),
-        body: pages[_selectedIndex],
+        // Owner 2026-11-01 (§7l): tabs stay alive — switching never restarts
+        // the requests (numbers, failed/cancelling cards, listener).
+        body: IndexedStack(index: _selectedIndex, children: pages),
         bottomNavigationBar: BottomNavigationBar(
           currentIndex: _selectedIndex,
           onTap: (i) => setState(() => _selectedIndex = i),
@@ -471,7 +481,12 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
           ),
           items: [
             BottomNavigationBarItem(
-              icon: const Icon(Icons.home_filled),
+              // A payment waits for verification on Home (shown elsewhere).
+              icon: Badge(
+                isLabelVisible: _homeAttention && _selectedIndex != 0,
+                backgroundColor: Colors.orange.shade800,
+                child: const Icon(Icons.home_filled),
+              ),
               label: isAmharic ? 'ዋና ገፅ' : 'Home',
             ),
             BottomNavigationBarItem(

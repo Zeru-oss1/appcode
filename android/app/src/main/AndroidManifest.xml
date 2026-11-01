@@ -52,6 +52,11 @@
             </intent-filter>
         </service>
 
+        <!-- Owner 2026-11-01: [ድጋሚ ሞክር] / swipe-away of the owner wait notice (own intents only). -->
+        <receiver
+            android:name=".OwnerNoticeReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

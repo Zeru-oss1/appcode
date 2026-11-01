@@ -7,6 +7,7 @@ import 'package:paybirr/employee_screens/employee_main_screen/offer_dialog.dart'
 import 'package:paybirr/employee_screens/employee_main_screen/pending_payment.dart';
 import 'package:paybirr/models/offer.dart';
 import 'package:paybirr/services/offer_service.dart';
+import 'package:paybirr/services/payment_request_service.dart';
 
 Map<String, dynamic> _offerMap({
   String mode = 'last_four',
@@ -109,13 +110,22 @@ void main() {
       final b = old.afterEntry(day: today, requestId: 'r1', n: 1)!;
       expect([b.dayWrong, b.streak], [1, 1]);
     });
-    test('same day +1; locked at 5 a day or 3 in a row', () {
-      const c = EntryCounter(day: today, dayWrong: 4, streak: 2, lastRequestId: 'x', lastN: 1);
-      final next = c.afterEntry(day: today, requestId: 'r1', n: 2)!;
-      expect([next.dayWrong, next.streak, next.lastN], [5, 3, 2]);
+    // Owner 2026-11-01 (§7l): widened from 5 / 3.
+    test('same day +1; locked at 10 a day or 6 in a row (= firestore.rules)', () {
+      expect([OfferService.maxWrongPerDay, OfferService.maxWrongInARow, OfferService.maxEntriesPerRequest], [10, 6, 3]);
+      const c = EntryCounter(day: today, dayWrong: 9, streak: 2, lastRequestId: 'x', lastN: 1);
+      final next = c.afterEntry(day: today, requestId: 'r1', n: 3)!;
+      expect([next.dayWrong, next.streak, next.lastN], [10, 3, 3]);
       expect(next.afterEntry(day: today, requestId: 'r2', n: 1), isNull);
-      const row = EntryCounter(day: today, dayWrong: 3, streak: 3, lastRequestId: 'x', lastN: 1);
+      const row = EntryCounter(day: today, dayWrong: 6, streak: 6, lastRequestId: 'x', lastN: 1);
       expect(row.afterEntry(day: today, requestId: 'r1', n: 1), isNull);
+      const notYet = EntryCounter(day: today, dayWrong: 5, streak: 5, lastRequestId: 'x', lastN: 1);
+      expect(notYet.afterEntry(day: today, requestId: 'r1', n: 1), isNotNull);
+      // Review 2026-11-01: a 2-character reference entry keeps 5 / 3.
+      expect(notYet.afterEntry(day: today, requestId: 'r1', n: 1, reference: true), isNull);
+      const row3 = EntryCounter(day: today, dayWrong: 3, streak: 3, lastRequestId: 'x', lastN: 1);
+      expect(row3.afterEntry(day: today, requestId: 'r1', n: 1, reference: true), isNull);
+      expect(row3.afterEntry(day: today, requestId: 'r1', n: 1), isNotNull);
     });
     test('settledOfferId is carried, as the rules require', () {
       const c = EntryCounter(day: today, dayWrong: 1, streak: 0, lastRequestId: 'x', lastN: 1, settledOfferId: 'o');
@@ -130,10 +140,14 @@ void main() {
       final yesterday = c.afterRefund(today: today, entryDay: today - 1, requestId: 'r1', n: 2);
       expect([yesterday.dayWrong, yesterday.streak], [3, 0]);
     });
-    test('next attempt number: 1, 2, then none', () {
+    test('next attempt number: 1, 2, 3, then none (owner 2026-11-01)', () {
       expect(OfferService.nextAttemptNumber({}), 1);
       expect(OfferService.nextAttemptNumber({'attempt1': '1641'}), 2);
-      expect(OfferService.nextAttemptNumber({'attempt1': '1641', 'attempt2': '0000'}), isNull);
+      expect(OfferService.nextAttemptNumber({'attempt1': '1641', 'attempt2': '0000'}), 3);
+      expect(
+        OfferService.nextAttemptNumber({'attempt1': '1641', 'attempt2': '0000', 'attempt3': '1111'}),
+        isNull,
+      );
     });
     test('UTC day = request.time day in the rules (03:00 Ethiopian time)', () {
       expect(OfferService.utcDay(DateTime.utc(2026, 10, 26, 23, 59, 59)), OfferService.utcDay(DateTime.utc(2026, 10, 26)));
@@ -211,13 +225,6 @@ void main() {
       final cancelled = _pending()..cancelByEmployee();
       expect(cancelled.markVerificationFailed(now), isFalse);
     });
-    test('owner 2026-10-30: an offer already tried gets only the new entry; a new offer gets both', () {
-      expect(OfferService.claimOrderFor('x', 2, {'x'}), [2]);
-      expect(OfferService.claimOrderFor('y', 2, {'x'}), [2, 1]);
-      expect(OfferService.claimOrderFor('x', 1, {'x'}), [1]);
-      expect(OfferService.claimOrderFor('x', 0, {'x'}), [2, 1]); // unknown → both
-      expect(OfferService.claimOrderFor('x', 2, const {}), [2, 1]);
-    });
     test('owner 2026-10-30: a "cancelling" request stops: no +5, no dialog, holds no slot', () {
       final p = _pending()..cancelPendingOffline = true;
       final now = DateTime.utc(2026, 10, 26, 10, 2);
@@ -227,10 +234,90 @@ void main() {
       p.applyServerExtensions(1);
       expect(p.extensions, 0);
     });
-    test('claim order: the entry just written first, the other as fallback', () {
-      expect(OfferService.claimOrder(1), [1, 2]);
-      expect(OfferService.claimOrder(2), [2, 1]);
-      expect(OfferService.claimOrder(0), [2, 1]);
+  });
+
+  group('owner 2026-10-31 (§7k): typed number, chosen payment, no silent claim', () {
+    Offer o(String id, {String kind = 'phone', String status = 'open', String mode = 'last_four', int minute = 0}) =>
+        Offer.fromMap(id, {
+          ..._offerMap(kind: kind, status: status, mode: mode),
+          'paidAt': Timestamp.fromMillisecondsSinceEpoch(1793040000000 + minute * 60000),
+        })!;
+
+    test('a number already saved on the request is reused (no new try), as the rules pick it', () {
+      expect(OfferService.savedEntryNumber(['1641', null], '1641'), 1);
+      expect(OfferService.savedEntryNumber(['0000', '1641'], '1641'), 2);
+      // Both equal (older app): the rules settle attempt2 → so does the phone.
+      expect(OfferService.savedEntryNumber(['1641', '1641'], '1641'), 2);
+      expect(OfferService.savedEntryNumber([null, null], '1641'), isNull);
+      expect(OfferService.savedEntryNumber(['2222', null], '1641'), isNull);
+    });
+
+    test('saved entries are read as typed (normalized by the rules), unused = null', () {
+      expect(OfferService.savedAttempts({'attempt1': '1641'}), ['1641', null, null]);
+      expect(OfferService.savedAttempts({'attempt1': 5, 'attempt2': '8P'}), [null, '8P', null]);
+      expect(OfferService.savedAttempts({}), [null, null, null]);
+      expect(OfferService.savedAttempts({'attempt3': '2222'}), [null, null, '2222']);
+      expect(OfferService.savedEntryNumber(['0000', '1111', '1641'], '1641'), 3);
+    });
+
+    test('the chosen payment is tried first, then the other open ones of the same kind', () {
+      final a = o('a'), b = o('b'), c = o('c'), ref = o('r', kind: 'reference');
+      final review = o('x', status: 'owner_review'), oneTap = o('t', mode: 'one_tap');
+      final open = [a, b, c, ref, review, oneTap];
+      expect(OfferService.claimTargets(open, 'b', OfferCodeKind.phone).map((x) => x.id), ['b', 'a', 'c']);
+      expect(OfferService.claimTargets(open, null, OfferCodeKind.phone).map((x) => x.id), ['a', 'b', 'c']);
+      expect(OfferService.claimTargets(open, 'r', OfferCodeKind.reference).map((x) => x.id), ['r']);
+    });
+
+    test('a payment that refused this number is not asked again; a NEW payment is', () {
+      final a = o('a'), b = o('b');
+      expect(OfferService.claimTargets([a, b], 'a', OfferCodeKind.phone, refused: {'a'}).map((x) => x.id), ['b']);
+      // Every open payment refused it → nothing to send (no server call, no try).
+      expect(OfferService.claimTargets([a, b], 'a', OfferCodeKind.phone, refused: {'a', 'b'}), isEmpty);
+    });
+
+    test('near the UTC day change (03:00) a refusal is not taken as a wrong number', () {
+      expect(OfferService.nearUtcDayChange(DateTime.utc(2026, 10, 31, 0, 1)), isTrue);
+      expect(OfferService.nearUtcDayChange(DateTime.utc(2026, 10, 30, 23, 59)), isTrue);
+      expect(OfferService.nearUtcDayChange(DateTime.utc(2026, 10, 31, 0, 3)), isFalse);
+      expect(OfferService.nearUtcDayChange(DateTime.utc(2026, 10, 31, 12)), isFalse);
+    });
+
+    test('list numbers follow the order the customers paid in', () {
+      final late = o('late', minute: 5), early = o('early', minute: 1);
+      expect(numberedOffers([late, early]).map((x) => x.id), ['early', 'late']);
+    });
+
+    test('showNames is read; missing → false (no names for a single payment)', () {
+      expect(Offer.fromMap('a', {..._offerMap(), 'showNames': true})!.showNames, isTrue);
+      expect(Offer.fromMap('a', _offerMap())!.showNames, isFalse);
+      expect(Offer.fromMap('a', {..._offerMap(), 'showNames': 'yes'})!.showNames, isFalse);
+    });
+
+    test('300 ብር itself needs the code (ONE_TAP only below it, = Kotlin + rules)', () {
+      expect(Offer.oneTapBelowAmountMinor, 30000);
+      expect(30000 >= Offer.oneTapBelowAmountMinor, isTrue);
+      expect(30001 >= Offer.oneTapBelowAmountMinor, isTrue);
+      expect(29999 >= Offer.oneTapBelowAmountMinor, isFalse);
+    });
+
+    test('✕ pressed: the card stays as "cancelling" — no +5, no dialog, no slot', () {
+      final p = _pending()..cancelRequested = true;
+      final now = DateTime.utc(2026, 10, 26, 10, 2);
+      expect(p.canExtend, isFalse);
+      expect(p.holdsActiveSlotAt(now), isFalse);
+      expect(p.isLifeOverAt(DateTime.utc(2026, 10, 26, 10, 6)), isFalse);
+      expect(p.status, PendingPaymentStatus.waiting); // not cancelled until the server says so
+      p.cancelRequested = false; // [መልስ]
+      expect(p.canExtend, isTrue);
+      expect(p.holdsActiveSlotAt(now), isTrue);
+    });
+
+    test('a request the server already confirmed is never shown as cancelled', () {
+      final p = _pending()..status = PendingPaymentStatus.confirmed;
+      p.cancelByEmployee();
+      expect(p.status, PendingPaymentStatus.confirmed);
+      expect(PaymentRequestCancelResult.values, contains(PaymentRequestCancelResult.confirmed));
     });
   });
 
@@ -272,6 +359,85 @@ void main() {
       expect(offerRequestLine(_pending(note: ''), true), '#1 · 500 ብር · ቴሌብር');
       expect(offerRequestLine(_pending(amountMinor: 1050, note: '', queue: 3), false), '#3 · 10.50 ETB · telebirr');
       expect(offerRequestLine(_pending(note: 'ጫማ\nቀይ'), true), '#1 · 500 ብር · ቴሌብር (ጫማ ቀይ)');
+    });
+  });
+
+  group('owner 2026-11-01 (§7l): list completeness, live window, time-up card', () {
+    final t = DateTime.utc(2026, 11, 1, 10);
+
+    test('10 offers: complete for a request created after the oldest listed one only', () {
+      expect(OfferService.listComplete(mayOverflow: false, oldestListed: null, requestCreatedAt: t), isTrue);
+      expect(
+        OfferService.listComplete(
+          mayOverflow: true,
+          oldestListed: t.subtract(const Duration(minutes: 3)),
+          requestCreatedAt: t,
+        ),
+        isTrue,
+      );
+      expect(
+        OfferService.listComplete(
+          mayOverflow: true,
+          oldestListed: t.add(const Duration(minutes: 1)),
+          requestCreatedAt: t,
+        ),
+        isFalse,
+      );
+      // Unknown oldest → fail closed (call owner).
+      expect(OfferService.listComplete(mayOverflow: true, oldestListed: null, requestCreatedAt: t), isFalse);
+    });
+
+    test('auto pop-up skips only the request whose list may be cut off', () {
+      final a = _pending(id: 'r1'), b = _pending(id: 'r2', queue: 2);
+      final offers = [
+        Offer.fromMap('x', _offerMap(requests: const ['r1']))!,
+        Offer.fromMap('y', _offerMap(requests: const ['r2']))!,
+      ];
+      expect(
+        autoOpenTarget([a, b], offers, mayOverflow: true, shownOfferIds: {}, listCompleteFor: (p) => p.id == 'r2'),
+        b,
+      );
+      expect(autoOpenTarget([a, b], offers, mayOverflow: true, shownOfferIds: {}), isNull);
+    });
+
+    test('entries/claims are refused after expiry + grace (said so, never "no internet")', () {
+      final created = Timestamp.fromDate(t);
+      expect(OfferService.requestLiveAt({'createdAt': created}, t.add(const Duration(minutes: 7))), isTrue);
+      expect(OfferService.requestLiveAt({'createdAt': created}, t.add(const Duration(minutes: 7, seconds: 1))), isFalse);
+      expect(
+        OfferService.requestLiveAt({'createdAt': created, 'extensions': 2}, t.add(const Duration(minutes: 16))),
+        isTrue,
+      );
+      expect(OfferService.requestLiveAt({}, t), isTrue); // unknown → the rules decide
+    });
+
+    test('[ዝጋ] at the last reminder cancels nothing: no +5, no new reminder, slot held, card 5 min', () {
+      final p = _pending();
+      final closedAt = p.expiresAt;
+      p.timeUpAt = closedAt;
+      expect(p.isTimeUp, isTrue);
+      expect(p.canExtend, isFalse);
+      expect(p.isLifeOverAt(closedAt.add(const Duration(seconds: 5))), isFalse);
+      expect(p.holdsActiveSlotAt(closedAt.add(const Duration(minutes: 1))), isTrue); // server grace
+      expect(p.status, PendingPaymentStatus.waiting); // not cancelled
+      expect(p.timeUpCardUntil(const Duration(minutes: 5)), closedAt.add(const Duration(minutes: 5)));
+    });
+
+    test('a failed card says why', () {
+      final p = _pending();
+      expect(p.markVerificationFailed(t, VerificationFailReason.locked), isTrue);
+      expect(p.failReason, VerificationFailReason.locked);
+    });
+
+    test('sameCode / createdAt are read from the offer', () {
+      final o = Offer.fromMap('a', {
+        ..._offerMap(),
+        'sameCode': true,
+        'createdAt': Timestamp.fromDate(t),
+      })!;
+      expect(o.sameCode, isTrue);
+      expect(o.createdAt!.isAtSameMomentAs(t), isTrue);
+      expect(Offer.fromMap('b', _offerMap())!.sameCode, isFalse);
     });
   });
 }

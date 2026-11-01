@@ -204,40 +204,121 @@ class PaymentRequestService {
       await cancelRequest(businessId: businessId, requestId: requestId) ==
       PaymentRequestCancelResult.cancelled;
 
-  /// Like [cancel], but tells "no longer pending" ([closed]: nothing left to
-  /// cancel) from "could not reach the server" ([failed]: try again later).
-  Future<PaymentRequestCancelResult> cancelRequest({
+  /// Owner 2026-11-01 (§7l): one server read of the caller's own request by
+  /// id — what really happened after a lost reply, a restart or offline
+  /// time (confirmed? cancelled? still pending?). Null = unreadable/offline.
+  Future<PaymentRequestCancelAnswer?> fetchOutcome({
     required String businessId,
     required String requestId,
   }) async {
-    if (_auth.currentUser == null) return PaymentRequestCancelResult.failed;
+    if (_auth.currentUser == null ||
+        businessId.trim().isEmpty ||
+        requestId.trim().isEmpty) {
+      return null;
+    }
+    try {
+      final snap = await _requests(businessId.trim())
+          .doc(requestId.trim())
+          .get(const GetOptions(source: Source.server))
+          .timeout(_timeout);
+      final data = snap.data();
+      final status = data?['status'];
+      if (data == null) {
+        return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
+      }
+      if (status == PaymentRequestStatus.confirmed.value) {
+        final matched = data['matchedOfferId'];
+        final amount = data['amountMinor'];
+        final bank = data['bank'];
+        return PaymentRequestCancelAnswer(
+          PaymentRequestCancelResult.confirmed,
+          matchedOfferId: matched is String ? matched : null,
+          amountMinor: amount is int ? amount : null,
+          bank: bank is String ? bank : '',
+        );
+      }
+      if (status == PaymentRequestStatus.pending.value) {
+        // Still "pending" in the document but past expiry + grace: dead — nothing
+        // can confirm it any more (phone clock, +2 min margin).
+        final created = data['createdAt'];
+        final ext = data['extensions'];
+        if (created is Timestamp &&
+            DateTime.now().isAfter(
+              PaymentRequest.expiryFor(created.toDate(), ext is int ? ext : 0)
+                  .add(PaymentRequest.expiryGrace)
+                  .add(const Duration(minutes: 2)),
+            )) {
+          return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
+        }
+        return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.pending);
+      }
+      if (status == PaymentRequestStatus.cancelled.value) {
+        return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.cancelled);
+      }
+      return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
+    } catch (e) {
+      debugPrint('[PaymentRequestService] outcome read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// [cancelRequestWithMatch] without the matched payment.
+  Future<PaymentRequestCancelResult> cancelRequest({
+    required String businessId,
+    required String requestId,
+  }) async =>
+      (await cancelRequestWithMatch(businessId: businessId, requestId: requestId)).result;
+
+  /// Like [cancel], but tells "no longer pending" ([closed]: nothing left to
+  /// cancel) from "could not reach the server" ([failed]: try again later),
+  /// and "already paid" ([PaymentRequestCancelResult.confirmed], with the
+  /// confirming offer when known) from both.
+  Future<PaymentRequestCancelAnswer> cancelRequestWithMatch({
+    required String businessId,
+    required String requestId,
+  }) async {
+    if (_auth.currentUser == null) {
+      return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.failed);
+    }
     if (businessId.trim().isEmpty || requestId.trim().isEmpty) {
-      return PaymentRequestCancelResult.closed;
+      return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
     }
     try {
       final ref = _requests(businessId.trim()).doc(requestId.trim());
-      return await _firestore.runTransaction<PaymentRequestCancelResult>(
-        (tx) async {
-          final snap = await tx.get(ref);
-          final status = snap.data()?['status'];
-          if (status == PaymentRequestStatus.cancelled.value) {
-            return PaymentRequestCancelResult.cancelled;
-          }
-          if (status != PaymentRequestStatus.pending.value) {
-            return PaymentRequestCancelResult.closed;
-          }
-          tx.update(ref, <String, dynamic>{
-            'status': PaymentRequestStatus.cancelled.value,
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-          return PaymentRequestCancelResult.cancelled;
-        },
-        timeout: _timeout,
-        maxAttempts: 3,
-      );
+      return await _firestore
+          .runTransaction<PaymentRequestCancelAnswer>(
+            (tx) async {
+              final data = (await tx.get(ref)).data();
+              final status = data?['status'];
+              if (status == PaymentRequestStatus.cancelled.value) {
+                return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.cancelled);
+              }
+              if (status == PaymentRequestStatus.confirmed.value) {
+                final matched = data?['matchedOfferId'];
+                final amount = data?['amountMinor'];
+                final bank = data?['bank'];
+                return PaymentRequestCancelAnswer(
+                  PaymentRequestCancelResult.confirmed,
+                  matchedOfferId: matched is String ? matched : null,
+                  amountMinor: amount is int ? amount : null,
+                  bank: bank is String ? bank : '',
+                );
+              }
+              if (status != PaymentRequestStatus.pending.value) {
+                return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
+              }
+              tx.update(ref, <String, dynamic>{
+                'status': PaymentRequestStatus.cancelled.value,
+                'updatedAt': FieldValue.serverTimestamp(),
+              });
+              return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.cancelled);
+            },
+            timeout: _timeout,
+            maxAttempts: 3,
+          );
     } catch (e) {
       debugPrint('[PaymentRequestService] cancel failed: ${e.runtimeType}');
-      return PaymentRequestCancelResult.failed;
+      return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.failed);
     }
   }
 
@@ -378,7 +459,35 @@ class _SlotPick {
 
 enum PaymentRequestCreateFailure { invalidInput, noFreeSlot, failed }
 
-enum PaymentRequestCancelResult { cancelled, closed, failed }
+class PaymentRequestCancelAnswer {
+  const PaymentRequestCancelAnswer(
+    this.result, {
+    this.matchedOfferId,
+    this.amountMinor,
+    this.bank = '',
+  });
+
+  final PaymentRequestCancelResult result;
+
+  /// Only for [PaymentRequestCancelResult.confirmed]: what was paid, so a
+  /// confirmation found after a restart (no card any more) is not lost.
+  final String? matchedOfferId;
+  final int? amountMinor;
+  final String bank;
+}
+
+enum PaymentRequestCancelResult {
+  cancelled,
+
+  /// Already confirmed (a claim won the race with the cancel): it is PAID —
+  /// owner 2026-10-31: never shown as cancelled.
+  confirmed,
+  closed,
+
+  /// Only from [fetchOutcome]: the request is still open on the server.
+  pending,
+  failed,
+}
 
 class PaymentRequestExtendResult {
   const PaymentRequestExtendResult.extended(int this.extensions)

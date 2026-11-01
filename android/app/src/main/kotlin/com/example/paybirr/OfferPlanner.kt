@@ -102,9 +102,23 @@ object OfferPlanner {
         val counter: Counter? = null,
         val retryAtServerMs: Long? = null,
         val reviewReason: String? = null,
-        /** B2 late SMS (§3m d): the request whose earlier entry equals the code; offer is created claimed. */
+        /**
+         * B2 late SMS (§3m d) — no longer planned (owner 2026-10-31, §7k): kept so an offer
+         * written claimed by an older app version is still understood.
+         */
         val claimedRequestId: String? = null,
         val claimedBy: String? = null,
+        /**
+         * Owner 2026-10-31: earlier open offers (same amount + bank, sharing a request with this
+         * one) that must show first names from now on; this offer shows them too when non-empty.
+         */
+        val showNames: List<String> = emptyList(),
+        /**
+         * Owner 2026-11-01 (§7l): earlier open offers sharing a request with this one AND the
+         * same phone digits (P1 keeps them open). Both get `sameCode` so the employee is warned
+         * that the digits alone cannot tell the two payments apart.
+         */
+        val sameCode: List<String> = emptyList(),
     )
 
     /** R1: offer id = sha256(businessId|reference) — the reference itself is never exposed. */
@@ -241,17 +255,17 @@ object OfferPlanner {
         val equal = if (equalCodeNeedsReview(code)) sameCode else emptyList()
         val review = equal.filter { it.status == STATUS_OPEN }.map { it.offerId }
         val downgrade = oneTapOthers.filter { it !in review }
-        // §3m d / R2: an employee already typed this code before the SMS came → claim it now
-        // (no re-typing, no wrong-entry refund). Two such requests → owner review (fail closed).
+        // Owner 2026-10-31 (§7k, replaces §3m d / R2): an entry typed before the SMS came no
+        // longer claims on publish. One such request → a normal open LAST_FOUR offer that the
+        // employee confirms with [✅ አረጋግጥ] (his saved entry is reused, no new try). Two or more
+        // such requests → owner review: whose customer it is cannot be told (fail closed).
         val hits = if (sameCode.isEmpty()) {
             valid.filter { requests[it.requestId]?.attempts?.contains(code.value) == true }
         } else {
             emptyList()
         }
-        val claimed = hits.singleOrNull()
         val status = when {
             equal.isNotEmpty() || hits.size > 1 -> STATUS_REVIEW
-            claimed != null -> STATUS_CLAIMED
             else -> STATUS_OPEN
         }
         val reason = when {
@@ -260,7 +274,24 @@ object OfferPlanner {
             else -> REASON_AMBIGUOUS
         }
         // Any other still-claimable same offer (or an unreadable one) → never name-only.
-        val oneTap = new.wantOneTap && active.isEmpty() && !unreadable && valid.size == 1 && status == STATUS_OPEN
+        val oneTap = new.wantOneTap && active.isEmpty() && !unreadable && valid.size == 1 &&
+            status == STATUS_OPEN && hits.isEmpty()
+        // Owner 2026-10-31: first names only when the employee must tell 2+ open payments of this
+        // amount + bank apart for the same request; never for a single payment.
+        val validIds = valid.map { it.requestId }.toSet()
+        val showNames = if (status != STATUS_OPEN) {
+            emptyList()
+        } else {
+            active.filter {
+                it.status == STATUS_OPEN && it.offerId !in review && it.candidateRequestIds.any { id -> id in validIds }
+            }.map { it.offerId }
+        }
+        // P1 kept (equal phone digits stay open), but never silently: flag the pair.
+        val sameCodeIds = if (status != STATUS_OPEN || equalCodeNeedsReview(code)) {
+            emptyList()
+        } else {
+            active.filter { it.offerId in showNames && it.codeKind == kind && it.code == code.value }.map { it.offerId }
+        }
 
         val today = Math.floorDiv(serverNowMs, DAY_MS)
         val nextCount = if (counter != null && counter.day == today) counter.count + 1 else 1L
@@ -275,9 +306,34 @@ object OfferPlanner {
             indexEntries = live + IndexEntry(new.offerId, new.paidAtMs),
             counter = Counter(today, nextCount),
             reviewReason = reason,
-            claimedRequestId = claimed?.requestId,
-            claimedBy = claimed?.employeeId,
+            showNames = showNames,
+            sameCode = sameCodeIds,
         )
+    }
+
+    const val MAX_FIRST_NAME = 20
+
+    /**
+     * Owner 2026-10-31: the payer's first name for `offerHints` — first word of the name the
+     * parser took from the bank SMS body (never the contact name / notification title), at
+     * most [MAX_FIRST_NAME] characters. Only letters (any script) and name marks: a word with
+     * a digit of any script (or anything else) is not sent, so no phone number can leak.
+     */
+    fun firstNameHint(senderName: String?): String? {
+        val word = senderName?.trim()?.split(Regex("\\s+"))?.firstOrNull()?.trim() ?: return null
+        if (word.isEmpty()) return null
+        var letters = 0
+        for (c in word) {
+            when {
+                Character.isLetter(c) -> letters++
+                Character.getType(c) == Character.NON_SPACING_MARK.toInt() ||
+                    Character.getType(c) == Character.COMBINING_SPACING_MARK.toInt() -> Unit
+                c == '-' || c == '\'' || c == '\u2019' || c == '.' -> Unit
+                else -> return null
+            }
+        }
+        if (letters == 0) return null
+        return word.take(MAX_FIRST_NAME)
     }
 
     /** Open offers whose secret equals [code] (same kind) — they go to owner review. */

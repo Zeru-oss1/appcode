@@ -92,6 +92,9 @@ class TransactionModel {
   final DateTime dateTime;
   final String cashierName;
 
+  /// When the customer paid; [dateTime] = when it was confirmed. Null = unknown.
+  final DateTime? paidAt;
+
   TransactionModel({
     required this.id,
     required this.senderName,
@@ -102,6 +105,7 @@ class TransactionModel {
     required this.status,
     required this.dateTime,
     required this.cashierName,
+    this.paidAt,
   });
 }
 

@@ -41,8 +41,10 @@ object PaymentMatcher {
     // O68 / D7: payments under 10 birr stay on the owner's phone and are never matched.
     const val MIN_MATCH_AMOUNT_MINOR = 1000L
 
-    // Owner rule (§3j): 1-tap only below 500 birr. A security threshold, not an entitlement.
-    const val ONE_TAP_BELOW_AMOUNT_MINOR = 50_000L
+    // Owner rule (§3j; lowered 500 → 300 birr on 2026-11-01, §7l): 1-tap only BELOW 300 birr,
+    // 300 itself needs the code. A security threshold, not an entitlement. Same value in Dart
+    // (Offer.oneTapBelowAmountMinor) and firestore.rules (isValidNewOffer).
+    const val ONE_TAP_BELOW_AMOUNT_MINOR = 30_000L
 
     // Owner round 15 (2026-10-25): phone/account → 4 digits; reference fallback → 2 characters
     // (mixed letters are hard to type). Guessing is bounded by the part B wrong-entry limit.
@@ -72,7 +74,7 @@ object PaymentMatcher {
     }
 
     enum class Outcome {
-        /** 1 employee, < 500 birr, exactly 1 request ↔ 1 payment: employee checks the payer name. */
+        /** 1 employee, < 300 birr, exactly 1 request ↔ 1 payment: employee checks the payer name. */
         ONE_TAP,
         /** Anything else with a fitting request: the customer's last 4 digits decide (part B). */
         LAST_FOUR,
