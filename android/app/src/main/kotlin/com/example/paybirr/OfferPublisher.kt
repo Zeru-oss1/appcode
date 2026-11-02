@@ -358,7 +358,8 @@ object OfferPublisher {
      * Owner 2026-10-31/11-01 (§7k/§7l): side documents, never in the offer and never in the
      * money transaction (its rules already use most of their 20 document reads):
      * - `offerHints/{id}` first name — readable with `showNames` (2+ similar open payments for
-     *   the employee's request) or by the employee who claimed it;
+     *   the employee's request, or one payment for 2+ equal open requests — owner 2026-11-02)
+     *   or by the employee who claimed it;
      * - `offerReceipts/{id}` last 4 reference characters — readable ONLY by the employee who
      *   claimed it, after the claim (before it, the reference may be the code itself);
      * - `showNames` / `sameCode` flags on the open offers concerned.
@@ -389,7 +390,7 @@ object OfferPublisher {
             if (refTail != null) {
                 writes += refs.receiptDoc(offerId).set(mapOf("refTail" to refTail, "createdAt" to FieldValue.serverTimestamp()))
             }
-            if (fresh && plan.showNames.isNotEmpty()) {
+            if (fresh && plan.nameThis) {
                 // Issued after the hint (one client keeps write order); each offer alone, so one
                 // claimed meanwhile (denied) does not stop the others.
                 val same = plan.sameCode.toSet()

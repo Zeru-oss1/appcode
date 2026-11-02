@@ -9,6 +9,17 @@ enum PendingPaymentStatus { waiting, awaitingDecision, expired, confirmed, cance
 /// Why a card says "call the owner" (owner 2026-11-01: the reason is shown).
 enum VerificationFailReason { triesUsed, locked, ownerReview }
 
+/// Owner 2026-11-02 (phone test): where an open card goes in the queue —
+/// newest request first (a new one is always in front), never behind a final
+/// (past) card. Numbers never change, so a removed card renumbers nothing.
+int activeInsertIndex(List<PendingPayment> queue, PendingPayment p) {
+  var i = 0;
+  while (i < queue.length && !queue[i].isPast && queue[i].queueNumber > p.queueNumber) {
+    i++;
+  }
+  return i;
+}
+
 /// PayBirr - Pending Payment Model
 /// Firebase ሲገባ Firestore document ጋር mirror የሚያደርግ ውሂብ
 ///

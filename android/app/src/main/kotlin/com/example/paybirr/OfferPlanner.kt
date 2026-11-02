@@ -126,6 +126,12 @@ object OfferPlanner {
          */
         val showNames: List<String> = emptyList(),
         /**
+         * Owner 2026-11-02 (phone test): this offer shows first names — 2+ similar open payments
+         * ([showNames] non-empty) or ONE payment that fits 2+ open requests of one employee (he
+         * must know which customer paid without asking each one). Only on an open LAST_FOUR offer.
+         */
+        val nameThis: Boolean = false,
+        /**
          * Owner 2026-11-01 (§7l): earlier open offers sharing a request with this one AND the
          * same phone digits (P1 keeps them open). Both get `sameCode` so the employee is warned
          * that the digits alone cannot tell the two payments apart.
@@ -306,6 +312,10 @@ object OfferPlanner {
                 it.status == STATUS_OPEN && it.offerId !in review && it.candidateRequestIds.any { id -> id in validIds }
             }.map { it.offerId }
         }
+        // Owner 2026-11-02: one payment for 2+ equal open requests OF ONE EMPLOYEE shows the
+        // first name too (he must tell his own customers apart; nobody else needs it).
+        val oneEmployeeHasTwo = valid.groupingBy { it.employeeId }.eachCount().values.any { it >= 2 }
+        val nameThis = status == STATUS_OPEN && !oneTap && (showNames.isNotEmpty() || oneEmployeeHasTwo)
         // P1 kept (equal phone digits stay open), but never silently: flag the pair.
         val sameCodeIds = if (status != STATUS_OPEN || equalCodeNeedsReview(code)) {
             emptyList()
@@ -327,6 +337,7 @@ object OfferPlanner {
             counter = Counter(today, nextCount),
             reviewReason = reason,
             showNames = showNames,
+            nameThis = nameThis,
             sameCode = sameCodeIds,
             sameCodeKey = if (sameCodeIds.isEmpty()) null else (sameCodeIds + new.offerId).minOrNull(),
         )

@@ -18,7 +18,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.** If two issues look alike — both stay, linked through `Note`.
-2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-11-01** the highest used is `O91` (in this file), so the next free is **`O92`** · `S9` · `R8`. An existing number is never reused.
+2. A new issue → **the next free number**. Find it by scanning the highest number used in **both** `SIDE_TASKS.md` and [`QUICK_TASKS.md`](QUICK_TASKS.md) — never trust a number written in this rule. As of **2026-11-02** the highest used is `O92` (in this file), so the next free is **`O93`** · `S9` · `R8`. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` in this document are **not the same** as `S1-1`…`S2-10` (= Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md). Do not run a global find-and-replace.
 5. `O24` is **unused** (withdrawn 2026-10-11, unverified).
@@ -109,6 +109,8 @@
       **Owner decision 2026-10-20:** a bank payment below 10 birr (`PaymentEvent.minAmountMinor`) is **kept in the owner phone's local SQLite** (never silently dropped, Rule 6) but is **not uploaded, not shown to the employee and never matched** to a request (requests start at 10 birr). Today the sync worker tries to upload it and the server rejects it ("could not register on server" message seen earlier by the owner). Implement with Task 6 publication / `O3` (only matched payments are published) · `S2` · `O3`
 - [ ] **O91** 🟠 | Order: 91 | Found in: owner phone test 2026-10-31 (Step 4 / Task 6 part B, part 1 of §7l) | Date: 2026-11-01
       A payment left over after its request was confirmed by ANOTHER payment (two customers paid, only one request) can today only be verified if the offer already names another open request of the employee (the §7l result screen offers that); otherwise "call the owner". Linking it to a NEW request is a design change: (1) the owner phone does not watch claims, so it does not know the first request closed; (2) `candidateRequestIds` may never change (firestore.rules) — a new owner path "append one candidate" would have to check shop, employee, pending + live, amount + bank and the existing window `createdAt − 2 min ≤ paidAt ≤ expiresAt`; (3) that window means a new request only helps within ~2 minutes of the payment. Money/security rules change → owner decision, not built. Safe today: the payment stays open on the server and in the owner's phone list (never lost); the employee sees "⚠️ not verified — call the owner". → [STEP4-TASK6 §7l](STEP4-TASK6.md)
+- [ ] **O92** 🟠 | Order: 92 | Found in: Step 4 / Task 6 §7o (owner phone test 2026-11-02, point 5) | Date: 2026-11-02
+      ONE_TAP [❌ የእኔ አይደለም] sends the payment to owner review with ONE tap and no question (`offer_dialog.dart` `_reject`). §7o added [ዝጋ] and put ❌ on its own full-width row, which lowers mis-taps, but a single wrong tap still moves a real payment out of the employee's hands (the request keeps waiting; the customer must wait for the owner). Option: a short confirm ("ይህ ክፍያ የእርስዎ ደንበኛ አይደለም? ለባለቤቱ ይላካል") — UX/owner decision, not built → [STEP4-TASK6 §7o](STEP4-TASK6.md)
 
 ## 🟡 Low
 

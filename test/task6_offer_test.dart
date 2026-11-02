@@ -441,7 +441,7 @@ void main() {
     });
   });
 
-  group('§7n (owner 2026-11-01): verify window, D2 host, equal-digit groups, final cards', () {
+  group('§7n (owner 2026-11-01/11-02): verify window, one card per payment, equal-digit groups, queue order', () {
     // _pending(): created 2026-10-26 10:00 UTC → expires 10:05, + grace 10:07.
     Offer offerAt(String id, DateTime created, {List<String> requests = const ['r1'], String status = 'open',
         bool sameCode = false, String? key, int amount = 50000}) =>
@@ -478,14 +478,64 @@ void main() {
       expect(verifyUntil([offerAt('a', at(10, 4), status: 'owner_review')], p, at(10, 8)), isNull);
     });
 
-    test('D2: a card without its own payment verifies on the equal request covering most payments', () {
+    // Owner 2026-11-02 (phone test) replaces D2: cards lit ≤ open payments.
+    test('3 equal requests, 1 payment naming all three → ONE card lights (the oldest request)', () {
+      final r1 = _pending(id: 'r1', queue: 1), r2 = _pending(id: 'r2', queue: 2), r3 = _pending(id: 'r3', queue: 3);
+      final offers = [offerAt('a', at(10, 3), requests: const ['r1', 'r2', 'r3'])];
+      expect(assignOffersToRequests([r3, r2, r1], offers, at(10, 4)), {'r1': 'a'});
+    });
+
+    test('2 payments → 2 cards, 3 payments → 3 cards, each payment on one card only', () {
+      final rs = [for (var i = 1; i <= 3; i++) _pending(id: 'r$i', queue: i)];
+      const all = ['r1', 'r2', 'r3'];
+      final two = [offerAt('a', at(10, 3), requests: all), offerAt('b', at(10, 3), requests: all)];
+      final lit2 = assignOffersToRequests(rs, two, at(10, 4));
+      expect(lit2.keys.toSet(), {'r1', 'r2'});
+      expect(lit2.values.toSet(), {'a', 'b'});
+      final three = [...two, offerAt('c', at(10, 3), requests: all)];
+      final lit3 = assignOffersToRequests(rs, three, at(10, 4));
+      expect(lit3.length, 3);
+      expect(lit3.values.toSet(), {'a', 'b', 'c'});
+    });
+
+    test('a request made after the payment is not lit by that old payment', () {
       final r1 = _pending(id: 'r1', queue: 1), r2 = _pending(id: 'r2', queue: 2);
-      final other = _pending(id: 'r3', queue: 3, amountMinor: 60000);
       final offers = [offerAt('a', at(10, 3), requests: const ['r1'])];
-      expect(hostRequestFor(r2, [r1, other], offers, at(10, 4)), r1);
-      expect(hostRequestFor(r1, [r2], offers, at(10, 4)), isNull); // has its own
-      expect(hostRequestFor(other, [r1], offers, at(10, 4)), isNull); // other amount
-      expect(hostRequestFor(r2, [r1], const [], at(10, 4)), isNull);
+      expect(assignOffersToRequests([r1, r2], offers, at(10, 4)), {'r1': 'a'});
+      // r1 gone (cancelled / confirmed elsewhere): r2 cannot take a payment that does not name it.
+      expect(assignOffersToRequests([r2], offers, at(10, 4)), isEmpty);
+    });
+
+    test('an earlier request moves to its other payment so a later one gets a card too', () {
+      final r1 = _pending(id: 'r1', queue: 1), r2 = _pending(id: 'r2', queue: 2);
+      final offers = [
+        offerAt('a', at(10, 3), requests: const ['r1', 'r2']),
+        offerAt('b', at(10, 3), requests: const ['r1']),
+      ];
+      expect(assignOffersToRequests([r1, r2], offers, at(10, 4)), {'r1': 'b', 'r2': 'a'});
+    });
+
+    test('taken, reviewed, expired or other-amount payments light nothing', () {
+      final r1 = _pending(id: 'r1', queue: 1);
+      final other = _pending(id: 'r9', queue: 2, amountMinor: 60000);
+      expect(assignOffersToRequests([r1], [offerAt('a', at(10, 3), status: 'claimed')], at(10, 4)), isEmpty);
+      expect(assignOffersToRequests([r1], [offerAt('a', at(10, 3), status: 'owner_review')], at(10, 4)), isEmpty);
+      expect(assignOffersToRequests([r1], [offerAt('a', at(10, 3))], at(10, 14)), isEmpty); // window over
+      expect(
+        assignOffersToRequests([other], [offerAt('a', at(10, 3), requests: const ['r9'])], at(10, 4)),
+        isEmpty,
+      );
+    });
+
+    test('queue: open cards newest first, never behind a final card; numbers never change', () {
+      PendingPayment card(int n, {bool past = false}) =>
+          _pending(id: 'q$n', queue: n)..pastSince = past ? at(10, 1) : null;
+      final queue = [card(3), card(2), card(1), card(0, past: true)];
+      expect(activeInsertIndex(queue, card(4)), 0); // a new request: always in front
+      expect(activeInsertIndex([card(3), card(1), card(0, past: true)], card(2)), 1); // restored #2
+      expect(activeInsertIndex([card(0, past: true)], card(5)), 0);
+      expect(activeInsertIndex(<PendingPayment>[], card(1)), 0);
+      expect(activeInsertIndex([card(2), card(1)], card(0)), 2);
     });
 
     test('equal-digit warning only for 2+ OPEN payments of one group; a stale single flag warns nobody', () {

@@ -8,6 +8,7 @@ import com.example.paybirr.OfferPlanner.NewOffer
 import com.example.paybirr.OfferPlanner.Outcome
 import com.example.paybirr.OfferPlanner.RemoteRequest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -458,6 +459,41 @@ class OfferPlannerTest {
 
     @Test fun singlePaymentShowsNoNames() {
         assertTrue(plan().showNames.isEmpty())
+        assertFalse(plan().nameThis)
+    }
+
+    // ── Owner 2026-11-02 (phone test): one payment, 2+ equal requests of one employee ──────
+
+    @Test fun onePaymentForTwoRequestsOfOneEmployeeShowsItsName() {
+        val c3 = Candidate("r3", "e1")
+        val p = plan(
+            new = offer(candidates = listOf(c1, c3)),
+            requests = mapOf("r1" to req(c1), "r3" to req(c3)),
+        )
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode) // never name-only for 2 requests
+        assertTrue(p.showNames.isEmpty()) // no earlier offer to flag
+        assertTrue(p.nameThis)
+    }
+
+    @Test fun onePaymentForRequestsOfTwoEmployeesShowsNoName() {
+        val p = plan(new = offer(candidates = listOf(c1, c2)))
+        assertEquals(OfferPlanner.STATUS_OPEN, p.status)
+        assertFalse(p.nameThis)
+    }
+
+    @Test fun oneTapOrReviewNeverShowsTheNameFlag() {
+        assertEquals(OfferPlanner.MODE_ONE_TAP, plan().mode)
+        assertFalse(plan().nameThis)
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val ref = plan(
+            new = offer(code = refCode, candidates = listOf(c1, Candidate("r3", "e1"))),
+            index = idx,
+            existing = mapOf("old" to earlier(kind = OfferPlanner.KIND_REFERENCE, code = "8P")),
+            requests = mapOf("r1" to req(c1), "r3" to req(Candidate("r3", "e1"))),
+        )
+        assertEquals(OfferPlanner.STATUS_REVIEW, ref.status)
+        assertFalse(ref.nameThis)
     }
 
     @Test fun secondOpenPaymentForTheSameRequestShowsNamesOnBoth() {
@@ -466,6 +502,7 @@ class OfferPlannerTest {
         assertEquals(OfferPlanner.STATUS_OPEN, p.status)
         assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
         assertEquals(listOf("old"), p.showNames)
+        assertTrue(p.nameThis)
     }
 
     @Test fun earlierOneTapIsDowngradedAndShowsNamesToo() {

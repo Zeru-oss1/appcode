@@ -512,6 +512,36 @@ Base `e1bb761`. Diff `paybirr-verify-window-2026-11-01.diff`.
 
 **Built (📋 written, not run):** one state for card / dialog / listener / reminder (`_mayStillVerify`, `liveOffersFor`, `verifyUntil`, `claimableUntil`); dialog 1 s ticker ("verification time over" once, countdown "⏱️ ለማረጋገጥ የቀረው ጊዜ"); auto pop-up waits 300 ms; session cache of own entries + lock (no read per open); `sameCodeKey` group (warning only for 2+ open of one group, naming the rows); restart restores requests still verifiable and waits for the first offer snapshot before "expired"; past section ordering + caps.
 
+## 7o. Owner phone test of §7n — 6 points (2026-11-02, not run, not phone-tested)
+
+Base `08c1013` (= GitHub main = owner VS Code). Diff `paybirr-phone-fixes-2026-11-02.diff`. No `firestore.rules` change.
+
+**Owner decisions 2026-11-02 (replace earlier ones):**
+- **Replaces D2 (§7n):** cards that say "🔒 tap to verify" are never more than the open payments. 3 equal requests + 1 payment → 1 card (oldest request); 2 payments → 2 cards. A request made after a payment is not lit by that old payment. The other cards keep "waiting for payment".
+- **Widens the 2026-10-31 names rule (§7k):** a payer's first name is shown also when ONE payment fits 2+ equal open requests **of the same employee** (owner planner `nameThis`; employee shows it only when he has 2+ equal open requests). Another employee never gets it for that reason.
+- **Sequential confirmation in one pop-up:** after a confirmation the left-over rows stay in the pop-up with [አረጋግጥ · ጥያቄ #N]; each is confirmed there in turn (`#1 · 👤 name · ✅ ተረጋግጧል`), the queue card turns ✅ at once.
+- **Queue order:** open cards newest first (a new request always in front), final cards behind; numbers never change.
+- **Orange message on History/More:** only for a payment that arrives while there; closes as soon as Home is back.
+- **ONE_TAP:** [ዝጋ] added (asks "not verified = not paid" first); one full-width column: ✅ · ❌ · 📞 / ዝጋ.
+
+**Causes found (code, `08c1013`):**
+1. Back from background: `OfferService.sync()` never re-reads while `_sub != null`; the SDK reconnects on foreground (firebase-android-sdk PR #2763) but the app could not tell cached from server data, so a request whose time ended could expire from the pre-background list and stop the listener before a payment published meanwhile arrived. `_timersHeld` itself delays ≤ ~1 s (boot clock). ONE_TAP downgraded to LAST_FOUR while open said "close and tap again" and both payments were marked shown → no pop-up again (a real "skip").
+2. A payment names every equal request it fits (`PaymentMatcher.candidatesFor`), and D2 `hostRequestFor` lit the other equal cards too → 1 payment lit 3 cards. Names: owner `showNames` only for 2+ offers; employee `_namesShown` only for 2+ rows.
+3. `_insertActive` put a new card at the END of the open cards.
+4. `_updateAttention` cleared "seen" ids on Home → on History/More every waiting offer looked new; nothing closed the SnackBar on return.
+5. ONE_TAP had [ዝጋ] only when unusable.
+
+**Built (📋 written, not run):**
+- `offer_service.dart`: `snapshots(includeMetadataChanges: true)` → `hasFreshSnapshot` (server answered since (re)start, or 20 s passed); `refreshAfterResume` (≥ 5 s away, at most every 30 s): marks the list stale first, re-subscribes the SAME query (same `createdAt` cutoff → SDK resumes, unchanged offers cost no read), list on screen kept; paused listener only marked, next `sync()` restarts it; arrival-delay log (seconds only, no id/name/amount/code).
+- `employee_home_tab.dart`: `_afterResume` right after the clock is trusted (refresh → sync → pop-up at once); `_mayStillVerify` uses `hasFreshSnapshot`; `_litOffers` = `assignOffersToRequests` for card hint, time left, auto pop-up (lit cards only, oldest first); D2 host routing removed; `reopen` result (never a confirmation) reopens the code box; `checkRequest` reads the request the dialog names; `onConfirmed` → `_confirmFromDialog` (idempotent `_applyServerConfirm`); `activeInsertIndex`; orange message: Home records seen ids, `onVisible` + `hideCurrentSnackBar` (no `controller.close()` assert).
+- `offer_dialog.dart`: `assignOffersToRequests` (bipartite matching, free payment first, oldest request first); LAST_FOUR `_target` switches in place (`_continueOn` / `_backToRows`, entries + lock re-read, stale counter dropped); rows: confirmed / taken / [አረጋግጥ · #N] / "call owner"; no [አረጋግጥ] while locked; ONE_TAP layout + `_reopenAsCode`.
+- `OfferPlanner.kt` `nameThis`, `OfferPublisher.kt` flags when `nameThis`.
+- Tests (written, not run): `test/task6_offer_test.dart` (D2 test replaced: 1/2/3 payments → 1/2/3 cards, late request not lit, re-pairing, taken/review/expired/other amount, queue order); `OfferPlannerTest.kt` (`nameThis` one employee yes / two employees no / ONE_TAP + review no).
+
+**Review:** gpt-6-astra once (code + the `08c1013` rules diff). 3 findings, all accepted and fixed: (H) resume could trust the pre-background list and stop the listener → refresh runs before the open-request decision; (M) stale `_lastCounter` after a claim could fake a lock on the next request → dropped; (M) refresh with a new cutoff = new billable query → cutoff reused. Reviewer: no unpaid-approval / double-count path; `08c1013` rules keep candidate, employee, shop, offer `createdAt` and atomic code checks — no rules change needed. Then self re-review: closing the result view never reports a confirmation without an offer id.
+
+**Left / risks:** nothing run (owner order); the 0.5–1 s target holds only with data already on the phone or a good network; owner-phone delay (WorkManager/Doze) unchanged — see log `offer_arrival delay_s` to tell which phone is late; FCM stays V2 (O81). `firestore.rules` comment on `offerHints` still says "2+ similar payments" (behaviour unchanged, comment only — next rules change).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
@@ -522,5 +552,7 @@ Base `e1bb761`. Diff `paybirr-verify-window-2026-11-01.diff`.
 ## 5. Files
 
 🆕 `.kiro/work/STEP4-TASK6.md` — this document. No code changed.
+
+§7o (2026-11-02): ✏️ `lib/services/offer_service.dart`, `lib/employee_screens/employee_main_screen/{employee_home_tab,offer_dialog,pending_payment}.dart`, `OfferPlanner.kt`, `OfferPublisher.kt`, `OfferPlannerTest.kt`, `test/task6_offer_test.dart`.
 
 v6 (2026-10-25): ✏️ `PaymentMatcher.kt`, `PaymentMatchRunner.kt`, `NativePaymentDatabase.kt`, `PaymentMatcherTest.kt`, `firestore.rules`, `test/firestore_payment_requests/payment-requests-rules.test.cjs`, `lib/models/payment_request.dart`, `lib/services/payment_request_service.dart`, `lib/employee_screens/employee_main_screen/{pending_payment,pending_payment_card,employee_home_tab,payment_input_section}.dart`, `test/task2_models_and_entitlements_test.dart`, `test/task4_employee_request_form_test.dart`.

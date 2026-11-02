@@ -12,7 +12,9 @@ import '../models/payment_request.dart';
 /// - One listener, only while the employee has an open request: offers naming
 ///   him, created in the last [window], newest first, at most [listLimit].
 ///   Kept while the app is in the background; re-subscribed only when the
-///   list is full and older than [refreshEvery] (2026-11-01, see [sync]). `onError` clears the offers (fail closed:
+///   list is full and older than [refreshEvery] (2026-11-01, see [sync]), and
+///   once when the app comes back from the background (2026-11-02, see
+///   [refreshAfterResume]). `onError` clears the offers (fail closed:
 ///   no card) and retries after [_retryAfterError], at most [_maxErrors] times
 ///   for the same open requests.
 /// - A [ChangeNotifier]: an open offer dialog follows live changes (Q3
@@ -85,6 +87,33 @@ class OfferService extends ChangeNotifier {
   /// really means "no offer", not "not loaded yet".
   bool get hasSnapshot => _hasSnapshot;
 
+  // 2026-11-02: after a (re)start the first snapshot usually comes from the
+  // phone's cache — maybe from before the background. Until the server has
+  // answered once (bounded by [freshWaitMax]: offline it falls back to the
+  // old behaviour) no request is called "over" from that list.
+  bool _awaitingServer = false;
+  final Stopwatch _sinceAwait = Stopwatch(); // since the server answer is awaited
+  final Stopwatch _sinceListen = Stopwatch(); // since the listener (re)started
+  // The query's lower createdAt bound: a resume refresh reuses it, so the SDK
+  // resumes the same query (only changes are read) instead of a new one.
+  Timestamp? _cutoff;
+  static const Duration freshWaitMax = Duration(seconds: 20);
+  // Back from the background: one re-subscribe at most this often (reads).
+  static const Duration resumeRefreshEvery = Duration(seconds: 30);
+  final Stopwatch _sinceResumeRefresh = Stopwatch();
+
+  /// Data the screen may trust for "no payment came": loaded, and either the
+  /// server answered since the listener (re)started or [freshWaitMax] passed.
+  bool get hasFreshSnapshot =>
+      _hasSnapshot && !(_awaitingServer && _sinceAwait.elapsed < freshWaitMax);
+
+  void _awaitServer() {
+    _awaitingServer = true;
+    _sinceAwait
+      ..reset()
+      ..start();
+  }
+
   /// Saved entries of [requestId] known from this session, or null.
   List<String?>? cachedAttempts(String requestId) => _attemptsCache[requestId];
 
@@ -128,10 +157,10 @@ class OfferService extends ChangeNotifier {
   /// Starts, keeps or refreshes the listener; pauses it when nothing is open.
   ///
   /// Owner 2026-11-01 (§7l, reads): the query depends only on shop + user,
-  /// so a new request, a tab switch or coming back from the background never
-  /// re-reads it. It is re-subscribed (≤ 10 reads) only when the list is
-  /// full and older than [refreshEvery] (to drop old offers), or after an
-  /// error. Another shop/user → everything is cleared first.
+  /// so a new request or a tab switch never re-reads it (coming back from the
+  /// background: [refreshAfterResume]). It is re-subscribed (≤ 10 reads) only
+  /// when the list is full and older than [refreshEvery] (to drop old
+  /// offers), or after an error. Another shop/user → everything is cleared first.
   void sync({
     required String businessId,
     required String uid,
@@ -176,6 +205,39 @@ class OfferService extends ChangeNotifier {
   // Shop + user whose data (offers, names) this service holds.
   String? _scopeKey;
 
+  /// 2026-11-02 (phone test): back from the calculator / another app. The SDK
+  /// reconnects by itself but says nothing when the server answers, and a
+  /// payment published meanwhile could arrive late. One re-subscribe of the
+  /// SAME query (the list on screen stays — no flash; the SDK resumes it, so
+  /// unchanged offers cost no read) makes the server answer at once.
+  ///
+  /// Call BEFORE the screen decides which requests are still open: the list
+  /// from before the background is not trusted for "no payment came" until
+  /// the server answered (review 2026-11-02: otherwise a request could end
+  /// and stop the listener before a payment published meanwhile arrives).
+  /// A listener paused while away is only marked; the next sync() restarts it.
+  void refreshAfterResume({required DateTime serverNow}) {
+    if (!_hasSnapshot || _scopeKey == null) return; // nothing loaded: already waiting
+    if (_sinceResumeRefresh.isRunning && _sinceResumeRefresh.elapsed < resumeRefreshEvery) {
+      return; // refreshed moments ago: that list is recent
+    }
+    _sinceResumeRefresh
+      ..reset()
+      ..start();
+    final key = _key;
+    if (_sub == null || key == null) {
+      // Paused while away: the next sync() starts a new listener.
+      _awaitServer();
+      return;
+    }
+    if (key != _scopeKey) return;
+    // Just (re)started: already asking the server.
+    if (_sinceListen.elapsed < const Duration(seconds: 2)) return;
+    final cut = key.indexOf('|');
+    if (cut <= 0) return;
+    _listen(key.substring(0, cut), key.substring(cut + 1), serverNow, key, resume: true);
+  }
+
   /// No open request, or long in the background: the listener stops (no
   /// reads, no socket) but offers and names stay for the same shop + user —
   /// a result screen or the next request never flashes "ደንበኛ" / empty.
@@ -187,27 +249,42 @@ class OfferService extends ChangeNotifier {
     _failedAt = null;
   }
 
-  void _listen(String businessId, String uid, DateTime serverNow, String key) {
+  void _listen(
+    String businessId,
+    String uid,
+    DateTime serverNow,
+    String key, {
+    bool resume = false,
+  }) {
     _sub?.cancel();
     _sub = null;
     _key = key;
-    _startedAt = serverNow;
     _failedAt = null;
-    _hasSnapshot = false;
+    // A resume refresh keeps the list it shows, the same query (cutoff) and
+    // the window-refresh timer ([refreshEvery] still drops old offers).
+    final cutoff = resume ? _cutoff : null;
+    if (!resume || cutoff == null) {
+      _startedAt = serverNow;
+      _hasSnapshot = false;
+      _cutoff = Timestamp.fromDate(serverNow.subtract(window));
+    }
+    _awaitServer();
+    _sinceListen
+      ..reset()
+      ..start();
     try {
       final query = _business(businessId)
           .collection('offers')
           .where('candidateEmployeeIds', arrayContains: uid)
-          .where(
-            'createdAt',
-            isGreaterThanOrEqualTo: Timestamp.fromDate(
-              serverNow.subtract(window),
-            ),
-          )
+          .where('createdAt', isGreaterThanOrEqualTo: _cutoff)
           .orderBy('createdAt', descending: true)
           .limit(listLimit);
-      _sub = query.snapshots().listen(
+      // Metadata changes too: the only way to hear "the server answered" when
+      // no offer changed (no extra reads).
+      _sub = query.snapshots(includeMetadataChanges: true).listen(
         (snap) {
+          final fromServer = !snap.metadata.isFromCache;
+          if (fromServer && _hasSnapshot) _logArrivals(snap);
           _offers = snap.docs
               .map((d) => Offer.fromMap(d.id, d.data()))
               .whereType<Offer>()
@@ -217,6 +294,10 @@ class OfferService extends ChangeNotifier {
           _oldestListed = last is Timestamp ? last.toDate() : null;
           _errors = 0;
           _hasSnapshot = true;
+          if (fromServer && _awaitingServer) {
+            _awaitingServer = false;
+            debugPrint('[OfferService] server answered after_ms=${_sinceAwait.elapsedMilliseconds}');
+          }
           _notify();
         },
         onError: (Object e) {
@@ -236,6 +317,25 @@ class OfferService extends ChangeNotifier {
     _failedAt = DateTime.now();
     _errors++;
     _clear();
+  }
+
+  /// Phone-test aid (2026-11-02): how long after the owner phone published a
+  /// payment it reached this phone. Seconds only — never an id, code, name or
+  /// amount. Phone clocks differ, so it is approximate.
+  void _logArrivals(QuerySnapshot<Map<String, dynamic>> snap) {
+    try {
+      final now = DateTime.now();
+      for (final c in snap.docChanges) {
+        if (c.type != DocumentChangeType.added) continue;
+        final created = c.doc.data()?['createdAt'];
+        if (created is! Timestamp) continue;
+        debugPrint(
+          '[OfferService] offer_arrival delay_s=${now.difference(created.toDate()).inSeconds}',
+        );
+      }
+    } catch (e) {
+      debugPrint('[OfferService] arrival log failed: ${e.runtimeType}');
+    }
   }
 
   void _notify() {
@@ -261,6 +361,11 @@ class OfferService extends ChangeNotifier {
     _attemptsCache.clear();
     _counterKnownDay = null;
     _hasSnapshot = false;
+    _awaitingServer = false;
+    _cutoff = null;
+    _sinceResumeRefresh
+      ..stop()
+      ..reset();
     _scopeKey = null;
     _idsKey = null;
     _key = null;

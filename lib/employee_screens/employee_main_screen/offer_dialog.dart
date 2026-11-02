@@ -101,33 +101,55 @@ DateTime? verifyUntil(List<Offer> offers, PendingPayment p, DateTime now) {
   return end;
 }
 
-/// D2 (owner 2026-11-01): a payment for one of two equal requests (same
-/// shop, amount, bank) may name only the earlier one. The other card shows
-/// "verify" too and opens the request that covers the most open payments.
-/// Null when [p] has its own open payments, or no equal request has any.
-PendingPayment? hostRequestFor(
-  PendingPayment p,
-  Iterable<PendingPayment> liveRequests,
+/// Owner 2026-11-02 (phone test; replaces D2 "both equal cards say verify"):
+/// one open payment lights ONE card. A payment names every equal request
+/// (same amount + bank) it fits, so 3 equal requests and 1 payment must not
+/// look like 3 paid customers. Each verifiable payment is given to at most
+/// one of the requests it names — oldest request and earliest payment first,
+/// as many cards as there are payments. Display only: the rules still decide
+/// every claim. Returns request id → offer id for the cards that may say
+/// "verify"; the others keep waiting.
+Map<String, String> assignOffersToRequests(
+  Iterable<PendingPayment> openRequests,
   List<Offer> offers,
   DateTime now,
 ) {
-  if (liveOffersFor(offers, p, now).any((o) => o.isOpen)) return null;
-  PendingPayment? best;
-  var bestCount = 0;
-  for (final q in liveRequests) {
-    if (q.id == p.id ||
-        q.businessId != p.businessId ||
-        q.amountMinor != p.amountMinor ||
-        q.bank != p.bank) {
-      continue;
+  final requests = List<PendingPayment>.of(openRequests)
+    ..sort((a, b) => a.queueNumber.compareTo(b.queueNumber));
+  final options = <String, List<String>>{
+    for (final p in requests)
+      p.id: [
+        for (final o in numberedOffers(liveOffersFor(offers, p, now).where((o) => o.isOpen).toList()))
+          o.id,
+      ],
+  };
+  final holderOf = <String, String>{}; // offer id → request id
+  // Augmenting path (Kuhn): an earlier request may move to another of its
+  // payments so a later one gets a card too. A few requests × ≤ 10 offers.
+  bool place(String requestId, Set<String> tried) {
+    final mine = options[requestId]!;
+    // A free payment first (earliest), so nobody moves without need.
+    for (final offerId in mine) {
+      if (!holderOf.containsKey(offerId) && tried.add(offerId)) {
+        holderOf[offerId] = requestId;
+        return true;
+      }
     }
-    final n = liveOffersFor(offers, q, now).where((o) => o.isOpen).length;
-    if (n > bestCount) {
-      best = q;
-      bestCount = n;
+    for (final offerId in mine) {
+      if (!tried.add(offerId)) continue;
+      final holder = holderOf[offerId];
+      if (holder != null && place(holder, tried)) {
+        holderOf[offerId] = requestId;
+        return true;
+      }
     }
+    return false;
   }
-  return best;
+
+  for (final p in requests) {
+    place(p.id, <String>{});
+  }
+  return {for (final e in holderOf.entries) e.value: e.key};
 }
 
 /// Equal-digit groups among the listed OPEN offers (row numbers, 1-based):
@@ -177,7 +199,8 @@ class OfferDialogResult {
     this.payerName,
     this.offerId,
     this.checkRequest = false,
-    this.continueRequestId,
+    this.requestId,
+    this.reopen = false,
     this.preferOfferId,
   });
 
@@ -185,9 +208,13 @@ class OfferDialogResult {
   /// earlier tap may have confirmed it, answer lost): the caller reads it.
   final bool checkRequest;
 
-  /// Owner 2026-11-01: after this confirmation, verify a left-over payment
-  /// for another open request of the employee ([preferOfferId] first).
-  final String? continueRequestId;
+  /// Which request [checkRequest] means (null = the one the dialog opened on).
+  final String? requestId;
+
+  /// 2026-11-02: the ONE_TAP payment became LAST_FOUR while the name check
+  /// was open (a second equal payment came). NOT a confirmation: the caller
+  /// opens the code box for the same request ([preferOfferId] first).
+  final bool reopen;
   final String? preferOfferId;
 
   /// Only from a ONE_TAP check (its full name was already on screen).
@@ -198,9 +225,11 @@ class OfferDialogResult {
   final String? offerId;
 }
 
-/// Returns a result only when the server confirmed the claim. Both dialogs
-/// follow [service] live (review B2-2): a downgraded, reviewed or vanished
-/// offer is never acted on from a stale snapshot.
+/// Returns a result only when the server confirmed the claim (or [reopen] /
+/// [checkRequest]). Both dialogs follow [service] live (review B2-2): a
+/// downgraded, reviewed or vanished offer is never acted on from a stale
+/// snapshot. [onConfirmed] reports each confirmation the dialog stays open
+/// after (the queue card turns ✅ at once, owner 2026-11-02).
 Future<OfferDialogResult?> showOfferDialog({
   required BuildContext context,
   required PendingPayment payment,
@@ -211,8 +240,8 @@ Future<OfferDialogResult?> showOfferDialog({
   required VoidCallback onCallOwner,
   required List<PendingPayment> Function() otherOpenRequests,
   String? preferOfferId,
-  PendingPayment? openedFrom,
-  void Function(VerificationFailReason reason)? onVerificationFailed,
+  void Function(PendingPayment request, VerificationFailReason reason)? onVerificationFailed,
+  void Function(PendingPayment request, String? offerId)? onConfirmed,
 }) {
   final open = offers.where((o) => o.isOpen).toList();
   if (open.isEmpty) return Future.value(null);
@@ -228,7 +257,6 @@ Future<OfferDialogResult?> showOfferDialog({
             service: service,
             serverNow: serverNow,
             onCallOwner: onCallOwner,
-            openedFrom: openedFrom,
           )
         : _LastFourDialog(
             payment: payment,
@@ -238,8 +266,8 @@ Future<OfferDialogResult?> showOfferDialog({
             onCallOwner: onCallOwner,
             otherOpenRequests: otherOpenRequests,
             preferOfferId: preferOfferId,
-            openedFrom: openedFrom,
             onVerificationFailed: onVerificationFailed,
+            onConfirmed: onConfirmed,
           ),
   );
 }
@@ -252,25 +280,11 @@ String _paidAtLine(Offer? o, bool isAmharic) {
   return isAmharic ? 'ክፍያ የደረሰበት ሰዓት፦ $hh:$mm' : 'Paid at $hh:$mm';
 }
 
-Widget _title(PendingPayment p, bool isAmharic, [PendingPayment? openedFrom]) => Column(
-  mainAxisSize: MainAxisSize.min,
-  crossAxisAlignment: CrossAxisAlignment.start,
-  children: [
-    Text(
-      offerRequestLine(p, isAmharic),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-    ),
-    // D2: opened from an equal request's card — say where it is confirmed.
-    if (openedFrom != null && openedFrom.id != p.id)
-      Text(
-        isAmharic
-            ? 'ከጥያቄ #${openedFrom.queueNumber} የተከፈተ · ክፍያው በጥያቄ #${p.queueNumber} ላይ ይረጋገጣል (ተመሳሳይ መጠንና ባንክ)'
-            : 'Opened from request #${openedFrom.queueNumber} · confirmed on request #${p.queueNumber} (same amount and bank)',
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.greyDark),
-      ),
-  ],
+Widget _title(PendingPayment p, bool isAmharic) => Text(
+  offerRequestLine(p, isAmharic),
+  maxLines: 1,
+  overflow: TextOverflow.ellipsis,
+  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
 );
 
 /// The server already confirmed this request (e.g. the owner's late-SMS
@@ -287,7 +301,6 @@ class _OneTapDialog extends StatefulWidget {
     required this.service,
     required this.serverNow,
     required this.onCallOwner,
-    this.openedFrom,
   });
 
   final PendingPayment payment;
@@ -296,7 +309,6 @@ class _OneTapDialog extends StatefulWidget {
   final OfferService service;
   final DateTime Function() serverNow;
   final VoidCallback onCallOwner;
-  final PendingPayment? openedFrom;
 
   @override
   State<_OneTapDialog> createState() => _OneTapDialogState();
@@ -350,7 +362,25 @@ class _OneTapDialogState extends State<_OneTapDialog> {
       _pop(const OfferDialogResult());
       return;
     }
+    if (!_busy && _reopenAsCode()) return;
     setState(() {});
+  }
+
+  /// 2026-11-02 (phone test): a second equal payment turned this ONE_TAP
+  /// into LAST_FOUR while the name check was open. Saying "close and tap the
+  /// card again" lost it (both payments were marked shown): the caller opens
+  /// the code box for the same request at once instead. Not a confirmation.
+  bool _reopenAsCode() {
+    final o = _live;
+    if (o == null ||
+        !o.isOpen ||
+        o.mode != OfferMode.lastFour ||
+        !offerClaimableAt(o, widget.payment, widget.serverNow()) ||
+        !widget.service.listCompleteFor(widget.payment.createdAt)) {
+      return false;
+    }
+    _pop(OfferDialogResult(reopen: true, preferOfferId: widget.offerId));
+    return true;
   }
 
   void _pop([OfferDialogResult? result]) {
@@ -380,6 +410,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
       _pop(OfferDialogResult(payerName: name, offerId: widget.offerId));
       return;
     }
+    if (outcome != OfferClaimOutcome.failed && _reopenAsCode()) return;
     final am = widget.isAmharic;
     setState(() {
       _busy = false;
@@ -464,7 +495,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
       child: AlertDialog(
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: _title(widget.payment, am, widget.openedFrom),
+        title: _title(widget.payment, am),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -499,35 +530,66 @@ class _OneTapDialogState extends State<_OneTapDialog> {
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: _busy ? null : widget.onCallOwner,
-            child: Text(am ? '📞 ባለቤቱ' : '📞 Owner'),
-          ),
-          if (usable) ...[
-            TextButton(
-              key: const ValueKey('offer_one_tap_reject'),
-              onPressed: _busy ? null : _reject,
-              child: Text(
-                am ? '❌ የእኔ አይደለም' : '❌ Not mine',
-                style: const TextStyle(color: AppColors.error),
-              ),
-            ),
-            ElevatedButton(
-              key: const ValueKey('offer_one_tap_confirm'),
-              onPressed: _busy ? null : _confirm,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.blue,
-                foregroundColor: AppColors.white,
-              ),
-              child: Text(am ? '✅ አረጋግጥ' : '✅ Confirm'),
-            ),
-          ] else
-            TextButton(
-              onPressed: _busy ? null : () => _pop(),
-              child: Text(am ? 'ዝጋ' : 'Close'),
-            ),
-        ],
+        // 2026-11-02 (phone test): [ዝጋ] was missing, so "close for a moment"
+        // meant touching [❌]. One column, full width (small screens, large
+        // font): ✅ on top, ❌ alone below, then 📞 and ዝጋ. ዝጋ/Back asks first
+        // ("not verified = not paid"); closing never cancels or confirms.
+        actions: usable
+            ? [
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ElevatedButton(
+                      key: const ValueKey('offer_one_tap_confirm'),
+                      onPressed: _busy ? null : _confirm,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.blue,
+                        foregroundColor: AppColors.white,
+                      ),
+                      child: Text(am ? '✅ አረጋግጥ' : '✅ Confirm'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      key: const ValueKey('offer_one_tap_reject'),
+                      onPressed: _busy ? null : _reject,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                        side: const BorderSide(color: AppColors.error),
+                      ),
+                      child: Text(am ? '❌ የእኔ አይደለም' : '❌ Not mine'),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton(
+                            onPressed: _busy ? null : widget.onCallOwner,
+                            child: Text(am ? '📞 ባለቤቱ' : '📞 Owner'),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton(
+                            key: const ValueKey('offer_one_tap_close'),
+                            onPressed: _busy ? null : () => unawaited(_requestClose()),
+                            child: Text(am ? 'ዝጋ' : 'Close'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: _busy ? null : widget.onCallOwner,
+                  child: Text(am ? '📞 ባለቤቱ' : '📞 Owner'),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => _pop(),
+                  child: Text(am ? 'ዝጋ' : 'Close'),
+                ),
+              ],
       ),
     );
   }
@@ -606,11 +668,16 @@ class _PendingClaim {
 
 /// Owner 2026-11-01 (§7l): after a confirmation while other payments were
 /// open — each row keeps its own result; nothing else disappears with it.
+/// 2026-11-02: left-over rows are confirmed here too, one by one.
 class _ResultView {
-  const _ResultView(this.claimedId, this.rows, this.names);
-  final String claimedId;
-  final List<Offer> rows; // numbered snapshot, taken before the claim
-  final Map<String, String> names; // first names read before the claim
+  _ResultView(this.rows, this.names);
+  final List<Offer> rows; // numbered snapshot, taken before the first claim
+  final Map<String, String> names; // first names read before each claim
+  // offer id → the request it confirmed in this pop-up (server said yes)
+  final Map<String, PendingPayment> confirmed = {};
+
+  String? confirmedFor(String requestId) =>
+      confirmed.entries.where((e) => e.value.id == requestId).firstOrNull?.key;
 }
 
 /// Owner 2026-10-31 (§7k): one open payment → straight to the code box;
@@ -626,8 +693,8 @@ class _LastFourDialog extends StatefulWidget {
     required this.onCallOwner,
     required this.otherOpenRequests,
     this.preferOfferId,
-    this.openedFrom,
     this.onVerificationFailed,
+    this.onConfirmed,
   });
 
   final PendingPayment payment;
@@ -635,15 +702,17 @@ class _LastFourDialog extends StatefulWidget {
   final OfferService service;
   final DateTime Function() serverNow;
   final VoidCallback onCallOwner;
-  final PendingPayment? openedFrom;
 
-  /// The employee's other open requests (for a payment left over after a
-  /// confirmation that already names one of them).
+  /// The employee's open requests (for a payment left over after a
+  /// confirmation that also names another of them).
   final List<PendingPayment> Function() otherOpenRequests;
   final String? preferOfferId;
 
-  /// No entry can verify this request any more (tries used up or locked).
-  final void Function(VerificationFailReason reason)? onVerificationFailed;
+  /// No entry can verify [request] any more (tries used up or locked).
+  final void Function(PendingPayment request, VerificationFailReason reason)? onVerificationFailed;
+
+  /// The server confirmed [request] and this dialog stays open (more rows).
+  final void Function(PendingPayment request, String? offerId)? onConfirmed;
 
   @override
   State<_LastFourDialog> createState() => _LastFourDialogState();
@@ -653,6 +722,12 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   static const Duration _slowAfter = Duration(seconds: 4);
 
   final TextEditingController _controller = TextEditingController();
+  // Owner 2026-11-02: the request being verified now. Starts as the card's;
+  // after a confirmation a left-over row is verified here for another equal
+  // request, in this same pop-up (rows turn ✅ one by one).
+  late PendingPayment _target = widget.payment;
+  // A left-over row's code box is open (Back / [← ዝርዝር] returns to the rows).
+  bool _continuing = false;
   bool _busy = false;
   bool _closed = false;
   bool _askingClose = false;
@@ -675,7 +750,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   int get _entriesLeft => _saved.where((a) => a == null).length;
 
   /// Open LAST_FOUR payments for this request, newest first, whatever the time.
-  List<Offer> get _openAll => offersForRequest(widget.service.offers, widget.payment)
+  List<Offer> get _openAll => offersForRequest(widget.service.offers, _target)
       .where((o) => o.isOpen && o.mode == OfferMode.lastFour)
       .toList(growable: false);
 
@@ -683,7 +758,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   /// offer's own 10-minute window) — the rules accept exactly these.
   List<Offer> get _open {
     final now = widget.serverNow();
-    return _openAll.where((o) => offerClaimableAt(o, widget.payment, now)).toList(growable: false);
+    return _openAll.where((o) => offerClaimableAt(o, _target, now)).toList(growable: false);
   }
 
   Timer? _ticker;
@@ -691,7 +766,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   /// Every second: countdown, and the verify window ending while open is
   /// said once ("time over") — never a flash to "no payment" and back.
   void _onTick() {
-    if (!mounted || _closed || _result != null || _done || _locked) return;
+    if (!mounted || _closed || (_result != null && !_continuing) || _done || _locked) return;
     if (!_busy && _openAll.isNotEmpty && _open.isEmpty) {
       _expired();
       return;
@@ -700,7 +775,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   }
 
   /// O89 (2026-11-01): only when a payment for THIS request may be missing.
-  bool get _listIncomplete => !widget.service.listCompleteFor(widget.payment.createdAt);
+  bool get _listIncomplete => !widget.service.listCompleteFor(_target.createdAt);
 
   bool get _blocked => _listIncomplete || _open.isEmpty;
 
@@ -714,8 +789,19 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   bool get _showList =>
       !_done && !_blocked && !_needsReconcile && _selected == null && _open.length > 1;
 
-  /// Names only where they must be told apart (owner 2026-10-31).
-  bool get _namesShown => _open.length > 1;
+  /// Names where payments must be told apart (owner 2026-10-31), and — owner
+  /// 2026-11-02 — where one payment fits 2+ of HIS equal open requests (the
+  /// owner phone then sets showNames): he need not ask every customer.
+  bool get _namesShown {
+    final open = _open;
+    if (open.length > 1) return true;
+    if (!open.any((o) => o.showNames)) return false;
+    final equal = widget
+        .otherOpenRequests()
+        .where((r) => r.amountMinor == _target.amountMinor && r.bank == _target.bank)
+        .length;
+    return equal >= 2;
+  }
 
   String _nameOf(Offer o) =>
       widget.service.hintFor(o.id) ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer');
@@ -749,11 +835,11 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     if (!mounted || _closed) return;
     if (_result != null) {
       // A payment arriving now joins the list below: read its name if allowed.
-      widget.service.loadHints(businessId: widget.payment.businessId, offers: _open);
+      widget.service.loadHints(businessId: _target.businessId, offers: _open);
       setState(() {});
       return;
     }
-    if (!_busy && _claimedForRequest(widget.service, widget.payment)) {
+    if (!_busy && _claimedForRequest(widget.service, _target)) {
       _pop(const OfferDialogResult());
       return;
     }
@@ -763,7 +849,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
 
   void _loadNames() {
     if (!_namesShown) return;
-    widget.service.loadHints(businessId: widget.payment.businessId, offers: _open);
+    widget.service.loadHints(businessId: _target.businessId, offers: _open);
   }
 
   void _pop([OfferDialogResult? result]) {
@@ -787,11 +873,18 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   }
 
   /// [ዝጋ] / Back: asks first while a payment is still open and not locked.
+  /// In a left-over row's code box Back returns to the rows instead.
   Future<void> _requestClose() async {
     if (_closed || _busy || _askingClose) return;
+    if (_continuing) {
+      _backToRows();
+      return;
+    }
     final result = _result;
     if (result != null) {
-      _pop(OfferDialogResult(offerId: result.claimedId));
+      // Each confirmation was already reported; without an id, report none.
+      final id = result.confirmedFor(widget.payment.id);
+      _pop(id == null ? null : OfferDialogResult(offerId: id));
       return;
     }
     final warn = !_done && !_locked && !_blocked && !_needsReconcile;
@@ -805,11 +898,49 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     if (leave && mounted) _pop();
   }
 
+  /// Owner 2026-11-02: verify a left-over row for [next] (an equal open
+  /// request it names) right here — its own saved entries and tries are read
+  /// first; nothing is confirmed until [✅ አረጋግጥ] and the server's yes.
+  void _continueOn(Offer row, PendingPayment next) {
+    if (_busy || _closed) return;
+    setState(() {
+      _target = next;
+      _continuing = true;
+      _selectedId = row.id;
+      _saved = List<String?>.filled(OfferService.maxEntriesPerRequest, null);
+      // Review 2026-11-02: the counter seen before the last claim is stale
+      // (a claim refunds the right entry) — never a lock from it.
+      _lastCounter = null;
+      _pendingClaim = null;
+      _needsReconcile = false;
+      _done = false;
+      _message = null;
+      _controller.clear();
+    });
+    _loadNames();
+    unawaited(_reconcile());
+  }
+
+  void _backToRows() {
+    if (!mounted || _closed) return;
+    setState(() {
+      _target = widget.payment;
+      _busy = false;
+      _continuing = false;
+      _selectedId = null;
+      _pendingClaim = null;
+      _needsReconcile = false;
+      _done = false;
+      _message = null;
+      _controller.clear();
+    });
+  }
+
   /// Reads the request (closed? saved entries?) and the lock, together.
   /// Never claims by itself (owner 2026-10-31): only [✅ አረጋግጥ] does.
   /// §7n: both are known from earlier in this session → no read, no wait.
   Future<void> _reconcile() async {
-    final cached = widget.service.cachedAttempts(widget.payment.id);
+    final cached = widget.service.cachedAttempts(_target.id);
     final now = widget.serverNow();
     if (cached != null && widget.service.lockKnownOn(now)) {
       _saved = cached;
@@ -826,11 +957,11 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       _message = null;
     });
     final readFuture = widget.service.readEntries(
-      businessId: widget.payment.businessId,
-      requestId: widget.payment.id,
+      businessId: _target.businessId,
+      requestId: _target.id,
     );
     final lockedFuture = widget.service.readLockedToday(
-      businessId: widget.payment.businessId,
+      businessId: _target.businessId,
       serverNow: widget.serverNow(),
     );
     final read = await readFuture;
@@ -848,7 +979,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     _needsReconcile = false;
     if (!read.pending) {
       // Maybe confirmed by an earlier tap whose answer was lost: the caller checks.
-      _pop(const OfferDialogResult(checkRequest: true));
+      _pop(OfferDialogResult(checkRequest: true, requestId: _target.id));
       return;
     }
     _saved = read.attempts;
@@ -865,7 +996,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   /// server keeps the lock: reopening the app never lifts it.
   void _lockedOut() {
     widget.service.markEntryLocked(widget.serverNow());
-    widget.onVerificationFailed?.call(VerificationFailReason.locked);
+    widget.onVerificationFailed?.call(_target, VerificationFailReason.locked);
     _controller.clear();
     _locked = true;
     _finish(
@@ -919,8 +1050,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     });
     _startChecking();
     final saved = await widget.service.enterCode(
-      businessId: widget.payment.businessId,
-      requestId: widget.payment.id,
+      businessId: _target.businessId,
+      requestId: _target.id,
       entry: entry,
       serverNow: widget.serverNow(),
       forOffer: _entryOffer(chosen, kind),
@@ -942,7 +1073,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       case OfferEntryOutcome.noAttemptsLeft:
         _noTriesLeft();
       case OfferEntryOutcome.closed:
-        _pop(const OfferDialogResult(checkRequest: true));
+        _pop(OfferDialogResult(checkRequest: true, requestId: _target.id));
       case OfferEntryOutcome.expired:
         _expired();
       case OfferEntryOutcome.refused:
@@ -982,7 +1113,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
 
   Future<void> _afterEntryRefused() async {
     final locked = await widget.service.readLockedToday(
-      businessId: widget.payment.businessId,
+      businessId: _target.businessId,
       serverNow: widget.serverNow(),
     );
     if (!mounted) return;
@@ -1014,8 +1145,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   Future<void> _afterEntryFailure(String entry) async {
     final am = widget.isAmharic;
     final read = await widget.service.readEntries(
-      businessId: widget.payment.businessId,
-      requestId: widget.payment.id,
+      businessId: _target.businessId,
+      requestId: _target.id,
     );
     if (!mounted) return;
     if (read == null) {
@@ -1029,7 +1160,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       return;
     }
     if (!read.pending) {
-      _pop(const OfferDialogResult(checkRequest: true));
+      _pop(OfferDialogResult(checkRequest: true, requestId: _target.id));
       return;
     }
     _saved = read.attempts;
@@ -1081,8 +1212,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     });
     _startChecking();
     final result = await widget.service.claimWithEntry(
-      businessId: widget.payment.businessId,
-      requestId: widget.payment.id,
+      businessId: _target.businessId,
+      requestId: _target.id,
       entryNumber: pending.entryNumber,
       targets: targets,
       serverNow: widget.serverNow(),
@@ -1094,19 +1225,34 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     switch (result.outcome) {
       case OfferClaimOutcome.claimed:
         final claimedId = result.offerId;
+        _lastCounter = null; // refunded by this claim: no longer the server's
+        final view = _result;
+        if (view != null) {
+          // A left-over row, confirmed for [_target] in this same pop-up.
+          if (claimedId != null) {
+            view.confirmed[claimedId] = _target;
+            final name = widget.service.hintFor(claimedId);
+            if (name != null) view.names[claimedId] = name;
+          }
+          widget.onConfirmed?.call(_target, claimedId);
+          _backToRows();
+          return;
+        }
         final others = snapshot.where((o) => o.id != claimedId).toList();
         if (claimedId == null || others.isEmpty) {
           _pop(OfferDialogResult(offerId: claimedId));
           return;
         }
-        // Owner 2026-11-01: only THIS payment is confirmed — show each row.
+        // Owner 2026-11-01: only THIS payment is confirmed — show each row;
+        // 2026-11-02: the queue card turns ✅ now, not when the pop-up closes.
+        widget.onConfirmed?.call(_target, claimedId);
         setState(() {
           _busy = false;
           _pendingClaim = null;
-          _result = _ResultView(claimedId, snapshot, {
+          _result = _ResultView(snapshot, {
             for (final o in snapshot)
               if (widget.service.hintFor(o.id) != null) o.id: widget.service.hintFor(o.id)!,
-          });
+          })..confirmed[claimedId] = _target;
         });
       case OfferClaimOutcome.failed:
         setState(() {
@@ -1118,7 +1264,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         });
       case OfferClaimOutcome.requestClosed:
         // Often: an earlier tap DID confirm it and only the answer was lost.
-        _pop(const OfferDialogResult(checkRequest: true));
+        _pop(OfferDialogResult(checkRequest: true, requestId: _target.id));
       case OfferClaimOutcome.expired:
         _expired();
       case OfferClaimOutcome.changed:
@@ -1156,7 +1302,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   }
 
   void _noTriesLeft() {
-    widget.onVerificationFailed?.call(VerificationFailReason.triesUsed);
+    widget.onVerificationFailed?.call(_target, VerificationFailReason.triesUsed);
     _finish(
       widget.isAmharic
           ? 'ቁጥሩ አልገጠመም። በዚህ ጥያቄ ሙከራ አልቀረም። ለባለቤቱ ይደውሉ 📞'
@@ -1279,7 +1425,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       // §7n: how long this payment can still be verified (request time or 10 min).
       Text(
         '⏱️ ${am ? 'ለማረጋገጥ የቀረው ጊዜ፦' : 'Time left to verify:'} '
-        '${_mmss(claimableUntil(chosen, widget.payment).difference(widget.serverNow()))}',
+        '${_mmss(claimableUntil(chosen, _target).difference(widget.serverNow()))}',
         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.pending),
       ),
       const SizedBox(height: 10),
@@ -1317,59 +1463,60 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     ];
   }
 
-  /// Owner 2026-11-01 (phone test): confirmed one on top, the others below
-  /// under "⚠️ not verified", first names only, numbers = the choice list's.
-  /// A payment that arrives while this is shown is added below.
+  /// Owner 2026-11-01/11-02 (phone test): every row in payment order (the
+  /// choice list's numbers). Confirmed here → `#1 · 👤 name · ✅`; a left-over
+  /// row keeps [አረጋግጥ] for an equal open request — the same one-card-per-
+  /// payment share as the queue — and is verified right here. A payment that
+  /// arrives while this is shown is added below.
   List<Widget> _resultStep(bool am, _ResultView view) {
     final rows = _resultRows(view);
-    final claimed = rows.where((r) => r.offer.id == view.claimedId).firstOrNull;
-    final rest = rows.where((r) => r.offer.id != view.claimedId).toList();
-    final others = widget.otherOpenRequests().where((r) => r.id != widget.payment.id).toList();
-    const divider = Divider(height: 18, color: AppColors.greyLight);
+    final now = widget.serverNow();
+    final doneHere = {for (final r in view.confirmed.values) r.id};
+    final open = widget
+        .otherOpenRequests()
+        .where((r) => !doneHere.contains(r.id) && widget.service.listCompleteFor(r.createdAt))
+        .toList()
+      ..sort((a, b) => a.queueNumber.compareTo(b.queueNumber));
+    final share = assignOffersToRequests(open, widget.service.offers, now);
+    final assigned = <String, PendingPayment>{
+      for (final r in open)
+        if (share[r.id] != null) share[r.id]!: r,
+    };
+    // Its own request in the queue's share; otherwise any open equal request
+    // it names (two rows may then offer the same one — the customer's name
+    // decides, and the rules take only one).
+    PendingPayment? nextFor(Offer o) =>
+        assigned[o.id] ??
+        open.where((q) => offersForRequest([o], q).isNotEmpty && offerClaimableAt(o, q, now)).firstOrNull;
+    // Locked today: a tap would only stop that request — "call owner" instead.
+    final locked = _locked || widget.service.isEntryLockedOn(now);
+    final anyLeft = rows.any((r) => !view.confirmed.containsKey(r.offer.id));
     return [
-      if (claimed != null) ...[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                '#${claimed.number} · ${_resultName(view, claimed.offer)} · '
-                '${formatBirr(claimed.offer.amountMinor)} ${am ? 'ብር' : 'ETB'}',
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              am ? '✅ ተረጋግጧል' : '✅ Confirmed',
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.blue),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '${PaymentInputSection.bankLabel(claimed.offer.bank, am)} · ${_clockLine(claimed.offer.paidAt)}',
-          style: const TextStyle(fontSize: 13, color: AppColors.greyDark),
-        ),
+      if (anyLeft) ...[
+        _warningLine(am ? '✅ የሌላቸው ክፍያዎች ገና አልተረጋገጡም።' : 'Payments without ✅ are not verified yet.'),
+        const SizedBox(height: 8),
       ],
-      if (rest.isNotEmpty) ...[
-        divider,
-        _warningLine(am ? 'ያልተረጋገጡ' : 'Not verified'),
-        const SizedBox(height: 6),
-        for (final r in rest) ..._unverifiedRow(am, r, view, others),
-      ],
+      for (final r in rows) ..._resultRow(am, r, view, locked ? null : nextFor(r.offer)),
     ];
   }
 
-  /// Snapshot rows (numbers as in the choice list) + open payments for this
-  /// request that arrived after the claim (next numbers).
+  /// Snapshot rows (numbers as in the choice list) + payments that arrived
+  /// after the first claim, or were confirmed here outside it (next numbers).
   List<({int number, Offer offer})> _resultRows(_ResultView view) {
     final rows = <({int number, Offer offer})>[
       for (var i = 0; i < view.rows.length; i++) (number: i + 1, offer: view.rows[i]),
     ];
     final known = {for (final o in view.rows) o.id};
     final added = numberedOffers(
-      offersForRequest(widget.service.offers, widget.payment)
-          .where((o) => o.isOpen && o.mode == OfferMode.lastFour && !known.contains(o.id))
+      widget.service.offers
+          .where(
+            (o) =>
+                !known.contains(o.id) &&
+                (view.confirmed.containsKey(o.id) ||
+                    (o.isOpen &&
+                        o.mode == OfferMode.lastFour &&
+                        offersForRequest([o], _target).isNotEmpty)),
+          )
           .toList(),
     );
     for (final o in added) {
@@ -1382,62 +1529,74 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   String _resultName(_ResultView view, Offer o) =>
       view.names[o.id] ?? widget.service.hintFor(o.id) ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer');
 
-  List<Widget> _unverifiedRow(
+  List<Widget> _resultRow(
     bool am,
     ({int number, Offer offer}) r,
     _ResultView view,
-    List<PendingPayment> others,
+    PendingPayment? next,
   ) {
     final row = r.offer;
     final live = widget.service.offers.where((o) => o.id == row.id).firstOrNull ?? row;
-    final taken = live.status == OfferStatus.claimed;
-    final PendingPayment? next = (live.isOpen && live.mode == OfferMode.lastFour)
-        ? others
-              .where(
-                (q) =>
-                    live.namesRequest(q.id) &&
-                    live.amountMinor == q.amountMinor &&
-                    live.bank == q.bank &&
-                    widget.service.listCompleteFor(q.createdAt),
-              )
-              .firstOrNull
-        : null;
+    final mine = view.confirmed[row.id];
+    final Widget status;
+    if (mine != null) {
+      status = Text(
+        am ? 'ለጥያቄ #${mine.queueNumber}' : 'Request #${mine.queueNumber}',
+        style: const TextStyle(fontSize: 12.5, color: AppColors.blue),
+      );
+    } else if (live.status == OfferStatus.claimed) {
+      status = Text(
+        am ? '✅ በሌላ ጥያቄ ተረጋግጧል' : '✅ Confirmed on another request',
+        style: const TextStyle(fontSize: 12.5, color: AppColors.blue),
+      );
+    } else if (next != null && live.isOpen && live.mode == OfferMode.lastFour) {
+      status = Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton(
+          key: ValueKey('offer_continue_${row.id}'),
+          onPressed: _busy ? null : () => _continueOn(live, next),
+          child: Text(am ? 'አረጋግጥ · ጥያቄ #${next.queueNumber}' : 'Verify · request #${next.queueNumber}'),
+        ),
+      );
+    } else {
+      status = Text(
+        am ? 'ለዚህ ክፍያ ክፍት ጥያቄ የለም · ለባለቤቱ ይደውሉ' : 'No open request for this payment · Call the owner',
+        style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
+      );
+    }
     return [
-      Text(
-        '• #${r.number} · ${_resultName(view, row)} · ${formatBirr(row.amountMinor)} ${am ? 'ብር' : 'ETB'} · '
-        '${_clockLine(row.paidAt)}',
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              '#${r.number} · 👤 ${_resultName(view, row)}',
+              style: TextStyle(fontSize: 15, fontWeight: mine != null ? FontWeight.w800 : FontWeight.w600),
+            ),
+          ),
+          if (mine != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              am ? '✅ ተረጋግጧል' : '✅ Confirmed',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.blue),
+            ),
+          ],
+        ],
       ),
       Padding(
-        padding: const EdgeInsetsDirectional.only(start: 12, top: 2, bottom: 8),
-        child: taken
-            ? Text(
-                am ? '✅ በሌላ ጥያቄ ተረጋግጧል' : '✅ Confirmed on another request',
-                style: const TextStyle(fontSize: 12.5, color: AppColors.blue),
-              )
-            : next != null
-            ? Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton(
-                  key: ValueKey('offer_continue_${row.id}'),
-                  onPressed: () => _pop(
-                    OfferDialogResult(
-                      offerId: view.claimedId,
-                      continueRequestId: next.id,
-                      preferOfferId: row.id,
-                    ),
-                  ),
-                  child: Text(
-                    am ? 'ለጥያቄ #${next.queueNumber} አረጋግጥ' : 'Verify for request #${next.queueNumber}',
-                  ),
-                ),
-              )
-            : Text(
-                am
-                    ? 'ለዚህ ክፍያ ክፍት ጥያቄ የለም · ለባለቤቱ ይደውሉ'
-                    : 'No open request for this payment · Call the owner',
-                style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
-              ),
+        padding: const EdgeInsetsDirectional.only(start: 12, top: 2, bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${formatBirr(row.amountMinor)} ${am ? 'ብር' : 'ETB'} · '
+              '${PaymentInputSection.bankLabel(row.bank, am)} · ${_clockLine(row.paidAt)}',
+              style: const TextStyle(fontSize: 12.5, color: AppColors.greyDark),
+            ),
+            const SizedBox(height: 2),
+            status,
+          ],
+        ),
       ),
     ];
   }
@@ -1447,7 +1606,9 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     final am = widget.isAmharic;
     final chosen = _selected;
     final result = _result;
-    final blockedText = _blocked && !_done && result == null
+    // The rows after a confirmation; a left-over row's code box hides them.
+    final showRows = result != null && !_continuing;
+    final blockedText = _blocked && !_done && !showRows
         ? (_listIncomplete
               ? (am
                     ? '📋 ብዙ ክፍያዎች ስላሉ ሁሉም አይታዩም። ለባለቤቱ ይደውሉ 📞'
@@ -1461,8 +1622,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     final slow = checking && since != null && DateTime.now().difference(since) >= _slowAfter;
     if (!_busy) _checkingSince = null;
     final List<Widget> body;
-    if (result != null) {
-      body = _resultStep(am, result);
+    if (showRows) {
+      body = _resultStep(am, result!);
     } else if (_locked) {
       // Owner 2026-10-31: locked → the lock text only.
       body = [
@@ -1495,7 +1656,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         ],
       ];
     }
-    final showCall = result != null || _locked || _done || _showList || _blocked;
+    final showCall = showRows || _locked || _done || _showList || _blocked;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1504,7 +1665,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       child: AlertDialog(
         backgroundColor: AppColors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: _title(widget.payment, am, widget.openedFrom),
+        title: _title(_target, am),
         // The keyboard shrinks the dialog: the body scrolls, the buttons stay.
         content: SingleChildScrollView(
           child: Column(
@@ -1521,9 +1682,9 @@ class _LastFourDialogState extends State<_LastFourDialog> {
             ),
           TextButton(
             onPressed: _busy ? null : () => unawaited(_requestClose()),
-            child: Text(am ? 'ዝጋ' : 'Close'),
+            child: Text(_continuing ? (am ? '← ዝርዝር' : '← List') : (am ? 'ዝጋ' : 'Close')),
           ),
-          if (result == null && !_done && !_locked && !_showList && !_blocked)
+          if (!showRows && !_done && !_locked && !_showList && !_blocked)
             ElevatedButton(
               key: const ValueKey('offer_code_submit'),
               onPressed: _primaryAction,

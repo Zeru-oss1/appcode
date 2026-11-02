@@ -252,11 +252,23 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _backgroundPause = null;
       unawaited(_reconcileKnownOnline());
       final generation = ++_lifecycleGeneration;
-      unawaited(_resumeClock(generation));
+      // The stopwatch skips deep sleep (screen off); the wall clock may jump.
+      // Either one long enough = away long enough (a refresh is harmless).
+      final wall = _awaySince == null ? Duration.zero : DateTime.now().difference(_awaySince!).abs();
+      final away = wall > _awayWatch.elapsed ? wall : _awayWatch.elapsed;
+      _awayWatch.stop();
+      _awaySince = null;
+      unawaited(_resumeClock(generation, away));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _lifecycleGeneration++;
       _clock.pause();
+      if (!_wasBackgrounded) {
+        _awayWatch
+          ..reset()
+          ..start();
+        _awaySince = DateTime.now();
+      }
       _wasBackgrounded = true;
       _timersHeld = true;
       // Owner 2026-11-01 (§7l): the listener KEEPS running in the background
@@ -273,6 +285,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   Timer? _backgroundPause;
+  // How long the app was away (calculator, another app); monotonic.
+  final Stopwatch _awayWatch = Stopwatch();
+  DateTime? _awaySince;
+  // Shorter trips (notification shade, a quick glance) need no server refresh.
+  static const Duration _resumeRefreshAfter = Duration(seconds: 5);
+
+  /// 2026-11-02 (phone test): back with a trusted clock — the server is
+  /// asked for offers at once (one throttled re-subscribe, the list on
+  /// screen stays) and a payment that already came pops up now, not at the
+  /// next tick. A listener paused while away restarts here too.
+  void _afterResume(Duration away) {
+    if (!mounted) return;
+    debugPrint('[EmployeeHomeTab] resume away_s=${away.inSeconds}');
+    final now = _clock.now();
+    // First: the pre-background list stops counting as "nothing came", so no
+    // request ends (and stops the listener) before the server has answered.
+    if (away >= _resumeRefreshAfter) _offerService.refreshAfterResume(serverNow: now);
+    _syncOffers(now);
+    setState(() {});
+    _scheduleAutoOpen();
+  }
 
   /// Android boot clock in ms (counts deep sleep, ignores clock changes),
   /// or null (old native build, error).
@@ -302,12 +335,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// The phone clock may have been changed in Settings while away. The boot
   /// clock answers locally (no internet); server time only as a fallback.
-  Future<void> _resumeClock(int generation) async {
+  Future<void> _resumeClock(int generation, Duration away) async {
     final bootMs = await _bootClockMs();
     if (generation != _lifecycleGeneration) return;
     if (bootMs != null && _clock.restoreFromBootClock(bootMs)) {
       _timersHeld = false;
-      if (mounted) setState(() {});
+      _afterResume(away);
       // Refresh from the server when online (re-anchors on success).
       unawaited(_freshSync());
       return;
@@ -318,6 +351,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (generation != _lifecycleGeneration) return;
     if (ok) {
       _timersHeld = false;
+      _afterResume(away);
     } else {
       _resyncCountdown = _resyncEveryTicks;
     }
@@ -488,12 +522,22 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // Back on Home: catch up the screen, then a waiting payment pops up.
       setState(() {});
       _scheduleAutoOpen();
+      // Owner 2026-11-02: the orange message goes as soon as Home is back.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _closeNotice());
     }
   }
 
-  // Payments already announced while Home was hidden (once each).
+  // Payments already seen on Home or announced on History/More (once each).
   final Set<String> _hiddenNoticeOfferIds = {};
   bool _attention = false;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _notice;
+  // Our message is on screen now (not only queued): it is the current one.
+  bool _noticeVisible = false;
+
+  void _closeNotice() {
+    if (!mounted || _notice == null || !_noticeVisible) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  }
 
   /// Owner 2026-11-01: on History/More a waiting payment gets a quiet badge
   /// and ONE message with [ክፈት] — never a pop-up, never "confirmed".
@@ -511,31 +555,53 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       widget.onAttentionChanged?.call(attention);
     }
     if (widget.isActive) {
-      _hiddenNoticeOfferIds.clear();
+      // Owner 2026-11-02: a payment that came while on Home was seen there —
+      // leaving for History/More never announces it as new.
+      _hiddenNoticeOfferIds
+        ..clear()
+        ..addAll(_offerService.offers.where((o) => o.isOpen).map((o) => o.id));
       return;
     }
+    final listed = {for (final o in _offerService.offers) o.id};
+    _hiddenNoticeOfferIds.retainWhere(listed.contains); // bounded by the list
     final fresh = waiting.where((o) => _hiddenNoticeOfferIds.add(o.id)).isNotEmpty;
     if (!fresh) return;
     unawaited(_offerArrivedFeedback());
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: Colors.orange.shade800,
-          duration: const Duration(seconds: 6),
-          content: Text(
-            widget.isAmharic
-                ? '🔒 ያልተረጋገጠ ክፍያ ማረጋገጫ ይጠብቃል'
-                : '🔒 An unverified payment waits for verification',
-          ),
-          action: SnackBarAction(
-            label: widget.isAmharic ? 'ክፈት' : 'Open',
-            textColor: AppColors.white,
-            onPressed: () => widget.onRequestShow?.call(),
-          ),
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> bar;
+    bar = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.orange.shade800,
+        duration: const Duration(seconds: 6),
+        content: Text(
+          widget.isAmharic
+              ? '🔒 ያልተረጋገጠ ክፍያ ማረጋገጫ ይጠብቃል'
+              : '🔒 An unverified payment waits for verification',
         ),
-      );
+        action: SnackBarAction(
+          label: widget.isAmharic ? 'ክፈት' : 'Open',
+          textColor: AppColors.white,
+          onPressed: () => widget.onRequestShow?.call(),
+        ),
+        // Queued behind another message and Home came back meanwhile: it
+        // closes the moment it shows.
+        onVisible: () {
+          if (!mounted || _notice != bar) return;
+          _noticeVisible = true;
+          if (widget.isActive) messenger.hideCurrentSnackBar();
+        },
+      ),
+    );
+    _notice = bar;
+    _noticeVisible = false;
+    unawaited(
+      bar.closed.then((_) {
+        if (_notice != bar) return;
+        _notice = null;
+        _noticeVisible = false;
+      }),
+    );
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -560,14 +626,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (!now.isAfter(offersEnd)) return true;
     if (verifyUntil(_offerService.offers, p, now) != null) return true;
     final lastPossible = offersEnd.add(Offer.verifyWindow);
-    return !_offerService.hasSnapshot && !now.isAfter(lastPossible);
+    // 2026-11-02: also while the list may still be from before the
+    // background (bounded by OfferService.freshWaitMax).
+    return !_offerService.hasFreshSnapshot && !now.isAfter(lastPossible);
   }
 
-  /// D2: the equal open request whose payments this card also verifies.
-  PendingPayment? _hostFor(PendingPayment p, DateTime now) {
-    final live = _pendingQueue.where((q) => q.id != p.id && _isOpenRequest(q, now));
-    return hostRequestFor(p, live, _offerService.offers, now);
-  }
+  /// Owner 2026-11-02 (replaces D2): which open cards may say "verify" —
+  /// at most one card per open payment (request id → offer id).
+  Map<String, String> _litOffers(DateTime now) => assignOffersToRequests(
+    _pendingQueue.where(
+      (q) => _isOpenRequest(q, now) && _offerService.listCompleteFor(q.createdAt),
+    ),
+    _offerService.offers,
+    now,
+  );
 
   /// Listener only while a request is open; refreshed by [OfferService.sync].
   void _syncOffers(DateTime now) {
@@ -615,6 +687,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     setState(() {});
     _scheduleAutoOpen();
+    _updateAttention();
   }
 
   /// Owner 2026-10-29: this request can no longer be verified here. The card
@@ -649,9 +722,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return i == -1 ? _pendingQueue.length : i;
   }
 
-  /// A new / restored open request goes in front of the final cards.
+  /// Owner 2026-11-02: open cards newest first (a new request is always in
+  /// front), final cards behind them; numbers never change.
   void _insertActive(PendingPayment p, {Duration duration = const Duration(milliseconds: 300)}) {
-    final at = _firstPastIndex;
+    final at = activeInsertIndex(_pendingQueue, p);
     setState(() => _pendingQueue.insert(at, p));
     _pendingListKey.currentState?.insertItem(at, duration: duration);
   }
@@ -734,8 +808,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
     final now = _clock.now();
+    final lit = _litOffers(now);
     final target = autoOpenTarget(
-      _pendingQueue.where((p) => _isOpenRequest(p, now)),
+      _pendingQueue.where((p) => lit.containsKey(p.id)).toList()
+        ..sort((a, b) => a.queueNumber.compareTo(b.queueNumber)),
       _offerService.offers,
       mayOverflow: _offerService.mayOverflow,
       shownOfferIds: _autoOpenedOfferIds,
@@ -773,21 +849,17 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       mayOverflow: !_offerService.listCompleteFor(p.createdAt),
       requestOpen: _isOpenRequest(p, now),
     );
-    if (own != OfferCardHint.none || !_isOpenRequest(p, now)) return own;
-    // D2: its payment may name only the equal request — verify it there.
-    final host = _hostFor(p, now);
-    if (host == null || !_offerService.listCompleteFor(host.createdAt)) return own;
-    return OfferCardHint.open;
+    if (own != OfferCardHint.open) return own;
+    // Owner 2026-11-02: equal requests share the payments — a card without
+    // one of its own keeps waiting (never "3 paid" for 1 payment).
+    return _litOffers(now).containsKey(p.id) ? OfferCardHint.open : OfferCardHint.none;
   }
 
-  /// §7n: time left to verify on this card (own payments or the D2 host's).
+  /// §7n: time left to verify the payment this card shows.
   Duration? _verifyLeft(PendingPayment p, DateTime now) {
-    final end = verifyUntil(_offerService.offers, p, now) ??
-        (() {
-          final host = _hostFor(p, now);
-          return host == null ? null : verifyUntil(_offerService.offers, host, now);
-        })();
-    return end?.difference(now);
+    final id = _litOffers(now)[p.id];
+    final o = id == null ? null : _offerService.offers.where((x) => x.id == id).firstOrNull;
+    return o == null ? null : claimableUntil(o, p).difference(now);
   }
 
   /// [auto] = the pop-up: if the card no longer says "verify" it just
@@ -798,7 +870,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     String? preferOfferId,
   }) async {
     if (_offerDialogOpen) return;
-    var payment = card;
+    final payment = card;
     final hint = _offerHint(payment);
     if (hint == OfferCardHint.ownerReview) {
       _failVerification(payment, VerificationFailReason.ownerReview);
@@ -807,13 +879,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!auto) await _callOwner();
       return;
     }
-    // D2: no own payment → verify on the equal request its payment names.
-    final openedFrom = payment;
-    final nowOpen = _clock.now();
-    final ownOpen = liveOffersFor(_offerService.offers, payment, nowOpen).any((o) => o.isOpen);
-    final host = ownOpen ? null : _hostFor(payment, nowOpen);
-    if (host != null) payment = host;
-    final mine = liveOffersFor(_offerService.offers, payment, nowOpen);
+    final mine = liveOffersFor(_offerService.offers, payment, _clock.now());
     _offerDialogOpen = true;
     OfferDialogResult? result;
     try {
@@ -830,8 +896,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           return _pendingQueue.where((p) => _isOpenRequest(p, now)).toList();
         },
         preferOfferId: preferOfferId,
-        openedFrom: host == null ? null : openedFrom,
-        onVerificationFailed: (reason) => _failVerification(payment, reason),
+        onVerificationFailed: _failVerification,
+        // Owner 2026-11-02: each confirmation in the pop-up turns its card ✅ now.
+        onConfirmed: (request, offerId) => unawaited(_confirmFromDialog(request, offerId: offerId)),
       );
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] offer dialog failed: ${e.runtimeType}');
@@ -845,15 +912,34 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (mounted) _scheduleAutoOpen();
     }
     if (!mounted || result == null) return;
-    if (result.checkRequest) {
-      // Closed under the dialog: maybe confirmed by a tap whose answer was lost.
-      await _reconcileRequest(payment);
+    if (result.reopen) {
+      // ONE_TAP became LAST_FOUR while open — NOT a confirmation: the code
+      // box for the same request, that payment first.
+      if (_isOpenRequest(payment, _clock.now())) {
+        await _openOffer(payment, auto: true, preferOfferId: result.preferOfferId);
+      }
       return;
     }
-    var offerId = result.offerId;
-    var payerName = result.payerName;
-    if (offerId == null) {
-      // The dialog only saw the claim land: take it from the live offers.
+    if (result.checkRequest) {
+      // Closed under the dialog: maybe confirmed by a tap whose answer was lost.
+      final id = result.requestId;
+      final checked = id == null ? null : _pendingQueue.where((p) => p.id == id).firstOrNull;
+      await _reconcileRequest(checked ?? payment);
+      return;
+    }
+    await _confirmFromDialog(payment, offerId: result.offerId, payerName: result.payerName);
+  }
+
+  /// The server confirmed [payment] in the dialog. Without an offer id the
+  /// dialog only saw the claim land: it is taken from the live offers.
+  Future<void> _confirmFromDialog(
+    PendingPayment payment, {
+    String? offerId,
+    String? payerName,
+  }) async {
+    var id = offerId;
+    var name = payerName;
+    if (id == null) {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final claimed = _offerService.offers
           .where(
@@ -863,18 +949,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                 o.claimedBy == uid,
           )
           .firstOrNull;
-      offerId = claimed?.id;
-      payerName ??= claimed?.payerName;
+      id = claimed?.id;
+      name ??= claimed?.payerName;
     }
-    await _applyServerConfirm(payment, payerName: payerName, offerId: offerId);
-    // Owner 2026-11-01: a left-over payment that also names another open
-    // request of this employee → verify it there, the chosen payment first.
-    final nextId = result.continueRequestId;
-    if (nextId == null || !mounted) return;
-    final next = _pendingQueue.where((p) => p.id == nextId).firstOrNull;
-    if (next != null && _isOpenRequest(next, _clock.now())) {
-      await _openOffer(next, preferOfferId: result.preferOfferId);
-    }
+    await _applyServerConfirm(payment, payerName: name, offerId: id);
   }
 
   /// Owner 2026-11-01 (§7l): what really happened to one request (one read
