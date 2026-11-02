@@ -34,6 +34,7 @@ class Offer {
     this.reviewReason,
     this.showNames = false,
     this.sameCode = false,
+    this.sameCodeKey,
     this.createdAt,
   });
 
@@ -44,6 +45,11 @@ class Offer {
   /// must stay equal. ONE_TAP only BELOW it: 300 ብር itself needs the code
   /// (owner 2026-11-01, was 500).
   static const int oneTapBelowAmountMinor = 30000;
+
+  /// Owner 2026-11-01 (§7n): an open offer can be verified this long after it
+  /// was published, even when its request's own time is over (= Kotlin
+  /// OfferPlanner.VERIFY_WINDOW_MS and firestore.rules verifyWindowOpen).
+  static const Duration verifyWindow = Duration(minutes: 10);
 
   final String id;
   final int amountMinor; // Rule 1: integer minor units
@@ -70,9 +76,17 @@ class Offer {
   /// same last 4 digits — the digits alone cannot tell them apart.
   final bool sameCode;
 
+  /// One id per group of equal digits (§7n): warn only when 2+ open offers in
+  /// the list share it. Null on offers flagged by an older owner app.
+  final String? sameCodeKey;
+
   /// Server time the owner phone published it (orders the list; proves the
   /// 10-offer list is complete for a request created before the oldest).
   final DateTime? createdAt;
+
+  /// End of its own verify window (published + 10 min); paidAt if the
+  /// publish time is unknown (earlier = safer). Null when both are unknown.
+  DateTime? get verifyEndsAt => (createdAt ?? paidAt)?.add(verifyWindow);
 
   bool get isOpen => status == OfferStatus.open;
 
@@ -136,6 +150,7 @@ class Offer {
       reviewReason: reviewReason is String ? reviewReason : null,
       showNames: data['showNames'] == true,
       sameCode: data['sameCode'] == true,
+      sameCodeKey: data['sameCodeKey'] is String ? data['sameCodeKey'] as String : null,
       createdAt: data['createdAt'] is Timestamp
           ? (data['createdAt'] as Timestamp).toDate()
           : null,

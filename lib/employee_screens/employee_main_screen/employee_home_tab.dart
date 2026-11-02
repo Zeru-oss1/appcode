@@ -118,7 +118,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   static const int _autoOpenedMax = 200;
   // Owner 2026-10-29: a request whose verification failed shows "call owner"
   // this long, then leaves the queue (its server request is already closed).
-  static const Duration _failedCardStays = Duration(minutes: 5);
+  // §7n: an offer published at the very end of a request's grace can reach
+  // this phone a little later — the request waits this long for it.
+  static const Duration _offerLag = Duration(seconds: 30);
+  static const int _pastCardsMax = 6;
   // "Is this the correct owner?" once per shop + owner per app session.
   static final Set<String> _ownerConfirmedKeys = <String>{};
   // Server cancels that could not be sent (offline): retried every
@@ -420,7 +423,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           _pendingQueue.any((p) => p.cancelPendingOffline) ? 5 : _cancelRetryEvery;
       unawaited(_retryServerCancels());
     }
-    _removeOldFailedCards(now);
+    _prunePastCards(now);
     // Past expiry + grace nothing can match it any more: the card can go.
     for (final p in List.of(_pendingQueue)) {
       if ((p.cancelPendingOffline || p.cancelRequested) &&
@@ -437,15 +440,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         final isOpen =
             p.status == PendingPaymentStatus.waiting ||
             p.status == PendingPaymentStatus.awaitingDecision;
-        if (isOpen && !p.verificationFailed && p.isExpiredAt(now)) {
+        // §7n: over only when nothing can still be verified (its own time,
+        // a payment's 10-minute window, or offers not loaded yet).
+        final over = p.businessId.isEmpty ? p.isExpiredAt(now) : !_mayStillVerify(p, now);
+        if (isOpen && !p.verificationFailed && over) {
           p.status = PendingPaymentStatus.expired;
           justExpired.add(p);
         }
       }
       // Owner 2026-11-01: never a dialog over History/More — it waits for Home.
+      // §7n: no "+5 / cancel" reminder while a payment waits for verification
+      // (the card keeps [+5] for a customer still paying) — no two windows.
       if (widget.isActive && !_waitDecisionDialogOpen && !_offerDialogOpen) {
         for (final p in _pendingQueue) {
-          if (p.isLifeOverAt(now)) {
+          if (p.isLifeOverAt(now) && !p.isExpiredAt(now) && _offerHint(p) != OfferCardHint.open) {
             p.status = PendingPaymentStatus.awaitingDecision;
             timedOut = p;
             break;
@@ -462,6 +470,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     // A confirmation missed while offline/hidden is read once, by id.
     for (final p in justExpired) {
+      _moveToPast(p);
       unawaited(_reconcileRequest(p, quiet: true));
     }
     _syncOffers(now);
@@ -539,7 +548,26 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       !p.cancelRequested &&
       (p.status == PendingPaymentStatus.waiting ||
           p.status == PendingPaymentStatus.awaitingDecision) &&
-      !p.isExpiredAt(now);
+      _mayStillVerify(p, now);
+
+  /// §7n (owner 2026-11-01) — one truth for card, pop-up, listener and the
+  /// "+5" reminder: a request is alive while it may still receive a payment
+  /// (its own time + grace + listener lag), while a payment for it is inside
+  /// its 10-minute verify window, or — after a restart — until the offers
+  /// were loaded once (never "expired" from an empty list not read yet).
+  bool _mayStillVerify(PendingPayment p, DateTime now) {
+    final offersEnd = p.expiresAt.add(PaymentRequest.expiryGrace).add(_offerLag);
+    if (!now.isAfter(offersEnd)) return true;
+    if (verifyUntil(_offerService.offers, p, now) != null) return true;
+    final lastPossible = offersEnd.add(Offer.verifyWindow);
+    return !_offerService.hasSnapshot && !now.isAfter(lastPossible);
+  }
+
+  /// D2: the equal open request whose payments this card also verifies.
+  PendingPayment? _hostFor(PendingPayment p, DateTime now) {
+    final live = _pendingQueue.where((q) => q.id != p.id && _isOpenRequest(q, now));
+    return hostRequestFor(p, live, _offerService.offers, now);
+  }
 
   /// Listener only while a request is open; refreshed by [OfferService.sync].
   void _syncOffers(DateTime now) {
@@ -598,26 +626,63 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   ]) {
     if (!p.markVerificationFailed(_clock.now(), reason)) return;
     if (mounted) setState(() {});
+    _moveToPast(p);
     unawaited(_cancelOnServer(p, silent: true));
   }
 
-  void _removeOldFailedCards(DateTime now) {
+  /// D3 (owner 2026-11-01): final cards leave after 10 min (confirmed) or
+  /// 15 min (failed / time over) — screen only; the bank payment record stays
+  /// on the owner's phone. A time-over card whose outcome is unknown stays
+  /// remembered and is read by id when online.
+  void _prunePastCards(DateTime now) {
     for (final p in List.of(_pendingQueue)) {
-      final at = p.verificationFailedAt;
-      if (at != null && now.difference(at) >= _failedCardStays) {
-        _removeFromQueue(p);
-      } else if (at == null &&
-          p.isTimeUp &&
-          p.status != PendingPaymentStatus.confirmed &&
-          !p.cancelRequested &&
-          !p.cancelPendingOffline &&
-          !now.isBefore(p.timeUpCardUntil(_failedCardStays))) {
-        // Owner 2026-11-01: the "time over" card stays 5 min, then leaves the
-        // screen only (the bank payment record stays on the owner's phone).
-        // Its outcome is checked again by id when online (review 2026-11-01).
-        _removeFromQueue(p, forget: false);
-        unawaited(_reconcileKnownOnline());
-      }
+      final since = p.pastSince;
+      if (since == null || now.difference(since) < p.pastStay) continue;
+      final unknown = p.status == PendingPaymentStatus.expired;
+      _removeFromQueue(p, forget: !unknown);
+      if (unknown) unawaited(_reconcileKnownOnline());
+    }
+  }
+
+  int get _firstPastIndex {
+    final i = _pendingQueue.indexWhere((p) => p.isPast);
+    return i == -1 ? _pendingQueue.length : i;
+  }
+
+  /// A new / restored open request goes in front of the final cards.
+  void _insertActive(PendingPayment p, {Duration duration = const Duration(milliseconds: 300)}) {
+    final at = _firstPastIndex;
+    setState(() => _pendingQueue.insert(at, p));
+    _pendingListKey.currentState?.insertItem(at, duration: duration);
+  }
+
+  /// D3: a card that became final moves behind the open ones (dimmed);
+  /// at most [_pastCardsMax] final cards are kept (oldest leaves first).
+  void _moveToPast(PendingPayment p) {
+    if (!mounted || p.isPast) return;
+    final index = _pendingQueue.indexOf(p);
+    if (index == -1) return;
+    p.pastSince = _clock.now();
+    final last = _pendingQueue.length - 1;
+    if (index != last) {
+      setState(() => _pendingQueue.removeAt(index));
+      _pendingListKey.currentState?.removeItem(
+        index,
+        (context, animation) => _buildPendingCardAnimated(p, animation),
+        duration: const Duration(milliseconds: 200),
+      );
+      setState(() => _pendingQueue.add(p));
+      _pendingListKey.currentState?.insertItem(
+        _pendingQueue.length - 1,
+        duration: const Duration(milliseconds: 250),
+      );
+    } else {
+      setState(() {});
+    }
+    final past = _pendingQueue.where((q) => q.isPast).toList()
+      ..sort((a, b) => a.pastSince!.compareTo(b.pastSince!));
+    for (var i = 0; i < past.length - _pastCardsMax; i++) {
+      _removeFromQueue(past[i], forget: past[i].status != PendingPaymentStatus.expired);
     }
   }
 
@@ -643,8 +708,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (_autoOpenScheduled) return;
     _autoOpenScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _autoOpenScheduled = false;
-      _maybeAutoOpenOffer();
+      // §7n: let a burst of changes (claim, review, a 2nd payment) settle
+      // first — one stable pop-up instead of one that flashes and closes.
+      Future.delayed(const Duration(milliseconds: 300), () {
+        _autoOpenScheduled = false;
+        if (mounted) _maybeAutoOpenOffer();
+      });
     });
   }
 
@@ -671,6 +740,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       mayOverflow: _offerService.mayOverflow,
       shownOfferIds: _autoOpenedOfferIds,
       listCompleteFor: (p) => _offerService.listCompleteFor(p.createdAt),
+      now: now,
     );
     if (target == null || _offerHint(target) != OfferCardHint.open) return;
     // Marked before opening: closing the dialog never reopens it by itself.
@@ -696,21 +766,39 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   // O89 (2026-11-01): "call owner" only for a request whose list may really
   // be cut off — not for every card as soon as 10 offers exist.
-  OfferCardHint _offerHint(PendingPayment p) => offerHintFor(
-    offersForRequest(_offerService.offers, p),
-    mayOverflow: !_offerService.listCompleteFor(p.createdAt),
-    requestOpen: _isOpenRequest(p, _clock.now()),
-  );
+  OfferCardHint _offerHint(PendingPayment p) {
+    final now = _clock.now();
+    final own = offerHintFor(
+      liveOffersFor(_offerService.offers, p, now),
+      mayOverflow: !_offerService.listCompleteFor(p.createdAt),
+      requestOpen: _isOpenRequest(p, now),
+    );
+    if (own != OfferCardHint.none || !_isOpenRequest(p, now)) return own;
+    // D2: its payment may name only the equal request — verify it there.
+    final host = _hostFor(p, now);
+    if (host == null || !_offerService.listCompleteFor(host.createdAt)) return own;
+    return OfferCardHint.open;
+  }
+
+  /// §7n: time left to verify on this card (own payments or the D2 host's).
+  Duration? _verifyLeft(PendingPayment p, DateTime now) {
+    final end = verifyUntil(_offerService.offers, p, now) ??
+        (() {
+          final host = _hostFor(p, now);
+          return host == null ? null : verifyUntil(_offerService.offers, host, now);
+        })();
+    return end?.difference(now);
+  }
 
   /// [auto] = the pop-up: if the card no longer says "verify" it just
   /// returns — only the employee's own tap may call the owner.
   Future<void> _openOffer(
-    PendingPayment payment, {
+    PendingPayment card, {
     bool auto = false,
     String? preferOfferId,
   }) async {
     if (_offerDialogOpen) return;
-    final mine = offersForRequest(_offerService.offers, payment);
+    var payment = card;
     final hint = _offerHint(payment);
     if (hint == OfferCardHint.ownerReview) {
       _failVerification(payment, VerificationFailReason.ownerReview);
@@ -719,6 +807,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!auto) await _callOwner();
       return;
     }
+    // D2: no own payment → verify on the equal request its payment names.
+    final openedFrom = payment;
+    final nowOpen = _clock.now();
+    final ownOpen = liveOffersFor(_offerService.offers, payment, nowOpen).any((o) => o.isOpen);
+    final host = ownOpen ? null : _hostFor(payment, nowOpen);
+    if (host != null) payment = host;
+    final mine = liveOffersFor(_offerService.offers, payment, nowOpen);
     _offerDialogOpen = true;
     OfferDialogResult? result;
     try {
@@ -735,6 +830,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           return _pendingQueue.where((p) => _isOpenRequest(p, now)).toList();
         },
         preferOfferId: preferOfferId,
+        openedFrom: host == null ? null : openedFrom,
         onVerificationFailed: (reason) => _failVerification(payment, reason),
       );
     } catch (e) {
@@ -858,18 +954,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     setState(() => payment.status = PendingPaymentStatus.confirmed);
     _showConfirmedSnackBar(payment);
     _forgetKnownRequest(payment.id);
-    unawaited(_recordConfirmed(payment, payerName: payerName, offerId: offerId));
-    await Future.delayed(const Duration(milliseconds: 400));
-    if (!mounted) return;
-    final index = _pendingQueue.indexOf(payment);
-    if (index == -1) return;
     _closedRequestIds.add(payment.id);
-    setState(() => _pendingQueue.removeAt(index));
-    _pendingListKey.currentState?.removeItem(
-      index,
-      (context, animation) => _buildPendingCardAnimated(payment, animation),
-      duration: const Duration(milliseconds: 300),
-    );
+    unawaited(_recordConfirmed(payment, payerName: payerName, offerId: offerId));
+    // D3: stays 10 min as "✅ ተረጋግጧል" behind the open requests (no slot,
+    // no button, listed once in history).
+    _moveToPast(payment);
   }
 
   /// Confirmed-payments list, once per request (status is set to confirmed
@@ -1149,13 +1238,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           cashierName: widget.employeeName,
         );
         // Ran out while the app was closed and past the +5 grace: not shown.
-        if (payment.isExpiredAt(now)) continue;
+        // §7n: a payment may still be verifiable for 10 min after the
+        // request's own time — such a request comes back after a restart.
+        final lastPossible = payment.expiresAt
+            .add(PaymentRequest.expiryGrace)
+            .add(_offerLag)
+            .add(Offer.verifyWindow);
+        if (now.isAfter(lastPossible)) continue;
         _rememberKnownRequest(payment);
-        setState(() => _pendingQueue.add(payment));
-        _pendingListKey.currentState?.insertItem(
-          _pendingQueue.length - 1,
-          duration: const Duration(milliseconds: 300),
-        );
+        _insertActive(payment);
       }
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] restore failed: ${e.runtimeType}');
@@ -2174,11 +2265,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       );
 
       _rememberKnownRequest(payment);
-      setState(() => _pendingQueue.add(payment));
-      _pendingListKey.currentState?.insertItem(
-        _pendingQueue.length - 1,
-        duration: const Duration(milliseconds: 300),
-      );
+      _insertActive(payment);
 
       _amountController.clear();
       _noteController.clear();
@@ -2249,33 +2336,41 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     Animation<double> animation,
   ) {
     final payment = _pendingQueue[index];
+    final now = _clock.now();
+    final hint = _offerHint(payment);
+    final card = PendingPaymentCard(
+      payment: payment,
+      now: now,
+      isAmharic: widget.isAmharic,
+      // A "⏳ cancelling" card has no ✕: it leaves when the server has the cancel.
+      onCancel: () {
+        if (payment.cancelPendingOffline || payment.cancelRequested) return;
+        if (payment.isPast ||
+            payment.verificationFailed ||
+            payment.status == PendingPaymentStatus.expired) {
+          // D3: a final card leaves the screen only — no server call. Failed:
+          // its cancel is already saved and retried. Time over with an
+          // unknown outcome: still remembered, read by id when online.
+          _removeFromQueue(payment, forget: payment.status != PendingPaymentStatus.expired);
+        } else {
+          _cancelPending(payment);
+        }
+      },
+      onExtendWait: () => _extendWait(payment),
+      offerHint: hint,
+      verifyLeft: hint == OfferCardHint.open ? _verifyLeft(payment, now) : null,
+      canExtendNow: !payment.isExpiredAt(now) && !payment.isPast,
+      onOffer: () => payment.verificationFailed
+          ? unawaited(_callOwner())
+          : unawaited(_openOffer(payment)),
+    );
     return SizeTransition(
       sizeFactor: animation,
       axis: Axis.horizontal,
       child: FadeTransition(
         opacity: animation,
-        child: PendingPaymentCard(
-          payment: payment,
-          now: _clock.now(),
-          isAmharic: widget.isAmharic,
-          // A "⏳ cancelling" card has no ✕: it leaves when the server has the cancel.
-          onCancel: () {
-            if (payment.cancelPendingOffline || payment.cancelRequested) return;
-            if (payment.verificationFailed ||
-                payment.status == PendingPaymentStatus.expired) {
-              // Failed: its server cancel is already saved and retried.
-              // Expired past grace: nothing can change it. Screen only.
-              _removeFromQueue(payment);
-            } else {
-              _cancelPending(payment);
-            }
-          },
-          onExtendWait: () => _extendWait(payment),
-          offerHint: _offerHint(payment),
-          onOffer: () => payment.verificationFailed
-              ? unawaited(_callOwner())
-              : unawaited(_openOffer(payment)),
-        ),
+        // D3: final cards sit behind the open ones, dimmed.
+        child: payment.isPast ? Opacity(opacity: 0.6, child: card) : card,
       ),
     );
   }

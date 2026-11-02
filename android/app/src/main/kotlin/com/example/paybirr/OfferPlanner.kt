@@ -9,9 +9,19 @@ import java.security.MessageDigest
  * Owner rules: `.kiro/work/STEP4-TASK6.md` §3r (R1–R10), §3q, §3p.
  */
 object OfferPlanner {
-    // An offer can be claimed at most until paidAt + 2 + 15 + 2 min; 1 min margin.
+    /**
+     * Owner 2026-11-01 (§7n): an open offer can be verified (entry + claim) for this long after
+     * it was published, even when its request's own time (5/10/15 + 2 min) is over. Same value
+     * in Dart (Offer.verifyWindow) and firestore.rules (verifyWindowOpen / isEmployeeClaim).
+     * A request never ACCEPTS a new payment for longer because of it.
+     */
+    const val VERIFY_WINDOW_MS = 10L * 60_000L
+
+    // An offer can be claimed at most until paidAt + 2 + 15 + 2 min (request) and then for
+    // VERIFY_WINDOW_MS after it was published (published at the latest at request end + grace);
+    // 1 min margin. Index entries live this long, so a still-verifiable offer always competes.
     const val WINDOW_MS = PaymentMatcher.MAX_LIFE_MS + PaymentMatcher.GRACE_BEFORE_REQUEST_MS +
-        PaymentMatcher.GRACE_AFTER_EXPIRY_MS + 60_000L
+        PaymentMatcher.GRACE_AFTER_EXPIRY_MS + VERIFY_WINDOW_MS + 60_000L
 
     // §3r R3/R9: at most 10 recent offers per amount + bank are tracked; more → owner review.
     const val INDEX_MAX = 10
@@ -59,6 +69,8 @@ object OfferPlanner {
         val code: String?,
         /** Requests it names; empty = unknown → treated as still active (fail closed). */
         val candidateRequestIds: List<String> = emptyList(),
+        /** Server time it was published (start of its verify window); null = unknown. */
+        val createdAtMs: Long? = null,
     )
 
     data class Counter(val day: Long, val count: Long)
@@ -119,6 +131,12 @@ object OfferPlanner {
          * that the digits alone cannot tell the two payments apart.
          */
         val sameCode: List<String> = emptyList(),
+        /**
+         * 2026-11-01 (§7n): one id per group of equal phone digits (the smallest offer id of
+         * the group) — written on every member, so the employee app warns only when 2+ OPEN
+         * offers in its list share it (a stale `sameCode` flag alone no longer warns).
+         */
+        val sameCodeKey: String? = null,
     )
 
     /** R1: offer id = sha256(businessId|reference) — the reference itself is never exposed. */
@@ -156,9 +174,11 @@ object OfferPlanner {
     fun isActive(o: ExistingOffer, requests: Map<String, RemoteRequest>, serverNowMs: Long): Boolean {
         if (o.status != STATUS_OPEN && o.status != STATUS_REVIEW) return false
         if (o.candidateRequestIds.isEmpty()) return true
+        // §7n: still claimable while its own verify window is open and a request is pending.
+        val verifyOpen = o.createdAtMs == null || serverNowMs <= o.createdAtMs + VERIFY_WINDOW_MS
         return o.candidateRequestIds.any { id ->
             val r = requests[id] ?: return@any true
-            requestStillOpen(r, serverNowMs)
+            requestStillOpen(r, serverNowMs) || (r.status == "pending" && verifyOpen)
         }
     }
 
@@ -308,6 +328,7 @@ object OfferPlanner {
             reviewReason = reason,
             showNames = showNames,
             sameCode = sameCodeIds,
+            sameCodeKey = if (sameCodeIds.isEmpty()) null else (sameCodeIds + new.offerId).minOrNull(),
         )
     }
 

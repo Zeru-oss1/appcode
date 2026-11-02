@@ -393,9 +393,13 @@ object OfferPublisher {
                 // Issued after the hint (one client keeps write order); each offer alone, so one
                 // claimed meanwhile (denied) does not stop the others.
                 val same = plan.sameCode.toSet()
+                val key = plan.sameCodeKey
                 for (id in plan.showNames + offerId) {
                     val flag = hashMapOf<String, Any>("showNames" to true, "updatedAt" to FieldValue.serverTimestamp())
-                    if (same.isNotEmpty() && (id in same || id == offerId)) flag["sameCode"] = true
+                    if (same.isNotEmpty() && (id in same || id == offerId)) {
+                        flag["sameCode"] = true
+                        if (key != null) flag["sameCodeKey"] = key
+                    }
                     writes += refs.offerDoc(id).update(flag)
                 }
             }
@@ -422,6 +426,7 @@ object OfferPublisher {
     private fun toExisting(id: String, o: DocumentSnapshot, s: DocumentSnapshot) = OfferPlanner.ExistingOffer(
         id, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
         (o.get("candidateRequestIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+        o.getTimestamp("createdAt")?.toDate()?.time,
     )
 
     /** A missing request becomes all-null fields: never claimable, never live. */

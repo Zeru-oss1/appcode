@@ -499,6 +499,19 @@ Base `84a985e` (GitHub = 99d2d65 + v2 + part 1). Diff `paybirr-part1-fix-2026-11
 - **Result screen (owner layout):** confirmed row on top (#n · first name · amount ✅, bank · time), then "⚠️ ያልተረጋገጡ" with each other payment (#n = the choice-list number · first name · amount · time) and either [ለጥያቄ #… አረጋግጥ] or "ለዚህ ክፍያ ክፍት ጥያቄ የለም · ለባለቤቱ ይደውሉ". A payment arriving meanwhile is added below. Owner approved keeping the choice-list numbers.
 - Self-review only (no money logic changed; owner rule: one external review per money change). Tests: none added (OfferService needs a Firebase instance; covered by the phone test).
 
+## 7n. Owner phone test of §7m — 8 points + D1/D2/D3 (2026-11-01, not run, not phone-tested)
+
+Base `e1bb761`. Diff `paybirr-verify-window-2026-11-01.diff`.
+
+**Owner decisions 2026-11-01:**
+- **D1 — 10-minute verify window from the payment's arrival:** an open offer can be verified until max(request time + 2 min grace, offer published + 10 min). A request never ACCEPTS new payments longer (5/10/15 unchanged); slots are still released by the rules at request time + 2 min. While a payment waits, no "+5 / cancel" reminder; the card keeps [+5] while the server still accepts it (for a customer still paying when the first payment was a stranger's). Each later payment gets its own 10 minutes. Rules: `isEntryWrite` takes a late entry only with `entryOfferId` = an open LAST_FOUR offer of this request, same amount + bank, inside its window; `isEmployeeClaim` = `requestLive || verifyWindowOpen(offer)`. Owner planner: such offers still compete (`isActive`), index window +10 min.
+- **D2:** two equal open requests (same shop/amount/bank), payment names only one → both cards "tap to verify"; the other card opens the request the payment names (note shown). Same money (same employee, amount, bank).
+- **D3:** final cards (✅ 10 min; failed / time over 15 min; max 6) sit behind the open ones, dimmed; ✕ = screen only, no server call; ✅ card has no button, no slot, history once.
+
+**Causes found (code):** verify time counted from the request, not the payment (rules `requestLive`); card mixed "time over" + "tap to verify" (separate calculations); the reminder opened and was closed by an arriving payment (two windows); dialog read the server on every open (progress flash); `sameCode` boolean flags stayed on old offers (false warning); a payment published before the 2nd equal request names only the 1st (rules never change `candidateRequestIds`).
+
+**Built (📋 written, not run):** one state for card / dialog / listener / reminder (`_mayStillVerify`, `liveOffersFor`, `verifyUntil`, `claimableUntil`); dialog 1 s ticker ("verification time over" once, countdown "⏱️ ለማረጋገጥ የቀረው ጊዜ"); auto pop-up waits 300 ms; session cache of own entries + lock (no read per open); `sameCodeKey` group (warning only for 2+ open of one group, naming the rows); restart restores requests still verifiable and waits for the first offer snapshot before "expired"; past section ordering + caps.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

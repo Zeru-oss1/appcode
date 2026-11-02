@@ -440,4 +440,94 @@ void main() {
       expect(Offer.fromMap('b', _offerMap())!.sameCode, isFalse);
     });
   });
+
+  group('§7n (owner 2026-11-01): verify window, D2 host, equal-digit groups, final cards', () {
+    // _pending(): created 2026-10-26 10:00 UTC → expires 10:05, + grace 10:07.
+    Offer offerAt(String id, DateTime created, {List<String> requests = const ['r1'], String status = 'open',
+        bool sameCode = false, String? key, int amount = 50000}) =>
+        Offer.fromMap(id, {
+          ..._offerMap(requests: requests, status: status, amount: amount),
+          'createdAt': Timestamp.fromDate(created),
+          if (sameCode) 'sameCode': true,
+          if (key != null) 'sameCodeKey': key,
+        })!;
+    DateTime at(int h, int m) => DateTime.utc(2026, 10, 26, h, m);
+
+    test('a payment arriving at minute 4 can be verified for 10 min (to 10:14), not only to 10:07', () {
+      final p = _pending();
+      final o = offerAt('a', at(10, 4));
+      expect(claimableUntil(o, p).millisecondsSinceEpoch, at(10, 14).millisecondsSinceEpoch);
+      expect(offerClaimableAt(o, p, at(10, 13)), isTrue);
+      expect(offerClaimableAt(o, p, DateTime.utc(2026, 10, 26, 10, 14, 1)), isFalse);
+      // An early payment keeps the request's own (longer) time.
+      final early = offerAt('b', at(9, 50));
+      expect(claimableUntil(early, p).millisecondsSinceEpoch, at(10, 7).millisecondsSinceEpoch);
+    });
+
+    test('a second payment gets its own 10 minutes; the card shows the later end', () {
+      final p = _pending();
+      final offers = [offerAt('a', at(10, 2)), offerAt('b', at(10, 6))];
+      expect(verifyUntil(offers, p, at(10, 8))!.millisecondsSinceEpoch, at(10, 16).millisecondsSinceEpoch);
+      expect(verifyUntil(offers, p, at(10, 17)), isNull);
+      expect(liveOffersFor(offers, p, at(10, 13)).map((o) => o.id), ['b']);
+    });
+
+    test('a taken or reviewed payment does not count as verifiable', () {
+      final p = _pending();
+      expect(verifyUntil([offerAt('a', at(10, 4), status: 'claimed')], p, at(10, 8)), isNull);
+      expect(verifyUntil([offerAt('a', at(10, 4), status: 'owner_review')], p, at(10, 8)), isNull);
+    });
+
+    test('D2: a card without its own payment verifies on the equal request covering most payments', () {
+      final r1 = _pending(id: 'r1', queue: 1), r2 = _pending(id: 'r2', queue: 2);
+      final other = _pending(id: 'r3', queue: 3, amountMinor: 60000);
+      final offers = [offerAt('a', at(10, 3), requests: const ['r1'])];
+      expect(hostRequestFor(r2, [r1, other], offers, at(10, 4)), r1);
+      expect(hostRequestFor(r1, [r2], offers, at(10, 4)), isNull); // has its own
+      expect(hostRequestFor(other, [r1], offers, at(10, 4)), isNull); // other amount
+      expect(hostRequestFor(r2, [r1], const [], at(10, 4)), isNull);
+    });
+
+    test('equal-digit warning only for 2+ OPEN payments of one group; a stale single flag warns nobody', () {
+      final t = at(10, 3);
+      expect(sameCodeGroups([offerAt('a', t, sameCode: true, key: 'k1'), offerAt('b', t)]), isEmpty);
+      expect(sameCodeGroups([offerAt('a', t, sameCode: true, key: 'k1'), offerAt('b', t, sameCode: true, key: 'k2')]), isEmpty);
+      expect(
+        sameCodeGroups([
+          offerAt('a', t, sameCode: true, key: 'k1'),
+          offerAt('b', t),
+          offerAt('c', t, sameCode: true, key: 'k1'),
+        ]),
+        [
+          [1, 3],
+        ],
+      );
+      expect(
+        sameCodeGroups([offerAt('a', t, sameCode: true, key: 'k1'), offerAt('c', t, sameCode: true, key: 'k1', status: 'claimed')]),
+        isEmpty,
+      );
+    });
+
+    test('final cards: confirmed stays 10 min, failed / time over 15 min; none holds a slot', () {
+      final c = _pending()..status = PendingPaymentStatus.confirmed;
+      expect(c.pastStay, const Duration(minutes: 10));
+      expect(c.holdsActiveSlotAt(at(10, 1)), isFalse);
+      final e = _pending()..status = PendingPaymentStatus.expired;
+      expect(e.pastStay, const Duration(minutes: 15));
+      expect(e.holdsActiveSlotAt(at(10, 1)), isFalse);
+      final f = _pending();
+      f.markVerificationFailed(at(10, 1));
+      expect(f.pastStay, const Duration(minutes: 15));
+      expect(f.holdsActiveSlotAt(at(10, 1)), isFalse);
+    });
+
+    test('offer verify end: published + 10 min (paidAt if unknown); service check matches', () {
+      final o = offerAt('a', at(10, 4));
+      expect(o.verifyEndsAt!.millisecondsSinceEpoch, at(10, 14).millisecondsSinceEpoch);
+      expect(OfferService.offerVerifiableAt(o, at(10, 14)), isTrue);
+      expect(OfferService.offerVerifiableAt(o, DateTime.utc(2026, 10, 26, 10, 14, 1)), isFalse);
+      expect(OfferService.offerVerifiableAt(null, at(10, 5)), isFalse);
+      expect(Offer.verifyWindow, const Duration(minutes: 10));
+    });
+  });
 }

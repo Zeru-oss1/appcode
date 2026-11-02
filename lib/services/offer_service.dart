@@ -72,6 +72,26 @@ class OfferService extends ChangeNotifier {
   // allow it (2+ similar open payments, or the employee's own claim).
   // Memory only, never logged.
   final Map<String, String> _hints = {};
+
+  // Owner 2026-11-01 (§7n, reads): what the server holds for this employee,
+  // learned from his own reads and writes. Only HE changes it, so opening the
+  // code box again costs no read. Dropped on any unknown outcome, refusal,
+  // day change or sign-out (the rules stay the authority either way).
+  final Map<String, List<String?>> _attemptsCache = {};
+  int? _counterKnownDay;
+  bool _hasSnapshot = false;
+
+  /// The listener delivered data since it (re)started — an empty list then
+  /// really means "no offer", not "not loaded yet".
+  bool get hasSnapshot => _hasSnapshot;
+
+  /// Saved entries of [requestId] known from this session, or null.
+  List<String?>? cachedAttempts(String requestId) => _attemptsCache[requestId];
+
+  /// Today's lock state is known without a read.
+  bool lockKnownOn(DateTime serverNow) => _counterKnownDay == utcDay(serverNow);
+
+  void forgetEntries(String requestId) => _attemptsCache.remove(requestId);
   final Set<String> _hintReads = {};
   static const int _hintsMax = 50;
 
@@ -173,6 +193,7 @@ class OfferService extends ChangeNotifier {
     _key = key;
     _startedAt = serverNow;
     _failedAt = null;
+    _hasSnapshot = false;
     try {
       final query = _business(businessId)
           .collection('offers')
@@ -195,6 +216,7 @@ class OfferService extends ChangeNotifier {
           final last = snap.docs.isEmpty ? null : snap.docs.last.data()['createdAt'];
           _oldestListed = last is Timestamp ? last.toDate() : null;
           _errors = 0;
+          _hasSnapshot = true;
           _notify();
         },
         onError: (Object e) {
@@ -236,6 +258,9 @@ class OfferService extends ChangeNotifier {
     _sub = null;
     _hints.clear();
     _hintReads.clear();
+    _attemptsCache.clear();
+    _counterKnownDay = null;
+    _hasSnapshot = false;
     _scopeKey = null;
     _idsKey = null;
     _key = null;
@@ -355,13 +380,25 @@ class OfferService extends ChangeNotifier {
           .timeout(_timeout);
       final data = snap.data();
       if (data == null) {
-        return (entries: 0, pending: false, attempts: const <String?>[null, null]);
+        _attemptsCache.remove(requestId);
+        return (
+          entries: 0,
+          pending: false,
+          attempts: List<String?>.filled(maxEntriesPerRequest, null),
+        );
       }
       final n = nextAttemptNumber(data);
+      final attempts = savedAttempts(data);
+      final pending = data['status'] == 'pending';
+      if (pending) {
+        _attemptsCache[requestId] = attempts;
+      } else {
+        _attemptsCache.remove(requestId);
+      }
       return (
         entries: n == null ? maxEntriesPerRequest : n - 1,
-        pending: data['status'] == 'pending',
-        attempts: savedAttempts(data),
+        pending: pending,
+        attempts: attempts,
       );
     } catch (e) {
       debugPrint('[OfferService] request read failed: ${e.runtimeType}');
@@ -388,6 +425,7 @@ class OfferService extends ChangeNotifier {
       // The server is the authority: an unlocked read clears a stale cache
       // (e.g. a saved right entry refunded the wrong count — review 2026-10-29).
       _lockedDay = locked ? utcDay(serverNow) : null;
+      _counterKnownDay = utcDay(serverNow);
       return locked;
     } catch (e) {
       debugPrint('[OfferService] counter read failed: ${e.runtimeType}');
@@ -406,6 +444,7 @@ class OfferService extends ChangeNotifier {
     required String requestId,
     required String entry,
     required DateTime serverNow,
+    Offer? forOffer,
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null || businessId.isEmpty || requestId.isEmpty) {
@@ -418,7 +457,7 @@ class OfferService extends ChangeNotifier {
         .collection('entryCounters')
         .doc(uid);
     try {
-      return await _firestore.runTransaction<OfferEntryResult>(
+      final result = await _firestore.runTransaction<OfferEntryResult>(
         (tx) async {
           final request = (await tx.get(requestRef)).data();
           final counterSnap = await tx.get(counterRef);
@@ -428,9 +467,12 @@ class OfferService extends ChangeNotifier {
             return const OfferEntryResult(OfferEntryOutcome.closed);
           }
           final saved = savedEntryNumber(savedAttempts(request), entry);
-          // Past expiry + grace the rules refuse a NEW entry: say so, never
-          // "no internet", never a counted try (a saved one is still usable).
-          if (saved == null && !requestLiveAt(request, serverNow)) {
+          // Past the request time AND the offer's 10-minute verify window the
+          // rules refuse a NEW entry: say so, never "no internet", never a
+          // counted try (a saved one is still usable).
+          if (saved == null &&
+              !requestLiveAt(request, serverNow) &&
+              !offerVerifiableAt(forOffer, serverNow)) {
             return const OfferEntryResult(OfferEntryOutcome.expired);
           }
           if (saved != null) {
@@ -458,6 +500,8 @@ class OfferService extends ChangeNotifier {
             'attempt$n': entry,
             'attempt${n}At': FieldValue.serverTimestamp(),
             'updatedAt': FieldValue.serverTimestamp(),
+            // §7n: names the open offer whose verify window allows a late entry.
+            if (forOffer != null) 'entryOfferId': forOffer.id,
           });
           tx.set(counterRef, after.toMap());
           return OfferEntryResult(
@@ -470,7 +514,10 @@ class OfferService extends ChangeNotifier {
         timeout: _timeout,
         maxAttempts: 1,
       );
+      _rememberEntry(requestId, entry, result, serverNow);
+      return result;
     } on FirebaseException catch (e) {
+      _attemptsCache.remove(requestId);
       debugPrint('[OfferService] entry failed: ${e.code}');
       // Denied is not a network problem (lock, removed employee, clock edge).
       return OfferEntryResult(
@@ -479,8 +526,35 @@ class OfferService extends ChangeNotifier {
             : OfferEntryOutcome.failed,
       );
     } catch (e) {
+      _attemptsCache.remove(requestId);
       debugPrint('[OfferService] entry failed: ${e.runtimeType}');
       return const OfferEntryResult(OfferEntryOutcome.failed);
+    }
+  }
+
+  /// Keeps the session copy in step with a known entry outcome.
+  void _rememberEntry(String requestId, String entry, OfferEntryResult r, DateTime serverNow) {
+    switch (r.outcome) {
+      case OfferEntryOutcome.saved:
+        final n = r.entryNumber;
+        final cached = _attemptsCache[requestId];
+        if (n != null && cached != null && n >= 1 && n <= cached.length) {
+          final next = List<String?>.of(cached)..[n - 1] = entry;
+          _attemptsCache[requestId] = next;
+        } else {
+          _attemptsCache.remove(requestId);
+        }
+        _counterKnownDay = utcDay(serverNow);
+      case OfferEntryOutcome.locked:
+        _counterKnownDay = utcDay(serverNow);
+      case OfferEntryOutcome.alreadySaved:
+        break;
+      case OfferEntryOutcome.closed:
+      case OfferEntryOutcome.noAttemptsLeft:
+      case OfferEntryOutcome.expired:
+      case OfferEntryOutcome.refused:
+      case OfferEntryOutcome.failed:
+        _attemptsCache.remove(requestId);
     }
   }
 
@@ -514,6 +588,7 @@ class OfferService extends ChangeNotifier {
         case _ClaimTry.claimed:
           // The claim refunded the matching entry: a cached lock may be stale.
           _lockedDay = null;
+          _attemptsCache.remove(requestId);
           return OfferClaimResult(
             OfferClaimOutcome.claimed,
             offerId: offer.id,
@@ -571,7 +646,9 @@ class OfferService extends ChangeNotifier {
             return _ClaimTry.requestClosed;
           }
           if (request['attempt$n'] is! String || at is! Timestamp) return _ClaimTry.gone;
-          if (!requestLiveAt(request, serverNow)) return _ClaimTry.expired;
+          if (!requestLiveAt(request, serverNow) && !offerVerifiableAt(offer, serverNow)) {
+            return _ClaimTry.expired;
+          }
           if (offer == null ||
               !offer.isOpen ||
               offer.mode != OfferMode.lastFour ||
@@ -629,6 +706,12 @@ class OfferService extends ChangeNotifier {
       if (attempts[i] == entry) return i + 1;
     }
     return null;
+  }
+
+  /// §7n: the offer is open and inside its 10-minute verify window.
+  static bool offerVerifiableAt(Offer? o, DateTime serverNow) {
+    final end = o?.verifyEndsAt;
+    return o != null && o.isOpen && end != null && !serverNow.isAfter(end);
   }
 
   /// Still inside the window in which the rules accept an entry or a claim

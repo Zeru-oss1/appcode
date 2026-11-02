@@ -40,6 +40,17 @@ class PendingPayment {
   /// over, not verified" and leaves 5 minutes later.
   DateTime? timeUpAt;
 
+  /// Owner 2026-11-01 (§7n, D3): when the card became final (confirmed,
+  /// failed, or time over with nothing left to verify). Final cards move
+  /// behind the open ones, dimmed, and leave after 10 min (confirmed) or
+  /// 15 min (others) or on ✕ — screen only, never a server call.
+  DateTime? pastSince;
+  bool get isPast => pastSince != null;
+
+  /// How long a final card stays (D3).
+  Duration get pastStay =>
+      status == PendingPaymentStatus.confirmed ? const Duration(minutes: 10) : const Duration(minutes: 15);
+
   /// Owner 2026-10-30: the employee cancelled it but the server did not get
   /// the cancel yet (offline). Shown as "⏳ cancelling" until the server has
   /// it (or nothing can match it any more); no timer, no +5, no dialog.

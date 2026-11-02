@@ -225,13 +225,14 @@ async function seedRequest(rid, { uid = 'employee', minutesAgo = 1, status = 'pe
 const withEntry = (code, at = Timestamp.now()) => ({ attempt1: code, attempt1At: at });
 
 async function seedOffer(ref, { mode = 'last_four', code = '1641', kind = 'phone', requests = ['r1'],
-  employees = ['employee'], status = 'open', payerName } = {}) {
+  employees = ['employee'], status = 'open', payerName, createdMinAgo = 0 } = {}) {
   const id = oid(ref);
   await admin(async db => {
     await setDoc(doc(db, `businesses/shop/offers/${id}`), {
       offerId: id, businessId: 'shop', amountMinor: 10000, bank: 'telebirr',
       paidAt: Timestamp.fromMillis(Date.now() - MIN), mode, codeKind: kind, candidateRequestIds: requests,
-      candidateEmployeeIds: employees, status, createdAt: Timestamp.now(), ...(payerName ? { payerName } : {}),
+      candidateEmployeeIds: employees, status, createdAt: Timestamp.fromMillis(Date.now() - createdMinAgo * MIN),
+      ...(payerName ? { payerName } : {}),
     });
     await setDoc(doc(db, `businesses/shop/offerSecrets/${id}`), { kind, code });
   });
@@ -242,9 +243,9 @@ const seedEntries = (data, uid = 'employee') =>
 
 // Step 1 (mirrors the employee app): entry n on the own request + counter +1, one commit.
 // counter = null → leave the counter out of the commit.
-function enter(db, rid, n, code, { uid = 'employee', counter = {} } = {}) {
+function enter(db, rid, n, code, { uid = 'employee', counter = {}, extra = {} } = {}) {
   const b = writeBatch(db);
-  b.update(doc(db, reqPath(rid)), { [`attempt${n}`]: code, [`attempt${n}At`]: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.update(doc(db, reqPath(rid)), { [`attempt${n}`]: code, [`attempt${n}At`]: serverTimestamp(), updatedAt: serverTimestamp(), ...extra });
   if (counter !== null) b.set(doc(db, counterPath(uid)),
     { day: today(), dayWrong: 1, streak: 1, lastRequestId: rid, lastN: n, updatedAt: serverTimestamp(), ...counter });
   return b.commit();
@@ -360,7 +361,8 @@ test('B2: wrong code, foreign / expired / other-amount request or removed employ
   await seedRequest('n', { extra: withEntry('1641') }); await refund('n');
   await assertFails(claim(employee(), await seedOffer('N', { requests: ['r9'] }), 'n', ok));
   await seedRequest('x', { minutesAgo: 8, extra: withEntry('1641', Timestamp.fromMillis(Date.now() - 7 * MIN)) }); await refund('x');
-  await assertFails(claim(employee(), await seedOffer('X', { requests: ['x'] }), 'x', ok));
+  // §7n: request time over AND the offer's 10-minute verify window over.
+  await assertFails(claim(employee(), await seedOffer('X', { requests: ['x'], createdMinAgo: 11 }), 'x', ok));
   await seedRequest('m', { amountMinor: 20000, extra: withEntry('1641') }); await refund('m');
   await assertFails(claim(employee(), await seedOffer('M', { requests: ['m'] }), 'm', ok));
   await seedRequest('e2', { uid: 'employee2', extra: withEntry('1641') }); await refund('e2');
@@ -676,4 +678,55 @@ test('§7l: a 2-character reference entry keeps the stricter 5 a day / 3 in a ro
   await assertFails(enter(employee(), 'b', 1, '8P', { counter: { dayWrong: 4, streak: 4 } }));
   await seedEntries({ day: today(), dayWrong: 4, streak: 2, lastRequestId: 'x', lastN: 1 });
   await assertSucceeds(enter(employee(), 'c', 1, '8P', { counter: { dayWrong: 5, streak: 3 } }));
+});
+
+// ═══════════ §7n (owner 2026-11-01): 10-minute verify window from the payment's arrival ═══════════
+test('§7n entry: after the request time, allowed only for an open LAST_FOUR offer of this request inside 10 min', async () => {
+  for (const r of ['a', 'b', 'c', 'd', 'e', 'f']) await seedRequest(r, { minutesAgo: 9 });   // 5 + 2 min over
+  const fresh = await seedOffer('V1', { requests: ['a'], createdMinAgo: 3 });
+  const old = await seedOffer('V2', { requests: ['b'], createdMinAgo: 11 });
+  const other = await seedOffer('V3', { requests: ['zz'], createdMinAgo: 1 });
+  const tap = await seedOffer('V4', { requests: ['d'], mode: 'one_tap', payerName: 'ABEBE', createdMinAgo: 1 });
+  const taken = await seedOffer('V5', { requests: ['e'], status: 'claimed', createdMinAgo: 1 });
+  await assertFails(enter(employee(), 'a', 1, '1641'));                                         // no offer named
+  await assertFails(enter(employee(), 'a', 1, '1641', { extra: { entryOfferId: 'not-an-id' } }));
+  await assertSucceeds(enter(employee(), 'a', 1, '1641', { extra: { entryOfferId: fresh } }));
+  await seedEntries({ day: today(), dayWrong: 0, streak: 0, lastRequestId: 'x', lastN: 1 });
+  await assertFails(enter(employee(), 'b', 1, '1641', { counter: { dayWrong: 1, streak: 1 }, extra: { entryOfferId: old } }));
+  await assertFails(enter(employee(), 'c', 1, '1641', { counter: { dayWrong: 1, streak: 1 }, extra: { entryOfferId: other } }));
+  await assertFails(enter(employee(), 'd', 1, '1641', { counter: { dayWrong: 1, streak: 1 }, extra: { entryOfferId: tap } }));
+  await assertFails(enter(employee(), 'e', 1, '1641', { counter: { dayWrong: 1, streak: 1 }, extra: { entryOfferId: taken } }));
+  // A live request needs no offer (older apps keep working).
+  await seedRequest('g');
+  await assertSucceeds(enter(employee(), 'g', 1, '1641', { counter: { dayWrong: 1, streak: 1 } }));
+});
+
+test('§7n claim: after the request time, inside the offer window yes, after it no; ONE_TAP too', async () => {
+  const refund = rid => seedEntries({ day: today(), dayWrong: 1, streak: 1, lastRequestId: rid, lastN: 1 });
+  const ok = { counter: { dayWrong: 0, streak: 0 } };
+  await seedRequest('a', { minutesAgo: 9, extra: withEntry('1641') }); await refund('a');
+  await assertSucceeds(claim(employee(), await seedOffer('W1', { requests: ['a'], createdMinAgo: 4 }), 'a', ok));
+  await seedRequest('b', { minutesAgo: 9, extra: withEntry('1641') }); await refund('b');
+  await assertFails(claim(employee(), await seedOffer('W2', { requests: ['b'], createdMinAgo: 11 }), 'b', ok));
+  // ONE_TAP: no code, no counter; same window.
+  await seedRequest('c', { minutesAgo: 9 });
+  const t = await seedOffer('W3', { requests: ['c'], mode: 'one_tap', payerName: 'ABEBE', createdMinAgo: 2 });
+  const b = writeBatch(employee());
+  b.update(doc(employee(), `businesses/shop/offers/${t}`), { status: 'claimed', claimedRequestId: 'c', claimedBy: 'employee',
+    claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.update(doc(employee(), reqPath('c')), { status: 'confirmed', matchedOfferId: t, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  await assertSucceeds(b.commit());
+});
+
+test('§7n sameCodeKey: owner only, with sameCode, an offer id, never removed (may be re-pointed)', async () => {
+  const id = await seedOffer('K1');
+  const ref = doc(owner(), `businesses/shop/offers/${id}`);
+  const key = oid('K0');
+  await assertFails(updateDoc(ref, { showNames: true, sameCodeKey: key, updatedAt: serverTimestamp() }));         // no sameCode
+  await assertFails(updateDoc(ref, { showNames: true, sameCode: true, sameCodeKey: 'x', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(employee(), `businesses/shop/offers/${id}`),
+    { showNames: true, sameCode: true, sameCodeKey: key, updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { showNames: true, sameCode: true, sameCodeKey: key, updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { sameCodeKey: oid('K2'), updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { sameCodeKey: deleteField(), updatedAt: serverTimestamp() }));
 });

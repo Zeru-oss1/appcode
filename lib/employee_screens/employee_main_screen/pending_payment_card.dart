@@ -19,6 +19,13 @@ class PendingPaymentCard extends StatelessWidget {
   final OfferCardHint offerHint;
   final VoidCallback? onOffer;
 
+  /// §7n: time left to verify an arrived payment (shown once the request's
+  /// own time is over); null = nothing to verify.
+  final Duration? verifyLeft;
+
+  /// +5 is still accepted by the server (before expiry + grace).
+  final bool canExtendNow;
+
   const PendingPaymentCard({
     super.key,
     required this.payment,
@@ -28,6 +35,8 @@ class PendingPaymentCard extends StatelessWidget {
     this.onExtendWait,
     this.offerHint = OfferCardHint.none,
     this.onOffer,
+    this.verifyLeft,
+    this.canExtendNow = false,
   });
 
   String _formatTimer(Duration d) {
@@ -38,8 +47,11 @@ class PendingPaymentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Owner 2026-11-01: time over (reminder closed or past grace) → info card.
-    final isExpired = payment.isTimeUp;
+    // §7n: a payment waiting for verification wins over "time over" — one
+    // truth: never "time over" and "tap to verify" on the same card.
+    final verifying = offerHint == OfferCardHint.open && !payment.verificationFailed &&
+        payment.status != PendingPaymentStatus.confirmed;
+    final isExpired = payment.isTimeUp && !verifying;
     final isConfirmed = payment.status == PendingPaymentStatus.confirmed;
     // Owner 2026-10-29: stopped — no timer, no +5; only "call owner".
     final isFailed = payment.verificationFailed && !isConfirmed;
@@ -245,16 +257,21 @@ class PendingPaymentCard extends StatelessWidget {
               children: [
                 Icon(Icons.timer_outlined, size: 16, color: accentColor),
                 const SizedBox(width: 4),
-                Text(
-                  _formatTimer(payment.remainingAt(now)),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: accentColor,
+                Expanded(
+                  child: Text(
+                    verifyLeft != null && !now.isBefore(payment.expiresAt)
+                        ? '${isAmharic ? 'ለማረጋገጥ' : 'Verify'} ${_formatTimer(verifyLeft!)}'
+                        : _formatTimer(payment.remainingAt(now)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
+                    ),
                   ),
                 ),
-                const Spacer(),
-                _buildExtendButton(accentColor),
+                if (canExtendNow) _buildExtendButton(accentColor),
               ],
             ),
           if (isFailed) ...[
@@ -355,7 +372,7 @@ class PendingPaymentCard extends StatelessWidget {
 
   /// "+5" — server-counted; disabled after 2 extensions (15-minute cap).
   Widget _buildExtendButton(Color accentColor) {
-    final enabled = onExtendWait != null && payment.canExtend;
+    final enabled = onExtendWait != null && payment.canExtend && canExtendNow;
     final color = enabled ? accentColor : AppColors.greyMedium;
     return GestureDetector(
       key: ValueKey('extend_wait_${payment.id}'),

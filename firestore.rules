@@ -482,19 +482,32 @@ service cloud.firestore {
         // as slot release, so a released slot's request can never be revived.
         // B2 step 1 (A2): one entry, written once, counted in the same commit (R1).
         // Owner 2026-11-01 (§7l): up to 3 entries per request (was 2), in order.
+        // §7n: after the request's own time (+2 min) an entry is still allowed while
+        // the open LAST_FOUR offer it names (entryOfferId) is inside its 10-minute
+        // verify window — the request never accepts NEW payments for longer.
         function isEntryWrite(n) {
           let d = request.resource.data;
           let field = 'attempt' + string(n);
           let c = getAfter(entryCounterPath(request.auth.uid)).data;
-          return d.diff(resource.data).affectedKeys().hasOnly([field, field + 'At', 'updatedAt']) &&
+          return d.diff(resource.data).affectedKeys().hasOnly([field, field + 'At', 'updatedAt', 'entryOfferId']) &&
+                 (!('entryOfferId' in d) ||
+                  (d.entryOfferId is string && d.entryOfferId.matches('^[0-9a-f]{64}$'))) &&
                  !(field in resource.data) &&
                  (n == 1 || ('attempt' + string(n - 1)) in resource.data) &&
                  d[field] is string &&
                  (d[field].matches('^[0-9]{4}$') || d[field].matches('^[A-Z0-9]{2}$')) &&
                  d[field + 'At'] == request.time &&
-                 requestLive(resource.data) &&
+                 (requestLive(resource.data) ||
+                  ('entryOfferId' in d && entryOfferVerifiable(d.entryOfferId, resource.data))) &&
                  isActiveRequester(resource.data) &&
                  c.lastRequestId == requestId && c.lastN == n;
+        }
+        function entryOfferVerifiable(offerId, req) {
+          let o = get(offerPath(offerId)).data;
+          return o.status == 'open' && o.mode == 'last_four' &&
+                 requestId in o.candidateRequestIds &&
+                 o.amountMinor == req.amountMinor && o.bank == req.bank &&
+                 verifyWindowOpen(o);
         }
         // B2 step 2 / ONE_TAP / late SMS: pending → confirmed only in the commit
         // that claims the offer naming this request (the offer rule checks the rest).
@@ -669,6 +682,11 @@ service cloud.firestore {
       function requestLive(req) {
         return request.time <= req.createdAt + duration.value(5 * (1 + req.get('extensions', 0)) + 2, 'm');
       }
+      // §7n (owner 2026-11-01): 10 minutes after an offer was published it can still be
+      // verified (= Offer.verifyWindow in Dart, OfferPlanner.VERIFY_WINDOW_MS in Kotlin).
+      function verifyWindowOpen(o) {
+        return o.createdAt is timestamp && request.time <= o.createdAt + duration.value(10, 'm');
+      }
       function entryEquals(req, code) {
         return code is string && code.size() > 0 &&
                (req.get('attempt1', '') == code || req.get('attempt2', '') == code ||
@@ -756,7 +774,7 @@ service cloud.firestore {
                req.employeeId == request.auth.uid &&
                req.status == 'pending' &&
                req.amountMinor == o.amountMinor && req.bank == o.bank &&
-               requestLive(req) &&
+               (requestLive(req) || verifyWindowOpen(o)) &&
                reqAfter.status == 'confirmed' && reqAfter.matchedOfferId == offerId &&
                isActiveRequester(req) &&
                (o.mode == 'one_tap' ? o.candidateRequestIds.size() == 1 : codeClaimSettles(offerId, rid, req));
@@ -784,7 +802,7 @@ service cloud.firestore {
       function isOwnerOfferUpdate() {
         let d = request.resource.data;
         return resource.data.status == 'open' &&
-               d.diff(resource.data).affectedKeys().hasOnly(['mode', 'payerName', 'status', 'reviewReason', 'showNames', 'sameCode', 'updatedAt']) &&
+               d.diff(resource.data).affectedKeys().hasOnly(['mode', 'payerName', 'status', 'reviewReason', 'showNames', 'sameCode', 'sameCodeKey', 'updatedAt']) &&
                d.updatedAt == request.time &&
                d.mode == 'last_four' &&
                !('payerName' in d) &&
@@ -793,6 +811,10 @@ service cloud.firestore {
                // 2026-11-01: equal phone digits (P1) are flagged, only on, only with names.
                (!('sameCode' in d) || (d.sameCode == true && d.get('showNames', false) == true)) &&
                (!('sameCode' in resource.data) || 'sameCode' in d) &&
+               // §7n: the group id of equal digits (an offer id); kept, may be re-pointed.
+               (!('sameCodeKey' in d) ||
+                (d.sameCodeKey is string && d.sameCodeKey.matches('^[0-9a-f]{64}$') && d.get('sameCode', false) == true)) &&
+               (!('sameCodeKey' in resource.data) || 'sameCodeKey' in d) &&
                ((d.status == 'open' && !('reviewReason' in d)) ||
                 (d.status == 'owner_review' && d.reviewReason == 'equal_code'));
       }

@@ -556,4 +556,41 @@ class OfferPlannerTest {
         assertEquals(OfferPlanner.STATUS_OPEN, p.status)
         assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
     }
+
+    // ── §7n (owner 2026-11-01): 10-minute verify window; equal-digit group key ──
+
+    @Test fun anOfferInsideItsVerifyWindowStillCompetesAfterItsRequestTime() {
+        // r9 was created 25 min ago (its time + grace is over) but its offer was published 4 min ago.
+        val r9 = req(Candidate("r9", "e1"), at = t0 + 3 * min - 25 * min)
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val ex = mapOf("old" to earlier(requestIds = listOf("r9"), mode = OfferPlanner.MODE_ONE_TAP).copy(createdAtMs = t0 - min))
+        val p = plan(index = idx, existing = ex, requests = mapOf("r1" to req(c1), "r9" to r9))
+        // Still claimable → it competes: the earlier ONE_TAP is downgraded, the new one is LAST_FOUR.
+        assertEquals(listOf("old"), p.downgrade)
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
+    }
+
+    @Test fun anOfferPastItsVerifyWindowAndRequestTimeNoLongerCompetes() {
+        val r9 = req(Candidate("r9", "e1"), at = t0 + 3 * min - 25 * min)
+        val idx = listOf(IndexEntry("old", t0 + min))
+        val ex = mapOf("old" to earlier(requestIds = listOf("r9"), mode = OfferPlanner.MODE_ONE_TAP).copy(createdAtMs = t0 + 3 * min - 11 * min))
+        val p = plan(index = idx, existing = ex, requests = mapOf("r1" to req(c1), "r9" to r9))
+        assertTrue(p.downgrade.isEmpty())
+        assertEquals(OfferPlanner.MODE_ONE_TAP, p.mode)
+    }
+
+    @Test fun indexWindowCoversTheVerifyWindow() {
+        // paidAt + 2 + 15 + 2 (request) + 10 (verify) ≤ WINDOW_MS.
+        assertTrue(OfferPlanner.WINDOW_MS >= 29 * min)
+        assertEquals(10 * min, OfferPlanner.VERIFY_WINDOW_MS)
+    }
+
+    @Test fun equalDigitsGetOneGroupKeyTheSmallestOfferId() {
+        val idx = listOf(IndexEntry("bbb", t0 + min))
+        val p = plan(index = idx, existing = mapOf("bbb" to earlier(id = "bbb", code = "1641")))
+        assertEquals(listOf("bbb"), p.sameCode)
+        assertEquals("bbb", p.sameCodeKey) // "bbb" < "new"
+        val q = plan(index = idx, existing = mapOf("bbb" to earlier(id = "bbb", code = "1111")))
+        assertNull(q.sameCodeKey)
+    }
 }
