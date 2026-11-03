@@ -114,6 +114,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // Owner 2026-10-27: a new open offer opens its dialog by itself, once per
   // offer; after that only the card button reopens it. Static: this tab is
   // rebuilt on every tab switch (O83) and must not pop the same offer again.
+  // Keys: [offerShownKey] (payment + request, owner 2026-11-03).
   static final Set<String> _autoOpenedOfferIds = <String>{};
   static const int _autoOpenedMax = 200;
   // Owner 2026-10-29: a request whose verification failed shows "call owner"
@@ -544,10 +545,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   void _updateAttention() {
     if (!mounted) return;
     final now = _clock.now();
-    final waiting = <Offer>[];
+    final waiting = <String>[]; // [offerShownKey]s: a payment added to a new request is new
     for (final p in _pendingQueue) {
       if (!_isOpenRequest(p, now) || _offerHint(p) != OfferCardHint.open) continue;
-      waiting.addAll(offersForRequest(_offerService.offers, p).where((o) => o.isOpen));
+      waiting.addAll(offersForRequest(_offerService.offers, p).where((o) => o.isOpen).map((o) => offerShownKey(o, p)));
     }
     final attention = !widget.isActive && waiting.isNotEmpty;
     if (attention != _attention) {
@@ -559,12 +560,17 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // leaving for History/More never announces it as new.
       _hiddenNoticeOfferIds
         ..clear()
-        ..addAll(_offerService.offers.where((o) => o.isOpen).map((o) => o.id));
+        ..addAll([
+          for (final o in _offerService.offers)
+            if (o.isOpen)
+              for (final p in _pendingQueue)
+                if (o.namesRequest(p.id)) offerShownKey(o, p),
+        ]);
       return;
     }
     final listed = {for (final o in _offerService.offers) o.id};
-    _hiddenNoticeOfferIds.retainWhere(listed.contains); // bounded by the list
-    final fresh = waiting.where((o) => _hiddenNoticeOfferIds.add(o.id)).isNotEmpty;
+    _hiddenNoticeOfferIds.retainWhere((k) => listed.contains(k.split('|').first)); // bounded by the list
+    final fresh = waiting.where(_hiddenNoticeOfferIds.add).isNotEmpty;
     if (!fresh) return;
     unawaited(_offerArrivedFeedback());
     final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
@@ -682,7 +688,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         (waitFor.status == PendingPaymentStatus.confirmed ||
             (_offerHint(waitFor) == OfferCardHint.open &&
                 offersForRequest(_offerService.offers, waitFor)
-                    .any((o) => o.isOpen && !_autoOpenedOfferIds.contains(o.id))))) {
+                    .any((o) => o.isOpen && !_autoOpenedOfferIds.contains(offerShownKey(o, waitFor)))))) {
       _closeWaitDecision(reopenLater: waitFor.status != PendingPaymentStatus.confirmed);
     }
     setState(() {});
@@ -814,14 +820,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         ..sort((a, b) => a.queueNumber.compareTo(b.queueNumber)),
       _offerService.offers,
       mayOverflow: _offerService.mayOverflow,
-      shownOfferIds: _autoOpenedOfferIds,
+      shownKeys: _autoOpenedOfferIds,
       listCompleteFor: (p) => _offerService.listCompleteFor(p.createdAt),
       now: now,
     );
     if (target == null || _offerHint(target) != OfferCardHint.open) return;
     // Marked before opening: closing the dialog never reopens it by itself.
     for (final o in offersForRequest(_offerService.offers, target)) {
-      if (o.isOpen) _autoOpenedOfferIds.add(o.id);
+      if (o.isOpen) _autoOpenedOfferIds.add(offerShownKey(o, target));
     }
     while (_autoOpenedOfferIds.length > _autoOpenedMax) {
       _autoOpenedOfferIds.remove(_autoOpenedOfferIds.first);
@@ -906,8 +912,16 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _offerDialogOpen = false;
       // Payments that arrived while it was open were seen in it: closing
       // must not pop the same request up again; other requests still open.
+      // A payment seen in the dialog is seen for every request it names NOW; a
+      // request added to it later (O91) still pops up once.
       for (final o in offersForRequest(_offerService.offers, payment)) {
-        if (o.isOpen) _autoOpenedOfferIds.add(o.id);
+        if (!o.isOpen) continue;
+        for (final q in _pendingQueue) {
+          if (o.namesRequest(q.id)) _autoOpenedOfferIds.add(offerShownKey(o, q));
+        }
+      }
+      while (_autoOpenedOfferIds.length > _autoOpenedMax) {
+        _autoOpenedOfferIds.remove(_autoOpenedOfferIds.first);
       }
       if (mounted) _scheduleAutoOpen();
     }
@@ -1053,21 +1067,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final am = widget.isAmharic;
     if (_transactionService.allTransactions.any((t) => t.id == payment.id)) return;
     var name = payerName;
-    String? refTail;
+    OfferReceipt? receipt;
     DateTime? paidAt;
     if (offerId != null && payment.businessId.isNotEmpty) {
       paidAt = _offerService.offers.where((o) => o.id == offerId).firstOrNull?.paidAt;
-      // Owner 2026-11-01: name + last 4 receipt characters, read only now (the
-      // rules show them to the employee who claimed it, never before).
-      final reads = await Future.wait<String?>([
-        if (name == null)
-          _offerService.readHint(businessId: payment.businessId, offerId: offerId)
-        else
-          Future<String?>.value(name),
-        _offerService.readReceipt(businessId: payment.businessId, offerId: offerId),
-      ]);
-      name = reads[0];
-      refTail = reads[1];
+      // Owner 2026-11-01/11-03 (O85): name, reference and masked account, read
+      // only now (the rules show them to the employee who claimed it, never before).
+      final hintRead = name == null
+          ? _offerService.readHint(businessId: payment.businessId, offerId: offerId)
+          : Future<String?>.value(name);
+      final receiptRead = _offerService.readReceipt(businessId: payment.businessId, offerId: offerId);
+      name = await hintRead;
+      receipt = await receiptRead;
+      name = receipt?.payerName ?? name;
     }
     // Signed out / other account meanwhile: never into another list.
     if (uid != FirebaseAuth.instance.currentUser?.uid ||
@@ -1081,8 +1093,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       CompletedTransaction(
         id: payment.id,
         senderName: name ?? (am ? 'ደንበኛ' : 'Customer'),
-        // Last 4 characters only, after the claim — a cross-check, not an id.
-        refNumber: refTail == null ? '—' : '…$refTail',
+        // After the claim: the full reference (newer owner app), else its last 4.
+        refNumber: receipt == null ? '—' : (receipt.reference ?? '…${receipt.refTail}'),
+        payerAccount: receipt?.payerAccount,
         bankTag: PaymentInputSection.bankLabel(payment.bank, am),
         amount: payment.amount,
         time: DateTime.now(),
@@ -1090,6 +1103,28 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         cashierId: payment.cashierId,
         cashierName: payment.cashierName,
       ),
+    );
+    // Review 2026-11-03: unread on 2G (or written a moment late) → ONE more try.
+    if (receipt == null && offerId != null && payment.businessId.isNotEmpty) {
+      unawaited(_fillReceiptLater(payment, offerId, uid, generation));
+    }
+  }
+
+  Future<void> _fillReceiptLater(PendingPayment payment, String offerId, String? uid, int generation) async {
+    await Future<void>.delayed(const Duration(seconds: 15));
+    if (!mounted) return;
+    final receipt = await _offerService.readReceipt(businessId: payment.businessId, offerId: offerId);
+    if (receipt == null ||
+        !mounted ||
+        uid != FirebaseAuth.instance.currentUser?.uid ||
+        generation != AppSession.scopeGeneration) {
+      return;
+    }
+    _transactionService.fillReceipt(
+      payment.id,
+      senderName: receipt.payerName,
+      refNumber: receipt.reference ?? '…${receipt.refTail}',
+      payerAccount: receipt.payerAccount,
     );
   }
 
@@ -1267,6 +1302,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         _syncClock(),
       ]);
       final contact = results.first as Map<String, String>?;
+      if (generation == AppSession.scopeGeneration) _rememberContact(uid, contact);
       final businessId = contact?['ownerBusinessId'] ?? '';
       if (businessId.isEmpty) return;
       _ownerPhone = contact?['ownerPhoneNumber'] ?? _ownerPhone;
@@ -1862,12 +1898,40 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Real-internet gate before a request is queued: network check first,
   /// then a server-only read of the accepted invitation (owner name/phone).
   /// Null = offline or owner unknown → the request is not created.
+  // Owner 2026-11-03 (part 2, issue 3): the accepted invitation is read once per
+  // session (user + scope) — at startup — not on every [ክፍያ ጠይቅ] (one 2G round
+  // trip saved). It is dropped when the server refuses a request, when the
+  // invitation looks outdated or the employee says "not my owner", and on any
+  // user / scope change. The rules (isActiveEmployee) stay the authority: a
+  // removed employee's request is refused on the server whatever is cached.
+  static Map<String, String>? _contactCache;
+  static String? _contactCacheKey;
+
+  static String _contactKey(String uid) => '$uid|${AppSession.scopeGeneration}';
+
+  static void _rememberContact(String uid, Map<String, String>? contact) {
+    if (uid.isEmpty || contact == null) return;
+    _contactCache = Map.unmodifiable(contact);
+    _contactCacheKey = _contactKey(uid);
+  }
+
+  static void _forgetContact() {
+    _contactCache = null;
+    _contactCacheKey = null;
+  }
+
   Future<Map<String, String>?> _fetchOwnerContactOnline() async {
     try {
       final results = await Connectivity().checkConnectivity();
       if (results.every((r) => r == ConnectivityResult.none)) return null;
       final uid = FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-      return await FirebaseService.getAcceptedOwnerContact(uid);
+      final cached = _contactCache;
+      if (cached != null && _contactCacheKey == _contactKey(uid)) return Map.of(cached);
+      final generation = AppSession.scopeGeneration;
+      final contact = await FirebaseService.getAcceptedOwnerContact(uid);
+      // Session changed during the read: never cached for the new one.
+      if (generation == AppSession.scopeGeneration) _rememberContact(uid, contact);
+      return contact;
     } catch (e) {
       debugPrint(
         '⚠️ [EmployeeHomeTab] online/owner check failed: ${e.runtimeType}',
@@ -2205,6 +2269,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (requestBusinessId.isEmpty ||
           requestConnectionId.isEmpty ||
           requestOwnerUid.isEmpty) {
+        _forgetContact();
         // Invitation sent before O52 carries no shop id.
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -2223,10 +2288,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // Owner 2026-10-31: is this employee's number check locked today? Read
       // from the server (the lock outlives an app restart), started now so it
       // runs while the owner check / entitlements below are done.
-      final lockedFuture = _offerService.readLockedToday(
-        businessId: requestBusinessId,
-        serverNow: _clock.now(),
-      );
+      // 2026-11-03 (issue 3): known today in this session (own reads/entries
+      // update it) → no read; the rules still refuse a locked entry.
+      final lockNow = _clock.now();
+      final lockedFuture = _offerService.lockKnownOn(lockNow)
+          ? Future<bool?>.value(_offerService.isEntryLockedOn(lockNow))
+          : _offerService.readLockedToday(
+              businessId: requestBusinessId,
+              serverNow: lockNow,
+            );
 
       // Owner 2026-10-29: asked once per shop + owner per app session (it
       // catches a wrong-shop invitation); "No" just returns, amount kept.
@@ -2238,6 +2308,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           bank: bank,
           note: note,
         );
+        if (!confirmed) _forgetContact();
         if (!mounted || !confirmed) return;
         _ownerConfirmedKeys.add(ownerKey);
       }
@@ -2263,6 +2334,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         amountMinor: amountMinor,
         bank: bank,
         note: note,
+        // Slots this phone believes taken are tried last (fewer 2G round trips).
+        busyRequestIds: {
+          for (final p in _pendingQueue)
+            if (p.status != PendingPaymentStatus.confirmed && p.status != PendingPaymentStatus.cancelled) p.id,
+          for (final p in _undoPendingCancels) p.id,
+        },
       );
       if (!mounted) return;
       final requestId = created.requestId;
@@ -2270,6 +2347,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         if (created.failure == PaymentRequestCreateFailure.noFreeSlot) {
           _showMaxActiveRequests();
         } else {
+          // Refused or failed: the invitation is read again next time (removed?).
+          _forgetContact();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               behavior: SnackBarBehavior.floating,
@@ -2567,7 +2646,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return TransactionModel(
       id: t.id,
       senderName: t.senderName,
-      senderPhone: '',
+      senderPhone: t.payerAccount ?? '', // masked (O85), only after the claim
       amount: t.amount,
       dateTime: t.time,
       paidAt: t.paidAt,

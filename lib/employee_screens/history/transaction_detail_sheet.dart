@@ -42,7 +42,8 @@ class TransactionDetailSheet extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
+        // Long names / references (O85) on a small screen or large font scroll.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -98,10 +99,11 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
                 value: transaction.senderName,
               ),
-              // Never a made-up number: shown only when there is a real one.
+              // Never a made-up number: shown only when there is a real one
+              // (masked, from the receipt after the claim — O85).
               if (transaction.senderPhone.trim().isNotEmpty)
                 _DetailRow(
-                  label: isAmharic ? 'ስልክ ቁጥር' : 'Phone Number',
+                  label: isAmharic ? 'የከፋይ ስልክ/አካውንት' : 'Payer phone/account',
                   value: transaction.senderPhone,
                 ),
               _DetailRow(
@@ -126,8 +128,11 @@ class TransactionDetailSheet extends StatelessWidget {
               if (transaction.refNumber.trim().isNotEmpty &&
                   transaction.refNumber.trim() != '—')
                 _DetailRow(
-                  // Owner 2026-11-01: last 4 characters only — a cross-check, not an id.
-                  label: isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)',
+                  // Owner 2026-11-03 (O85): the full reference after the claim;
+                  // "…XXXX" (last 4) from an older owner app.
+                  label: transaction.refNumber.startsWith('…')
+                      ? (isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)')
+                      : (isAmharic ? 'የደረሰኝ ቁጥር' : 'Reference'),
                   value: transaction.refNumber,
                   trailing: IconButton(
                     icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
@@ -195,12 +200,17 @@ class _DetailRow extends StatelessWidget {
               style: const TextStyle(fontSize: 13, color: AppColors.greyMedium),
             ),
           ),
-          Text(
+          // Long names / references wrap instead of overflowing the row.
+          Flexible(
+            flex: 2,
+            child: Text(
             value,
+            textAlign: TextAlign.end,
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
               color: AppColors.black,
+            ),
             ),
           ),
           if (trailing != null) trailing!,

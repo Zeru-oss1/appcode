@@ -117,11 +117,14 @@ object PaymentMatchRunner {
                 }
                 // Part B1: publish what this and earlier runs decided (same lock: one writer).
                 val published = OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
+                // O91 (owner 2026-11-03): a request made just after a payment was published.
+                // Its progress / failure / leftover work schedules the next run like the rest.
+                val appended = appendLeftovers(firestore, sqliteDb, businessId, authUid)
                 RunResult(
-                    matched.decided + published.saved,
-                    matched.more || published.more,
-                    matched.failed || published.failed,
-                    matched.reached || published.reached,
+                    matched.decided + published.saved + appended.decided,
+                    matched.more || published.more || appended.more,
+                    matched.failed || published.failed || appended.failed,
+                    matched.reached || published.reached || appended.reached,
                 )
             }
         } catch (e: TimeoutCancellationException) {
@@ -147,6 +150,107 @@ object PaymentMatchRunner {
     }
 
     private const val CONTINUE_DELAY_MS = 10_000L
+
+    // O91: a request fits a payment made at most 2 min before it and stays live ≤ 15 + 2 min,
+    // so only offers paid in this window can still gain one (+1 min margin). Bounded.
+    private const val APPEND_LOOKBACK_MS = PaymentMatcher.GRACE_BEFORE_REQUEST_MS + PaymentMatcher.MAX_LIFE_MS +
+        PaymentMatcher.GRACE_AFTER_EXPIRY_MS + 60_000L
+    private const val APPEND_ROWS = 10
+    private const val MAX_APPENDS_PER_RUN = 3
+
+    /**
+     * Owner 2026-11-03 (part 2, issue 1 / O91): request #1 took payment A; payment B (same amount
+     * + bank, published while only #1 was open) is left over; #2 is made a moment later. B is
+     * added to #2 when #2 would have been named had it existed at publish time. Local rows
+     * first — no network when no young open offer exists; one bounded request query otherwise;
+     * one transaction per addition (at most [MAX_APPENDS_PER_RUN]). Never throws; nothing here
+     * marks a payment paid — the employee still verifies with the code (rules decide).
+     */
+    private suspend fun appendLeftovers(
+        firestore: FirebaseFirestore,
+        sqliteDb: NativePaymentDatabase,
+        businessId: String,
+        authUid: String,
+    ): RunResult {
+        try {
+            val phoneNow = System.currentTimeMillis()
+            val rows = sqliteDb.getOpenOfferRows(businessId, authUid, phoneNow - APPEND_LOOKBACK_MS, APPEND_ROWS)
+            if (rows.isEmpty()) return RunResult(0, false)
+            val offset = serverOffsetMs(authUid) ?: return RunResult(0, true, failed = true)
+            val serverNow = System.currentTimeMillis() + offset
+            class Open(
+                val id: String,
+                val offerId: String,
+                val payment: PaymentMatcher.Payment,
+                val candidates: List<OfferPlanner.Candidate>,
+            )
+            val open = rows.mapNotNull { row ->
+                val id = row[NativePaymentDatabase.COL_ID] as? String ?: return@mapNotNull null
+                val offerId = row[NativePaymentDatabase.COL_OFFER_ID] as? String ?: return@mapNotNull null
+                val amount = row[NativePaymentDatabase.COL_AMOUNT] as? Long ?: return@mapNotNull null
+                val bank = PaymentMatcher.bankForProvider(row[NativePaymentDatabase.COL_PROVIDER] as? String)
+                    ?: return@mapNotNull null
+                val paidAt = row[NativePaymentDatabase.COL_MATCH_PAID_AT] as? Long ?: return@mapNotNull null
+                val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long ?: return@mapNotNull null
+                val candidates = OfferPlanner.decodeCandidates(row[NativePaymentDatabase.COL_MATCH_CANDIDATES] as? String)
+                if (paidAt < serverNow - APPEND_LOOKBACK_MS || candidates.isEmpty()) return@mapNotNull null
+                if (candidates.size >= OfferPlanner.MAX_CANDIDATES) return@mapNotNull null
+                // Arrival on the server clock (approximate; the rules check paidAt only).
+                Open(id, offerId, PaymentMatcher.Payment(amount, bank, paidAt, arrival + offset), candidates)
+            }
+            if (open.isEmpty()) return RunResult(0, false)
+            val fetched = fetchPendingRequests(
+                firestore,
+                businessId,
+                fromMs = open.minOf { it.payment.paidAtMs } - PaymentMatcher.MAX_LIFE_MS,
+                toMs = open.maxOf { it.payment.paidAtMs } + PaymentMatcher.GRACE_BEFORE_REQUEST_MS,
+            )
+            // A request a local ONE_TAP payment took stays that payment's alone (its name check
+            // must remain the only payment for it) — fail closed.
+            val taken = sqliteDb.getTakenRequestIds(businessId, authUid, phoneNow - LOOKBACK_MS)
+            val decideNow = System.currentTimeMillis() + offset
+            var appended = 0
+            var more = false
+            for (o in open) {
+                val named = o.candidates.map { it.requestId }.toMutableSet()
+                val fits = PaymentMatcher.candidatesFor(o.payment, fetched.requests, decideNow)
+                    .filter { it.requestId !in named && it.requestId !in taken }
+                    .sortedBy { it.createdAtMs }
+                var candidates = o.candidates
+                for (r in fits) {
+                    if (appended >= MAX_APPENDS_PER_RUN) {
+                        more = true
+                        break
+                    }
+                    val c = OfferPlanner.Candidate(r.requestId, r.employeeId)
+                    val result = OfferPublisher.appendCandidate(firestore, businessId, o.offerId, c, offset)
+                    if (result.failed) {
+                        Log.i(TAG, "OFFER_APPEND_DONE added=$appended stopped=true")
+                        return RunResult(appended, true, failed = true, reached = true)
+                    }
+                    if (result.offerStatus == OfferPlanner.STATUS_CLAIMED) {
+                        sqliteDb.markOfferClaimed(o.id)
+                        break
+                    }
+                    if (result.offerStatus != OfferPlanner.STATUS_OPEN || result.unsafe) break
+                    if (result.appended) {
+                        appended++
+                        candidates = candidates + c
+                        named += c.requestId
+                        sqliteDb.saveOfferCandidates(o.id, OfferPlanner.encodeCandidates(candidates))
+                    }
+                }
+            }
+            if (appended > 0) Log.i(TAG, "OFFER_APPEND_DONE added=$appended")
+            return RunResult(appended, more, reached = true)
+        } catch (e: CancellationException) {
+            if (e is TimeoutCancellationException) return RunResult(0, true, failed = true)
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_APPEND_RUN_FAILED error=${e.javaClass.simpleName}")
+            return RunResult(0, true, failed = true)
+        }
+    }
 
     private suspend fun runInternal(
         context: Context,

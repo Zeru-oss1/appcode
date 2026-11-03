@@ -11,6 +11,10 @@ class CompletedTransaction {
   /// phone); [time] is when it was confirmed here. Null = unknown.
   final DateTime? paidAt;
 
+  /// Owner 2026-11-03 (O85): the payer's masked phone / account (e.g.
+  /// `2519****7951`), read after the claim; null when unknown.
+  final String? payerAccount;
+
   // Owner Dashboard ላይ ብቻ ጥቅም ላይ የሚውል - በUI አይታይም
   final String cashierId;
   final String cashierName;
@@ -26,6 +30,7 @@ class CompletedTransaction {
     required this.amount,
     required this.time,
     this.paidAt,
+    this.payerAccount,
     required this.cashierId,
     required this.cashierName,
     this.status = 'success',

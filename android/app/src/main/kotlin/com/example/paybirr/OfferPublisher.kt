@@ -172,7 +172,12 @@ object OfferPublisher {
             val tx = withTimeout(NETWORK_TIMEOUT_MS) {
                 firestore.runTransaction { t -> runPlan(t, refs, new, businessId, payerName, offset) }.await()
             }
-            startSideWrites(refs, offerId, tx.plan, tx.ownStatus, firstName, refTail(reference))
+            val receipt = receiptFields(
+                reference,
+                payerName,
+                OfferPlanner.maskAccount(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String),
+            )
+            startSideWrites(refs, offerId, tx.plan, tx.ownStatus, firstName, receipt)
             // Timing only (ms since the SMS reached this phone): no id, name, amount or code.
             val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
             if (arrival != null && tx.plan.outcome == OfferPlanner.Outcome.PUBLISH) {
@@ -252,7 +257,7 @@ object OfferPublisher {
             if (entry.offerId == new.offerId || existing.containsKey(entry.offerId)) continue
             val o = t.get(refs.offerDoc(entry.offerId))
             if (!o.exists()) continue
-            existing[entry.offerId] = toExisting(entry.offerId, o, t.get(refs.secretDoc(entry.offerId)))
+            existing[entry.offerId] = readExisting(t, refs, entry.offerId, o)
         }
         val requests = HashMap<String, OfferPlanner.RemoteRequest>()
         for (c in new.candidates.distinctBy { it.requestId }.take(OfferPlanner.MAX_CANDIDATES)) {
@@ -374,7 +379,7 @@ object OfferPublisher {
         plan: OfferPlanner.Plan,
         ownStatus: String?,
         firstName: String?,
-        refTail: String?,
+        receipt: Map<String, Any>?,
     ) {
         val writes = ArrayList<Task<Void>>()
         try {
@@ -387,8 +392,8 @@ object OfferPublisher {
             if (firstName != null) {
                 writes += refs.hintDoc(offerId).set(mapOf("firstName" to firstName, "createdAt" to FieldValue.serverTimestamp()))
             }
-            if (refTail != null) {
-                writes += refs.receiptDoc(offerId).set(mapOf("refTail" to refTail, "createdAt" to FieldValue.serverTimestamp()))
+            if (receipt != null) {
+                writes += refs.receiptDoc(offerId).set(receipt + ("createdAt" to FieldValue.serverTimestamp()))
             }
             if (fresh && plan.nameThis) {
                 // Issued after the hint (one client keeps write order); each offer alone, so one
@@ -412,6 +417,20 @@ object OfferPublisher {
         }
     }
 
+    /**
+     * Owner 2026-11-01/11-03 (O85): what the claimer sees AFTER his claim (rules: only him) —
+     * last 4 reference characters (kept for older employee apps), the full reference, the full
+     * payer name and the masked account. Null when there is no reference tail. Never logged.
+     */
+    internal fun receiptFields(reference: String?, payerName: String?, maskedAccount: String?): Map<String, Any>? {
+        val tail = refTail(reference) ?: return null
+        val out = hashMapOf<String, Any>("refTail" to tail)
+        OfferPlanner.receiptReference(reference)?.let { out["reference"] = it }
+        payerName?.trim()?.take(MAX_PAYER_NAME)?.takeIf { it.isNotEmpty() }?.let { out["payerName"] = it }
+        maskedAccount?.let { out["payerAccount"] = it }
+        return out
+    }
+
     /** Last 4 letters/digits of the reference, upper case; null when shorter. Never logged. */
     internal fun refTail(reference: String?): String? {
         val clean = reference?.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }?.uppercase() ?: return null
@@ -423,6 +442,17 @@ object OfferPublisher {
         "payerName" to FieldValue.delete(),
         "updatedAt" to FieldValue.serverTimestamp(),
     )
+
+    /**
+     * Owner 2026-11-03 (part 2, issue 2): a claimed offer is final — its secret is not read
+     * (one read less) and the planner drops it from the index.
+     */
+    private fun readExisting(t: Transaction, refs: Refs, id: String, o: DocumentSnapshot): OfferPlanner.ExistingOffer =
+        if (o.getString("status") == OfferPlanner.STATUS_CLAIMED) {
+            OfferPlanner.ExistingOffer(id, OfferPlanner.STATUS_CLAIMED, o.getString("mode"), null, null)
+        } else {
+            toExisting(id, o, t.get(refs.secretDoc(id)))
+        }
 
     private fun toExisting(id: String, o: DocumentSnapshot, s: DocumentSnapshot) = OfferPlanner.ExistingOffer(
         id, o.getString("status"), o.getString("mode"), s.getString("kind"), s.getString("code"),
@@ -503,6 +533,119 @@ object OfferPublisher {
         }
     }
 
+    /** Result of [appendCandidate]; [offerStatus] = what the server holds (null = unknown/missing). */
+    class AppendResult(
+        val appended: Boolean,
+        val offerStatus: String?,
+        val failed: Boolean = false,
+        /** Refused for the whole offer (equal code / Q3 / quarantine): try no other request now. */
+        val unsafe: Boolean = false,
+    )
+
+    /**
+     * Owner 2026-11-03 (part 2, issue 1 / O91): one transaction that adds request [c] to the
+     * still OPEN offer [offerId] — no new offer, no daily count, no index change, no secret.
+     * [OfferPlanner.planAppend] decides from documents read by id here; firestore.rules
+     * (isOwnerCandidateAppend) re-checks every condition. Never throws.
+     */
+    suspend fun appendCandidate(
+        firestore: FirebaseFirestore,
+        businessId: String,
+        offerId: String,
+        c: OfferPlanner.Candidate,
+        offset: Long,
+    ): AppendResult {
+        if (businessId.isBlank() || offerId.isBlank() || c.requestId.isBlank() || c.requestId.contains('/')) {
+            return AppendResult(false, null)
+        }
+        val business = firestore.collection("businesses").document(businessId)
+        val offerRef = business.collection("offers").document(offerId)
+        fun requestRef(id: String) = business.collection("paymentRequests").document(id)
+        return try {
+            withTimeout(NETWORK_TIMEOUT_MS) {
+                firestore.runTransaction { t ->
+                    val o = t.get(offerRef)
+                    if (!o.exists()) return@runTransaction AppendResult(false, null)
+                    val target = OfferPlanner.AppendTarget(
+                        offerId = offerId,
+                        status = o.getString("status"),
+                        mode = o.getString("mode"),
+                        amountMinor = o.get("amountMinor") as? Long,
+                        bank = o.getString("bank"),
+                        paidAtMs = o.getTimestamp("paidAt")?.toDate()?.time,
+                        candidateRequestIds = (o.get("candidateRequestIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                        candidateEmployeeIds = (o.get("candidateEmployeeIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
+                        showNames = o.getBoolean("showNames") == true,
+                    )
+                    if (target.status != OfferPlanner.STATUS_OPEN) return@runTransaction AppendResult(false, target.status)
+                    val amount = target.amountMinor ?: return@runTransaction AppendResult(false, target.status)
+                    val bank = target.bank ?: return@runTransaction AppendResult(false, target.status)
+                    // Review 2026-11-03: the same protections as at publish (equal code, Q3,
+                    // quarantine), read in THIS transaction — else refuse.
+                    val refs = Refs(firestore, businessId, offerId, amount, bank)
+                    val indexSnap = t.get(refs.index)
+                    val own = t.get(refs.secret)
+                    val checkNow = System.currentTimeMillis() + offset
+                    val entries = readEntries(indexSnap)
+                    val existing = HashMap<String, OfferPlanner.ExistingOffer>()
+                    for (entry in OfferPlanner.liveEntries(entries, checkNow)) {
+                        if (entry.offerId == offerId || existing.containsKey(entry.offerId)) continue
+                        val other = t.get(refs.offerDoc(entry.offerId))
+                        if (other.exists()) existing[entry.offerId] = readExisting(t, refs, entry.offerId, other)
+                    }
+                    val safe = OfferPlanner.appendSafe(
+                        offerId,
+                        own.getString("kind"),
+                        own.getString("code"),
+                        entries,
+                        existing,
+                        indexSnap.getTimestamp("overflowUntil")?.toDate()?.time,
+                        checkNow,
+                    )
+                    if (!safe) return@runTransaction AppendResult(false, target.status, unsafe = true)
+                    val request = toRemote(c.requestId, t.get(requestRef(c.requestId)))
+                    val others = HashMap<String, OfferPlanner.RemoteRequest>()
+                    for (id in target.candidateRequestIds.take(OfferPlanner.MAX_CANDIDATES)) {
+                        if (id.isBlank() || id.contains('/')) continue
+                        others[id] = toRemote(id, t.get(requestRef(id)))
+                    }
+                    val serverNow = System.currentTimeMillis() + offset
+                    val plan = OfferPlanner.planAppend(target, c, request, others, serverNow)
+                        ?: return@runTransaction AppendResult(false, target.status)
+                    val update = hashMapOf<String, Any>(
+                        "candidateRequestIds" to plan.requestIds,
+                        "candidateEmployeeIds" to plan.employeeIds,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (plan.downgrade) {
+                        update["mode"] = OfferPlanner.MODE_LAST_FOUR
+                        update["payerName"] = FieldValue.delete()
+                    }
+                    if (plan.showNames && !target.showNames) update["showNames"] = true
+                    t.update(offerRef, update)
+                    AppendResult(true, target.status)
+                }.await()
+            }
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            Log.w(TAG, "OFFER_APPEND_TIMEOUT")
+            AppendResult(false, null, failed = true)
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                // The rules said no (raced with a claim, employee removed …): nothing changed;
+                // only this request is skipped.
+                Log.w(TAG, "OFFER_APPEND_DENIED")
+                AppendResult(false, null)
+            } else {
+                Log.w(TAG, "OFFER_APPEND_FAILED code=${e.code}")
+                AppendResult(false, null, failed = true)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_APPEND_FAILED error=${e.javaClass.simpleName}")
+            AppendResult(false, null, failed = true)
+        }
+    }
+
     /** After a denied publish: keep Q3 and §3q true for offers already out there. True = done. */
     private suspend fun safetyDowngrade(
         firestore: FirebaseFirestore,
@@ -519,9 +662,7 @@ object OfferPublisher {
                     val existing = HashMap<String, OfferPlanner.ExistingOffer>()
                     for (entry in OfferPlanner.liveEntries(entries, serverNow)) {
                         val o = t.get(refs.offerDoc(entry.offerId))
-                        if (o.exists()) {
-                            existing[entry.offerId] = toExisting(entry.offerId, o, t.get(refs.secretDoc(entry.offerId)))
-                        }
+                        if (o.exists()) existing[entry.offerId] = readExisting(t, refs, entry.offerId, o)
                     }
                     val requests = HashMap<String, OfferPlanner.RemoteRequest>()
                     readOtherRequests(t, refs, existing.values, requests)

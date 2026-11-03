@@ -357,6 +357,7 @@ class OfferService extends ChangeNotifier {
     _sub?.cancel();
     _sub = null;
     _hints.clear();
+    _receipts.clear();
     _hintReads.clear();
     _attemptsCache.clear();
     _counterKnownDay = null;
@@ -375,8 +376,11 @@ class OfferService extends ChangeNotifier {
     _clear();
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     _sub?.cancel();
     _sub = null;
     onChanged = null;
@@ -398,7 +402,7 @@ class OfferService extends ChangeNotifier {
           _hintReads.remove(o.id);
           if (name == null) return;
           _putHint(o.id, name);
-          notifyListeners();
+          if (!_disposed) notifyListeners();
         }),
       );
     }
@@ -417,13 +421,17 @@ class OfferService extends ChangeNotifier {
     return name;
   }
 
-  /// Owner 2026-11-01: the last 4 reference characters of a payment THIS
-  /// employee claimed (rules: only him, only after the claim). Null when not
-  /// written yet / not allowed / offline.
-  Future<String?> readReceipt({
+  /// Owner 2026-11-01/11-03 (O85): the receipt of a payment THIS employee
+  /// claimed (rules: only him, only after the claim) — reference, full payer
+  /// name, masked account. One read per payment; kept in memory (never
+  /// logged) so the pop-up shows it too. Null when not written yet / not
+  /// allowed / offline.
+  Future<OfferReceipt?> readReceipt({
     required String businessId,
     required String offerId,
   }) async {
+    final cached = _receipts[offerId];
+    if (cached != null) return cached;
     if (_auth.currentUser == null || businessId.isEmpty || offerId.isEmpty) {
       return null;
     }
@@ -433,13 +441,24 @@ class OfferService extends ChangeNotifier {
           .doc(offerId)
           .get()
           .timeout(_timeout);
-      final tail = snap.data()?['refTail'];
-      return tail is String && tail.length == 4 ? tail : null;
+      final receipt = OfferReceipt.fromMap(snap.data());
+      if (receipt != null) {
+        _receipts[offerId] = receipt;
+        while (_receipts.length > _hintsMax) {
+          _receipts.remove(_receipts.keys.first);
+        }
+        if (!_disposed) notifyListeners(); // the screen may be gone after the read
+      }
+      return receipt;
     } catch (e) {
       debugPrint('[OfferService] receipt read failed: ${e.runtimeType}');
       return null;
     }
   }
+
+  /// A receipt already read in this session (null = not read / none).
+  OfferReceipt? receiptFor(String offerId) => _receipts[offerId];
+  final Map<String, OfferReceipt> _receipts = {};
 
   void _putHint(String offerId, String name) {
     _hints[offerId] = name;
@@ -1130,3 +1149,34 @@ class OfferClaimResult {
 }
 
 enum _ClaimTry { claimed, refused, gone, requestClosed, expired, failed }
+
+/// Owner 2026-11-01/11-03 (O85): what the claimer may see after his claim.
+class OfferReceipt {
+  const OfferReceipt({required this.refTail, this.reference, this.payerName, this.payerAccount});
+
+  /// Last 4 reference characters (every owner app writes it).
+  final String refTail;
+
+  /// Full reference / full payer name / masked account (newer owner app).
+  final String? reference;
+  final String? payerName;
+  final String? payerAccount;
+
+  /// Shape as the rules allow it; anything else is dropped, never shown.
+  static OfferReceipt? fromMap(Map<String, dynamic>? data) {
+    final tail = data?['refTail'];
+    if (tail is! String || !RegExp(r'^[A-Z0-9]{4}$').hasMatch(tail)) return null;
+    String? pick(String key, RegExp shape) {
+      final v = data?[key];
+      return v is String && shape.hasMatch(v) ? v : null;
+    }
+
+    final name = data?['payerName'];
+    return OfferReceipt(
+      refTail: tail,
+      reference: pick('reference', RegExp(r'^[A-Za-z0-9]{4,40}$')),
+      payerName: name is String && name.trim().isNotEmpty && name.length <= 60 ? name.trim() : null,
+      payerAccount: pick('payerAccount', RegExp(r'^[0-9]{0,4}\*{4}[0-9]{4}$')),
+    );
+  }
+}

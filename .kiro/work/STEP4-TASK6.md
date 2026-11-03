@@ -542,6 +542,22 @@ Base `08c1013` (= GitHub main = owner VS Code). Diff `paybirr-phone-fixes-2026-1
 
 **Left / risks:** nothing run (owner order); the 0.5–1 s target holds only with data already on the phone or a good network; owner-phone delay (WorkManager/Doze) unchanged — see log `offer_arrival delay_s` to tell which phone is late; FCM stays V2 (O81). `firestore.rules` comment on `offerHints` still says "2+ similar payments" (behaviour unchanged, comment only — next rules change).
 
+## 7p. Part 2 — 4 remaining issues (2026-11-03, not run, not phone-tested)
+
+Base `67ffa57` (= GitHub main, §7o). Diff `paybirr-part2-2026-11-03.diff`. **firestore.rules changed → deploy rules FIRST.**
+
+**Owner decisions 2026-11-03:** (1) O91: an owner-only "add ONE request" rules branch; also while #1 is still open (1 lit card per payment stays). (2) claimed offers leave `offerIndex`, no secret read. (3) no 10-min re-read: the invitation is read once per session, dropped only on a refused/failed request or a user/scope change; free slot tried first. (4) after the claim: full name + masked account + FULL reference in `offerReceipts` (one doc, one read).
+
+**Built (📋 written, not run):**
+1. **O91** — `OfferPlanner.planAppend` (pure): open offer, < 10 requests, request pending + live, same amount + bank, `createdAt − 2 min ≤ paidAt ≤ expiry` (= `stillClaimable`, the publish rule), no `attempt1`; ONE_TAP → LAST_FOUR (name removed); `showNames` when the same employee has another live candidate. `OfferPlanner.appendSafe` (review fix): refused when another open/review offer of the same amount + bank has the SAME code (§3q), another open ONE_TAP exists (Q3), quarantine, the offer is not indexed or an indexed one is unreadable. `OfferPublisher.appendCandidate` = one transaction (offer, index, secrets, requests read by id). `PaymentMatchRunner.appendLeftovers` after every publish pass: local OPEN rows paid ≤ 20 min ago (≤ 10), one pending-request query, ≤ 3 additions per run, skips requests a local ONE_TAP took, server "claimed" → row marked claimed locally; progress/failure/leftover work feed `RunResult` (retries scheduled like the rest). `RequestWatch` also runs 2.5 min after an open offer. Rules: `isOwnerCandidateAppend` + `appendedRequestFits` (owner only; exactly +1 at the end; prefix unchanged; employees = old or old + his; mode last_four; no payerName; showNames only on; request pending/live/window/no entry; his connection accepted in this shop). Employee app: "already popped up" per payment + request (`offerShownKey`), so the added request pops up once.
+2. **Index** — `plan()` drops `claimed` entries from `live` (never compete, never count to 10, leave the index); `readExisting` skips the secret of a claimed offer (also in `safetyDowngrade`).
+3. **Lite submit** — invitation cached per session (`uid|scopeGeneration`, seeded at restore; generation captured before the read); dropped on a failed/refused create, an outdated invitation or "not my owner"; pull-to-refresh still reads it. Daily lock not re-read when known today. `PaymentRequestService.create(busyRequestIds)` tries slots believed free first (requestId→slotId in memory from create/restore; transaction still reads slot + request; rules decide). Typical 2G round trips per request: was 1 (contact) + 2–6 (slots) + commit → now 2 + commit (estimate, not measured).
+4. **O85** — owner writes `reference` (letters/digits 4–40), `payerName` (≤ 60), `payerAccount` (`maskAccount`: ≤ 4 first + `****` + 4 last) next to `refTail` in `offerReceipts`; rules: create shape only, read rule unchanged (claimer only, after the claim). Employee: `OfferReceipt` (shape-checked, cached ≤ 50), history row = full reference / full name / masked account ("የከፋይ ስልክ/አካውንት"), one retry after 15 s when the first read fails; pop-up confirmed rows show a short `📱 … · 🧾 …XXXX`; detail sheet scrolls and wraps long values.
+
+**Reviews:** gpt-6-astra (high: rules + owner Kotlin) — 2 found, 2 fixed: (H) append revived a payment without the equal-code/Q3/quarantine checks → `appendSafe` in the same transaction; (M) append failures/leftovers did not schedule a retry → folded into `RunResult`. gpt-6.1-sol (medium: Dart) — 4 found: 3 fixed (receipt retry, contact-cache generation race, sheet scroll), 1 rejected (pull-to-refresh re-reading the invitation is the intended manual refresh). Then self re-review (claude-opus-5-5): `loadHints` notify guarded after dispose; showing the account's last 4 after the claim adds nothing (the employee typed them to verify).
+
+**Left / risks:** nothing run (owner order); rules must be deployed before the owner APK (else the new receipt is refused and even `refTail` is lost); old employee APK: added request lights the card but may not pop up; `RequestWatch` start = ≤ 10 reads per open payment; a request made > 2 min after the payment is still "call owner" (by design); history stays in memory (O87).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
@@ -552,6 +568,8 @@ Base `08c1013` (= GitHub main = owner VS Code). Diff `paybirr-phone-fixes-2026-1
 ## 5. Files
 
 🆕 `.kiro/work/STEP4-TASK6.md` — this document. No code changed.
+
+§7p (2026-11-03): ✏️ `firestore.rules`, `OfferPlanner.kt`, `OfferPublisher.kt`, `PaymentMatchRunner.kt`, `MatchKick.kt`, `NativePaymentDatabase.kt`, `offer_service.dart`, `payment_request_service.dart`, `employee_home_tab.dart`, `offer_dialog.dart`, `completed_transaction.dart`, `shared_transaction_service.dart`, `transaction_detail_sheet.dart`, tests `OfferPlannerTest.kt`, `offers-rules.test.cjs`, `task6_offer_test.dart`.
 
 §7o (2026-11-02): ✏️ `lib/services/offer_service.dart`, `lib/employee_screens/employee_main_screen/{employee_home_tab,offer_dialog,pending_payment}.dart`, `OfferPlanner.kt`, `OfferPublisher.kt`, `OfferPlannerTest.kt`, `test/task6_offer_test.dart`.
 

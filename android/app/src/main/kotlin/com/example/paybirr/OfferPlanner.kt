@@ -75,6 +75,31 @@ object OfferPlanner {
 
     data class Counter(val day: Long, val count: Long)
 
+    /**
+     * Owner 2026-11-03 (part 2, issue 1 / O91): an already published offer as read in the
+     * "add one request" transaction. Null fields = missing / unreadable (never appended).
+     */
+    data class AppendTarget(
+        val offerId: String,
+        val status: String?,
+        val mode: String?,
+        val amountMinor: Long?,
+        val bank: String?,
+        val paidAtMs: Long?,
+        val candidateRequestIds: List<String>,
+        val candidateEmployeeIds: List<String>,
+        val showNames: Boolean,
+    )
+
+    /** What the owner phone writes to add [requestIds]' last id to an open offer. */
+    data class AppendPlan(
+        val requestIds: List<String>,
+        val employeeIds: List<String>,
+        /** ONE_TAP → LAST_FOUR, full name removed (Q3: 2 requests are never a name-only check). */
+        val downgrade: Boolean,
+        val showNames: Boolean,
+    )
+
     data class NewOffer(
         val offerId: String,
         val amountMinor: Long,
@@ -227,7 +252,11 @@ object OfferPlanner {
     ): Plan {
         if (ownOfferExists) return Plan(Outcome.ALREADY_PUBLISHED)
 
-        val live = liveEntries(index, serverNowMs).filter { it.offerId != new.offerId }
+        // Owner 2026-11-03 (part 2, issue 2): a claimed offer is final (firestore.rules: every
+        // change needs status open) — it never competes, never blocks, and leaves the index.
+        val live = liveEntries(index, serverNowMs).filter {
+            it.offerId != new.offerId && existing[it.offerId]?.status != STATUS_CLAIMED
+        }
         val others = live.mapNotNull { existing[it.offerId] }
         // An indexed offer that could not be read may still be live (fail closed).
         val unreadable = live.any { existing[it.offerId] == null }
@@ -341,6 +370,104 @@ object OfferPlanner {
             sameCode = sameCodeIds,
             sameCodeKey = if (sameCodeIds.isEmpty()) null else (sameCodeIds + new.offerId).minOrNull(),
         )
+    }
+
+    /**
+     * Owner 2026-11-03 (part 2, issue 1 / O91): a payment published while only request #1 was
+     * open may also be verified on request #2 made a moment later — exactly when it would have
+     * named #2 had #2 existed at publish time ([stillClaimable]: same amount + bank, paid at the
+     * latest 2 min after #2 was made, #2 still live). One request per write; never a request
+     * with an entry already typed (whose customer it is could not be told → fail closed); never
+     * a closed / reviewed / taken offer. [others] = requests the offer already names (read in
+     * the same transaction) — they decide first names. Null = do not write. Mirrors
+     * firestore.rules isOwnerCandidateAppend (the rules decide).
+     */
+    fun planAppend(
+        o: AppendTarget,
+        c: Candidate,
+        r: RemoteRequest?,
+        others: Map<String, RemoteRequest>,
+        serverNowMs: Long,
+    ): AppendPlan? {
+        if (o.status != STATUS_OPEN || (o.mode != MODE_LAST_FOUR && o.mode != MODE_ONE_TAP)) return null
+        val amount = o.amountMinor ?: return null
+        val bank = o.bank ?: return null
+        val paidAt = o.paidAtMs ?: return null
+        if (o.candidateRequestIds.isEmpty() || o.candidateRequestIds.size >= MAX_CANDIDATES) return null
+        if (c.requestId in o.candidateRequestIds || c.requestId.isBlank()) return null
+        if (r == null || r.attempts.isNotEmpty()) return null
+        val asNew = NewOffer(o.offerId, amount, bank, paidAt, false, null, listOf(c))
+        if (!stillClaimable(asNew, c, r, serverNowMs)) return null
+        // Same rule as at publish (nameThis): his own 2+ equal live requests → first names.
+        val hisOther = o.candidateRequestIds.any { id ->
+            val q = others[id]
+            q != null && q.employeeId == c.employeeId && requestStillOpen(q, serverNowMs)
+        }
+        val employees = if (c.employeeId in o.candidateEmployeeIds) {
+            o.candidateEmployeeIds
+        } else {
+            o.candidateEmployeeIds + c.employeeId
+        }
+        if (employees.size > MAX_CANDIDATES) return null
+        return AppendPlan(
+            requestIds = o.candidateRequestIds + c.requestId,
+            employeeIds = employees,
+            downgrade = o.mode == MODE_ONE_TAP,
+            showNames = o.showNames || hisOther,
+        )
+    }
+
+    /**
+     * O91 review (gpt-6-astra, 2026-11-03): adding a request makes a payment claimable again, so
+     * the publish-time protections must still hold. Refused (fail closed) when this payment's own
+     * code is unknown, the index is in overflow quarantine, the payment is no longer indexed, an
+     * indexed offer cannot be read, another open / review offer of this amount + bank has the SAME
+     * code (§3q: a customer's code must never fit two payments), or another open ONE_TAP exists
+     * (Q3: a name-only check must stay the only payment). Status-only (not [isActive]): stricter.
+     */
+    fun appendSafe(
+        offerId: String,
+        ownKind: String?,
+        ownCode: String?,
+        index: List<IndexEntry>,
+        existing: Map<String, ExistingOffer>,
+        overflowUntilMs: Long?,
+        serverNowMs: Long,
+    ): Boolean {
+        if (ownKind == null || ownCode == null) return false
+        if (overflowUntilMs != null && serverNowMs < overflowUntilMs) return false
+        if (index.none { it.offerId == offerId }) return false
+        for (e in liveEntries(index, serverNowMs)) {
+            if (e.offerId == offerId) continue
+            val o = existing[e.offerId] ?: return false
+            if (o.status == STATUS_CLAIMED) continue
+            if (o.status != STATUS_OPEN && o.status != STATUS_REVIEW) continue
+            if (o.code == null || o.codeKind == null) return false
+            if (o.codeKind == ownKind && o.code == ownCode) return false
+            if (o.status == STATUS_OPEN && o.mode == MODE_ONE_TAP) return false
+        }
+        return true
+    }
+
+    /**
+     * Owner 2026-11-03 (part 2, issue 4 / O85): the payer's phone / account as the employee may
+     * see it AFTER his claim — at most the first 4 and the last 4 digits, "****" between (the
+     * bank SMS is already masked; this never shows more than it). Null when there are fewer
+     * than 4 trailing digits. Never logged.
+     */
+    fun maskAccount(account: String?): String? {
+        val clean = account.orEmpty().filter { it in '0'..'9' || it == '*' }
+        val tail = clean.takeLastWhile { it in '0'..'9' }
+        if (tail.length < 4) return null
+        val head = if (clean.contains('*')) clean.takeWhile { it in '0'..'9' }.take(4) else ""
+        // An unmasked number (no '*'): last 4 only.
+        return head + "****" + tail.takeLast(4)
+    }
+
+    /** Owner 2026-11-03 (O85): the full reference for the claimer's receipt, as the bank wrote it. */
+    fun receiptReference(reference: String?): String? {
+        val clean = reference?.trim() ?: return null
+        return if (clean.length in 4..40 && clean.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }) clean else null
     }
 
     const val MAX_FIRST_NAME = 20

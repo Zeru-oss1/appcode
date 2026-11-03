@@ -328,26 +328,26 @@ void main() {
     final oneTap = Offer.fromMap('d', _offerMap(mode: 'one_tap'))!;
     test('a new open offer (LAST_FOUR or ONE_TAP) opens its request once', () {
       final r1 = _pending();
-      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {}), r1);
-      expect(autoOpenTarget([r1], [oneTap], mayOverflow: false, shownOfferIds: {}), r1);
-      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {'a'}), isNull);
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownKeys: {}), r1);
+      expect(autoOpenTarget([r1], [oneTap], mayOverflow: false, shownKeys: {}), r1);
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownKeys: {offerShownKey(open, r1)}), isNull);
     });
     test('owner review, claimed, possible overflow or no open request → never', () {
       final r1 = _pending();
-      expect(autoOpenTarget([r1], [review], mayOverflow: false, shownOfferIds: {}), isNull);
-      expect(autoOpenTarget([r1], [claimed], mayOverflow: false, shownOfferIds: {}), isNull);
-      expect(autoOpenTarget([r1], [open], mayOverflow: true, shownOfferIds: {}), isNull);
-      expect(autoOpenTarget(<PendingPayment>[], [open], mayOverflow: false, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([r1], [review], mayOverflow: false, shownKeys: {}), isNull);
+      expect(autoOpenTarget([r1], [claimed], mayOverflow: false, shownKeys: {}), isNull);
+      expect(autoOpenTarget([r1], [open], mayOverflow: true, shownKeys: {}), isNull);
+      expect(autoOpenTarget(<PendingPayment>[], [open], mayOverflow: false, shownKeys: {}), isNull);
     });
     test('only offers naming the request with its amount and bank; first open request wins', () {
       final r1 = _pending();
       final r2 = _pending(id: 'r2', queue: 2);
       final forR2 = Offer.fromMap('e', _offerMap(requests: ['r2']))!;
-      expect(autoOpenTarget([r1], [forR2], mayOverflow: false, shownOfferIds: {}), isNull);
-      expect(autoOpenTarget([r1, r2], [forR2], mayOverflow: false, shownOfferIds: {}), r2);
-      expect(autoOpenTarget([r1, r2], [open, forR2], mayOverflow: false, shownOfferIds: {}), r1);
-      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownOfferIds: {}), r1);
-      expect(autoOpenTarget([_pending(bank: 'cbe')], [open], mayOverflow: false, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([r1], [forR2], mayOverflow: false, shownKeys: {}), isNull);
+      expect(autoOpenTarget([r1, r2], [forR2], mayOverflow: false, shownKeys: {}), r2);
+      expect(autoOpenTarget([r1, r2], [open, forR2], mayOverflow: false, shownKeys: {}), r1);
+      expect(autoOpenTarget([r1], [open], mayOverflow: false, shownKeys: {}), r1);
+      expect(autoOpenTarget([_pending(bank: 'cbe')], [open], mayOverflow: false, shownKeys: {}), isNull);
     });
   });
 
@@ -394,10 +394,10 @@ void main() {
         Offer.fromMap('y', _offerMap(requests: const ['r2']))!,
       ];
       expect(
-        autoOpenTarget([a, b], offers, mayOverflow: true, shownOfferIds: {}, listCompleteFor: (p) => p.id == 'r2'),
+        autoOpenTarget([a, b], offers, mayOverflow: true, shownKeys: {}, listCompleteFor: (p) => p.id == 'r2'),
         b,
       );
-      expect(autoOpenTarget([a, b], offers, mayOverflow: true, shownOfferIds: {}), isNull);
+      expect(autoOpenTarget([a, b], offers, mayOverflow: true, shownKeys: {}), isNull);
     });
 
     test('entries/claims are refused after expiry + grace (said so, never "no internet")', () {
@@ -578,6 +578,45 @@ void main() {
       expect(OfferService.offerVerifiableAt(o, DateTime.utc(2026, 10, 26, 10, 14, 1)), isFalse);
       expect(OfferService.offerVerifiableAt(null, at(10, 5)), isFalse);
       expect(Offer.verifyWindow, const Duration(minutes: 10));
+    });
+  });
+
+  group('part 2 (owner 2026-11-03)', () {
+    test('O91: a payment shown for #1 still pops up once for #2 it was added to', () {
+      final r1 = _pending(id: 'r1'), r2 = _pending(id: 'r2', queue: 2);
+      final b = Offer.fromMap('b', _offerMap(requests: const ['r1', 'r2']))!;
+      expect(autoOpenTarget([r2], [b], mayOverflow: false, shownKeys: {offerShownKey(b, r1)}), r2);
+      expect(autoOpenTarget([r2], [b], mayOverflow: false, shownKeys: {offerShownKey(b, r2)}), isNull);
+      expect(offerShownKey(b, r1), isNot(offerShownKey(b, r2)));
+    });
+
+    test('O85: the receipt is read only in the shape the rules allow', () {
+      final full = OfferReceipt.fromMap({
+        'refTail': 'UW8P',
+        'reference': 'DJD3R1UW8P',
+        'payerName': ' ZERIHUN WALELGN ',
+        'payerAccount': '2519****7951',
+      })!;
+      expect(full.reference, 'DJD3R1UW8P');
+      expect(full.payerName, 'ZERIHUN WALELGN');
+      expect(full.payerAccount, '2519****7951');
+      final old = OfferReceipt.fromMap({'refTail': 'UW8P'})!; // older owner app
+      expect([old.reference, old.payerName, old.payerAccount], [null, null, null]);
+      expect(OfferReceipt.fromMap({'refTail': 'uw8p'}), isNull);
+      expect(OfferReceipt.fromMap(null), isNull);
+      final bad = OfferReceipt.fromMap({'refTail': 'UW8P', 'payerAccount': '0911227951', 'reference': 'A-B'})!;
+      expect([bad.payerAccount, bad.reference], [null, null]); // unmasked / odd → never shown
+    });
+
+    test('issue 3: a slot this phone believes taken is tried last; unknown keeps 1, 2, 3', () {
+      expect(PaymentRequestService.slotOrderForTest('shop', 'u', {}), [1, 2, 3]);
+      PaymentRequestService.rememberSlotForTest('shop', 'u', 'reqA', 'u_1');
+      PaymentRequestService.rememberSlotForTest('shop', 'u', 'reqB', 'u_2');
+      expect(PaymentRequestService.slotOrderForTest('shop', 'u', {'reqA'}), [2, 3, 1]);
+      expect(PaymentRequestService.slotOrderForTest('shop', 'u', {'reqA', 'reqB'}), [3, 1, 2]);
+      expect(PaymentRequestService.slotOrderForTest('other', 'u', {'reqA'}), [1, 2, 3]); // other shop
+      PaymentRequestService.rememberSlotForTest('shop', 'u', 'reqC', 'x_3'); // not his slot: ignored
+      expect(PaymentRequestService.slotOrderForTest('shop', 'u', {'reqC'}), [1, 2, 3]);
     });
   });
 }

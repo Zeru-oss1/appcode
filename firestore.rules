@@ -819,6 +819,50 @@ service cloud.firestore {
                 (d.status == 'owner_review' && d.reviewReason == 'equal_code'));
       }
 
+      // Owner 2026-11-03 (part 2, O91): the owner phone may add ONE request to a still OPEN
+      // offer when that request would have been named had it existed at publish time —
+      // pending, live, same amount + bank, made at most 2 min after the payment (paidAt within
+      // its window), no entry typed yet, its employee still active in this shop. Nothing else
+      // changes except: ONE_TAP → LAST_FOUR with the name removed (2 requests are never a
+      // name-only check) and showNames switched on (never off). Employees can never do this.
+      function isOwnerCandidateAppend() {
+        let o = resource.data;
+        let d = request.resource.data;
+        let n = o.candidateRequestIds.size();
+        return o.status == 'open' && d.status == 'open' &&
+               d.diff(o).affectedKeys().hasOnly(['candidateRequestIds', 'candidateEmployeeIds',
+                                                 'mode', 'payerName', 'showNames', 'updatedAt']) &&
+               d.diff(o).affectedKeys().hasAll(['candidateRequestIds', 'updatedAt']) &&
+               d.updatedAt == request.time &&
+               n >= 1 && n < 10 &&
+               d.candidateRequestIds is list && d.candidateRequestIds.size() == n + 1 &&
+               d.candidateRequestIds[0:n] == o.candidateRequestIds &&
+               !(d.candidateRequestIds[n] in o.candidateRequestIds) &&
+               d.mode == 'last_four' && (o.mode == 'last_four' || o.mode == 'one_tap') &&
+               !('payerName' in d) &&
+               (!('showNames' in d) || d.showNames == true) &&
+               (!('showNames' in o) || 'showNames' in d) &&
+               appendedRequestFits(o, d, d.candidateRequestIds[n]);
+      }
+      function appendedRequestFits(o, d, rid) {
+        let req = get(requestPath(rid)).data;
+        let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
+        return req.status == 'pending' &&
+               req.amountMinor == o.amountMinor && req.bank == o.bank &&
+               requestLive(req) &&
+               o.paidAt >= req.createdAt - duration.value(2, 'm') &&
+               o.paidAt <= req.createdAt + duration.value(5 * (1 + req.get('extensions', 0)), 'm') &&
+               !('attempt1' in req) &&
+               d.candidateEmployeeIds == (req.employeeId in o.candidateEmployeeIds
+                                            ? o.candidateEmployeeIds
+                                            : o.candidateEmployeeIds.concat([req.employeeId])) &&
+               conn.status == 'accepted' &&
+               conn.employeeUid == req.employeeId &&
+               conn.ownerUid == req.ownerId &&
+               conn.ownerBusinessId == businessId &&
+               get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == req.ownerId;
+      }
+
       match /offers/{offerId} {
         // B2: an employee reads only offers that name him (no digits in an offer).
         allow get: if isBusinessOwner() ||
@@ -827,7 +871,7 @@ service cloud.firestore {
                        (isSignedIn() && request.query.limit <= 10 &&
                         request.auth.uid in resource.data.candidateEmployeeIds);
         allow create: if isBusinessOwner() && isValidNewOffer(offerId) && countsThisOffer(offerId);
-        allow update: if (isBusinessOwner() && isOwnerOfferUpdate()) ||
+        allow update: if (isBusinessOwner() && (isOwnerOfferUpdate() || isOwnerCandidateAppend())) ||
                          (isSignedIn() && (isEmployeeClaim(offerId) || isEmployeeReject()));
         allow delete: if false;
       }
@@ -897,11 +941,25 @@ service cloud.firestore {
         allow get: if isBusinessOwner() ||
                       (isSignedIn() && exists(offerPath(offerId)) && receiptReadable());
         allow list: if false;
+        // Owner 2026-11-03 (O85): optional full reference, full payer name and masked
+        // account (≤ 4 first + "****" + 4 last digits) — readable only as above (after the
+        // claim, by the claimer), so the account's last 4 never help a claim.
         allow create: if isBusinessOwner() &&
-                         request.resource.data.keys().hasOnly(['refTail', 'createdAt']) &&
+                         request.resource.data.keys().hasOnly(['refTail', 'reference', 'payerName',
+                                                               'payerAccount', 'createdAt']) &&
                          request.resource.data.keys().hasAll(['refTail', 'createdAt']) &&
                          request.resource.data.refTail is string &&
                          request.resource.data.refTail.matches('^[A-Z0-9]{4}$') &&
+                         (!('reference' in request.resource.data) ||
+                          (request.resource.data.reference is string &&
+                           request.resource.data.reference.matches('^[A-Za-z0-9]{4,40}$'))) &&
+                         (!('payerName' in request.resource.data) ||
+                          (request.resource.data.payerName is string &&
+                           request.resource.data.payerName.size() > 0 &&
+                           request.resource.data.payerName.size() <= 60)) &&
+                         (!('payerAccount' in request.resource.data) ||
+                          (request.resource.data.payerAccount is string &&
+                           request.resource.data.payerAccount.matches('^[0-9]{0,4}[*]{4}[0-9]{4}$'))) &&
                          request.resource.data.createdAt == request.time &&
                          exists(offerPath(offerId)) &&
                          get(offerPath(offerId)).data.status in ['open', 'claimed'];

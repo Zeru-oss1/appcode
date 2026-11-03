@@ -169,6 +169,28 @@ class SharedTransactionService {
     revision.value++;
   }
 
+  /// O85 (2026-11-03): the receipt came late (2G) — fill in name, reference
+  /// and masked account of an already listed confirmation, nothing else.
+  void fillReceipt(String id, {String? senderName, String? refNumber, String? payerAccount}) {
+    final i = _transactions.indexWhere((t) => t.id == id);
+    if (i == -1) return;
+    final t = _transactions[i];
+    _transactions[i] = CompletedTransaction(
+      id: t.id,
+      senderName: senderName ?? t.senderName,
+      refNumber: refNumber ?? t.refNumber,
+      bankTag: t.bankTag,
+      amount: t.amount,
+      time: t.time,
+      paidAt: t.paidAt,
+      payerAccount: payerAccount ?? t.payerAccount,
+      cashierId: t.cashierId,
+      cashierName: t.cashierName,
+      status: t.status,
+    );
+    revision.value++;
+  }
+
   void deleteTransaction(String id) {
     _transactions.removeWhere((t) => t.id == id);
   }
@@ -218,7 +240,7 @@ class SharedTransactionService {
       return TransactionModel(
         id: t.id,
         senderName: t.senderName,
-        senderPhone: '',
+        senderPhone: t.payerAccount ?? '', // masked (O85), only after the claim
         amount: t.amount,
         dateTime: t.time,
         paidAt: t.paidAt,

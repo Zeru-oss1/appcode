@@ -72,6 +72,7 @@ class PaymentRequestService {
     required String bank,
     String note = '',
     String senderName = '',
+    Set<String> busyRequestIds = const {},
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null ||
@@ -98,7 +99,12 @@ class PaymentRequestService {
       // reply would see our own slot taken and write a second request.
       final slotId = await _firestore.runTransaction<String?>(
         (tx) async {
-          final pick = await _pickFreeSlot(tx, shopId, uid);
+          final pick = await _pickFreeSlot(
+            tx,
+            shopId,
+            uid,
+            _slotOrder(shopId, uid, busyRequestIds),
+          );
           if (pick == null) return null;
           final slotId = pick.slotId;
           speculative = pick.speculative;
@@ -133,6 +139,7 @@ class PaymentRequestService {
           PaymentRequestCreateFailure.noFreeSlot,
         );
       }
+      _rememberSlot(shopId, uid, ref.id, slotId);
       return PaymentRequestCreateResult.created(ref.id);
     } on FirebaseException catch (e) {
       debugPrint('[PaymentRequestService] create failed: ${e.code}');
@@ -162,10 +169,11 @@ class PaymentRequestService {
     Transaction tx,
     String businessId,
     String uid,
+    List<int> order,
   ) async {
     String? oldestSlotId;
     DateTime? oldestEnd;
-    for (var n = 1; n <= _slotCount; n++) {
+    for (final n in order) {
       final slotId = '${uid}_$n';
       final snap = await tx.get(_slots(businessId).doc(slotId));
       final data = snap.data();
@@ -195,6 +203,43 @@ class PaymentRequestService {
         ? null
         : _SlotPick(oldestSlotId, speculative: true);
   }
+
+  // Owner 2026-11-03 (part 2, issue 3): which slot holds which request, as this
+  // phone wrote or restored it (memory only, per shop + user, bounded). Only an
+  // ORDER hint: a slot this phone believes free is read first (usually 2 reads
+  // instead of up to 6 on 2G). The transaction still reads the slot and its
+  // request, and the rules still decide; a wrong hint costs nothing extra.
+  static final Map<String, String> _slotOfRequest = {};
+  static const int _slotMemoryMax = 30;
+
+  static void _rememberSlot(String businessId, String uid, String requestId, String slotId) {
+    if (!slotId.startsWith('${uid}_')) return;
+    _slotOfRequest['$businessId|$uid|$requestId'] = slotId;
+    while (_slotOfRequest.length > _slotMemoryMax) {
+      _slotOfRequest.remove(_slotOfRequest.keys.first);
+    }
+  }
+
+  /// Slots 1..3, those held by [busyRequestIds] last.
+  static List<int> _slotOrder(String businessId, String uid, Set<String> busyRequestIds) {
+    final busy = <String>{
+      for (final id in busyRequestIds)
+        if (_slotOfRequest['$businessId|$uid|$id'] case final String slot) slot,
+    };
+    final all = [for (var n = 1; n <= _slotCount; n++) n];
+    return [
+      ...all.where((n) => !busy.contains('${uid}_$n')),
+      ...all.where((n) => busy.contains('${uid}_$n')),
+    ];
+  }
+
+  @visibleForTesting
+  static List<int> slotOrderForTest(String businessId, String uid, Set<String> busy) =>
+      _slotOrder(businessId, uid, busy);
+
+  @visibleForTesting
+  static void rememberSlotForTest(String businessId, String uid, String requestId, String slotId) =>
+      _rememberSlot(businessId, uid, requestId, slotId);
 
   /// Employee cancels his own pending request. Returns false on any failure.
   Future<bool> cancel({
@@ -440,6 +485,8 @@ class PaymentRequestService {
           debugPrint('[PaymentRequestService] skipped unparsable request');
           continue;
         }
+        final slot = doc.data()['slotId'];
+        if (slot is String) _rememberSlot(businessId.trim(), uid, doc.id, slot);
         if (request.isHeldAt(at)) active.add(request);
       }
       active.sort((a, b) => a.createdAt.compareTo(b.createdAt));

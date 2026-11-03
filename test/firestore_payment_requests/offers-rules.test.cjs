@@ -730,3 +730,79 @@ test('§7n sameCodeKey: owner only, with sameCode, an offer id, never removed (m
   await assertSucceeds(updateDoc(ref, { sameCodeKey: oid('K2'), updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(ref, { sameCodeKey: deleteField(), updatedAt: serverTimestamp() }));
 });
+
+// ═══════════════ PART 2 (owner 2026-11-03): O91 add one request · O85 receipt ═══════════════
+const offerPath = id => `businesses/shop/offers/${id}`;
+const addReq = (db, id, o) => updateDoc(doc(db, offerPath(id)), { updatedAt: serverTimestamp(), ...o });
+
+test('O91: the owner adds ONE fitting request to an open offer; employees never can', async () => {
+  await seedRequest('r1', { status: 'confirmed' });
+  await seedRequest('r2'); // made 1 min ago; the payment was 1 min ago too → fits
+  const id = await seedOffer('L1');
+  const ok = { candidateRequestIds: ['r1', 'r2'], candidateEmployeeIds: ['employee'] };
+  await assertFails(addReq(employee(), id, ok));
+  await assertFails(addReq(owner(), id, { ...ok, candidateRequestIds: ['r2', 'r1'] }));        // order kept
+  await assertFails(addReq(owner(), id, { ...ok, candidateRequestIds: ['r2'] }));              // never drops one
+  await assertFails(addReq(owner(), id, { ...ok, candidateRequestIds: ['r1', 'r2', 'r3'] }));  // one at a time
+  await assertFails(addReq(owner(), id, { ...ok, candidateEmployeeIds: ['employee', 'employee2'] }));
+  await assertFails(addReq(owner(), id, { ...ok, status: 'owner_review' }));
+  await assertFails(addReq(owner(), id, { ...ok, amountMinor: 20000 }));
+  await assertSucceeds(addReq(owner(), id, ok));
+  await assertFails(addReq(owner(), id, { candidateRequestIds: ['r1', 'r2', 'r2'], candidateEmployeeIds: ['employee'] }));
+});
+
+test('O91: ONE_TAP must become LAST_FOUR without the name; showNames only on', async () => {
+  await seedRequest('r1');
+  await seedRequest('r2');
+  const id = await seedOffer('T1', { mode: 'one_tap', payerName: 'ZERIHUN WALELGN' });
+  const ok = { candidateRequestIds: ['r1', 'r2'], candidateEmployeeIds: ['employee'] };
+  await assertFails(addReq(owner(), id, ok));                                                  // still one_tap
+  await assertFails(addReq(owner(), id, { ...ok, mode: 'last_four' }));                         // name kept
+  await assertSucceeds(addReq(owner(), id, { ...ok, mode: 'last_four', payerName: deleteField(), showNames: true }));
+});
+
+test('O91: never outside the window, after an entry, for a removed employee, or a closed offer', async () => {
+  await seedRequest('late', { minutesAgo: 0 });          // made now; payment 5 min ago (below) → no
+  await seedRequest('typed', { extra: withEntry('1641') });
+  await seedRequest('gone', { uid: 'employee2' });
+  await seedRequest('other', { amountMinor: 20000 });
+  await seedRequest('done', { status: 'cancelled' });
+  await seedRequest('old', { minutesAgo: 8 });           // over (5 + 2 grace)
+  const id = await seedOffer('W1');
+  const add = (rid, emps = ['employee']) => addReq(owner(), id, { candidateRequestIds: ['r1', rid], candidateEmployeeIds: emps });
+  await admin(db => updateDoc(doc(db, offerPath(id)), { paidAt: Timestamp.fromMillis(Date.now() - 5 * MIN) }));
+  await assertFails(add('late'));
+  await admin(db => updateDoc(doc(db, offerPath(id)), { paidAt: Timestamp.fromMillis(Date.now() - MIN) }));
+  await assertFails(add('typed'));
+  await assertFails(add('other'));
+  await assertFails(add('done'));
+  await assertFails(add('old'));
+  await admin(db => updateDoc(doc(db, 'connections/invitation2'), { status: 'removed' }));
+  await assertFails(add('gone', ['employee', 'employee2']));
+  await admin(db => updateDoc(doc(db, 'connections/invitation2'), { status: 'accepted' }));
+  await assertSucceeds(add('gone', ['employee', 'employee2']));
+  const claimed = await seedOffer('W2', { status: 'claimed' });
+  await assertFails(addReq(owner(), claimed, { candidateRequestIds: ['r1', 'late'], candidateEmployeeIds: ['employee'] }));
+  const full = await seedOffer('W3', { requests: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] });
+  await seedRequest('k');
+  await assertFails(addReq(owner(), full, {
+    candidateRequestIds: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'], candidateEmployeeIds: ['employee'] }));
+});
+
+test('O85: the receipt may carry the full reference, full name and a masked account — claimer only', async () => {
+  await seedRequest('r1');
+  const id = await seedOffer('RC1');
+  const w = o => setDoc(doc(owner(), receiptPath(id)), {
+    refTail: 'UW8P', reference: 'DJD3R1UW8P', payerName: 'ZERIHUN WALELGN', payerAccount: '2519****7951',
+    createdAt: serverTimestamp(), ...o });
+  await assertFails(w({ payerAccount: '251911227951' }));      // unmasked
+  await assertFails(w({ payerAccount: '25191****7951' }));     // more than 4 first digits
+  await assertFails(w({ reference: 'DJD-3R1' }));
+  await assertFails(w({ payerName: '' }));
+  await assertFails(w({ payerName: 'A'.repeat(61) }));
+  await assertSucceeds(w({}));
+  await assertFails(getDoc(doc(employee(), receiptPath(id))));                                 // open: never
+  await admin(db => updateDoc(doc(db, offerPath(id)), { status: 'claimed', claimedBy: 'employee', claimedRequestId: 'r1' }));
+  await assertSucceeds(getDoc(doc(employee(), receiptPath(id))));
+  await assertFails(getDoc(doc(employee2(), receiptPath(id))));
+});

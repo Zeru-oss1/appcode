@@ -1,5 +1,6 @@
 package com.example.paybirr
 
+import com.example.paybirr.OfferPlanner.AppendTarget
 import com.example.paybirr.OfferPlanner.Candidate
 import com.example.paybirr.OfferPlanner.Counter
 import com.example.paybirr.OfferPlanner.ExistingOffer
@@ -9,6 +10,7 @@ import com.example.paybirr.OfferPlanner.Outcome
 import com.example.paybirr.OfferPlanner.RemoteRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -629,5 +631,137 @@ class OfferPlannerTest {
         assertEquals("bbb", p.sameCodeKey) // "bbb" < "new"
         val q = plan(index = idx, existing = mapOf("bbb" to earlier(id = "bbb", code = "1111")))
         assertNull(q.sameCodeKey)
+    }
+
+    // ── Owner 2026-11-03 (part 2, issue 2): claimed offers leave the index ──────────────────
+
+    private fun claimedOffer(id: String) =
+        ExistingOffer(id, OfferPlanner.STATUS_CLAIMED, OfferPlanner.MODE_LAST_FOUR, null, null, listOf("r9"))
+
+    @Test fun tenClaimedOffersNeverOverflowAndLeaveTheIndex() {
+        val idx = (1..10).map { IndexEntry("c$it", t0 + min) }
+        val p = plan(index = idx, existing = idx.associate { it.offerId to claimedOffer(it.offerId) })
+        assertEquals(Outcome.PUBLISH, p.outcome)
+        assertEquals(listOf("new"), p.indexEntries?.map { it.offerId })
+        assertEquals(OfferPlanner.MODE_ONE_TAP, p.mode) // a claimed payment never competes
+    }
+
+    @Test fun nineClaimedAndOneOpenStillPublishesAndKeepsTheOpenOne() {
+        val idx = (1..9).map { IndexEntry("c$it", t0 + min) } + IndexEntry("old", t0 + min)
+        val ex = idx.filter { it.offerId != "old" }.associate { it.offerId to claimedOffer(it.offerId) } +
+            ("old" to earlier())
+        val p = plan(index = idx, existing = ex)
+        assertEquals(Outcome.PUBLISH, p.outcome)
+        assertEquals(listOf("old", "new"), p.indexEntries?.map { it.offerId })
+        assertEquals(OfferPlanner.MODE_LAST_FOUR, p.mode)
+    }
+
+    @Test fun tenOpenOrUnreadableOffersStillOverflow() {
+        val idx = (1..10).map { IndexEntry("o$it", t0 + min) }
+        val open = idx.associate { it.offerId to earlier(id = it.offerId, requestIds = listOf("r1")) }
+        assertEquals(Outcome.OVERFLOW, plan(index = idx, existing = open).outcome)
+        // 9 claimed + 1 unreadable (no document) = 1 live → publishes; 10 unreadable → overflow.
+        val mixed = idx.drop(1).associate { it.offerId to claimedOffer(it.offerId) }
+        assertEquals(Outcome.PUBLISH, plan(index = idx, existing = mixed).outcome)
+        assertEquals(Outcome.OVERFLOW, plan(index = idx, existing = emptyMap()).outcome)
+    }
+
+    // ── Owner 2026-11-03 (part 2, issue 1 / O91): add one request to an open offer ───────────
+
+    private fun target(
+        status: String = OfferPlanner.STATUS_OPEN,
+        mode: String = OfferPlanner.MODE_LAST_FOUR,
+        requests: List<String> = listOf("r1"),
+        employees: List<String> = listOf("e1"),
+        showNames: Boolean = false,
+        paidAt: Long = t0 + 2 * min,
+        amount: Long = 10_000,
+    ) = AppendTarget("b", status, mode, amount, "telebirr", paidAt, requests, employees, showNames)
+
+    private val c3 = Candidate("r3", "e1")
+    private val r1Confirmed = mapOf("r1" to req(c1, status = "confirmed"))
+
+    @Test fun leftOverPaymentIsAddedToARequestMadeOneMinuteLater() {
+        val p = OfferPlanner.planAppend(target(), c3, req(c3, at = t0 + 3 * min), r1Confirmed, t0 + 4 * min)
+        assertNotNull(p)
+        assertEquals(listOf("r1", "r3"), p!!.requestIds)
+        assertEquals(listOf("e1"), p.employeeIds)
+        assertFalse(p.downgrade)
+        assertFalse(p.showNames) // #1 is closed: one open request of his → no names
+    }
+
+    @Test fun withHisFirstRequestStillOpenNamesAreShown() {
+        val p = OfferPlanner.planAppend(target(), c3, req(c3, at = t0 + 3 * min), mapOf("r1" to req(c1)), t0 + 4 * min)
+        assertTrue(p!!.showNames)
+    }
+
+    @Test fun anotherEmployeesRequestIsAddedWithoutNames() {
+        val c4 = Candidate("r4", "e2")
+        val p = OfferPlanner.planAppend(target(), c4, req(c4, at = t0 + 3 * min), mapOf("r1" to req(c1)), t0 + 4 * min)
+        assertEquals(listOf("e1", "e2"), p!!.employeeIds)
+        assertFalse(p.showNames)
+    }
+
+    @Test fun oneTapBecomesLastFourWhenARequestIsAdded() {
+        val p = OfferPlanner.planAppend(
+            target(mode = OfferPlanner.MODE_ONE_TAP), c3, req(c3, at = t0 + 3 * min), r1Confirmed, t0 + 4 * min,
+        )
+        assertTrue(p!!.downgrade)
+    }
+
+    @Test fun neverAddedOutsideTheWindowOrToAClosedOffer() {
+        val now = t0 + 6 * min
+        // Made 3 min after the payment (> 2 min): another customer's request.
+        assertNull(OfferPlanner.planAppend(target(), c3, req(c3, at = t0 + 5 * min), r1Confirmed, now))
+        // Request already over (+2 grace passed).
+        assertNull(OfferPlanner.planAppend(target(), c3, req(c3, at = t0 + 3 * min), r1Confirmed, t0 + 11 * min))
+        val ok = req(c3, at = t0 + 3 * min)
+        assertNull(OfferPlanner.planAppend(target(status = OfferPlanner.STATUS_CLAIMED), c3, ok, r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(status = OfferPlanner.STATUS_REVIEW), c3, ok, r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(requests = listOf("r1", "r3")), c3, ok, r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(amount = 20_000), c3, ok, r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(), c3, ok.copy(status = "cancelled"), r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(), c3, ok.copy(attempts = listOf("1641")), r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(), c3, null, r1Confirmed, now))
+        assertNull(OfferPlanner.planAppend(target(), Candidate("r3", "e9"), ok, r1Confirmed, now)) // other employee's id
+        val ten = (1..10).map { "q$it" }
+        assertNull(OfferPlanner.planAppend(target(requests = ten), c3, ok, r1Confirmed, now))
+    }
+
+    // Review 2026-11-03: a revived payment must keep the publish-time protections.
+    @Test fun appendIsRefusedWhenAnotherOfferHasTheSameCodeOrIsOneTap() {
+        val idx = listOf(IndexEntry("b", t0 + 2 * min), IndexEntry("c", t0 + 3 * min))
+        val now = t0 + 4 * min
+        fun safe(c: ExistingOffer?, overflow: Long? = null, index: List<IndexEntry> = idx) = OfferPlanner.appendSafe(
+            "b", OfferPlanner.KIND_REFERENCE, "8P", index, if (c == null) emptyMap() else mapOf("c" to c), overflow, now,
+        )
+        val sameRef = earlier(id = "c", kind = OfferPlanner.KIND_REFERENCE, code = "8P")
+        assertFalse(safe(sameRef))                                                    // §3q
+        assertFalse(safe(sameRef.copy(status = OfferPlanner.STATUS_REVIEW)))
+        assertTrue(safe(sameRef.copy(status = OfferPlanner.STATUS_CLAIMED)))           // final: ignored
+        assertTrue(safe(earlier(id = "c", kind = OfferPlanner.KIND_REFERENCE, code = "9Q")))
+        assertFalse(safe(earlier(id = "c", mode = OfferPlanner.MODE_ONE_TAP, code = "9999"))) // Q3
+        assertFalse(safe(null))                                                        // unreadable
+        assertFalse(safe(earlier(id = "c", code = "9999"), overflow = now + 1))        // quarantine
+        assertFalse(safe(earlier(id = "c", code = "9999"), index = listOf(IndexEntry("c", t0 + 3 * min)))) // b not indexed
+        assertFalse(OfferPlanner.appendSafe("b", null, null, idx, emptyMap(), null, now))  // own code unknown
+    }
+
+    // ── Owner 2026-11-03 (part 2, issue 4 / O85): receipt fields ────────────────────────────
+
+    @Test fun maskedAccountNeverShowsMoreThanFirstFourAndLastFour() {
+        assertEquals("2519****7951", OfferPlanner.maskAccount("2519****7951"))
+        assertEquals("2519****7951", OfferPlanner.maskAccount("251911****7951"))
+        assertEquals("****7951", OfferPlanner.maskAccount("****7951"))
+        assertEquals("****7951", OfferPlanner.maskAccount("0911227951")) // unmasked: last 4 only
+        assertNull(OfferPlanner.maskAccount("2519****79"))
+        assertNull(OfferPlanner.maskAccount(null))
+    }
+
+    @Test fun receiptReferenceIsLettersAndDigitsOnly() {
+        assertEquals("DJD3R1UW8P", OfferPlanner.receiptReference(" DJD3R1UW8P "))
+        assertNull(OfferPlanner.receiptReference("DJD-3R1"))
+        assertNull(OfferPlanner.receiptReference("AB1"))
+        assertNull(OfferPlanner.receiptReference(null))
     }
 }

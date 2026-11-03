@@ -170,14 +170,19 @@ String _mmss(Duration d) {
   return '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
 }
 
+/// Owner 2026-11-03 (part 2, O91): "already popped up" is per payment AND
+/// request — a left-over payment added to a NEW request pops up for it once.
+String offerShownKey(Offer o, PendingPayment p) => '${o.id}|${p.id}';
+
 /// Owner 2026-10-27: the first open request whose card would say "verify"
-/// and that has an open offer not yet auto-opened. Null = nothing new, or
-/// the list may be cut off (call owner instead — never a pop-up).
+/// and that has an open offer not yet auto-opened for it ([offerShownKey]).
+/// Null = nothing new, or the list may be cut off (call owner instead —
+/// never a pop-up).
 PendingPayment? autoOpenTarget(
   Iterable<PendingPayment> openRequests,
   List<Offer> offers, {
   required bool mayOverflow,
-  required Set<String> shownOfferIds,
+  required Set<String> shownKeys,
   bool Function(PendingPayment p)? listCompleteFor,
   DateTime? now,
 }) {
@@ -189,7 +194,7 @@ PendingPayment? autoOpenTarget(
         OfferCardHint.open) {
       continue;
     }
-    if (mine.any((o) => o.isOpen && !shownOfferIds.contains(o.id))) return p;
+    if (mine.any((o) => o.isOpen && !shownKeys.contains(offerShownKey(o, p)))) return p;
   }
   return null;
 }
@@ -1526,8 +1531,12 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   }
 
   /// A name read before the claim stays (the listener may stop after it).
+  /// After a claim the receipt's full name (O85, read once by the home tab).
   String _resultName(_ResultView view, Offer o) =>
-      view.names[o.id] ?? widget.service.hintFor(o.id) ?? (widget.isAmharic ? 'ደንበኛ' : 'Customer');
+      widget.service.receiptFor(o.id)?.payerName ??
+      view.names[o.id] ??
+      widget.service.hintFor(o.id) ??
+      (widget.isAmharic ? 'ደንበኛ' : 'Customer');
 
   List<Widget> _resultRow(
     bool am,
@@ -1540,8 +1549,16 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     final mine = view.confirmed[row.id];
     final Widget status;
     if (mine != null) {
+      // O85 (owner 2026-11-03): short receipt after the claim; full in history.
+      final rc = widget.service.receiptFor(row.id);
       status = Text(
-        am ? 'ለጥያቄ #${mine.queueNumber}' : 'Request #${mine.queueNumber}',
+        [
+          am ? 'ለጥያቄ #${mine.queueNumber}' : 'Request #${mine.queueNumber}',
+          if (rc?.payerAccount != null) '📱 ${rc!.payerAccount}',
+          if (rc != null) '🧾 …${rc.refTail}',
+        ].join(' · '),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
         style: const TextStyle(fontSize: 12.5, color: AppColors.blue),
       );
     } else if (live.status == OfferStatus.claimed) {

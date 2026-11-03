@@ -303,7 +303,10 @@ internal object RequestWatch {
     @Synchronized
     fun update(context: Context, db: NativePaymentDatabase, s: MatchKick.Scope) {
         val latest = db.latestRecheckArrival(s.businessId, s.authUid)
-        val until = latest?.plus(PaymentMatcher.GRACE_BEFORE_REQUEST_MS + SPARE_MS)
+        // O91 (owner 2026-11-03): also right after an OPEN offer — a request made within 2 min
+        // of that payment can still be added to it (PaymentMatchRunner.appendLeftovers).
+        val open = db.latestOpenOfferArrival(s.businessId, s.authUid)
+        val until = listOfNotNull(latest, open).maxOrNull()?.plus(PaymentMatcher.GRACE_BEFORE_REQUEST_MS + SPARE_MS)
         val now = System.currentTimeMillis()
         if (until == null || until <= now) {
             stop()

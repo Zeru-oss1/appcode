@@ -677,6 +677,79 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Owner 2026-11-03 (part 2, issue 1 / O91): published OPEN offers captured since [sinceMs]
+     * (newest first, bounded) — a request made a moment later may still be added to them.
+     */
+    fun getOpenOfferRows(businessId: String, authUid: String, sinceMs: Long, limit: Int): List<Map<String, Any?>> {
+        if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        return try {
+            val cursor = readableDatabase.query(
+                TABLE_EVENTS,
+                arrayOf(
+                    COL_ID, COL_OFFER_ID, COL_AMOUNT, COL_PROVIDER, COL_MATCH_PAID_AT,
+                    COL_MATCH_CANDIDATES, COL_SOURCE_TIME,
+                ),
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_OFFER_STATE = ? AND " +
+                    "$COL_OFFER_ID IS NOT NULL AND $COL_SOURCE_TIME >= ?",
+                arrayOf(businessId, authUid, OFFER_OPEN, sinceMs.toString()),
+                null, null,
+                "$COL_SOURCE_TIME DESC",
+                limit.toString()
+            )
+            cursorToMapList(cursor)
+        } catch (e: Exception) {
+            Log.e(TAG, "OPEN_OFFER_ROWS_QUERY_FAILED error=${e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    /** Latest arrival (phone ms) of a row whose offer is published and OPEN, or null. */
+    fun latestOpenOfferArrival(businessId: String, authUid: String): Long? {
+        if (businessId.isBlank() || authUid.isBlank()) return null
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT MAX($COL_SOURCE_TIME) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND " +
+                    "$COL_AUTH_UID = ? AND $COL_OFFER_STATE = ?",
+                arrayOf(businessId, authUid, OFFER_OPEN)
+            ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+        } catch (e: Exception) {
+            Log.e(TAG, "OPEN_OFFER_ARRIVAL_QUERY_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** O91: a request was added to this row's open offer (server already has it). */
+    fun saveOfferCandidates(id: String, encodedCandidates: String): Boolean {
+        return try {
+            writableDatabase.update(
+                TABLE_EVENTS,
+                ContentValues().apply { put(COL_MATCH_CANDIDATES, encodedCandidates) },
+                "$COL_ID = ? AND $COL_OFFER_STATE = ?",
+                arrayOf(id, OFFER_OPEN)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_CANDIDATES_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** O91: the server says this OPEN offer is claimed (final) — it is not checked again. */
+    fun markOfferClaimed(id: String): Boolean {
+        val state = OFFER_CLAIMED
+        return try {
+            writableDatabase.update(
+                TABLE_EVENTS,
+                ContentValues().apply { put(COL_OFFER_STATE, state) },
+                "$COL_ID = ? AND $COL_OFFER_STATE = ?",
+                arrayOf(id, OFFER_OPEN)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_FINAL_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** Latest arrival (phone ms) of a row still waiting for its request, or null. */
     fun latestRecheckArrival(businessId: String, authUid: String): Long? {
         if (businessId.isBlank() || authUid.isBlank()) return null
