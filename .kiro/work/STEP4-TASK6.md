@@ -1,6 +1,6 @@
 # Step 4 / Task 6 — Matching + atomic claims
 
-- **Status:** in progress — part A v6, B1, B2-1 v2 and B2-2 exist as diffs (not phone-tested as a whole); part C not started. Current status: last row of [`PROGRESS.md`](../PROGRESS.md).
+- **Status:** in progress — part A and part B (B1 … §7p) exist in code; owner phone-tested up to §7o, §7p not yet; **part C not started — its scope is fixed in [§7q](#7q-part-c-scope--registry-triage-2026-11-03-documents-only)**. Current status: last row of [`PROGRESS.md`](../PROGRESS.md).
 - **Date:** 2026-10-21 · **Who:** Hoplite (AI), owner decisions by the owner
 - **MASTER_GUIDE:** §5.5.3 · **Registry:** `O3`, `O68`, `R3`, `O36`, `O39`, `O41`
 
@@ -557,6 +557,47 @@ Base `67ffa57` (= GitHub main, §7o). Diff `paybirr-part2-2026-11-03.diff`. **fi
 **Reviews:** gpt-6-astra (high: rules + owner Kotlin) — 2 found, 2 fixed: (H) append revived a payment without the equal-code/Q3/quarantine checks → `appendSafe` in the same transaction; (M) append failures/leftovers did not schedule a retry → folded into `RunResult`. gpt-6.1-sol (medium: Dart) — 4 found: 3 fixed (receipt retry, contact-cache generation race, sheet scroll), 1 rejected (pull-to-refresh re-reading the invitation is the intended manual refresh). Then self re-review (claude-opus-5-5): `loadHints` notify guarded after dispose; showing the account's last 4 after the claim adds nothing (the employee typed them to verify).
 
 **Left / risks:** nothing run (owner order); rules must be deployed before the owner APK (else the new receipt is refused and even `refTail` is lost); old employee APK: added request lights the card but may not pop up; `RequestWatch` start = ≤ 10 reads per open payment; a request made > 2 min after the payment is still "call owner" (by design); history stays in memory (O87).
+
+## 7q. Part C scope + registry triage (2026-11-03, documents only)
+
+Owner 2026-11-03: the app reaches the market only when every task is done, but time is short — **only what Task 6 needs is done now (part C / the next phone test); every other row is done in its own task.** Triage of all open `SIDE_TASKS` / `QUICK_TASKS` rows (code state checked on `67ffa57` + part 2 diff). No row was renumbered, merged or closed; nothing was fixed by this section.
+
+**A. Test now — no new code, in the next phone test (with the §7p diff):**
+| ID | What to check |
+|---|---|
+| §7p | O91 left-over payment → new request · 11th payment after 10 claimed · 2G request speed · O85 receipt after the claim |
+| `O79` | demo long-press confirm is gone (code: no `onDemoConfirm` left) — an unpaid "confirmed" path must not exist |
+| `R7` | invitation accept with a different OTP phone is refused (rules deployed `273b66b`) |
+| `S2` | offline → online sync worker · 1-birr payment rejected/kept local |
+| `O75` | owner app update from a very old install opens without a crash |
+| `O76` · `O65` · `O67` · `O89` | bank on the card · loading row · request progress · "call owner" only for a cut-off list |
+
+**B. Part C — code, Task 6 (the upload path that is still wrong):**
+| ID | Why it belongs to C |
+|---|---|
+| `O3` + `O74` | D27: `FirestoreSyncWorker`/`FirestoreSyncManager.kt` still uploads **every** payment with `balanceMinor` (l.238) and `senderName` to `paymentEvents`. C: only what Task 6 publishes (offers already carry the employee view) — balance never leaves the phone; unmatched stay in SQLite. Read RDP §0.2 + §10 first |
+| `O68` | under-10-birr payments: same upload path (kept local, never uploaded) |
+| `O27` | `"userUid" to resolvedBusinessId` (l.239) — same function |
+| `O39` | `set(…, SetOptions.merge())` (l.170) on `paymentEvents/{ref}` — create-only/idempotent (Rule 7) |
+| `O84` | `FirestoreSyncWorker.getForegroundInfo()` has no try/catch (Rule 8, crash) — same worker |
+| `R3` | daily-limit counter `todayEventCount` is only written by the legacy Dart path; stopping uploads changes it → decide and test in C (offers already counted by `dailyCounters/offers`) |
+| `O77` | owner ledger `pendingWindowMinutes = 30` (`owner_local_ledger_service.dart:62`) vs 5/10/15-min requests — owner screen says "waiting" for a payment no request can take |
+| `O92` (small, optional) | ONE_TAP [❌] one-tap send to owner review → short confirm |
+
+**C. Own task — later, before launch (not needed to test Task 6):**
+- 🔴 **next task right after part C (fraud, launch blocker):** `O41` + `O40` + `O17` + `O4` — sender trust (a contact named `127` made a copied text a payment). Money/fraud: must not wait for Step 5.
+- 🔴 owner action now, no code: `O1` revoke GitHub tokens.
+- Step 3 parser: `O5` (Amharic sample), `O6`, `O18`.
+- Rules / privacy pass (Tasks 7–8): `R4`, `R5`, `R6`, `O37`, `O50`, `O51`.
+- Premium enforcement (Step 5 "High"): `O49`, `O54`, `O88`, `O36`, `O38`, `O55`-related.
+- Auth / session / Step 2: `O7`, `O13`, `O14`, `O20`, `O22`, `O23`, `O25`, `O26`, `O62`, `O70`, `O10` (waits for `S2`).
+- Task 2 / Task 10 history + retention: `O86`, `O87`, `S3`, `O19`.
+- Employee management / presence: `O64`, `O61`, `O57`, `O21`.
+- Speed / crash small tasks: `O8`, `O45` (grep now finds no `catch (_)` in `lib/models` → verify and close in its own task), `O48`, `O82`, `O83`.
+- Documents / housekeeping: `O15`, `O29`, `O30`, `O31`, `O32`, `O33`, `O34`, `O35`, `O46`, `O58`, `O80` (this header updated again 2026-11-03).
+- V2 / waiting (owner): `O53`, `O73`, `O78`, `O81`, `O90`.
+
+**Hoplite view (accepted with 2 cautions):** (1) the fraud rows (`O41` group) are the real money risk of the product — they go right after C, not to Step 5; (2) a crash or data-loss row inside a file part C opens anyway (`O84`, `O39`, `O27`) is fixed there, not left for later. Part C plan + approval still come first (owner rule).
 
 ## 4. Facts checked in code (2026-10-21, read only)
 

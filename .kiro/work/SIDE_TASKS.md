@@ -15,6 +15,8 @@
 | Step | A MASTER_GUIDE Step counts as "done" only if its own 🔴/🟠 items are finished **or the owner has explicitly delegated them** |
 | Branch | **Only one unmerged branch at a time** (since 2026-10-11; existing ones → `O30`) |
 
+> 🗂️ **Triage 2026-11-03 (owner):** which rows are tested now, which go into Task 6 part C, and which wait for their own task → [STEP4-TASK6 §7q](STEP4-TASK6.md#7q-part-c-scope--registry-triage-2026-11-03-documents-only). Rows below are unchanged.
+
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.** If two issues look alike — both stay, linked through `Note`.
