@@ -94,7 +94,7 @@ A customer pays via Telebirr/CBE. The **owner's** phone receives the bank SMS. T
 | Employees | 1 | 2 |
 | Payments/day | 20 | 50 |
 | History | 7 days | 14 days |
-| Banks | 2 | 5 |
+| Banks | 2 | 4 |
 
 Manual Entry · Export · Advanced Reports are **V2**. They do not exist in V1.
 

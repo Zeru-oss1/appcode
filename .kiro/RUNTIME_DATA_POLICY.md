@@ -369,7 +369,7 @@ insert ─→ local_only_over_limit    (ገደብ አልፏል — ፈጽሞ አ
 | ሰራተኞች | **1** | **2** |
 | **የሚጋራ** ክፍያ በቀን | **20** | **50** |
 | Firestore PaymentEvent physical retention | **7 ቀን** | **14 ቀን** |
-| ባንኮች | Telebirr · CBE | + Awash · Dashen · BOA |
+| ባንኮች | Telebirr · CBE | + Awash · BOA (ባለቤቱ 2026-11-03) |
 | ዋጋ | ነፃ | ⚠️ **አልተወሰነም** |
 
 | # | 📜 POLICY |
@@ -397,7 +397,7 @@ insert ─→ local_only_over_limit    (ገደብ አልፏል — ፈጽሞ አ
 | 2ኛው ሰራተኛ | **ይቆያል** (grandfather) — ግን **አዲስ መጨመር አይቻልም**። ህጉ "**አዲስ ጨምር**" ላይ ብቻ ይፈጸም |
 | የ8–14 ቀን **የተጋራ** ታሪክ | Premium ሲያልቅ Free `retentionDays` ይሠራ፤ server-authenticated age 7 ቀን ያለፈ Firestore event **በእውነት ይሰረዝ** በowner-client cleanup (RDP-42 · §7.3)። Local SQLite በራሱ D26 + latest owner all-status age policy ይጠራ፣ cloud delete የlocal UI cascade delete አይደለም (RDP-41 · RDP-44) |
 | የዕለት ገደብ | ወዲያውኑ ወደ **20** |
-| ባንኮች | Awash · Dashen · BOA ወዲያውኑ ይቆለፋሉ |
+| ባንኮች | Awash · BOA ወዲያውኑ ይቆለፋሉ |
 
 ### 8.5 📜 allowedBanks
 

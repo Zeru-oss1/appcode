@@ -599,6 +599,37 @@ Owner 2026-11-03: the app reaches the market only when every task is done, but t
 
 **Hoplite view (accepted with 2 cautions):** (1) the fraud rows (`O41` group) are the real money risk of the product — they go right after C, not to Step 5; (2) a crash or data-loss row inside a file part C opens anyway (`O84`, `O39`, `O27`) is fixed there, not left for later. Part C plan + approval still come first (owner rule).
 
+## 7r. Owner phone test of §7p + §7q list, and new owner topics (2026-11-03, documents only)
+
+**Status:** documents only — no code. Results are **owner-stated** (phone test of main `c8c0e50`, code `1372fb6`). The owner did not say in words that the §7p rules were deployed; O85 working suggests they are (inference).
+
+| # | Test (§7q list) | Owner result | Registry |
+|---|---|---|---|
+| 1 | O91 — leftover open payment + new fitting request | ✅ passed | `O91` ☑ |
+| 2 | 11th payment after 10 claimed | 📋 not tested (owner expects it works) | stays a §7p check |
+| 3 | [ክፍያ ጠይቅ] on 2G | ✅ works, faster than before (not measured) | — |
+| 4 | O85 — full receipt after the claim | ✅ passed | `O85` ☑ |
+| 5 | O79 — demo confirm removed | ✅ passed | `O79` ☑ |
+| 6 | R7 — another phone cannot accept the invitation | 📋 not tested (owner uses Firebase test numbers; two test numbers are enough) | `R7` open |
+| 7 | S2 — offline → online sending + 1-birr rejection | ✅ passed | `S2` ☑ · MASTER_GUIDE §5.3 two boxes ☑ |
+| 8 | O75 — update over the old install | ✅ passed | `O75` ☑ |
+| 9 | O76 bank on card · O65 loading · O67 progress sign · O89 "call owner" over 10 payments | ✅ all four passed (owner, 2nd message) | `O76` `O65` `O67` ☑ · `O89` stays open (paging part not built) |
+
+**Task 6 checkbox stays ☐:** its only box (MASTER_GUIDE §5.5.3 "Bounded publication") is part C and later work, not §7p.
+
+**New owner topics → registered (next free ID was O93):**
+- `O93` 🔴 — owner and employee judge date/time differently: a wrong-date or out-of-window SMS is refused for the employee but counted as normal income on the owner's phone (`getOwnerTotals()` has no `suspect` filter). Owner wish: follow the employee rules. Fraud group, right after part C.
+- `O94` 🟠 — CBE (free) is switched off **on purpose** on the live native path (`PaybirrNotificationListenerService.kt:500`, sender table only `127`, parser `:114`): only one sample, sender name unknown, no time in the SMS. Placed in MASTER_GUIDE §5.4 (Step 3).
+- `O95` 🟠 — Premium = 4 banks (Telebirr, CBE, Awash, BOA), owner confirmed 2026-11-03; Dashen dropped. Documents updated; code still lists Dashen (code task). Placed in MASTER_GUIDE §5.4 after CBE.
+- `O96` ⏸️ — OTP through an African SMS-OTP provider instead of Firebase phone auth; placed in MASTER_GUIDE §5.6.2 (Step 5 High); needs server + rules design + cost decision.
+- `O97` 🟠 — force / soft app update; none exists today; placed in MASTER_GUIDE §5.6.1 (Step 5 Critical).
+
+**Bank order (owner question "when?"):** part C → fraud group (`O41`/`O40`/`O17`/`O4`/`O93`) → CBE (`O94`) → Awash + BOA (`O95`) → Task 9. CBE waits for `O41` because without an exact sender check a phone contact named "CBE" could fake a payment (the same hole `O41` found for Telebirr). Premium banks are built exactly like free ones; the plan only decides which banks a shop may use (`allowedBanks`).
+
+**Owner question: "if we build the rules now and add other banks later, do we have to tear things down?"** Answer from code: mostly no. Shared and bank-neutral: matching (`PaymentMatcher.kt:240-247` maps bank names), offers, claims, queue, `firestore.rules` bank list (`:453`, `:645`). Bank-specific and added per bank: parser, trusted sender, time rule (`BankEventTime.kt` `BANKS_WITH_TIME`), reference format. The rules stay valid **if** each bank's SMS carries amount, payer name and a unique reference (time is a bonus). The risk is a bank whose SMS lacks a reference or name — then the same-code / name rules (§3q) need a change. Cheap protection now: collect 2–3 real credit SMS from CBE, Awash and BOA (no code) and check those four fields before part C is closed.
+
+**Next:** part C (§7q scope). Its full plan is shown for approval before any code.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

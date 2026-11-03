@@ -96,7 +96,7 @@ class Entitlements {
 | `maxEmployees` | **1** | **2** | client + rules |
 | `dailyPaymentLimit` | **20** | **50** | 🔴 **rules (server)** — client soft-check ብቻ |
 | `retentionDays` | **7** | **14** | **Physical Firestore delete** by bounded owner-client cleanup + independent server-age/ownership rules፤ local SQLite D26 የተለየ policy (RDP-41 · RDP-42) |
-| `allowedBanks` | Telebirr, CBE | + Awash, Dashen, BOA | client filter + rules |
+| `allowedBanks` | Telebirr, CBE | + Awash, BOA (4 ባንኮች — ባለቤቱ 2026-11-03፣ Dashen ወጥቷል → `O95`) | client filter + rules |
 | `canManualEntry` | ❌ | ❌ **V2** (D21 ☑) | field ይኖራል፣ ሁሌም `false` |
 | `canExportData` | ❌ | ❌ **V2** (D22 ☑) | field ይኖራል፣ ሁሌም `false` |
 | `reportsLevel` | basic | **basic** — V2 (D23 ☑) | field ይኖራል፣ ሁሌም `basic` |
@@ -281,7 +281,7 @@ Unlimited employees · Auto-approval · Export (PDF/Excel/CSV) · Advanced repor
 > | 2ኛው ሰራተኛ | **ይቆያል** (grandfather) — ግን **አዲስ መጨመር አይቻልም** |
 > | የ8–14 ቀን Firestore ታሪክ | Free ሲሆን trusted age 7 ቀን ያለፈው **በowner-client physical delete** ይጠራ፤ local ledger በራሱ D26 policy ይያዝ (RDP-42) |
 > | የዕለት ገደብ | ወዲያውኑ ወደ **20** ይመለሳል |
-> | ባንኮች | Awash/Dashen/BOA ወዲያውኑ ይቆለፋሉ |
+> | ባንኮች | Awash/BOA ወዲያውኑ ይቆለፋሉ |
 >
 > **Grandfather ትግበራ፦** `maxEmployees` ን ለማስፈጸም የሚጠቀመው ህግ **"አዲስ ጨምር" ላይ ብቻ** ይሁን —
 > `if (currentEmployeeCount >= e.maxEmployees) block();` ← ይህ ነባሩን አያባርርም። ☑

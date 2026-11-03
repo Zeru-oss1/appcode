@@ -100,7 +100,7 @@ PayBirr ያንን የመገናኛ ችግር ይፈታል፦ የባለቤቱ ስ�
 
 **እርምጃ:** አንዱን ምረጥ፣ ሌሎቹን አስተካክል። (ምክር፦ `PREMIUM_VS_FREE_FEATURES.md` — በጣም የቅርብ ጊዜ እና ዝርዝር ነው።)
 
-የተቀሩት Premium ልዩነቶች (ተስማምተዋል)፦ 20 vs 50 ክፍያ/ቀን፣ 7 vs 14 ቀን ታሪክ፣ Telebirr+CBE vs +Awash/Dashen/BOA፣ 299 ብር/ወር።
+የተቀሩት Premium ልዩነቶች (ተስማምተዋል)፦ 20 vs 50 ክፍያ/ቀን፣ 7 vs 14 ቀን ታሪክ፣ Telebirr+CBE vs +Awash/BOA (4 ባንኮች — ባለቤቱ 2026-11-03፣ Dashen ወጥቷል → `O95`)፣ 299 ብር/ወር።
 
 ---
 
@@ -494,8 +494,8 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 - ✅ **Ordinary junk SMS rejection** ("500 አበድረኝ" not counted as payment) — owner report 2026-10-12. Scoped junk-text test only; not proof of all sender-spoofing protection
 - ✅ **Missing-reference test** — reference-less copied payment text not counted as valid income; locally stored with MISSING_REFERENCE. Owner log 2026-10-13 callback 103. Not full dead-letter/retry lifecycle PASS
 - ✅ **O2 — Ledger signal package fix** → [SIDE_TASKS Completed](work/SIDE_TASKS.md) and PROGRESS 2026-10-11. Owner build/device result at 7a2f01a: UI_LEDGER_SIGNAL_SENT + UI_LEDGER_SIGNAL_FORWARDED, callback=210
-- [ ] **Offline → online worker execution** — deferred to Task 6 matching/authorized publication; owner decision 2026-10-13 at 15:45 → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5
-- [ ] **1 ETB rejection + local retention** — deferred with online sync tests → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5
+- [x] **Offline → online worker execution** — deferred to Task 6 matching/authorized publication; owner decision 2026-10-13 at 15:45 → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5 · ✅ owner phone test 2026-11-03 → [STEP4-TASK6 §7r](work/STEP4-TASK6.md)
+- [x] **1 ETB rejection + local retention** — deferred with online sync tests → [DEFERRED_TASKS](DEFERRED_TASKS.md) #5 · ✅ owner phone test 2026-11-03 → [STEP4-TASK6 §7r](work/STEP4-TASK6.md)
 - [ ] **Mixed valid/rejected queue** — deferred → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
 - [ ] **Duplicate reference collision** and grouped/reposted-notification dedup — not established by latest tests → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
 - [ ] **24-hour battery measurement** — not measured → [DEFERRED_TASKS](DEFERRED_TASKS.md) #6
@@ -531,6 +531,9 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 2. Regex ን በእነሱ ላይ ፈትን
 3. `background_notification_handler.dart` **parser imports አስተካክል** (አሁን null ይመልሳል)
 4. የ parser header comments ከእውነታው ጋር አስማማ
+
+- [ ] **CBE (Free) — native capture** (አሁን ሆን ተብሎ ጠፍቷል) — ከ part C እና ከማጭበርበር ቡድኑ (O41/O40/O17/O4/O93) በኋላ → [SIDE_TASKS `O94`](work/SIDE_TASKS.md)
+- [ ] **Premium ባንኮች — Awash + BOA** (ባለቤቱ 2026-11-03፤ Dashen ወጥቷል) — ከ CBE በኋላ፣ ከ Task 9 በፊት → [SIDE_TASKS `O95`](work/SIDE_TASKS.md)
 
 ### 5.5 Step 4 — ዋናውን ምርት ስራ (3–4 ሳምንት) 🔴
 
@@ -600,9 +603,12 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 - Delete account — ሙሉ በሙሉ የሚሰራ (GDPR)
 - App Store preparation
 - Biometric auth (`local_auth`)
+- [ ] **Force / soft app update** → [SIDE_TASKS `O97`](work/SIDE_TASKS.md)
 
 #### 5.6.2 🟠 High
 Notification settings፣ language persistence፣ functional contact support፣ FAQ፣ forgot-PIN recovery፣ premium payment gateway (Telebirr ወይም Chapa — **ውሳኔ ይፈልጋል**)፣ payment history with real data፣ premium enforcement፣ Crashlytics፣ unit tests → 70%
+
+- [ ] **OTP በአፍሪካ SMS-OTP አቅራቢ** (ከ Firebase phone auth ይልቅ — አቅራቢና ዋጋ ውሳኔ ይፈልጋል) → [SIDE_TASKS `O96`](work/SIDE_TASKS.md)
 
 - [ ] Payment History 7/14-day entitlement UI and status-separated totals — [future specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) (Task 10 per PREMIUM_SPEC §4.7; implementation deferred, Step 2 unchanged).
 
