@@ -105,21 +105,44 @@ object PaymentMatchRunner {
         businessId: String,
         authUid: String,
     ): RunResult {
+        // C7 (owner D7): Spark quota used up → no reads/writes until the pause ends. The worker
+        // schedules the next run for the pause end (no 60 s loop). reached = the server did
+        // answer (quota), so the owner is not told to check the internet.
+        if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+            Log.i(TAG, "MATCH_RUN_SKIPPED reason=QUOTA_PAUSE")
+            return RunResult(0, false, failed = true, reached = true)
+        }
         return try {
             runLock.withLock {
+                // Review C7: a run that waited for the lock re-checks (the previous run may have
+                // hit the quota).
+                if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+                    return@withLock RunResult(0, false, failed = true, reached = true)
+                }
                 val matched = try {
                     runInternal(context, firestore, sqliteDb, businessId, authUid)
                 } catch (e: CancellationException) {
                     if (e is TimeoutCancellationException) RunResult(0, true, failed = true) else throw e
                 } catch (e: Exception) {
+                    QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
                     Log.e(TAG, "MATCH_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNDECIDED")
                     RunResult(0, true, failed = true)
                 }
                 // Part B1: publish what this and earlier runs decided (same lock: one writer).
-                val published = OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
+                // C7: no further network phase once the quota pause has started in this run.
+                val skipped = RunResult(0, false, failed = true, reached = true)
+                val published = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+                    OfferPublisher.PublishResult(0, false, failed = true)
+                } else {
+                    OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
+                }
                 // O91 (owner 2026-11-03): a request made just after a payment was published.
                 // Its progress / failure / leftover work schedules the next run like the rest.
-                val appended = appendLeftovers(firestore, sqliteDb, businessId, authUid)
+                val appended = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+                    skipped
+                } else {
+                    appendLeftovers(firestore, sqliteDb, businessId, authUid)
+                }
                 RunResult(
                     matched.decided + published.saved + appended.decided,
                     matched.more || published.more || appended.more,
@@ -247,6 +270,7 @@ object PaymentMatchRunner {
             if (e is TimeoutCancellationException) return RunResult(0, true, failed = true)
             throw e
         } catch (e: Exception) {
+            QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
             Log.w(TAG, "OFFER_APPEND_RUN_FAILED error=${e.javaClass.simpleName}")
             return RunResult(0, true, failed = true)
         }

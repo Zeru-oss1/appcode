@@ -444,8 +444,16 @@ class _OneTapDialogState extends State<_OneTapDialog> {
     if (leave && mounted) _pop();
   }
 
+  bool _askingReject = false;
+
   Future<void> _reject() async {
-    if (!_usable(_live)) return;
+    if (!_usable(_live) || _busy || _askingReject) return;
+    // O92 (owner D6, 2026-11-03): one mis-tap must not send a real payment away.
+    _askingReject = true;
+    final sure = await confirmRejectOneTap(context, widget.isAmharic);
+    _askingReject = false;
+    // The offer may have changed (claimed, closed, timed out) while the question was open.
+    if (!sure || !mounted || _closed || !_usable(_live)) return;
     setState(() => _busy = true);
     final ok = await widget.service.rejectOneTap(
       businessId: widget.payment.businessId,
@@ -598,6 +606,42 @@ class _OneTapDialogState extends State<_OneTapDialog> {
       ),
     );
   }
+}
+
+/// O92 (owner D6, 2026-11-03): [❌ የእኔ አይደለም] asks once before the payment is
+/// sent to the owner's review. True = send it to the owner.
+Future<bool> confirmRejectOneTap(BuildContext context, bool isAmharic) async {
+  final sure = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      content: Text(
+        isAmharic
+            ? 'ይህ ክፍያ የእርስዎ ደንበኛ አይደለም? ለባለቤቱ ይላካል'
+            : 'This payment is not your customer\'s? It goes to the owner.',
+        style: const TextStyle(fontSize: 15, height: 1.4),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('offer_reject_cancel'),
+          onPressed: () => Navigator.pop(ctx, false),
+          child: Text(isAmharic ? 'ተመለስ' : 'Go back'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('offer_reject_confirm'),
+          onPressed: () => Navigator.pop(ctx, true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.error,
+            foregroundColor: AppColors.white,
+          ),
+          child: Text(isAmharic ? 'አዎ፣ ለባለቤቱ ላክ' : 'Yes, send to owner'),
+        ),
+      ],
+    ),
+  );
+  return sure == true;
 }
 
 /// Owner 2026-10-31: [ዝጋ]/Back while a payment is still open asks first —

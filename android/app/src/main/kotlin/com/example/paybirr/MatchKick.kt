@@ -302,6 +302,11 @@ internal object RequestWatch {
 
     @Synchronized
     fun update(context: Context, db: NativePaymentDatabase, s: MatchKick.Scope) {
+        // C7 (review): no new listener reads while the Spark quota pause runs.
+        if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+            stop()
+            return
+        }
         val latest = db.latestRecheckArrival(s.businessId, s.authUid)
         // O91 (owner 2026-11-03): also right after an OPEN offer — a request made within 2 min
         // of that payment can still be added to it (PaymentMatchRunner.appendLeftovers).
@@ -341,6 +346,7 @@ internal object RequestWatch {
             registration = query.addSnapshotListener(MetadataChanges.EXCLUDE) { snap, err ->
                 try {
                     if (err != null || snap == null) {
+                        QuotaPause.noteIfQuota(err, SystemClock.elapsedRealtime())
                         Log.w(TAG, "REQ_WATCH_ERROR code=${(err as? com.google.firebase.firestore.FirebaseFirestoreException)?.code}")
                         stop()
                         return@addSnapshotListener

@@ -2,46 +2,22 @@ package com.example.paybirr
 
 import android.content.Context
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 
 /**
- * DECOUPLED LIFECYCLE & BUSINESS ISOLATION:
- * Application-scoped coroutine consumer.
- * ONLY handles network handoff (Firestore Sync) AFTER data is safely on disk.
+ * Formerly the coroutine that handed every saved payment to an immediate paymentEvents upload.
+ *
+ * Task 6 part C (owner D1, 2026-11-03): that upload is gone, so there is nothing to hand off
+ * and no coroutine is started (no wake-up per payment). [start] is kept because the listener
+ * service calls it on connect; it only logs once.
  */
 object NotificationProcessor {
     private const val TAG = "PaybirrNotifProc"
 
-    data class SyncEvent(
-        val insertedId: String,
-        val businessId: String
-    )
-
-    private val processorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val channel = Channel<SyncEvent>(capacity = Channel.UNLIMITED)
-
-    private var isStarted = false
+    @Volatile private var isStarted = false
 
     fun start(context: Context) {
         if (isStarted) return
         isStarted = true
-        
-        val appContext = context.applicationContext
-        processorScope.launch {
-            Log.d(TAG, "🚀 NotificationProcessor Coroutine started")
-            for (syncEvent in channel) {
-                try {
-                    // Handoff to immediate Firestore sync with 3-second timeout & offline pre-flight check
-                    Log.i("PaybirrCaptureDiag", "SYNC_HANDOFF_STARTED")
-                    FirestoreSyncManager.attemptImmediateSync(appContext, syncEvent.insertedId, syncEvent.businessId)
-                } catch (e: Exception) {
-                    Log.i("PaybirrCaptureDiag", "SYNC_HANDOFF_FAILED error=${e.javaClass.simpleName}")
-                }
-            }
-        }
+        Log.d(TAG, "NotificationProcessor idle (part C: no upload handoff)")
     }
 }

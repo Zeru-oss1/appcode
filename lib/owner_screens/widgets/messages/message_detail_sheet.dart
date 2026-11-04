@@ -179,6 +179,14 @@ class MessageDetailSheet extends StatelessWidget {
   }
 
   String _statusText() {
+    // Part C (D5b): the real Task 6 state from the local ledger, when present.
+    final Object? state =
+        isAmharic ? message['stateLabelAm'] : message['stateLabelEn'];
+    if (state is String && state.isNotEmpty && message['status'] != 'ignored') {
+      final String? el =
+          message['status'] == 'pending' ? elapsedLabel(message, isAmharic) : null;
+      return el == null ? state : '$state · $el';
+    }
     switch (message['status']) {
       case 'forwarded':
         return isAmharic ? 'መልዕክቱ ተጋርቷል' : 'Message shared';

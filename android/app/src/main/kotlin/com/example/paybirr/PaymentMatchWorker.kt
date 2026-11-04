@@ -126,6 +126,12 @@ class PaymentMatchWorker(
             startedAt: Long,
         ) {
             try {
+                // C7: during a quota pause the only follow-up is one run at its end.
+                val pausedMs = QuotaPause.remainingMs(SystemClock.elapsedRealtime())
+                if (pausedMs > 0L) {
+                    scheduleAt(context, System.currentTimeMillis() + pausedMs)
+                    return
+                }
                 val retryAt = listOfNotNull(
                     sqliteDb.nextRetryAt(businessId, authUid),
                     sqliteDb.nextOfferRetryAt(businessId, authUid),
@@ -211,6 +217,7 @@ class PaymentMatchWorker(
             // Fast first retries while Android says the network works (slow / flaky link).
             for (wait in QUICK_RETRY_MS) {
                 if (!result.failed || !MatchKick.networkValidated(applicationContext)) break
+                if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) break
                 delay(wait)
                 val next = runOnce(businessId, authUid)
                 result = next.first
@@ -233,6 +240,12 @@ class PaymentMatchWorker(
                 val s = MatchKick.Scope(businessId, authUid)
                 OwnerWaitNotice.afterRun(applicationContext, db, s, result.failed, result.reached)
                 RequestWatch.update(applicationContext, db, s)
+                // C7: quota used up → one run at the pause end, no WorkManager retries meanwhile.
+                val pausedMs = QuotaPause.remainingMs(SystemClock.elapsedRealtime())
+                if (pausedMs > 0L) {
+                    scheduleAt(applicationContext, System.currentTimeMillis() + pausedMs)
+                    return ListenableWorker.Result.success()
+                }
                 if (result.failed && runAttemptCount < MAX_RETRY_ATTEMPTS) {
                     return ListenableWorker.Result.retry()
                 }

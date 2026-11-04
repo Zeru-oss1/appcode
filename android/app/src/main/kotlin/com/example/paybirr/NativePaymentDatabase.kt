@@ -28,7 +28,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 10 // 10: Task 6 part B1 offer columns; 9: part A match columns
+        private const val DATABASE_VERSION = 11 // 11: part C local_only; 10: part B1 offer columns; 9: part A match columns
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -100,6 +100,9 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         const val STATUS_SYNCED = "synced"
         const val STATUS_FAILED = "failed"
         const val STATUS_DEAD_LETTER = "dead_letter"
+        // Task 6 part C (owner D1 2026-11-03): a payment is never uploaded to paymentEvents.
+        // Employees get it only through an offer (OfferPublisher); the row stays on this phone.
+        const val STATUS_LOCAL_ONLY = "local_only"
 
         // A `processing` row whose lock is older than this belongs to a run that was
         // killed (WorkManager stops a worker after ~10 min; the worker stops itself at 6).
@@ -284,6 +287,17 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             )
             Log.d(TAG, "✅ v10 offer columns added")
         }
+        // Task 6 part C (owner D1, 2026-11-03): upload to paymentEvents stopped. Every row the
+        // old sync still wanted to send (any account on this phone) becomes local-only, so no
+        // old worker or callback can upload it later. Nothing is deleted; matching/offers do
+        // not read sync_status. One statement: safe to run again after a crash.
+        if (oldVersion < 11) {
+            db.execSQL(
+                "UPDATE $TABLE_EVENTS SET $COL_SYNC_STATUS = '$STATUS_LOCAL_ONLY' WHERE $COL_SYNC_STATUS IN " +
+                    "('$STATUS_PENDING', '$STATUS_PROCESSING', '$STATUS_SYNCING', '$STATUS_FAILED')"
+            )
+            Log.d(TAG, "✅ v11 unsent rows kept local-only")
+        }
     }
 
     /** ALTER TABLE ADD COLUMN that tolerates "duplicate column" (logged, never thrown). */
@@ -361,7 +375,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                                      result.status == NativePaymentParser.ParseStatus.SENDER_MISSING ||
                                      result.status == NativePaymentParser.ParseStatus.MISSING_REFERENCE
             
-            val syncStatus = if (isPermanentFailure) "dead_letter" else "pending"
+            val syncStatus = if (isPermanentFailure) STATUS_DEAD_LETTER else STATUS_LOCAL_ONLY
 
             val cv = ContentValues().apply {
                 put(COL_ID, id)
@@ -429,7 +443,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                                      result.status == NativePaymentParser.ParseStatus.SENDER_MISSING ||
                                      result.status == NativePaymentParser.ParseStatus.MISSING_REFERENCE
             
-            val syncStatus = if (isPermanentFailure) "dead_letter" else "pending"
+            val syncStatus = if (isPermanentFailure) STATUS_DEAD_LETTER else STATUS_LOCAL_ONLY
 
             val cv = ContentValues().apply {
                 put(COL_ID, id)
@@ -1056,7 +1070,9 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             TABLE_EVENTS,
             arrayOf(
                 COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
-                COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS
+                COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS,
+                // Part C (owner D5b): the owner screen shows the real Task 6 state.
+                COL_MATCH_STATUS, COL_OFFER_STATE,
             ),
             "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
             arrayOf(businessId, authUid),
@@ -1068,20 +1084,25 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * Per-status count and SUM(amount_minor) of incoming payments captured in
-     * [fromMs, toMs). Money stays integer minor units (Rule 5). Max ~6 rows returned.
+     * Count and SUM(amount_minor) of incoming payments captured in [fromMs, toMs), per
+     * Task 6 state (match_status, offer_state) and `young` (captured within the last
+     * [PaymentMatcher.GRACE_BEFORE_REQUEST_MS]: a request made now may still take it, O91).
+     * Dart (OwnerLocalLedgerService.ownerStateOf) turns each group into one owner state.
+     * Money stays integer minor units (Rule 5). Bounded: few state pairs × 2, LIMIT 100.
      */
     fun getOwnerTotals(businessId: String, authUid: String, fromMs: Long, toMs: Long): List<Map<String, Any?>> {
         if (businessId.isBlank() || authUid.isBlank()) return emptyList()
+        val youngSince = System.currentTimeMillis() - PaymentMatcher.GRACE_BEFORE_REQUEST_MS
         val db = readableDatabase
         val cursor = db.rawQuery(
-            "SELECT $COL_SYNC_STATUS AS sync_status, COUNT(*) AS item_count, " +
+            "SELECT $COL_MATCH_STATUS AS match_status, $COL_OFFER_STATE AS offer_state, " +
+                "CASE WHEN $COL_CREATED_AT >= ? THEN 1 ELSE 0 END AS young, COUNT(*) AS item_count, " +
                 "COALESCE(SUM($COL_AMOUNT), 0) AS sum_minor " +
                 "FROM $TABLE_EVENTS " +
                 "WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? " +
                 "AND $COL_CREATED_AT >= ? AND $COL_CREATED_AT < ? AND $incomingOnlyClause " +
-                "GROUP BY $COL_SYNC_STATUS",
-            arrayOf(businessId, authUid, fromMs.toString(), toMs.toString())
+                "GROUP BY match_status, offer_state, young LIMIT 100",
+            arrayOf(youngSince.toString(), businessId, authUid, fromMs.toString(), toMs.toString())
         )
         return cursorToMapList(cursor)
     }

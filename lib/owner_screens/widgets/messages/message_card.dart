@@ -39,6 +39,10 @@ class MessageCard extends StatelessWidget {
 
   bool get _isPending => message['status'] == 'pending';
 
+  /// Part C (D5b): the real Task 6 state from the local ledger, if present.
+  String? get _stateLabel =>
+      (isAmharic ? message['stateLabelAm'] : message['stateLabelEn']) as String?;
+
   String _dateTimeLabel(String time) {
     if (!showCompactDate) return time;
     final String date = ((isAmharic
@@ -132,7 +136,11 @@ class MessageCard extends StatelessWidget {
                       ),
                     const SizedBox(height: 8),
                     // Status chip
-                    _StatusChip(status: status, isAmharic: isAmharic),
+                    _StatusChip(
+                      status: status,
+                      isAmharic: isAmharic,
+                      label: _stateLabel,
+                    ),
                   ],
                 ),
               ),
@@ -210,29 +218,20 @@ class MessageCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    // ✅ Pending chip
-                    _StatusChip(status: 'pending', isAmharic: isAmharic),
+                    // ✅ Pending chip: "looking for a request" or "for your review"
+                    _StatusChip(
+                      status: 'pending',
+                      isAmharic: isAmharic,
+                      label: _stateLabel,
+                    ),
+                    // Part C: the old "recorded on server" line is gone (no upload).
                     if (elapsedLabel(message, isAmharic) != null) ...[
                       const SizedBox(height: 6),
                       Text(
-                        '${isAmharic ? 'ጥያቄ በማየት ላይ' : 'Looking for a request'} · ${elapsedLabel(message, isAmharic)!}',
+                        '${isAmharic ? 'ከገባ' : 'Received'} ${elapsedLabel(message, isAmharic)!}',
                         style: const TextStyle(
                           fontSize: 11.5,
                           color: AppColors.greyDark,
-                        ),
-                      ),
-                    ],
-                    if (message['source'] == 'local') ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        message['syncStatus'] == 'synced'
-                            ? (isAmharic ? 'ሰርቨር ላይ ተመዝግቧል' : 'Recorded on server')
-                            : (isAmharic
-                                  ? 'ሰርቨር ላይ ገና አልተመዘገበም'
-                                  : 'Not recorded on server yet'),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.greyMedium,
                         ),
                       ),
                     ],
@@ -338,7 +337,8 @@ class _BankBadge extends StatelessWidget {
 class _StatusChip extends StatelessWidget {
   final String status;
   final bool isAmharic;
-  const _StatusChip({required this.status, required this.isAmharic});
+  final String? label; // part C: Task 6 state label; null → the default below
+  const _StatusChip({required this.status, required this.isAmharic, this.label});
 
   @override
   Widget build(BuildContext context) {
@@ -348,36 +348,37 @@ class _StatusChip extends StatelessWidget {
 
     final Color bg;
     final Color fg;
-    final String label;
+    final String defaultLabel;
     final IconData icon;
 
     if (isForwarded) {
       bg = AppColors.blue.withValues(alpha: 0.10);
       fg = AppColors.blue;
-      label = isAmharic ? 'ተላልፏል' : 'Forwarded';
+      defaultLabel = isAmharic ? 'ተላልፏል' : 'Forwarded';
       icon = Icons.check_circle_outline_rounded;
     } else if (isPending) {
       bg = AppColors.pending.withValues(alpha: 0.12);
       fg = AppColors.pending;
-      label = isAmharic ? 'በመጠባበቅ ላይ' : 'Pending';
+      defaultLabel = isAmharic ? 'በመጠባበቅ ላይ' : 'Pending';
       icon = Icons.hourglass_top_rounded;
     } else if (isIgnored) {
       bg = AppColors.greyLight;
       fg = AppColors.greyDark;
-      label = isAmharic ? 'ተሰርዟል' : 'Dismissed';
+      defaultLabel = isAmharic ? 'ተሰርዟል' : 'Dismissed';
       icon = Icons.remove_circle_outline_rounded;
     } else if (status == 'expired') {
       bg = AppColors.greyBackground;
       fg = AppColors.greyMedium;
-      label = isAmharic ? 'ጊዜው አልፎበታል' : 'Expired';
+      defaultLabel = isAmharic ? 'ጊዜው አልፎበታል' : 'Expired';
       icon = Icons.timer_off_outlined;
     } else {
-      // not forwarded
-      bg = AppColors.error.withValues(alpha: 0.10);
-      fg = AppColors.error;
-      label = isAmharic ? 'አልተላለፈም' : 'Not forwarded';
-      icon = Icons.cancel_outlined;
+      // Part C: no request took it — the owner's own income, not an error.
+      bg = AppColors.greyLight;
+      fg = AppColors.greyDark;
+      defaultLabel = isAmharic ? 'ጥያቄ አልነበረም' : 'No request';
+      icon = Icons.inbox_outlined;
     }
+    final String shown = (label != null && label!.isNotEmpty) ? label! : defaultLabel;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
@@ -391,7 +392,7 @@ class _StatusChip extends StatelessWidget {
           Icon(icon, size: 11, color: fg),
           const SizedBox(width: 4),
           Text(
-            label,
+            shown,
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.bold,

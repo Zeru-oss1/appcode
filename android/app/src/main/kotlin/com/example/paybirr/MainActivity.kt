@@ -232,7 +232,7 @@ class MainActivity : FlutterActivity() {
 
                 // Explicitly persist business_id from Flutter Auth session
                 // ✅ SINGLE SOURCE OF TRUTH: This is the ONLY method that should save businessId
-                // Always schedules FirestoreSyncWorker to maintain sync queue integrity
+                // Then schedules matching for this owner (part C: no paymentEvents upload)
                 "setBusinessId" -> {
                     try {
                         val businessId = call.argument<String>("businessId")
@@ -287,10 +287,10 @@ class MainActivity : FlutterActivity() {
                         }
                         Log.i("PaybirrCaptureDiag", "IDENTITY_BUSINESS_SAVE_RETURNED")
 
-                        // Step 2: Explicit reschedule after a valid binding, so rows kept
-                        // `pending` during a signed-out period are retried for THIS owner.
-                        FirestoreSyncWorker.schedule(applicationContext)
-                        Log.d(TAG, "📅 FirestoreSyncWorker scheduled (zero-cost check on empty queue)")
+                        // After a valid binding, match THIS owner's payments captured while
+                        // signed out. Part C: matching only — nothing is uploaded to paymentEvents.
+                        PaymentMatchWorker.scheduleNow(applicationContext)
+                        Log.d(TAG, "📅 PaymentMatchWorker scheduled after binding")
                         
                         result.success(true)
                     } catch (e: Exception) {
@@ -324,7 +324,7 @@ class MainActivity : FlutterActivity() {
                 // Manual sync trigger (testing / pull-to-refresh)
                 "triggerSync" -> {
                     try {
-                        FirestoreSyncWorker.schedule(applicationContext)
+                        PaymentMatchWorker.scheduleNow(applicationContext) // part C: no upload
                         result.success(true)
                         Log.d(TAG, "📅 Manual sync triggered")
                     } catch (e: Exception) {

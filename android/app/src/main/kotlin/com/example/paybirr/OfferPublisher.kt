@@ -1,5 +1,6 @@
 package com.example.paybirr
 
+import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Timestamp
@@ -37,6 +38,10 @@ object OfferPublisher {
     // becomes FAILED (owner review).
     private const val NETWORK_TIMEOUT_MS = 20_000L
     private val BACKOFF_MS = longArrayOf(3_000L, 6_000L, 15_000L, 30_000L, 60_000L)
+    // C7 (owner 2026-11-03): rules refused the publish (e.g. 20/50 daily limit) but the Q3
+    // downgrade has not succeeded yet. After the fast steps above, retry every 5 min instead of
+    // every 60 s (quota); the row stops retrying once it is too old for any request (WINDOW_MS).
+    private const val DENIED_SLOW_RETRY_MS = 5L * 60_000L
     private const val GIVE_UP_AFTER_MS = 24L * 60L * 60_000L
     private const val MAX_PAYER_NAME = 60
     // Requests named by earlier offers, read to tell live competitors from closed ones
@@ -71,6 +76,7 @@ object OfferPublisher {
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) PublishResult(0, true, failed = true) else throw e
         } catch (e: Exception) {
+            QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
             Log.e(TAG, "OFFER_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNPUBLISHED")
             PublishResult(0, true, failed = true)
         }
@@ -92,7 +98,13 @@ object OfferPublisher {
         var saveFailed = false
         var reached = false
         val counts = HashMap<String, Int>()
+        var paused = false
         for (row in rows) {
+            // C7: the shared quota ran out (this run or earlier) → leave the rest untouched.
+            if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+                paused = true
+                break
+            }
             val id = row[NativePaymentDatabase.COL_ID] as? String ?: continue
             val attempts = (row[NativePaymentDatabase.COL_OFFER_ATTEMPTS] as? Long)?.toInt() ?: 0
             val res = if (offset == null) {
@@ -108,7 +120,7 @@ object OfferPublisher {
             if (sqliteDb.saveOfferResult(id, offerId, state, nextAttempts, nextAt)) saved++ else saveFailed = true
         }
         Log.i(TAG, "OFFER_RUN_DONE rows=${rows.size} " + counts.entries.joinToString(" ") { "${it.key}=${it.value}" } + " more=$more")
-        return PublishResult(saved, more, failed = saveFailed, reached = reached)
+        return PublishResult(saved, more || paused, failed = saveFailed || paused, reached = reached)
     }
 
     private fun arrivalOf(row: Map<String, Any?>): Long? = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
@@ -121,13 +133,27 @@ object OfferPublisher {
         val reached: Boolean = false,
     )
 
-    private fun retryOrFail(attempts: Int, phoneNow: Long, arrivalMs: Long?): RowResult {
+    private fun retryOrFail(attempts: Int, phoneNow: Long, arrivalMs: Long?, slowTail: Boolean = false): RowResult {
         val next = attempts + 1
         return if (arrivalMs == null || phoneNow - arrivalMs > GIVE_UP_AFTER_MS) {
             RowResult(NativePaymentDatabase.OFFER_FAILED, null, null, next)
         } else {
-            val backoff = BACKOFF_MS[attempts.coerceIn(0, BACKOFF_MS.size - 1)]
+            val backoff = if (slowTail && attempts >= BACKOFF_MS.size) {
+                DENIED_SLOW_RETRY_MS
+            } else {
+                BACKOFF_MS[attempts.coerceIn(0, BACKOFF_MS.size - 1)]
+            }
             RowResult(NativePaymentDatabase.OFFER_RETRY, null, phoneNow + backoff, next)
+        }
+    }
+
+    /** C7: quota exhausted → this row waits out the whole pause (kept in SQLite, never dropped). */
+    private fun quotaWait(attempts: Int, phoneNow: Long, arrivalMs: Long?): RowResult {
+        val next = attempts + 1
+        return if (arrivalMs == null || phoneNow - arrivalMs > GIVE_UP_AFTER_MS) {
+            RowResult(NativePaymentDatabase.OFFER_FAILED, null, null, next)
+        } else {
+            RowResult(NativePaymentDatabase.OFFER_RETRY, null, phoneNow + QuotaPause.PAUSE_MS, next)
         }
     }
 
@@ -196,17 +222,29 @@ object OfferPublisher {
                 Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
                 if (safetyDowngrade(firestore, refs, offset, code)) {
                     RowResult(NativePaymentDatabase.OFFER_DENIED, null, null, attempts + 1)
+                } else if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
+                    // The downgrade hit the quota: nothing can be written before the pause ends.
+                    quotaWait(attempts, System.currentTimeMillis(), arrivalOf(row))
                 } else {
-                    // Q3 not yet guaranteed for earlier offers → try again (bounded).
-                    retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
+                    // Q3 not yet guaranteed for earlier offers → try again (bounded; slower
+                    // after the fast steps, C7).
+                    retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row), slowTail = true)
                 }
+            } else if (QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())) {
+                Log.w(TAG, "OFFER_PUBLISH_QUOTA action=PAUSE_30_MIN")
+                quotaWait(attempts, System.currentTimeMillis(), arrivalOf(row))
             } else {
                 Log.w(TAG, "OFFER_PUBLISH_FAILED code=${e.code} action=RETRY")
                 retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
             }
         } catch (e: Exception) {
-            Log.w(TAG, "OFFER_PUBLISH_FAILED error=${e.javaClass.simpleName} action=RETRY")
-            retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
+            if (QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())) {
+                Log.w(TAG, "OFFER_PUBLISH_QUOTA action=PAUSE_30_MIN")
+                quotaWait(attempts, System.currentTimeMillis(), arrivalOf(row))
+            } else {
+                Log.w(TAG, "OFFER_PUBLISH_FAILED error=${e.javaClass.simpleName} action=RETRY")
+                retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
+            }
         }
     }
 
@@ -528,8 +566,13 @@ object OfferPublisher {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "OFFER_RECONCILE_FAILED error=${e.javaClass.simpleName} action=RETRY")
-            retryOrFail(attempts, System.currentTimeMillis(), arrivalMs)
+            if (QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())) {
+                Log.w(TAG, "OFFER_RECONCILE_QUOTA action=PAUSE_30_MIN")
+                quotaWait(attempts, System.currentTimeMillis(), arrivalMs)
+            } else {
+                Log.w(TAG, "OFFER_RECONCILE_FAILED error=${e.javaClass.simpleName} action=RETRY")
+                retryOrFail(attempts, System.currentTimeMillis(), arrivalMs)
+            }
         }
     }
 
@@ -637,6 +680,7 @@ object OfferPublisher {
                 Log.w(TAG, "OFFER_APPEND_DENIED")
                 AppendResult(false, null)
             } else {
+                QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
                 Log.w(TAG, "OFFER_APPEND_FAILED code=${e.code}")
                 AppendResult(false, null, failed = true)
             }
@@ -687,6 +731,7 @@ object OfferPublisher {
             Log.w(TAG, "OFFER_SAFETY_DOWNGRADE_TIMEOUT")
             false
         } catch (e: Exception) {
+            QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
             Log.w(TAG, "OFFER_SAFETY_DOWNGRADE_FAILED error=${e.javaClass.simpleName}")
             false
         }

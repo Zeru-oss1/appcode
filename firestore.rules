@@ -375,34 +375,15 @@ service cloud.firestore {
       // PAYMENT EVENTS SUB-COLLECTION - Rule 22 Implementation
       
       match /paymentEvents/{eventId} {
-        // Allow read: Owner and employees of this business
+        // Allow read: owner only (old documents until the owner deletes them, D3).
         allow read: if isBusinessOwner();
-        
-        // Allow create: ONLY business owner (Rule 22)
-        // Employee writes are STRICTLY FORBIDDEN
-        // SERVER-SIDE DAILY LIMIT ENFORCEMENT (Hard Guard)
-        allow create: if isBusinessOwner() &&
-                         // SERVER-SIDE: Check daily limit (prevents bypass attacks)
-                         !isDailyLimitReached() &&
-                         // Verify business isolation (Rule 18)
-                         request.resource.data.businessId == businessId &&
-                         // Required fields validation
-                         request.resource.data.keys().hasAll([
-                           'eventId', 'businessId', 'provider', 'amountMinor', 
-                           'sourceEventTime', 'createdAt'
-                         ]) &&
-                         // Timestamp validation
-                         request.resource.data.createdAt is timestamp &&
-                         request.resource.data.sourceEventTime is timestamp &&
-                         // Amount validation (Rule 25 - V1 Retail Limit)
-                         // Min: 10 ETB (1,000 minor), Max: 50,000 ETB (5,000,000 minor)
-                         request.resource.data.amountMinor >= 1000 &&
-                         request.resource.data.amountMinor <= 5000000 &&
-                         // Provider validation
-                         request.resource.data.provider in ['cbe_birr', 'telebirr', 'awash', 'mpesa', 'manual'] &&
-                         // Deterministic eventId (Rule 19)
-                         eventId == request.resource.data.eventId;
-        
+
+        // Task 6 part C (owner D1/D2, 2026-11-03): payments are no longer uploaded here
+        // (O3/O74: balance, payer name and a wrong userUid went up with every payment).
+        // Employees get a matched payment only as an offer (offers/offerSecrets rules).
+        // Nobody may create a paymentEvent — also not an old owner APK (fail closed).
+        allow create: if false;
+
         // Allow update: Never (PaymentEvents are immutable)
         allow update: if false;
         

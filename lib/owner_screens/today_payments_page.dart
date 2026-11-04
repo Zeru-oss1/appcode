@@ -15,7 +15,6 @@ import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
-import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
@@ -156,17 +155,15 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Timer? _successBannerTimer;
   bool _showSuccessBanner = false;
 
-  // _dummyMessages removed, using PaymentMessagesService
 
   final int _dailyChangePercent = 18;
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
-  // Zero Firestore reads. Firestore (PaymentMessagesService) is still the
-  // employee-sharing channel and is NOT merged into this view.
+  // Zero Firestore reads. Part C: payments are no longer uploaded to
+  // paymentEvents, so this page opens no Firestore listener for them.
   final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
   OwnerLedgerTotals _totals = OwnerLedgerTotals.empty;
   List<Map<String, dynamic>> _localMessages = const [];
-  StreamSubscription<List<Map<String, dynamic>>>? _syncTickSub;
   StreamSubscription<void>? _ledgerChangeSub;
   Timer? _minuteTimer; // re-evaluates the pending window
   bool _ledgerLoading = false;
@@ -224,13 +221,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // ✅ Simulate connection check (replace with actual connectivity check)
     _checkInternetConnection();
 
-    // D16: start Firestore listener on the correct subcollection.
-    // init() is idempotent — safe to call on every page open.
-    // Fail-closed: if businessId is empty, emits [] and does nothing.
-    PaymentMessagesService().init(AppSession.businessId);
-
-    // Local ledger: load now, on resume, on pull-to-refresh, and whenever the
-    // Firestore stream ticks (a sync finished -> statuses may have changed).
+    // Local ledger: load now, on resume, on pull-to-refresh, on a new payment,
+    // and every minute (Task 6 states change in the background; the 2-minute
+    // "checking" window ends). Part C: no paymentEvents listener (Spark reads).
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
     _minuteTimer = Timer.periodic(
@@ -244,13 +237,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         print('[TodayPaymentsPage] ledger signal error: ${e.runtimeType}');
       },
     );
-    _syncTickSub = PaymentMessagesService().messagesStream.listen(
-      (_) => _reloadLedger(),
-      onError: (Object e) {
-        // ignore: avoid_print
-        print('[TodayPaymentsPage] sync tick error: ${e.runtimeType}');
-      },
-    );
   }
 
   @override
@@ -259,7 +245,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     unawaited(_cancelEntitlementSubscription(_entitlementSub));
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
     // The shared EntitlementsService is owned by AppSession, not this route.
-    _syncTickSub?.cancel();
     _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
     _scrollController.dispose();
@@ -358,11 +343,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     bool isAmharic = widget.isAmharic;
 
     // ✅ Owner income = LOCAL ledger (counts + SUM in integer minor units).
-    // "Forwarded" = forwarded to an employee (not built yet -> 0).
-    // "Wait" = every payment not yet forwarded. "Unsynced" = not yet on server.
-    final int forwardedCount = 0;
-    final int pendingMsgCount = _totals.totalCount;
-    final int failedCount = _totals.waitingCount + _totals.failedCount;
+    // Part C (D5b + O98): tiles follow the real Task 6 state —
+    // sent/confirmed · waiting/review · no request.
+    final int forwardedCount = _totals.sentCount;
+    final int pendingMsgCount = _totals.waitingCount;
+    final int noRequestCount = _totals.noRequestCount;
     int onlineEmployeesCount = widget.employees
         .where((e) => e['isOnline'] == true)
         .length;
@@ -600,7 +585,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       totalMinor: _totals.totalMinor,
                       forwardedCount: forwardedCount,
                       pendingCount: pendingMsgCount,
-                      failedCount: failedCount,
+                      noRequestCount: noRequestCount,
                       activeEmployeesCount: onlineEmployeesCount,
                     ),
                   ),
@@ -747,7 +732,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     required int totalMinor,
     required int forwardedCount,
     required int pendingCount,
-    required int failedCount,
+    required int noRequestCount,
     required int activeEmployeesCount,
   }) {
     return Column(
@@ -860,10 +845,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                   ),
                   Expanded(
                     child: _StatChip(
-                      icon: Icons.close_rounded,
-                      value: failedCount,
-                      label: isAmharic ? 'ሰርቨር ያልደረሰ' : 'Unsynced',
-                      iconColor: AppColors.error,
+                      icon: Icons.inbox_rounded,
+                      value: noRequestCount,
+                      label: isAmharic ? 'ጥያቄ አልነበረም' : 'No request',
+                      iconColor: AppColors.white,
                     ),
                   ),
                   Expanded(

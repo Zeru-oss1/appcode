@@ -5,28 +5,39 @@ import 'ethiopian_date_formatter.dart';
 /// Per-day totals of INCOMING payments captured on this phone (local SQLite).
 ///
 /// Money is kept as integer minor units (Rule 5). `double` is never used here.
+/// Part C (owner D5b + O98, 2026-11-03): counted by the real Task 6 state, not by
+/// the old server-upload status (payments are no longer uploaded).
 class OwnerLedgerTotals {
   final int totalCount;
-  final int syncedCount;
-  final int waitingCount;
-  final int failedCount;
+  final int sentCount; // sent to an employee or confirmed by one
+  final int waitingCount; // still being checked, or waiting for the owner's review
+  final int noRequestCount; // no employee request took it (the owner's own income)
   final int totalMinor;
 
   const OwnerLedgerTotals({
     required this.totalCount,
-    required this.syncedCount,
+    required this.sentCount,
     required this.waitingCount,
-    required this.failedCount,
+    required this.noRequestCount,
     required this.totalMinor,
   });
 
   static const OwnerLedgerTotals empty = OwnerLedgerTotals(
     totalCount: 0,
-    syncedCount: 0,
+    sentCount: 0,
     waitingCount: 0,
-    failedCount: 0,
+    noRequestCount: 0,
     totalMinor: 0,
   );
+}
+
+/// Where one payment stands for the owner (part C, owner D5b 2026-11-03).
+enum OwnerPaymentState {
+  confirmed, // an employee confirmed it (offer claimed)
+  sent, // shown to an employee, not confirmed (yet)
+  checking, // looking for a request / being sent
+  review, // the owner must look at it
+  noRequest, // no request took it
 }
 
 /// OwnerLocalLedgerService — reads the owner's incoming payments from the
@@ -57,9 +68,84 @@ class OwnerLocalLedgerService {
     'com.example.paybirr/notification_listener',
   );
 
-  /// App rule (MASTER_GUIDE Task 6: 30-minute TTL). ONE place only; move to
-  /// Remote Config / settings when the request flow is built. Not scattered.
-  static const int pendingWindowMinutes = 30;
+  /// O91: a request made up to this long after a payment can still take it, so
+  /// an unmatched payment shows "checking" this long. = PaymentMatcher
+  /// .GRACE_BEFORE_REQUEST_MS (Kotlin) = the `young` flag of getOwnerTotals.
+  /// Replaces the old 30-minute pendingWindowMinutes (O77).
+  static const Duration checkingWindow = Duration(minutes: 2);
+
+  /// The owner state of one payment from its native SQLite columns
+  /// (match_status, offer_state; NativePaymentDatabase MATCH_* / OFFER_*).
+  /// [young] = captured within [checkingWindow]. Unknown values never count as
+  /// sent or as "no request": they stay "checking" (Rule: an unknown result is
+  /// neither success nor failure).
+  static OwnerPaymentState ownerStateOf({
+    String? matchStatus,
+    String? offerState,
+    required bool young,
+  }) {
+    switch (offerState) {
+      case 'claimed':
+        return OwnerPaymentState.confirmed;
+      case 'open':
+      case 'published':
+        return OwnerPaymentState.sent;
+      case 'owner_review':
+      case 'no_code':
+      case 'overflow':
+      case 'denied':
+      case 'failed':
+        return OwnerPaymentState.review;
+      case 'retry':
+        return OwnerPaymentState.checking;
+      case 'late':
+        return young ? OwnerPaymentState.checking : OwnerPaymentState.noRequest;
+    }
+    switch (matchStatus) {
+      case 'conflict':
+      case 'suspect':
+        return OwnerPaymentState.review;
+      case 'none':
+      case 'late':
+      case 'ineligible':
+      case 'legacy':
+        return young ? OwnerPaymentState.checking : OwnerPaymentState.noRequest;
+      default:
+        // null / retry / one_tap / last_four not published yet: still working.
+        return OwnerPaymentState.checking;
+    }
+  }
+
+  /// Existing UI status values: forwarded / pending / notforwarded.
+  static String uiStatusOf(OwnerPaymentState s) {
+    switch (s) {
+      case OwnerPaymentState.confirmed:
+      case OwnerPaymentState.sent:
+        return 'forwarded';
+      case OwnerPaymentState.checking:
+      case OwnerPaymentState.review:
+        return 'pending';
+      case OwnerPaymentState.noRequest:
+        return 'notforwarded';
+    }
+  }
+
+  /// Owner 2026-11-03: plain words that never look like "not received" and
+  /// never explain the inner checks (a cheater could learn from them).
+  static String stateLabel(OwnerPaymentState s, {required bool isAmharic}) {
+    switch (s) {
+      case OwnerPaymentState.confirmed:
+        return isAmharic ? 'ሰራተኛው አረጋግጧል' : 'Confirmed by employee';
+      case OwnerPaymentState.sent:
+        return isAmharic ? 'ለሰራተኛ ተልኳል' : 'Sent to employee';
+      case OwnerPaymentState.checking:
+        return isAmharic ? 'ገብቷል · በሂደት ላይ' : 'Received · in progress';
+      case OwnerPaymentState.review:
+        return isAmharic ? 'ገብቷል · እርስዎ ይዩት' : 'Received · please check';
+      case OwnerPaymentState.noRequest:
+        return isAmharic ? 'ገብቷል · ጥያቄ አልነበረም' : 'Received · no request';
+    }
+  }
 
   /// Session-only "dismissed" ids (UI hint only; money is still counted).
   static final Set<String> ignoredIds = <String>{};
@@ -123,29 +209,33 @@ class OwnerLocalLedgerService {
       // ignore: avoid_print
       print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=todayTotals groups=${raw.length}');
 
-      int synced = 0, waiting = 0, failed = 0, minor = 0;
+      int sent = 0, waiting = 0, noRequest = 0, minor = 0;
       for (final item in raw) {
         final row = Map<String, dynamic>.from(item as Map);
         final int count = (row['item_count'] as num?)?.toInt() ?? 0;
         final int sum = (row['sum_minor'] as num?)?.toInt() ?? 0;
         minor += sum;
-        switch (_bucket(row['sync_status'] as String?)) {
-          case _Bucket.synced:
-            synced += count;
+        final state = ownerStateOf(
+          matchStatus: row['match_status'] as String?,
+          offerState: row['offer_state'] as String?,
+          young: ((row['young'] as num?)?.toInt() ?? 0) == 1,
+        );
+        switch (uiStatusOf(state)) {
+          case 'forwarded':
+            sent += count;
             break;
-          case _Bucket.failed:
-            failed += count;
+          case 'notforwarded':
+            noRequest += count;
             break;
-          case _Bucket.waiting:
+          default:
             waiting += count;
-            break;
         }
       }
       return OwnerLedgerTotals(
-        totalCount: synced + waiting + failed,
-        syncedCount: synced,
+        totalCount: sent + waiting + noRequest,
+        sentCount: sent,
         waitingCount: waiting,
-        failedCount: failed,
+        noRequestCount: noRequest,
         totalMinor: minor,
       );
     } catch (e) {
@@ -156,18 +246,6 @@ class OwnerLocalLedgerService {
   }
 
   // ── helpers ────────────────────────────────────────────────────────────
-
-  static _Bucket _bucket(String? syncStatus) {
-    switch (syncStatus) {
-      case 'synced':
-        return _Bucket.synced;
-      case 'failed':
-      case 'dead_letter':
-        return _Bucket.failed;
-      default: // pending | processing | syncing
-        return _Bucket.waiting;
-    }
-  }
 
   Map<String, dynamic> _mapRow(Map<String, dynamic> row) {
     final int minor = (row['amount_minor'] as num?)?.toInt() ?? 0;
@@ -206,19 +284,21 @@ class OwnerLocalLedgerService {
     final String id = (row['id'] as String?) ?? '';
     final String txn = (row['transaction_id'] as String?) ?? '';
 
-    // 'forwarded' means "forwarded to an employee" (feature not built yet, Task 6/7),
-    // so a local row is 'pending' (= not forwarded to an employee) or 'ignored'.
-    // Whether it reached the server is a separate field: 'syncStatus'.
-    // After the pending window with no matching request -> 'notforwarded'.
-    final String uiStatus;
-    if (ignoredIds.contains(id)) {
-      uiStatus = 'ignored';
-    } else if (dt != null &&
-        DateTime.now().difference(dt).inMinutes >= pendingWindowMinutes) {
-      uiStatus = 'notforwarded';
-    } else {
-      uiStatus = 'pending';
-    }
+    // Part C (owner D5b): the real Task 6 state from native SQLite. `young` uses
+    // created_at (phone capture time), the same clock as getOwnerTotals.
+    final int? capturedMs = (row['created_at'] as num?)?.toInt();
+    final bool young = capturedMs == null ||
+        DateTime.now()
+                .difference(DateTime.fromMillisecondsSinceEpoch(capturedMs))
+                .compareTo(checkingWindow) <
+            0;
+    final OwnerPaymentState state = ownerStateOf(
+      matchStatus: row['match_status'] as String?,
+      offerState: row['offer_state'] as String?,
+      young: young,
+    );
+    final String uiStatus =
+        ignoredIds.contains(id) ? 'ignored' : uiStatusOf(state);
 
     return {
       'id': id,
@@ -231,7 +311,9 @@ class OwnerLocalLedgerService {
           ? 'Telebirr'
           : (provider.contains('cbe') ? 'CBE' : provider),
       'status': uiStatus,
-      'syncStatus': (row['sync_status'] as String?) ?? '',
+      'ownerState': state.name,
+      'stateLabelAm': stateLabel(state, isAmharic: true),
+      'stateLabelEn': stateLabel(state, isAmharic: false),
       'employeeName': '',
       'time': dt != null ? _formatTime(dt) : '',
       'dateTime': dt,
@@ -253,5 +335,3 @@ class OwnerLocalLedgerService {
     return '$hour12:$m $ampm';
   }
 }
-
-enum _Bucket { synced, waiting, failed }

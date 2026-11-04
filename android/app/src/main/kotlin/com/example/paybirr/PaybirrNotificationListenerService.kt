@@ -390,10 +390,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                             MatchKick.kick(applicationContext, "sms")
                             MatchKick.noticeIfOffline(applicationContext)
                         }
-
-                        val syncEvent = NotificationProcessor.SyncEvent(insertedId, businessId)
-                        val handoff = NotificationProcessor.channel.trySend(syncEvent)
-                        diagnostic("SYNC_HANDOFF_RESULT accepted=${handoff.isSuccess}")
+                        // Task 6 part C (owner D1): no paymentEvents upload any more — the row
+                        // stays local_only; matching above is the only network work.
                     }
                 }
             } finally {

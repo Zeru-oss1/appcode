@@ -11,7 +11,6 @@ import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
 
-import '../services/payment_messages_service.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
@@ -148,9 +147,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
   List<Map<String, dynamic>> _localMessages = const [];
   bool _reloading = false;
-  StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<void>? _ledgerChangeSub;
-  Timer? _minuteTimer; // re-evaluates the pending window (pending -> not forwarded)
+  Timer? _minuteTimer; // re-reads Task 6 states (and the 2-minute checking window)
 
   @override
   void initState() {
@@ -169,23 +167,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         print('[NotificationsLogPage] ledger signal error: ${e.runtimeType}');
       },
     );
-    // A Firestore tick means a sync finished -> sync status may have changed.
-    _msgSub = PaymentMessagesService().messagesStream.listen(
-      (_) => _reloadLedger(),
-      onError: (Object e) {
-        // ignore: avoid_print
-        print('[NotificationsLogPage] stream error: ${e.runtimeType}');
-      },
-    );
     Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted) setState(() => _isLoading = false);
     });
-
-    // D16: start Firestore listener on the correct subcollection.
-    // init() is idempotent — safe to call on every page open.
-    // Fail-closed: if businessId is empty, emits [] and does nothing.
-    PaymentMessagesService().init(AppSession.businessId);
-
+    // Part C: no paymentEvents listener any more (payments are not uploaded);
+    // the local ledger above is the only source (zero Firestore reads).
   }
 
   @override
@@ -218,7 +204,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     unawaited(_cancelEntitlementSubscription(_entitlementSub));
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
     // The shared EntitlementsService is owned by AppSession, not this route.
-    _msgSub?.cancel();
     _ledgerChangeSub?.cancel();
     _minuteTimer?.cancel();
     _searchController.dispose();

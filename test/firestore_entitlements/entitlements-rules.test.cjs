@@ -71,6 +71,17 @@ test('employee cannot change subscriptionTier', async () => {
 test('employee PaymentEvent writes remain forbidden', async () => {
  await assertFails(setDoc(doc(employee(),'businesses/shop/paymentEvents/event'),{eventId:'event'}));
 });
+test('part C (D2): even the owner can no longer create a PaymentEvent; old ones stay owner-readable', async () => {
+ const valid = { eventId:'event', businessId:'shop', provider:'telebirr', amountMinor:150000,
+  sourceEventTime:Timestamp.fromMillis(Date.now()), createdAt:Timestamp.fromMillis(Date.now()) };
+ await assertFails(setDoc(doc(employee('owner'),'businesses/shop/paymentEvents/event'),valid));
+ await assertFails(setDoc(doc(employee('owner'),'businesses/shop/paymentEvents/event2'),{...valid, eventId:'event2', balanceMinor:999}));
+ await admin(db => setDoc(doc(db,'businesses/shop/paymentEvents/old'),{...valid, eventId:'old'}));
+ await assertSucceeds(getDoc(doc(employee('owner'),'businesses/shop/paymentEvents/old')));
+ await assertFails(getDoc(doc(employee(),'businesses/shop/paymentEvents/old')));
+ await assertFails(updateDoc(doc(employee('owner'),'businesses/shop/paymentEvents/old'),{amountMinor:1}));
+ await assertFails(deleteDoc(doc(employee('owner'),'businesses/shop/paymentEvents/old')));
+});
 test('employee cannot write another users profile selector', async () => {
  await assertFails(updateDoc(doc(employee(),'users/otherEmployee'),{entitlementConnectionId:'invitation'}));
 });
