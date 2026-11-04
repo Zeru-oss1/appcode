@@ -692,9 +692,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                       onTap: () => _openDetailSheet(m),
                       onForward: () => _onMessageAction(m['id'], 'forwarded'),
                       onIgnore: () => _onMessageAction(m['id'], 'ignored'),
-                      // §7u: one tap; the change signal re-reads the list.
+                      // §7u: one tap; the change signal re-reads the list (§7v feedback).
                       onSkip: () => unawaited(
-                        OwnerLocalLedgerService.skipPayment((m['id'] as String?) ?? ''),
+                        skipPaymentWithFeedback(context, (m['id'] as String?) ?? '', isAmharic),
                       ),
                     ),
                   );

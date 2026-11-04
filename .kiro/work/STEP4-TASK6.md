@@ -684,6 +684,16 @@ Owner after phone-testing §7t. No outside AI review (owner decision 2026-11-04;
 - **Files:** ✏️ `NativePaymentDatabase.kt`, `MainActivity.kt`, `owner_local_ledger_service.dart`, `message_card.dart`, `message_detail_sheet.dart`, `notifications_log_page.dart`, `recent_messages_section.dart`, `owner_main_screen.dart`, `test/task6_partc_owner_state_test.dart`.
 - **Not run:** no Dart/Kotlin test, analyze, build or phone test. Known cost: opened tabs stay in memory; Today tab no longer refreshes by switching tabs (it refreshes on ledger signal and app resume; a day change while the app stays open is not covered).
 
+## 7v. Owner phone test of §7u — wording, [ዝለል], employee timer report (2026-11-04, not run, not phone-tested)
+
+Owner after phone-testing §7u: tabs OK (no blinking any more); card wording unclear; [ዝለል] hard to notice; the employee timer once showed 10:00 for a new request and +5 then went to 0.
+
+- **Wording:** an offered payment (`sent`) said `ጥያቄ በመፈተሽ ላይ…`, the same as `checking`, although a request already matched. Now `⏳ ለሰራተኛ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ` (two employees: `⏳ ለ[ስም] ቀርቧል …` / `⏳ ለ[ስም1] እና ለ[ስም2] ቀርቧል …`). `checking`, `ያልተጋራ`, `✅ ተረጋግጧል · በ[ስም]`, `⚠️ ግምገማ የሚፈልግ` unchanged. "Confirmed" still only when the offer is `claimed` on the server (`OfferStatusWatch` saves `claimedBy`; rules require `claimedBy == request.employeeId`).
+- **[ዝለል]:** blue outlined button with ⏭ icon instead of grey underlined text; status text may wrap to 2 lines (was cut at 1). Still one tap (owner 7u), now with a double-tap guard and a message: skipped (stays in today's income) or refused (offered meanwhile). Same on Home and Messages (`skipPaymentWithFeedback`).
+- **Employee timer:** read only, nothing changed. No timer file changed between `67ffa57` and `7423234`, and the §7t/§7u diff touches no employee file. Owner reports 5:00 again on a new request. Cause of the one-time 10:00 not proven; leading guess: `RequestClock.checkForClockChange` mis-reading a stall as a phone clock change (would also explain +5 → server refuses → 0). Owner to capture `RequestClock|EmployeeHomeTab|PaymentRequestService` logcat if it happens again.
+- **Files:** ✏️ `owner_local_ledger_service.dart`, `message_card.dart`, `recent_messages_section.dart`, `notifications_log_page.dart`, `test/task6_partc_owner_state_test.dart`.
+- **Not run:** no Dart test, analyze, build or phone test.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

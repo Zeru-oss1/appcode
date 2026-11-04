@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
+import '../../../../services/owner_local_ledger_service.dart';
 
 /// Elapsed time since the message arrived: "52 ደቂቃ" (no extra words).
 String? elapsedLabel(Map<String, dynamic> m, bool isAmharic) {
@@ -183,46 +184,113 @@ class MessageCard extends StatelessWidget {
       );
     }
 
-    // checking / sent / noRequest: quiet grey line (no chip, no border).
+    // checking / sent / noRequest: quiet grey text; [ዝለል] is a real button.
     final String? ago = agoLabel(message, isAmharic);
     final bool canSkip = message['canSkip'] == true && onSkip != null;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Flexible(
+          Expanded(
             child: Text(
               ago == null ? label : '$label · $ago',
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 11.5,
-                color: AppColors.greyMedium,
+                height: 1.3,
+                color: AppColors.greyDark,
               ),
             ),
           ),
           if (canSkip) ...[
             const SizedBox(width: 8),
-            InkWell(
+            _SkipButton(
               key: ValueKey('owner_skip_${message['id']}'),
-              borderRadius: BorderRadius.circular(8),
-              onTap: onSkip,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                child: Text(
-                  isAmharic ? 'ዝለል' : 'Skip',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: AppColors.greyDark,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
+              isAmharic: isAmharic,
+              onTap: onSkip!,
             ),
           ],
         ],
       ),
     );
+  }
+}
+
+/// §7v (owner phone test 2026-11-04): the underlined grey "ዝለል" was easy to miss.
+class _SkipButton extends StatelessWidget {
+  final bool isAmharic;
+  final VoidCallback onTap;
+  const _SkipButton({super.key, required this.isAmharic, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.blue.withValues(alpha: 0.06),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: AppColors.blue.withValues(alpha: 0.55)),
+      ),
+      child: InkWell(
+        customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.skip_next_rounded, size: 16, color: AppColors.blue),
+              const SizedBox(width: 3),
+              Text(
+                isAmharic ? 'ዝለል' : 'Skip',
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.blue,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Ids whose skip is still running: a second tap does nothing.
+final Set<String> _skipping = <String>{};
+
+/// §7v: [ዝለል] with feedback. One tap (owner 7u); the result is always told —
+/// the native side refuses when the payment was offered meanwhile.
+Future<void> skipPaymentWithFeedback(
+  BuildContext context,
+  String id,
+  bool isAmharic,
+) async {
+  if (id.isEmpty || !_skipping.add(id)) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    final ok = await OwnerLocalLedgerService.skipPayment(id);
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: ok ? AppColors.greyDark : AppColors.pending,
+          content: Text(
+            ok
+                ? (isAmharic
+                    ? 'ተዘሏል፤ ለሰራተኛ አይላክም። በዛሬው ገቢ ውስጥ ይቆጠራል።'
+                    : 'Skipped: it will not go to an employee. It stays in today\'s income.')
+                : (isAmharic
+                    ? 'መዝለል አልተቻለም፤ ክፍያው ለሰራተኛ ቀርቦ ሊሆን ይችላል።'
+                    : 'Could not skip: the payment may already be offered to an employee.'),
+          ),
+        ),
+      );
+  } finally {
+    _skipping.remove(id);
   }
 }
 

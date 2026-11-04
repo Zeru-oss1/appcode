@@ -160,12 +160,18 @@ class OwnerLocalLedgerService {
         }
         return isAmharic ? '✅ ተረጋግጧል' : '✅ Confirmed';
       case OwnerPaymentState.sent:
-        // Names only when they tell something: two employees in the shop. One employee: none.
+        // §7v (owner phone test 2026-11-04): an offered payment is no longer "checking
+        // for a request" — a request matched and the employee must confirm it. Not
+        // "confirmed" until the server says claimed. Names only with two employees.
         if (employeeCount >= 2 && offeredTo.isNotEmpty) {
-          final names = offeredTo.join(isAmharic ? '፣ ' : ', ');
-          return isAmharic ? 'ጥያቄ በመፈተሽ ላይ ($names)' : 'Checking for a request ($names)';
+          final names = offeredTo.join(isAmharic ? ' እና ለ' : ' and ');
+          return isAmharic
+              ? '⏳ ለ$names ቀርቧል · ማረጋገጫ በመጠበቅ ላይ'
+              : '⏳ Offered to $names · waiting for confirmation';
         }
-        return isAmharic ? 'ጥያቄ በመፈተሽ ላይ…' : 'Checking for a request…';
+        return isAmharic
+            ? '⏳ ለሰራተኛ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ'
+            : '⏳ Offered to employee · waiting for confirmation';
       case OwnerPaymentState.checking:
         if (hasEmployee == false) return ''; // nothing to look for
         return isAmharic ? 'ጥያቄ በመፈተሽ ላይ…' : 'Checking for a request…';

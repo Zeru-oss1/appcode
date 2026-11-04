@@ -90,14 +90,19 @@ void main() {
       expect(am(OwnerPaymentState.confirmed), '✅ ተረጋግጧል');
     });
 
-    test('offered: no names with one employee; names only with two employees', () {
-      expect(am(OwnerPaymentState.sent, to: ['አበበ'], count: 1), 'ጥያቄ በመፈተሽ ላይ…');
-      expect(am(OwnerPaymentState.sent), 'ጥያቄ በመፈተሽ ላይ…');
-      expect(am(OwnerPaymentState.sent, to: ['አበበ'], count: 2), 'ጥያቄ በመፈተሽ ላይ (አበበ)');
+    test('offered (§7v): never "checking"; names only with two employees', () {
+      const one = '⏳ ለሰራተኛ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ';
+      expect(am(OwnerPaymentState.sent, to: ['አበበ'], count: 1), one);
+      expect(am(OwnerPaymentState.sent), one);
+      expect(
+        am(OwnerPaymentState.sent, to: ['አበበ'], count: 2),
+        '⏳ ለአበበ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ',
+      );
       expect(
         am(OwnerPaymentState.sent, to: ['አበበ', 'ካሳ'], count: 2),
-        'ጥያቄ በመፈተሽ ላይ (አበበ፣ ካሳ)',
+        '⏳ ለአበበ እና ለካሳ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ',
       );
+      expect(am(OwnerPaymentState.sent), isNot(am(OwnerPaymentState.checking)));
     });
 
     test('checking / review / not shared; no status line when no employee', () {

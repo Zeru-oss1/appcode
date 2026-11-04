@@ -85,9 +85,11 @@ class RecentMessagesSection extends StatelessWidget {
                     // Forwarding to an employee is not built yet (Task 6/7).
                     onForward: () {},
                     showCompactDate: true,
-                    // §7u: [ዝለል] also on the home page (one tap).
-                    onSkip: () => OwnerLocalLedgerService.skipPayment(
+                    // §7u: [ዝለል] also on the home page (one tap, §7v feedback).
+                    onSkip: () => skipPaymentWithFeedback(
+                      context,
                       (m['id'] as String?) ?? '',
+                      isAmharic,
                     ),
                     onIgnore: () {
                       OwnerLocalLedgerService.ignore((m['id'] as String?) ?? '');
