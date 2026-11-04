@@ -50,7 +50,12 @@ object OfferPublisher {
 
     class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false, val reached: Boolean = false)
 
-    private class TxResult(val plan: OfferPlanner.Plan, val ownStatus: String?, val serverNowMs: Long)
+    private class TxResult(
+        val plan: OfferPlanner.Plan,
+        val ownStatus: String?,
+        val serverNowMs: Long,
+        val ownClaimedBy: String? = null, // §7t: who confirmed an already existing offer
+    )
 
     private class Refs(firestore: FirebaseFirestore, businessId: String, offerId: String, amountMinor: Long, bank: String) {
         val business: DocumentReference = firestore.collection("businesses").document(businessId)
@@ -117,7 +122,7 @@ object OfferPublisher {
             counts[state] = (counts[state] ?: 0) + 1
             // Not saved = the row stays unpublished; the worker's bounded retry runs it again
             // (an offer that did commit is then found by id: ALREADY_PUBLISHED).
-            if (sqliteDb.saveOfferResult(id, offerId, state, nextAttempts, nextAt)) saved++ else saveFailed = true
+            if (sqliteDb.saveOfferResult(id, offerId, state, nextAttempts, nextAt, res.claimedBy)) saved++ else saveFailed = true
         }
         Log.i(TAG, "OFFER_RUN_DONE rows=${rows.size} " + counts.entries.joinToString(" ") { "${it.key}=${it.value}" } + " more=$more")
         return PublishResult(saved, more || paused, failed = saveFailed || paused, reached = reached)
@@ -131,6 +136,7 @@ object OfferPublisher {
         val nextAtMs: Long?,
         val attempts: Int,
         val reached: Boolean = false,
+        val claimedBy: String? = null, // §7t: employee uid when the offer is already claimed
     )
 
     private fun retryOrFail(attempts: Int, phoneNow: Long, arrivalMs: Long?, slowTail: Boolean = false): RowResult {
@@ -252,7 +258,10 @@ object OfferPublisher {
         val plan = tx.plan
         return when (plan.outcome) {
             OfferPlanner.Outcome.PUBLISH ->
-                RowResult(plan.status ?: NativePaymentDatabase.OFFER_PUBLISHED, offerId, null, attempts + 1)
+                RowResult(
+                    plan.status ?: NativePaymentDatabase.OFFER_PUBLISHED, offerId, null, attempts + 1,
+                    claimedBy = if (plan.status == NativePaymentDatabase.OFFER_CLAIMED) plan.claimedBy else null,
+                )
             OfferPlanner.Outcome.ALREADY_PUBLISHED -> {
                 val state = when (tx.ownStatus) {
                     OfferPlanner.STATUS_OPEN -> NativePaymentDatabase.OFFER_OPEN
@@ -260,7 +269,10 @@ object OfferPublisher {
                     OfferPlanner.STATUS_CLAIMED -> NativePaymentDatabase.OFFER_CLAIMED
                     else -> NativePaymentDatabase.OFFER_PUBLISHED
                 }
-                RowResult(state, offerId, null, attempts + 1)
+                RowResult(
+                    state, offerId, null, attempts + 1,
+                    claimedBy = if (state == NativePaymentDatabase.OFFER_CLAIMED) tx.ownClaimedBy else null,
+                )
             }
             OfferPlanner.Outcome.LATE -> RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts + 1)
             OfferPlanner.Outcome.NO_CODE -> RowResult(NativePaymentDatabase.OFFER_NO_CODE, null, null, attempts + 1)
@@ -284,7 +296,12 @@ object OfferPublisher {
         val own = t.get(refs.offer)
         val serverNowAtStart = System.currentTimeMillis() + offset
         if (own.exists()) {
-            return TxResult(OfferPlanner.Plan(OfferPlanner.Outcome.ALREADY_PUBLISHED), own.getString("status"), serverNowAtStart)
+            return TxResult(
+                OfferPlanner.Plan(OfferPlanner.Outcome.ALREADY_PUBLISHED),
+                own.getString("status"),
+                serverNowAtStart,
+                own.getString("claimedBy"),
+            )
         }
         val counterSnap = t.get(refs.counter)
         val indexSnap = t.get(refs.index)
@@ -559,7 +576,10 @@ object OfferPublisher {
                     OfferPlanner.STATUS_CLAIMED -> NativePaymentDatabase.OFFER_CLAIMED
                     else -> NativePaymentDatabase.OFFER_PUBLISHED
                 }
-                RowResult(state, offerId, null, attempts, reached = true)
+                RowResult(
+                    state, offerId, null, attempts, reached = true,
+                    claimedBy = if (state == NativePaymentDatabase.OFFER_CLAIMED) snap.getString("claimedBy") else null,
+                )
             }
         } catch (e: TimeoutCancellationException) {
             retryOrFail(attempts, System.currentTimeMillis(), arrivalMs)
@@ -583,6 +603,8 @@ object OfferPublisher {
         val failed: Boolean = false,
         /** Refused for the whole offer (equal code / Q3 / quarantine): try no other request now. */
         val unsafe: Boolean = false,
+        /** §7t: who confirmed it, when [offerStatus] is claimed. */
+        val claimedBy: String? = null,
     )
 
     /**
@@ -620,7 +642,9 @@ object OfferPublisher {
                         candidateEmployeeIds = (o.get("candidateEmployeeIds") as? List<*>)?.filterIsInstance<String>().orEmpty(),
                         showNames = o.getBoolean("showNames") == true,
                     )
-                    if (target.status != OfferPlanner.STATUS_OPEN) return@runTransaction AppendResult(false, target.status)
+                    if (target.status != OfferPlanner.STATUS_OPEN) {
+                        return@runTransaction AppendResult(false, target.status, claimedBy = o.getString("claimedBy"))
+                    }
                     val amount = target.amountMinor ?: return@runTransaction AppendResult(false, target.status)
                     val bank = target.bank ?: return@runTransaction AppendResult(false, target.status)
                     // Review 2026-11-03: the same protections as at publish (equal code, Q3,

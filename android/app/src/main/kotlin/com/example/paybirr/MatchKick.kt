@@ -145,6 +145,7 @@ object MatchKick {
             PaymentMatchWorker.scheduleFollowUp(app, db, s.businessId, s.authUid, result, startedAt)
             OwnerWaitNotice.afterRun(app, db, s, result.failed, result.reached)
             RequestWatch.update(app, db, s)
+            OfferStatusWatch.afterRun(app)
         } finally {
             db.close()
         }
@@ -269,6 +270,7 @@ object MatchKick {
     /** Full sign-out / account switch: no listener, no notification for the old account. */
     fun stopAll(context: Context) {
         RequestWatch.stop()
+        OfferStatusWatch.stop()
         OwnerWaitNotice.clear(context.applicationContext)
     }
 

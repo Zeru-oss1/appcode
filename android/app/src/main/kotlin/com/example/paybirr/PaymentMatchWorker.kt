@@ -240,6 +240,7 @@ class PaymentMatchWorker(
                 val s = MatchKick.Scope(businessId, authUid)
                 OwnerWaitNotice.afterRun(applicationContext, db, s, result.failed, result.reached)
                 RequestWatch.update(applicationContext, db, s)
+                OfferStatusWatch.afterRun(applicationContext)
                 // C7: quota used up → one run at the pause end, no WorkManager retries meanwhile.
                 val pausedMs = QuotaPause.remainingMs(SystemClock.elapsedRealtime())
                 if (pausedMs > 0L) {

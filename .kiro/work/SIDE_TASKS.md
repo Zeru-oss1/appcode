@@ -121,6 +121,10 @@
 - [ ] **O98** 🟡 | Order: 98 | Found in: Step 4 / Task 6 part C planning (code read) | Date: 2026-11-03
       Owner dashboard tiles: "ተላልፏል" was hardcoded 0 (`today_payments_page.dart` `forwardedCount = 0`) and "ይጠበቃል" counted every payment of the day, although offers to employees work. Owner 2026-11-03: fix now with D5b.
       **Status 2026-11-03 — code written (part C, not run, not phone-tested):** tiles = sent/confirmed · waiting/review · "ጥያቄ አልነበረም", from `match_status` / `offer_state` (`getOwnerTotals`) → [STEP4-TASK6 §7s](STEP4-TASK6.md)
+      **Status 2026-11-03 — owner phone test of part C:** tiles never left "sent" → fixed in §7t (claimed / sent back / expired read from the server; tiles = ✅ confirmed only · ⏳ waiting · ⚠️ check). Code written, not run → [STEP4-TASK6 §7t](STEP4-TASK6.md)
+
+- [ ] **O99** ⏸️ V2 🟡 | Order: 99 | Found in: owner idea 2026-11-04 (after §7u) | Date: 2026-11-04
+      Owner sends a payment to an employee **by hand** before the 2-minute request check ends (e.g. owner is busy and does not want to wait). Note: owner: register for **V2**, do not build now. It touches the money/claim guards (same-code, ONE_TAP, one claim per payment, daily limits), so it needs its own plan and owner decision. V1 only has [ዝለል] (§7u): it ENDS matching and the payment stays the owner's own income; it never sends anything.
 
 ## 🟡 Low
 

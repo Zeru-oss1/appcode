@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/owner_local_ledger_service.dart';
 import '../services/firebase_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
@@ -35,6 +36,9 @@ class OwnerMainScreen extends StatefulWidget {
 class _OwnerMainScreenState extends State<OwnerMainScreen>
     with WidgetsBindingObserver {
   int _selectedIndex = 0;
+  // §7u: a tab is built the first time it is opened, then kept (scroll, filter and
+  // loaded rows survive tab switches; nothing is rebuilt or re-read).
+  final Set<int> _openedTabs = {0};
   late String _currentLanguage;
 
   static const Color primaryColor = Color(0xFF1565C0);
@@ -100,6 +104,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       debugPrint('[OwnerMainScreen] premium init failed: ${e.runtimeType}');
       _applyPremium(Entitlements.free, rebuild: false);
     }
+    // §7t: employee names from the phone cache at once (data off / slow load).
+    unawaited(OwnerLocalLedgerService.loadEmployeeCache(AppSession.businessId));
     // ── Load real employees from Firebase ───────────────────────
     _loadConnectedEmployees();
   }
@@ -224,6 +230,13 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 _employeesLoaded = true;
                 _employeesFailed = false;
               });
+              // §7t: names on payment cards + "connect your employee" hint.
+              unawaited(
+                OwnerLocalLedgerService.setEmployees(
+                  AppSession.businessId,
+                  loadedEmployees,
+                ),
+              );
             }
 
             print('✅ Total employees loaded: ${loadedEmployees.length}');
@@ -297,6 +310,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   void _onItemTapped(int index) {
     setState(() {
       _selectedIndex = index;
+      _openedTabs.add(index);
     });
   }
 
@@ -508,7 +522,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         onGoToPremium: () => _openPremiumFlow(context),
         onGoToMessages: () => _onItemTapped(2),
       ),
-      NotificationsLogPage(isAmharic: isAmharic),
+      NotificationsLogPage(
+        isAmharic: isAmharic,
+        onGoToEmployees: () => _onItemTapped(1),
+      ),
       OwnerMorePage(
         isAmharic: isAmharic,
         businessName: displayBusinessName,
@@ -597,7 +614,13 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                   )
                 : null,
 
-            body: pages[_selectedIndex],
+            body: IndexedStack(
+              index: _selectedIndex,
+              children: [
+                for (int i = 0; i < pages.length; i++)
+                  _openedTabs.contains(i) ? pages[i] : const SizedBox.shrink(),
+              ],
+            ),
 
             bottomNavigationBar: Container(
               decoration: BoxDecoration(

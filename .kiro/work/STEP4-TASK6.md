@@ -655,6 +655,35 @@ Built, not run:
 
 **Risks:** nothing compiled or run. Owner screen states update by the 1-minute timer (not instantly). During a quota pause the owner may see the "payments waiting" notice (true, but it does not say why). An old employee APK is unaffected (it never read `paymentEvents`).
 
+## 7t. Owner phone test of part C — 5 issues (2026-11-03, not run, not phone-tested)
+
+**Status:** code written on top of main `87db185` + the part C diff (§7s). Owner decisions E1–E6 + 4 corrections (10-min window not 30, one-shot 2-min timer, cached employee names, scroll/filter kept).
+
+Built, not run:
+- **1 — "sent" never changed (owner point 1):** `OfferStatusWatch.kt` (new). Only while the owner app is on screen: one listener on this phone's open offers (≤10, by id) → claimed (who: new column `offer_claimed_by`, DB v12) or sent back (`owner_review`) is saved at once. Expiry is judged like `firestore.rules isEmployeeClaim`: no claim after max(offer createdAt + 10 min, every pending candidate request's createdAt + 5×(1+extensions) + 2 min) + 1 min spare, on server time → local `expired` (owner review). Request docs are read only for offers past their 10 min. Unknown/unreadable → stays "sent". Runs under the matching run lock (never between O91 appends). Stops on pause / sign-out / quota pause. Every SQLite state change sends the ledger signal → the owner screen refreshes at once.
+- **2 — employee names:** offered-to names from `match_candidates`, confirmer from `offer_claimed_by`; names from the owner's employee list, cached per shop on the phone (`SharedPreferences`, ≤20) so they show with data off; removed employees keep their name in history.
+- **3 — messages page:** shown from a session cache when you come back (no 900 ms wait), lazy `CustomScrollView` + `SliverList`, 50 rows at a time ("ተጨማሪ አሳይ", up to 200), filter/date/search kept, scroll kept (`PageStorageKey`), today strip from the native day totals; one-shot timer for the 2-minute "looking" window instead of a reload every minute (also on the dashboard); a change signal during a read is not lost.
+- **4 — wording (E1/E3/E5):** `✅ ተረጋግጧል · በ[ስም]` / `✅ በሰራተኛ ተረጋግጧል` · `⏳ ለ[ስም] ቀርቧል` / `⏳ ለ[ስም1] እና ለ[ስም2] ቀርቧል` · `🔍 ጥያቄ በመፈለግ ላይ…` · `⚠️ ያልተረጋገጠ · ይዩት` · `📥 ጥያቄ ያልቀረበበት` (no employee at all: `📥 ገቢ ተመዝግቧል`). "ሰርዝ" removed; "ከX ደቂቃ በፊት" only while looking/offered. No employee → "💡 ክፍያዎች ለሰራተኛዎ እንዲደርሱ ሰራተኛዎን ያገናኙ →" (opens the employees tab). Dashboard tiles (E2): ✅ ተረጋግጧል (claimed only) · ⏳ ይጠበቃል (looking + offered) · ⚠️ ይዩት · ሰራተኛ.
+- **5 — speed:** cause not proven (publish reads unchanged since `67ffa57`). Suspect: O91 append work inside the run lock. Now (E6) a newer undecided payment goes first — appends and status reads wait for the next pass; log `MATCH_RUN_TIMING matchMs publishMs appendMs appendYield` (no ids). Owner sends `OFFER_TIMING` / `KICK_RUN_DONE` / `MATCH_RUN_TIMING` lines after the test.
+
+**Review (gpt-6-astra, once, Kotlin only):** 1 high + 4 medium + 1 low — all accepted and fixed: (1) expiry never from a cached view: fresh server read of the offer and every candidate request under the run lock; (2) listener uses MetadataChanges.INCLUDE so a reopen with equal cached data still starts the checks; (3) a row that cannot be judged is looked at again in 60 s (foreground only); (4) every claim path (publish, already-published, old-row reconcile, O91 append) stores who confirmed it and signals the screen; (5) quota pause and new-payment checks repeated inside the lock; (6) a pending request without a time is "unknown", not "over". Self re-review of the fixes done; Dart self-reviewed. **Tests written (not run):** `OfferStatusWatchTest.kt` (deadline = rules), `task6_partc_owner_state_test.dart` (states incl. expired, wording with names, candidates, 2-min timer, "ከX ደቂቃ በፊት").
+
+**Owner phone tests:** (1) employee confirms with the owner app open → row turns "✅ ተረጋግጧል · በ[ስም]" within seconds; (2) same with the owner app closed → correct on opening; (3) ONE_TAP "❌ የእኔ አይደለም" → "⚠️ ያልተረጋገጠ · ይዩት"; (4) nobody confirms → "⚠️" about 11 min after the card was sent (later if the employee pressed +5); (5) two employees → "⏳ ለአ እና ለለ ቀርቧል"; (6) data OFF, open app → names still shown; (7) messages tab ↔ home: list, filter and scroll stay, no skeleton; scroll 100+ rows smoothly, "ተጨማሪ አሳይ"; (8) unrequested payment: "🔍 …" then "📥 ጥያቄ ያልቀረበበት" after 2 min without touching the screen; (9) remove all employees → hint + "📥 ገቢ ተመዝግቧል"; (10) send logcat timing lines for 3 payments.
+
+**Risks:** nothing compiled or run. Status updates only while the owner app is open (by design). Search finds only loaded rows (50–200). Old open rows from before this build are checked 10 at a time.
+
+## 7u. Final Part C refinements — tabs kept, 15 rows, 3 card styles, [ዝለል] (2026-11-04, not run, not phone-tested)
+
+Owner after phone-testing §7t. No outside AI review (owner decision 2026-11-04; self-review only — MASTER_GUIDE 9.4 exception stated by the owner).
+
+- **Tabs:** `owner_main_screen.dart` `IndexedStack`, lazy (a tab is built when first opened, then kept → scroll, filter, loaded rows stay; no rebuild/re-read). Pages already reload on ledger signal / app resume themselves.
+- **Messages page:** reads 15 rows, "ተጨማሪ አሳይ" +15 to 200. Filter / search / date reads up to 200 (they filter loaded rows only); clearing them goes back to 15.
+- **Card:** one card for all states. Soft blue `✅ ተረጋግጧል · በ[ስም]` and soft orange `⚠️ ግምገማ የሚፈልግ` (no bold, light fill); the rest is quiet grey text: `ጥያቄ በመፈተሽ ላይ…` (checking and offered; names `(ስም፣ ስም)` only when the shop has 2 employees) or `ያልተጋራ`. No employee connected → no status line at all (the one top hint says it).
+- **[ዝለል]:** shown only while `checking` and `offer_state` empty. Native `skipPaymentForOwner` (one UPDATE, owner scope, `offer_state IS NULL AND match_status IN (NULL, retry, none, late, ineligible)`) → `match_status = 'skipped'`. The matcher's `saveMatchDecision` only writes NULL/retry rows, `countWaiting` / `countEndedForReview` / re-queue lists do not include `skipped` → nothing overwrites it. Dart: `skipped` = `noRequest` at once (no 2-minute wait). Nothing deleted; the payment stays in today's total (`getOwnerTotals` groups by raw status, Dart counts every group).
+- **V2:** manual early send to an employee → O99.
+- **Files:** ✏️ `NativePaymentDatabase.kt`, `MainActivity.kt`, `owner_local_ledger_service.dart`, `message_card.dart`, `message_detail_sheet.dart`, `notifications_log_page.dart`, `recent_messages_section.dart`, `owner_main_screen.dart`, `test/task6_partc_owner_state_test.dart`.
+- **Not run:** no Dart/Kotlin test, analyze, build or phone test. Known cost: opened tabs stay in memory; Today tab no longer refreshes by switching tabs (it refreshes on ledger signal and app resume; a day change while the app stays open is not covered).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

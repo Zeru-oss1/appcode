@@ -230,6 +230,30 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                // §7u (owner 2026-11-04): [ዝለል] — leave matching at once; the payment stays in totals.
+                "skipOwnerPayment" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val id = call.argument<String>("id")
+                        if (scope == null || id.isNullOrBlank()) {
+                            Log.w(TAG, "🚫 skipOwnerPayment: missing scope or id (fail closed)")
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val db = NativePaymentDatabase(applicationContext)
+                        try {
+                            val changed = db.skipPaymentForOwner(scope.first, scope.second, id)
+                            Log.i("PaybirrCaptureDiag", "OWNER_SKIP changed=$changed")
+                            result.success(changed)
+                        } finally {
+                            db.close()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "OWNER_SKIP_FAILED error=${e.javaClass.simpleName}")
+                        result.error("DB_ERROR", "Failed to skip payment", null)
+                    }
+                }
+
                 // Explicitly persist business_id from Flutter Auth session
                 // ✅ SINGLE SOURCE OF TRUTH: This is the ONLY method that should save businessId
                 // Then schedules matching for this owner (part C: no paymentEvents upload)
@@ -362,6 +386,21 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             Log.w(TAG, "RESUME_KICK_FAILED error=${e.javaClass.simpleName}")
         }
+        // §7t E4: watch this owner's open offers only while the app is on screen.
+        try {
+            OfferStatusWatch.onResume(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_WATCH_RESUME_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    override fun onPause() {
+        try {
+            OfferStatusWatch.onPause()
+        } catch (e: Exception) {
+            Log.w(TAG, "OFFER_WATCH_PAUSE_FAILED error=${e.javaClass.simpleName}")
+        }
+        super.onPause()
     }
 
     override fun onDestroy() {

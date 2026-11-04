@@ -165,27 +165,61 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   OwnerLedgerTotals _totals = OwnerLedgerTotals.empty;
   List<Map<String, dynamic>> _localMessages = const [];
   StreamSubscription<void>? _ledgerChangeSub;
-  Timer? _minuteTimer; // re-evaluates the pending window
+  // §7t point 2: one timer to the moment a "looking for a request" row turns
+  // "no request" (nothing is written then), instead of a reload every minute.
+  Timer? _flipTimer;
+  Timer? _agoTicker; // repaints "ከX ደቂቃ በፊት" only (no read)
   bool _ledgerLoading = false;
+  bool _ledgerAgain = false;
 
   Future<void> _reloadLedger() async {
-    if (_ledgerLoading) return; // drop overlapping reloads
+    // §7t: a change signal during a read is not dropped — one more read follows.
+    if (_ledgerLoading) {
+      _ledgerAgain = true;
+      return;
+    }
     _ledgerLoading = true;
     try {
-      final results = await Future.wait([
-        _ledger.todayTotals(),
-        _ledger.recentIncoming(limit: 20),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _totals = results[0] as OwnerLedgerTotals;
-        _localMessages = results[1] as List<Map<String, dynamic>>;
-      });
+      do {
+        _ledgerAgain = false;
+        final results = await Future.wait([
+          _ledger.todayTotals(),
+          _ledger.recentIncoming(limit: 20),
+        ]);
+        if (!mounted) return;
+        setState(() {
+          _totals = results[0] as OwnerLedgerTotals;
+          _localMessages = results[1] as List<Map<String, dynamic>>;
+        });
+        _scheduleLedgerTimers();
+      } while (_ledgerAgain && mounted);
     } catch (e) {
       // ignore: avoid_print
       print('[TodayPaymentsPage] ledger reload error: ${e.runtimeType}');
     } finally {
       _ledgerLoading = false;
+    }
+  }
+
+  void _scheduleLedgerTimers() {
+    _flipTimer?.cancel();
+    final flip = OwnerLocalLedgerService.nextCheckingFlip(
+      _localMessages,
+      DateTime.now(),
+    );
+    if (flip != null) {
+      _flipTimer = Timer(flip + const Duration(seconds: 1), _reloadLedger);
+    }
+    final inProgress = _localMessages.any(
+      (m) => m['ownerState'] == 'checking' || m['ownerState'] == 'sent',
+    );
+    if (inProgress && _agoTicker == null) {
+      _agoTicker = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!inProgress) {
+      _agoTicker?.cancel();
+      _agoTicker = null;
     }
   }
 
@@ -221,15 +255,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // ✅ Simulate connection check (replace with actual connectivity check)
     _checkInternetConnection();
 
-    // Local ledger: load now, on resume, on pull-to-refresh, on a new payment,
-    // and every minute (Task 6 states change in the background; the 2-minute
-    // "checking" window ends). Part C: no paymentEvents listener (Spark reads).
+    // Local ledger: load now, on resume, on pull-to-refresh and on every native
+    // change signal (new payment, Task 6 state, employee names — §7t), plus one
+    // timer for the 2-minute "checking" window. Part C: no paymentEvents listener.
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
-    _minuteTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => _reloadLedger(),
-    );
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -246,7 +276,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
     // The shared EntitlementsService is owned by AppSession, not this route.
     _ledgerChangeSub?.cancel();
-    _minuteTimer?.cancel();
+    _flipTimer?.cancel();
+    _agoTicker?.cancel();
     _scrollController.dispose();
     _successBannerController.dispose();
     _successBannerTimer?.cancel();
@@ -343,11 +374,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     bool isAmharic = widget.isAmharic;
 
     // ✅ Owner income = LOCAL ledger (counts + SUM in integer minor units).
-    // Part C (D5b + O98): tiles follow the real Task 6 state —
-    // sent/confirmed · waiting/review · no request.
-    final int forwardedCount = _totals.sentCount;
+    // §7t (owner E2): ✅ confirmed by an employee ONLY · ⏳ looking for a
+    // request + offered to an employee · ⚠️ please check.
+    final int forwardedCount = _totals.confirmedCount;
     final int pendingMsgCount = _totals.waitingCount;
-    final int noRequestCount = _totals.noRequestCount;
+    final int reviewCount = _totals.reviewCount;
     int onlineEmployeesCount = widget.employees
         .where((e) => e['isOnline'] == true)
         .length;
@@ -585,7 +616,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       totalMinor: _totals.totalMinor,
                       forwardedCount: forwardedCount,
                       pendingCount: pendingMsgCount,
-                      noRequestCount: noRequestCount,
+                      reviewCount: reviewCount,
                       activeEmployeesCount: onlineEmployeesCount,
                     ),
                   ),
@@ -732,7 +763,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     required int totalMinor,
     required int forwardedCount,
     required int pendingCount,
-    required int noRequestCount,
+    required int reviewCount,
     required int activeEmployeesCount,
   }) {
     return Column(
@@ -831,7 +862,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     child: _StatChip(
                       icon: Icons.check_circle_rounded,
                       value: forwardedCount,
-                      label: isAmharic ? 'ተላልፏ' : 'Fwd',
+                      label: isAmharic ? 'ተረጋግጧል' : 'Confirmed',
                       iconColor: AppColors.white,
                     ),
                   ),
@@ -845,10 +876,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                   ),
                   Expanded(
                     child: _StatChip(
-                      icon: Icons.inbox_rounded,
-                      value: noRequestCount,
-                      label: isAmharic ? 'ጥያቄ አልነበረም' : 'No request',
-                      iconColor: AppColors.white,
+                      icon: Icons.warning_amber_rounded,
+                      value: reviewCount,
+                      label: isAmharic ? 'ይዩት' : 'Check',
+                      iconColor: AppColors.pending,
                     ),
                   ),
                   Expanded(

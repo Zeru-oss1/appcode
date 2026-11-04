@@ -17,15 +17,50 @@ import '../services/owner_local_ledger_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
+  final VoidCallback? onGoToEmployees; // §7t E5: "connect your employee" banner
 
-  const NotificationsLogPage({super.key, required this.isAmharic});
+  const NotificationsLogPage({
+    super.key,
+    required this.isAmharic,
+    this.onGoToEmployees,
+  });
 
   @override
   State<NotificationsLogPage> createState() => _NotificationsLogPageState();
 }
 
+/// §7t (owner point 3/4): what the page showed last time in THIS session, so
+/// coming back from another tab shows it at once (and refreshes behind it).
+/// Memory only; keyed by account + shop + session generation (sign-out → miss).
+class _LogPageCache {
+  _LogPageCache(this.key);
+  final String key;
+  List<Map<String, dynamic>> rows = const [];
+  OwnerLedgerTotals today = OwnerLedgerTotals.empty;
+  int limit = _NotificationsLogPageState._pageSize;
+  String filter = 'all';
+  String search = '';
+  DateTime? date;
+
+  static _LogPageCache? _last;
+  static String get currentKey =>
+      '${AppSession.authUid}|${AppSession.businessId}|${AppSession.scopeGeneration}';
+  static _LogPageCache? get current {
+    final c = _last;
+    return (c != null && c.key == currentKey) ? c : null;
+  }
+
+  static _LogPageCache obtain() => current ?? (_last = _LogPageCache(currentKey));
+}
+
 class _NotificationsLogPageState extends State<NotificationsLogPage>
     with WidgetsBindingObserver {
+  // §7u (owner 2026-11-04): rows are read 15 at a time (Rule 9); "show more" adds 15, up to
+  // 200. A filter / search / date reads up to 200 so it can see older rows (it only filters
+  // the rows already loaded); clearing them goes back to 15.
+  static const int _pageSize = 15;
+  static const int _maxRows = 200;
+
   bool _isLoading = true;
   bool _isAmountHidden = false;
   String _searchQuery = '';
@@ -86,6 +121,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           _selectedFilter != 'forwarded' &&
           !_entitlements.isBankAllowed(_selectedFilter)) {
         _selectedFilter = 'all';
+        _recompute();
+        _syncLimitToFilters();
       }
     });
     final premium = _entitlements.isPremium;
@@ -146,20 +183,37 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   // Owner income = LOCAL ledger (phone SQLite). Zero Firestore reads.
   final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
   List<Map<String, dynamic>> _localMessages = const [];
+  OwnerLedgerTotals _today = OwnerLedgerTotals.empty;
+  int _limit = _pageSize;
   bool _reloading = false;
+  bool _reloadAgain = false;
   StreamSubscription<void>? _ledgerChangeSub;
-  Timer? _minuteTimer; // re-reads Task 6 states (and the 2-minute checking window)
+  // §7t point 2: ONE timer to the moment a "looking for a request" row turns
+  // "no request" (no SQLite write happens then), not a reload every minute.
+  Timer? _flipTimer;
+  // "ከX ደቂቃ በፊት" only: repaints (no read) while a row is still in progress.
+  Timer? _agoTicker;
+  // §7t: flat, already filtered + grouped list for the lazy SliverList.
+  List<Object> _items = const [];
 
   @override
   void initState() {
     super.initState();
     _listenToEntitlements();
     WidgetsBinding.instance.addObserver(this);
+    final cached = _LogPageCache.current;
+    if (cached != null) {
+      _localMessages = cached.rows;
+      _today = cached.today;
+      _limit = cached.limit;
+      _selectedFilter = cached.filter;
+      _searchQuery = cached.search;
+      _searchController.text = cached.search;
+      _selectedDate = cached.date;
+      _isLoading = false;
+      _recompute();
+    }
     _reloadLedger();
-    _minuteTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => _reloadLedger(),
-    );
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -167,11 +221,58 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         print('[NotificationsLogPage] ledger signal error: ${e.runtimeType}');
       },
     );
-    Future.delayed(const Duration(milliseconds: 900), () {
-      if (mounted) setState(() => _isLoading = false);
-    });
     // Part C: no paymentEvents listener any more (payments are not uploaded);
     // the local ledger above is the only source (zero Firestore reads).
+  }
+
+  @override
+  void didUpdateWidget(covariant NotificationsLogPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Date group labels are language-specific.
+    if (oldWidget.isAmharic != widget.isAmharic) _recompute();
+  }
+
+  /// Filter + search + date + grouping, once per change (not on every frame).
+  void _recompute() {
+    final out = <Object>[];
+    String? lastLabel;
+    for (final m in _filteredMessages) {
+      final String label = widget.isAmharic
+          ? (m['dateLabelAm'] ?? m['dateLabel'] ?? 'ዛሬ')
+          : (m['dateLabelEn'] ?? m['dateLabel'] ?? 'Today');
+      if (label != lastLabel) {
+        out.add(label);
+        lastLabel = label;
+      }
+      out.add(m);
+    }
+    _items = out;
+    final c = _LogPageCache.obtain();
+    c.filter = _selectedFilter;
+    c.search = _searchQuery;
+    c.date = _selectedDate;
+  }
+
+  void _scheduleTimers() {
+    _flipTimer?.cancel();
+    final flip = OwnerLocalLedgerService.nextCheckingFlip(
+      _localMessages,
+      DateTime.now(),
+    );
+    if (flip != null) {
+      _flipTimer = Timer(flip + const Duration(seconds: 1), _reloadLedger);
+    }
+    final inProgress = _localMessages.any(
+      (m) => m['ownerState'] == 'checking' || m['ownerState'] == 'sent',
+    );
+    if (inProgress && _agoTicker == null) {
+      _agoTicker = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!inProgress) {
+      _agoTicker?.cancel();
+      _agoTicker = null;
+    }
   }
 
   @override
@@ -184,18 +285,59 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   Future<void> _reloadLedger() async {
-    if (_reloading) return;
+    // A signal during a read is not lost: one more read follows (bounded).
+    if (_reloading) {
+      _reloadAgain = true;
+      return;
+    }
     _reloading = true;
+    final String key = _LogPageCache.currentKey;
     try {
-      final list = await _ledger.recentIncoming(limit: 200);
-      if (!mounted) return;
-      setState(() => _localMessages = list);
+      do {
+        _reloadAgain = false;
+        final results = await Future.wait<Object>([
+          _ledger.recentIncoming(limit: _limit),
+          _ledger.todayTotals(),
+        ]);
+        // Rule 4.5: the page or the account may have changed while we waited.
+        if (!mounted || key != _LogPageCache.currentKey) return;
+        final list = results[0] as List<Map<String, dynamic>>;
+        final today = results[1] as OwnerLedgerTotals;
+        setState(() {
+          _localMessages = list;
+          _today = today;
+          _isLoading = false;
+          _recompute();
+        });
+        final c = _LogPageCache.obtain();
+        c.rows = list;
+        c.today = today;
+        c.limit = _limit;
+        _scheduleTimers();
+      } while (_reloadAgain && mounted);
     } catch (e) {
       // ignore: avoid_print
       print('[NotificationsLogPage] reload error: ${e.runtimeType}');
+      if (mounted && _isLoading) setState(() => _isLoading = false);
     } finally {
       _reloading = false;
     }
+  }
+
+  void _syncLimitToFilters() {
+    final bool active =
+        _selectedFilter != 'all' || _searchQuery.isNotEmpty || _selectedDate != null;
+    final int want = active ? _maxRows : _pageSize;
+    if (_limit == want) return;
+    if (!active && _limit <= _pageSize) return;
+    _limit = want;
+    unawaited(_reloadLedger());
+  }
+
+  void _showMore() {
+    if (_limit >= _maxRows) return;
+    _limit = (_limit + _pageSize).clamp(_pageSize, _maxRows);
+    _reloadLedger();
   }
 
   @override
@@ -205,7 +347,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
     // The shared EntitlementsService is owned by AppSession, not this route.
     _ledgerChangeSub?.cancel();
-    _minuteTimer?.cancel();
+    _flipTimer?.cancel();
+    _agoTicker?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -242,45 +385,16 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }).toList();
   }
 
-  Map<String, List<Map<String, dynamic>>> get _groupedMessages {
-    final Map<String, List<Map<String, dynamic>>> grouped = {};
-    for (var m in _filteredMessages) {
-      final label = widget.isAmharic 
-          ? (m['dateLabelAm'] ?? m['dateLabel'] ?? 'ዛሬ')
-          : (m['dateLabelEn'] ?? m['dateLabel'] ?? 'Today');
-      grouped.putIfAbsent(label, () => []).add(m);
-    }
-    return grouped;
-  }
-
-  bool _isToday(DateTime? d) {
-    if (d == null) return false;
-    final n = DateTime.now();
-    return d.year == n.year && d.month == n.month && d.day == n.day;
-  }
-
-  Iterable<Map<String, dynamic>> get _todayMessages =>
-      _messages.where((m) => _isToday(m['dateTime'] as DateTime?));
-
   // Chip badge: everything not yet forwarded (all loaded days).
   int get _pendingCount =>
       _messages
           .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
           .length;
-  // Strip (today): counts + SUM in integer minor units (Rule 5).
-  int get _todayPendingCount =>
-      _todayMessages
-          .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
-          .length;
-  int get _forwardedCount =>
-      _todayMessages.where((m) => m['status'] == 'forwarded').length;
-  double get _totalIncome {
-    int minor = 0;
-    for (final m in _todayMessages) {
-      minor += (m['amountMinor'] as num?)?.toInt() ?? 0;
-    }
-    return minor / 100.0;
-  }
+  // Strip (today): from the native day totals (all of today, not only the
+  // loaded page); SUM stays integer minor units until display (Rule 5).
+  int get _todayPendingCount => _today.waitingCount + _today.reviewCount;
+  int get _forwardedCount => _today.confirmedCount;
+  double get _totalIncome => _today.totalMinor / 100.0;
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
@@ -298,7 +412,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       },
     );
     if (picked != null) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        _selectedDate = picked;
+        _recompute();
+        _syncLimitToFilters();
+      });
     }
   }
 
@@ -329,7 +447,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       return;
     }
 
-    setState(() => _selectedFilter = bankKey);
+    setState(() {
+      _selectedFilter = bankKey;
+      _recompute();
+      _syncLimitToFilters();
+    });
   }
 
   void _onMessageAction(String id, String newStatus) {
@@ -341,7 +463,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     OwnerLocalLedgerService.ignore(id);
     final int i = _localMessages.indexWhere((m) => m['id'] == id);
     if (i != -1) _localMessages[i]['status'] = 'ignored';
-    setState(() {});
+    setState(_recompute);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -371,20 +493,28 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   @override
   Widget build(BuildContext context) {
     final isAmharic = widget.isAmharic;
-    final grouped = _groupedMessages;
 
     if (_isLoading) return const MessagesSkeletonLoading();
+
+    // §7t E5: no employee connected → one clear hint (unknown → nothing).
+    final bool showConnectHint =
+        widget.onGoToEmployees != null &&
+        OwnerLocalLedgerService.hasConnectedEmployee == false;
+    final bool canShowMore =
+        _localMessages.length >= _limit && _limit < _maxRows;
 
     return RefreshIndicator(
       color: AppColors.blue,
       backgroundColor: AppColors.white,
       onRefresh: _onRefresh,
-      child: SingleChildScrollView(
+      // §7t point 3/4: lazy list (only visible cards are built) and the scroll
+      // position survives a tab switch (PageStorageKey).
+      child: CustomScrollView(
+        key: const PageStorageKey<String>('owner_payment_messages_list'),
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        slivers: [
+          SliverToBoxAdapter(
+            child:
             // ── Compact header ──────────────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
@@ -404,7 +534,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                   // Date chip (if selected)
                   if (_selectedDate != null)
                     GestureDetector(
-                      onTap: () => setState(() => _selectedDate = null),
+                      onTap: () => setState(() {
+                        _selectedDate = null;
+                        _recompute();
+                        _syncLimitToFilters();
+                      }),
                       child: Container(
                         margin: const EdgeInsets.only(right: 4),
                         padding: const EdgeInsets.symmetric(
@@ -448,10 +582,42 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                   ),
                 ],
               ),
+            )
+          ),
+          if (showConnectHint)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Material(
+                  color: AppColors.blue.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    key: const ValueKey('messages_connect_employee_hint'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: widget.onGoToEmployees,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      child: Text(
+                        isAmharic
+                            ? '💡 ክፍያዎች ለሰራተኛዎ እንዲደርሱ ሰራተኛዎን ያገናኙ →'
+                            : '💡 Connect your employee so payments reach them →',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.blue,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-
-            // ── Search + Filter chips ───────────────────────────────────────
-            StreamBuilder<List<Map<String, dynamic>>>(
+          // ── Search + Filter chips ───────────────────────────────────────
+          SliverToBoxAdapter(
+            child: StreamBuilder<List<Map<String, dynamic>>>(
               stream: _bankService.banksStream,
               initialData: _bankService.banks,
               builder: (context, snapshot) {
@@ -460,20 +626,29 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 return MessagesSearchFilterSection(
                   isAmharic: isAmharic,
                   searchController: _searchController,
-                  onSearchChanged: (v) => setState(() => _searchQuery = v),
+                  onSearchChanged: (v) => setState(() {
+                    _searchQuery = v;
+                    _recompute();
+                    _syncLimitToFilters();
+                  }),
                   selectedFilter: _selectedFilter,
                   pendingCount: _pendingCount,
                   bankFilters: bankFilters,
-                  onFilterSelected: (f) => setState(() => _selectedFilter = f),
+                  onFilterSelected: (f) => setState(() {
+                    _selectedFilter = f;
+                    _recompute();
+                    _syncLimitToFilters();
+                  }),
                   onBankFilterTap: _onBankFilterTap,
                   isPremium: _entitlements.isPremium,
                 );
               },
             ),
-
-            // ── Summary card ────────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          ),
+          // ── Summary card ────────────────────────────────────────────────
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: MessagesStatsStrip(
                 isAmharic: isAmharic,
                 totalIncome: _totalIncome,
@@ -484,47 +659,60 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                     setState(() => _isAmountHidden = !_isAmountHidden),
               ),
             ),
-            const SizedBox(height: 10),
-
-            // ── Payment list ────────────────────────────────────────────────
-            if (grouped.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 60),
+          ),
+          // ── Payment list ────────────────────────────────────────────────
+          if (_items.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 50),
                 child: MessagesEmptyState(
                   isAmharic: isAmharic,
                   onRefresh: _onRefresh,
                 ),
-              )
-            else
-              ...grouped.entries.map((entry) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _DateDivider(label: entry.key),
-                      const SizedBox(height: 10),
-                      ...entry.value.map(
-                        (m) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: MessageCard(
-                            message: m,
-                            isAmharic: isAmharic,
-                            onTap: () => _openDetailSheet(m),
-                            onForward: () =>
-                                _onMessageAction(m['id'], 'forwarded'),
-                            onIgnore: () =>
-                                _onMessageAction(m['id'], 'ignored'),
-                          ),
-                        ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate((context, i) {
+                  final item = _items[i];
+                  if (item is String) {
+                    return Padding(
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : 6, bottom: 10),
+                      child: _DateDivider(label: item),
+                    );
+                  }
+                  final m = item as Map<String, dynamic>;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: MessageCard(
+                      message: m,
+                      isAmharic: isAmharic,
+                      onTap: () => _openDetailSheet(m),
+                      onForward: () => _onMessageAction(m['id'], 'forwarded'),
+                      onIgnore: () => _onMessageAction(m['id'], 'ignored'),
+                      // §7u: one tap; the change signal re-reads the list.
+                      onSkip: () => unawaited(
+                        OwnerLocalLedgerService.skipPayment((m['id'] as String?) ?? ''),
                       ),
-                      const SizedBox(height: 6),
-                    ],
-                  ),
-                );
-              }),
-          ],
-        ),
+                    ),
+                  );
+                }, childCount: _items.length),
+              ),
+            ),
+          if (canShowMore)
+            SliverToBoxAdapter(
+              child: Center(
+                child: TextButton(
+                  key: const ValueKey('messages_show_more'),
+                  onPressed: _reloading ? null : _showMore,
+                  child: Text(isAmharic ? 'ተጨማሪ አሳይ' : 'Show more'),
+                ),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        ],
       ),
     );
   }

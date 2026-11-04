@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/employee_screens/employee_main_screen/offer_dialog.dart';
+import 'package:paybirr/owner_screens/widgets/messages/message_card.dart';
 import 'package:paybirr/services/owner_local_ledger_service.dart';
 
 void main() {
@@ -21,7 +22,8 @@ void main() {
     });
 
     test('owner review states', () {
-      for (final o in ['owner_review', 'no_code', 'overflow', 'denied', 'failed']) {
+      // §7t: 'expired' = nobody confirmed it in time (owner phone, server time).
+      for (final o in ['owner_review', 'no_code', 'overflow', 'denied', 'failed', 'expired']) {
         expect(s('last_four', o), OwnerPaymentState.review, reason: o);
       }
       expect(s('conflict', null), OwnerPaymentState.review);
@@ -65,9 +67,120 @@ void main() {
       }
       expect(OwnerLocalLedgerService.stateLabel(x, isAmharic: false), isNotEmpty);
     }
+  });
+
+  group('§7u owner wording (2026-11-04): confirmed / needs review / quiet', () {
+    String am(
+      OwnerPaymentState x, {
+      String? by,
+      List<String> to = const [],
+      int count = 0,
+      bool? has,
+    }) => OwnerLocalLedgerService.stateLabel(
+      x,
+      isAmharic: true,
+      confirmedBy: by,
+      offeredTo: to,
+      employeeCount: count,
+      hasEmployee: has,
+    );
+
+    test('confirmed: by name, or without a known name', () {
+      expect(am(OwnerPaymentState.confirmed, by: 'አበበ'), '✅ ተረጋግጧል · በአበበ');
+      expect(am(OwnerPaymentState.confirmed), '✅ ተረጋግጧል');
+    });
+
+    test('offered: no names with one employee; names only with two employees', () {
+      expect(am(OwnerPaymentState.sent, to: ['አበበ'], count: 1), 'ጥያቄ በመፈተሽ ላይ…');
+      expect(am(OwnerPaymentState.sent), 'ጥያቄ በመፈተሽ ላይ…');
+      expect(am(OwnerPaymentState.sent, to: ['አበበ'], count: 2), 'ጥያቄ በመፈተሽ ላይ (አበበ)');
+      expect(
+        am(OwnerPaymentState.sent, to: ['አበበ', 'ካሳ'], count: 2),
+        'ጥያቄ በመፈተሽ ላይ (አበበ፣ ካሳ)',
+      );
+    });
+
+    test('checking / review / not shared; no status line when no employee', () {
+      expect(am(OwnerPaymentState.checking), 'ጥያቄ በመፈተሽ ላይ…');
+      expect(am(OwnerPaymentState.review), '⚠️ ግምገማ የሚፈልግ');
+      expect(am(OwnerPaymentState.noRequest), 'ያልተጋራ');
+      expect(am(OwnerPaymentState.noRequest, has: true), 'ያልተጋራ');
+      expect(am(OwnerPaymentState.noRequest, has: false), '');
+      expect(am(OwnerPaymentState.checking, has: false), '');
+    });
+  });
+
+  group('§7u [ዝለል]', () {
+    test('skipped is "not shared" at once, even while young', () {
+      expect(s('skipped', null, young: true), OwnerPaymentState.noRequest);
+      expect(s('skipped', null), OwnerPaymentState.noRequest);
+      expect(s('retry', null, young: true), OwnerPaymentState.checking);
+    });
+
+    bool can(String? match, String? offer, {bool? has}) =>
+        OwnerLocalLedgerService.canSkipRow(
+          matchStatus: match,
+          offerState: offer,
+          state: s(match, offer, young: true),
+          hasEmployee: has,
+        );
+
+    test('offered only while still being checked and not offered yet', () {
+      for (final m in [null, 'retry', 'none', 'late', 'ineligible']) {
+        expect(can(m, null), isTrue, reason: '$m');
+      }
+      expect(can('none', null, has: true), isTrue);
+      expect(can('none', null, has: false), isFalse);
+      expect(can('one_tap', null), isFalse);
+      expect(can('last_four', 'open'), isFalse);
+      expect(can('conflict', null), isFalse);
+      expect(can('skipped', null), isFalse);
+      expect(can('none', 'open'), isFalse);
+    });
+
+    test('a skipped row never reads as in progress for the ago label', () {
+      final five = DateTime.now().subtract(const Duration(minutes: 1));
+      expect(agoLabel({'ownerState': 'noRequest', 'dateTime': five}, true), isNull);
+    });
+  });
+
+  test('E3: "ከX ደቂቃ በፊት" only while in progress, never on old/finished rows', () {
+    final five = DateTime.now().subtract(const Duration(minutes: 5));
+    expect(agoLabel({'ownerState': 'checking', 'dateTime': five}, true), 'ከ5 ደቂቃ በፊት');
+    expect(agoLabel({'ownerState': 'sent', 'dateTime': five}, true), 'ከ5 ደቂቃ በፊት');
+    for (final s in ['confirmed', 'review', 'noRequest']) {
+      expect(agoLabel({'ownerState': s, 'dateTime': five}, true), isNull, reason: s);
+    }
+  });
+
+  test('candidate employees come from match_candidates, once each, in order', () {
     expect(
-      OwnerLocalLedgerService.stateLabel(OwnerPaymentState.noRequest, isAmharic: true),
-      'ገብቷል · ጥያቄ አልነበረም',
+      OwnerLocalLedgerService.candidateEmployees('r1:e1,r2:e2,r3:e1'),
+      ['e1', 'e2'],
+    );
+    expect(OwnerLocalLedgerService.candidateEmployees(null), isEmpty);
+    expect(OwnerLocalLedgerService.candidateEmployees('broken,r9:'), isEmpty);
+  });
+
+  test('§7t point 2: one timer to the earliest "looking for a request" flip', () {
+    final now = DateTime(2026, 11, 3, 12, 0, 0);
+    Map<String, dynamic> row(String state, bool young, Duration ago) => {
+      'ownerState': state,
+      'young': young,
+      'capturedAtMs': now.subtract(ago).millisecondsSinceEpoch,
+    };
+    expect(
+      OwnerLocalLedgerService.nextCheckingFlip([
+        row('checking', true, const Duration(seconds: 30)),
+        row('checking', true, const Duration(seconds: 90)),
+        row('sent', true, const Duration(seconds: 100)),
+        row('checking', false, const Duration(minutes: 5)),
+      ], now),
+      const Duration(seconds: 30),
+    );
+    expect(
+      OwnerLocalLedgerService.nextCheckingFlip([row('noRequest', false, const Duration(minutes: 3))], now),
+      isNull,
     );
   });
 

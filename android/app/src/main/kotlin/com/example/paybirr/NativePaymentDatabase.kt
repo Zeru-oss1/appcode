@@ -28,7 +28,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     companion object {
         private const val TAG = "PaybirrNativeDB"
         const val DATABASE_NAME = "paybirr_native.db"
-        private const val DATABASE_VERSION = 11 // 11: part C local_only; 10: part B1 offer columns; 9: part A match columns
+        private const val DATABASE_VERSION = 12 // 12: §7t offer_claimed_by; 11: part C local_only; 10: part B1 offer columns; 9: part A match columns
 
         // payment_events (pending_sync) columns
         private const val TABLE_EVENTS = "payment_events"
@@ -69,6 +69,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         const val COL_OFFER_STATE = "offer_state" // null = not published yet; else OFFER_*
         const val COL_OFFER_ATTEMPTS = "offer_attempts"
         const val COL_OFFER_NEXT_AT = "offer_next_at" // phone ms; when a RETRY publish runs again
+        const val COL_OFFER_CLAIMED_BY = "offer_claimed_by" // §7t: employee uid that confirmed it (owner screen)
 
         const val OFFER_OPEN = "open"
         const val OFFER_REVIEW = "owner_review"
@@ -80,6 +81,10 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         const val OFFER_DENIED = "denied" // rules refused (e.g. daily limit) → owner review
         const val OFFER_RETRY = "retry"
         const val OFFER_FAILED = "failed" // gave up after bounded retries → owner review
+        // §7t (owner 2026-11-03): open offer nobody confirmed and no longer confirmable (verify
+        // window and every candidate request's life are over, judged on server time) → owner review.
+        // Local only; the server offer stays "open" but the rules refuse any later claim.
+        const val OFFER_EXPIRED = "expired"
 
         // v6 (2026-10-25). v5's "matched"/"suggested" were never written on a device; any such
         // row is simply final, like every non-null status except RETRY.
@@ -92,6 +97,9 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         const val MATCH_RETRY = "retry"
         const val MATCH_LEGACY = "legacy" // stored before v9; never matched (already handled by old sync)
         const val MATCH_SUSPECT = "suspect" // bank time disagrees with arrival (old or edited copy?) → owner review
+        // §7u (owner 2026-11-04): the owner pressed [ዝለል] — this payment is his own income and is
+        // never offered to an employee. Still counted in his totals (money never changes).
+        const val MATCH_SKIPPED = "skipped"
 
         // Sync Status Constants
         const val STATUS_PENDING = "pending"
@@ -210,7 +218,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 $COL_OFFER_ID       TEXT,
                 $COL_OFFER_STATE    TEXT,
                 $COL_OFFER_ATTEMPTS INTEGER NOT NULL DEFAULT 0,
-                $COL_OFFER_NEXT_AT  INTEGER
+                $COL_OFFER_NEXT_AT  INTEGER,
+                $COL_OFFER_CLAIMED_BY TEXT
             )
         """.trimIndent())
 
@@ -297,6 +306,10 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                     "('$STATUS_PENDING', '$STATUS_PROCESSING', '$STATUS_SYNCING', '$STATUS_FAILED')"
             )
             Log.d(TAG, "✅ v11 unsent rows kept local-only")
+        }
+        if (oldVersion < 12) {
+            addColumnIfMissing(db, "$COL_OFFER_CLAIMED_BY TEXT")
+            Log.d(TAG, "✅ v12 offer_claimed_by column added")
         }
     }
 
@@ -748,13 +761,58 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * §7t: the server state of an OPEN offer as the owner phone last read it — CLAIMED (with the
+     * employee uid), REVIEW or EXPIRED. Only an OPEN row changes (one statement, race-safe with
+     * O91 appends); true = this call changed it.
+     */
+    fun saveOfferStatus(id: String, state: String, claimedBy: String?): Boolean {
+        if (state != OFFER_CLAIMED && state != OFFER_REVIEW && state != OFFER_EXPIRED) return false
+        return try {
+            writableDatabase.update(
+                TABLE_EVENTS,
+                ContentValues().apply {
+                    put(COL_OFFER_STATE, state)
+                    if (claimedBy != null) put(COL_OFFER_CLAIMED_BY, claimedBy)
+                },
+                "$COL_ID = ? AND $COL_OFFER_STATE = ?",
+                arrayOf(id, OFFER_OPEN)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "OFFER_STATUS_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
+     * §7t E6: true while a parsed payment captured since [sinceMs] is still undecided — new
+     * work that must not wait behind O91 appends or owner-screen status reads. Fails open
+     * (false) so an error never blocks those forever; they are best-effort.
+     */
+    fun hasUndecided(businessId: String, authUid: String, sinceMs: Long): Boolean {
+        if (businessId.isBlank() || authUid.isBlank()) return false
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT 1 FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND " +
+                    "$COL_STATUS = ? AND $COL_SOURCE_TIME >= ? AND $COL_MATCH_STATUS IS NULL LIMIT 1",
+                arrayOf(businessId, authUid, NativePaymentParser.ParseStatus.PARSED.name, sinceMs.toString())
+            ).use { c -> c.moveToFirst() }
+        } catch (e: Exception) {
+            Log.e(TAG, "UNDECIDED_QUERY_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** O91: the server says this OPEN offer is claimed (final) — it is not checked again. */
-    fun markOfferClaimed(id: String): Boolean {
+    fun markOfferClaimed(id: String, claimedBy: String? = null): Boolean {
         val state = OFFER_CLAIMED
         return try {
             writableDatabase.update(
                 TABLE_EVENTS,
-                ContentValues().apply { put(COL_OFFER_STATE, state) },
+                ContentValues().apply {
+                    put(COL_OFFER_STATE, state)
+                    if (claimedBy != null) put(COL_OFFER_CLAIMED_BY, claimedBy)
+                },
                 "$COL_ID = ? AND $COL_OFFER_STATE = ?",
                 arrayOf(id, OFFER_OPEN)
             ) == 1
@@ -798,13 +856,21 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
      * Stores one publish result. Only a row not yet published (or in RETRY) is changed, so a
      * late result of an overlapping run can never overwrite a final state. Returns true if saved.
      */
-    fun saveOfferResult(id: String, offerId: String?, state: String, attempts: Int, nextAtMs: Long?): Boolean {
+    fun saveOfferResult(
+        id: String,
+        offerId: String?,
+        state: String,
+        attempts: Int,
+        nextAtMs: Long?,
+        claimedBy: String? = null, // §7t: employee uid when already claimed
+    ): Boolean {
         return try {
             val cv = ContentValues().apply {
                 put(COL_OFFER_ID, offerId)
                 put(COL_OFFER_STATE, state)
                 put(COL_OFFER_ATTEMPTS, attempts)
                 put(COL_OFFER_NEXT_AT, nextAtMs)
+                if (claimedBy != null) put(COL_OFFER_CLAIMED_BY, claimedBy)
             }
             writableDatabase.update(
                 TABLE_EVENTS, cv,
@@ -988,6 +1054,34 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     }
 
     /**
+     * §7u (owner 2026-11-04): the owner skips a payment that is still being checked: it leaves
+     * matching at once and shows as "ያልተጋራ". ONE statement, scoped to this owner (Rule 18), only
+     * when nothing was offered yet (offer_state NULL) and the match is undecided / retry / ended
+     * without a request. A row already matched (one_tap / last_four), held for review (conflict /
+     * suspect) or offered is never touched. The matcher's own save refuses a `skipped` row
+     * ([saveMatchDecision] only writes NULL / retry), so no later run can overwrite this.
+     * Nothing is deleted and the payment stays in every total. True = this call changed the row.
+     */
+    fun skipPaymentForOwner(businessId: String, authUid: String, id: String): Boolean {
+        if (businessId.isBlank() || authUid.isBlank() || id.isBlank()) return false
+        return try {
+            writableDatabase.update(
+                TABLE_EVENTS,
+                ContentValues().apply {
+                    put(COL_MATCH_STATUS, MATCH_SKIPPED)
+                    putNull(COL_MATCH_NEXT_AT)
+                },
+                "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_ID = ? AND $COL_OFFER_STATE IS NULL AND " +
+                    "($COL_MATCH_STATUS IS NULL OR $COL_MATCH_STATUS IN (?, ?, ?, ?))",
+                arrayOf(businessId, authUid, id, MATCH_RETRY, MATCH_NONE, MATCH_LATE, MATCH_INELIGIBLE)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "SKIP_PAYMENT_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /**
      * Returns to PENDING only the given rows (the ones a single worker run locked) that
      * are still PROCESSING. Rows already marked synced / failed / pending are untouched,
      * and rows locked by any other run are never released by this run.
@@ -1073,6 +1167,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS,
                 // Part C (owner D5b): the owner screen shows the real Task 6 state.
                 COL_MATCH_STATUS, COL_OFFER_STATE,
+                // §7t: which employee(s) it was offered to / who confirmed it (names on screen).
+                COL_MATCH_CANDIDATES, COL_OFFER_CLAIMED_BY,
             ),
             "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
             arrayOf(businessId, authUid),

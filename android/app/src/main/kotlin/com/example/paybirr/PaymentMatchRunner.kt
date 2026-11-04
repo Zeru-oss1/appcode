@@ -98,6 +98,13 @@ object PaymentMatchRunner {
     // Q3 (downgrade) + saving must see one consistent SQLite state → one run at a time.
     private val runLock = Mutex()
 
+    /** §7t: OfferStatusWatch judges expiry under the same lock, never between O91 appends. */
+    internal suspend fun <T> withRunLock(block: suspend () -> T): T = runLock.withLock { block() }
+
+    // §7t E6 (owner 2026-11-03): a payment captured this recently and still undecided is new
+    // work; O91 appends and owner-screen status reads wait for the next pass.
+    internal const val NEW_PAYMENT_MS = 10L * 60_000L
+
     suspend fun run(
         context: Context,
         firestore: FirebaseFirestore,
@@ -119,6 +126,7 @@ object PaymentMatchRunner {
                 if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     return@withLock RunResult(0, false, failed = true, reached = true)
                 }
+                val t0 = SystemClock.elapsedRealtime()
                 val matched = try {
                     runInternal(context, firestore, sqliteDb, businessId, authUid)
                 } catch (e: CancellationException) {
@@ -131,6 +139,7 @@ object PaymentMatchRunner {
                 // Part B1: publish what this and earlier runs decided (same lock: one writer).
                 // C7: no further network phase once the quota pause has started in this run.
                 val skipped = RunResult(0, false, failed = true, reached = true)
+                val t1 = SystemClock.elapsedRealtime()
                 val published = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     OfferPublisher.PublishResult(0, false, failed = true)
                 } else {
@@ -138,13 +147,22 @@ object PaymentMatchRunner {
                 }
                 // O91 (owner 2026-11-03): a request made just after a payment was published.
                 // Its progress / failure / leftover work schedules the next run like the rest.
-                val appended = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
-                    skipped
-                } else {
-                    appendLeftovers(firestore, sqliteDb, businessId, authUid)
+                // E6: a newer payment waiting to be matched goes first (more = true → next pass).
+                val t2 = SystemClock.elapsedRealtime()
+                val newWork = sqliteDb.hasUndecided(businessId, authUid, System.currentTimeMillis() - NEW_PAYMENT_MS)
+                val appended = when {
+                    QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L -> skipped
+                    newWork -> RunResult(0, true)
+                    else -> appendLeftovers(firestore, sqliteDb, businessId, authUid)
                 }
+                val t3 = SystemClock.elapsedRealtime()
+                // §7t timing only: no id, name, amount or code.
+                Log.i(TAG, "MATCH_RUN_TIMING matchMs=${t1 - t0} publishMs=${t2 - t1} appendMs=${t3 - t2} appendYield=$newWork")
+                val decided = matched.decided + published.saved + appended.decided
+                // §7t: the owner screen re-reads at once instead of waiting for a timer.
+                if (decided > 0) LedgerSignal.send(context)
                 RunResult(
-                    matched.decided + published.saved + appended.decided,
+                    decided,
                     matched.more || published.more || appended.more,
                     matched.failed || published.failed || appended.failed,
                     matched.reached || published.reached || appended.reached,
@@ -233,6 +251,7 @@ object PaymentMatchRunner {
             val taken = sqliteDb.getTakenRequestIds(businessId, authUid, phoneNow - LOOKBACK_MS)
             val decideNow = System.currentTimeMillis() + offset
             var appended = 0
+            var claimedSeen = 0
             var more = false
             for (o in open) {
                 val named = o.candidates.map { it.requestId }.toMutableSet()
@@ -245,14 +264,20 @@ object PaymentMatchRunner {
                         more = true
                         break
                     }
+                    // E6: a payment arrived meanwhile → stop here; the next pass continues.
+                    if (sqliteDb.hasUndecided(businessId, authUid, System.currentTimeMillis() - NEW_PAYMENT_MS)) {
+                        more = true
+                        break
+                    }
                     val c = OfferPlanner.Candidate(r.requestId, r.employeeId)
                     val result = OfferPublisher.appendCandidate(firestore, businessId, o.offerId, c, offset)
                     if (result.failed) {
                         Log.i(TAG, "OFFER_APPEND_DONE added=$appended stopped=true")
-                        return RunResult(appended, true, failed = true, reached = true)
+                        return RunResult(appended + claimedSeen, true, failed = true, reached = true)
                     }
                     if (result.offerStatus == OfferPlanner.STATUS_CLAIMED) {
-                        sqliteDb.markOfferClaimed(o.id)
+                        // §7t: counted as decided so the owner screen is signalled.
+                        if (sqliteDb.markOfferClaimed(o.id, result.claimedBy)) claimedSeen++
                         break
                     }
                     if (result.offerStatus != OfferPlanner.STATUS_OPEN || result.unsafe) break
@@ -265,7 +290,7 @@ object PaymentMatchRunner {
                 }
             }
             if (appended > 0) Log.i(TAG, "OFFER_APPEND_DONE added=$appended")
-            return RunResult(appended, more, reached = true)
+            return RunResult(appended + claimedSeen, more, reached = true)
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) return RunResult(0, true, failed = true)
             throw e

@@ -16,6 +16,20 @@ String? elapsedLabel(Map<String, dynamic> m, bool isAmharic) {
   return isAmharic ? '$d ቀን' : '$d d';
 }
 
+/// §7t (owner E3): "ከ5 ደቂቃ በፊት" — only for a payment still in progress
+/// (looking for a request / offered to an employee), never for old ones.
+String? agoLabel(Map<String, dynamic> m, bool isAmharic) {
+  final state = m['ownerState'];
+  if (state != 'checking' && state != 'sent') return null;
+  final dynamic dt = m['dateTime'];
+  if (dt is! DateTime) return null;
+  final int mins = DateTime.now().difference(dt).inMinutes;
+  if (mins < 1) return isAmharic ? 'አሁን' : 'just now';
+  if (mins < 60) return isAmharic ? 'ከ$mins ደቂቃ በፊት' : '$mins min ago';
+  final int h = mins ~/ 60;
+  return isAmharic ? 'ከ$h ሰዓት በፊት' : '$h h ago';
+}
+
 String formatAmountEtb(double amount) =>
     amount == amount.roundToDouble() ? amount.toStringAsFixed(0) : amount.toStringAsFixed(2);
 
@@ -24,7 +38,10 @@ class MessageCard extends StatelessWidget {
   final bool isAmharic;
   final VoidCallback onTap;
   final VoidCallback onForward;
-  final VoidCallback onIgnore; // ✅ ሰርዝ ሲነካ → ignored ይሆናል
+  final VoidCallback onIgnore; // kept for callers; the card has no "ሰርዝ" any more
+  /// §7u (owner 2026-11-04): [ዝለል] — shown only while the payment is still being
+  /// checked and not offered to an employee (message['canSkip']). One tap.
+  final VoidCallback? onSkip;
   final bool showCompactDate;
 
   const MessageCard({
@@ -34,12 +51,11 @@ class MessageCard extends StatelessWidget {
     required this.onTap,
     required this.onForward,
     required this.onIgnore,
+    this.onSkip,
     this.showCompactDate = false,
   });
 
-  bool get _isPending => message['status'] == 'pending';
-
-  /// Part C (D5b): the real Task 6 state from the local ledger, if present.
+  /// The real Task 6 state from the local ledger (empty = show no status line).
   String? get _stateLabel =>
       (isAmharic ? message['stateLabelAm'] : message['stateLabelEn']) as String?;
 
@@ -54,24 +70,14 @@ class MessageCard extends StatelessWidget {
     return '$date · $time';
   }
 
+  // One calm card for every state (owner 2026-11-04): only "confirmed" and
+  // "needs review" get a soft chip; the rest is quiet grey text or nothing.
   @override
   Widget build(BuildContext context) {
-    if (_isPending) return _buildPendingCard(context);
-    return _buildNormalCard();
-  }
-
-  // ─────────────────────────────────────────────────────────────
-  // Normal card  (forwarded / ignored)
-  // ─────────────────────────────────────────────────────────────
-  Widget _buildNormalCard() {
-    final String status = message['status'] as String;
     final String customerName = message['customerName'] as String;
     final double amount = message['amount'] as double;
     final String bank = message['bank'] as String;
     final String time = message['time'] as String;
-    final String employeeName = (message['employeeName'] as String?) ?? '';
-
-    final bool isForwarded = status == 'forwarded';
 
     return Material(
       color: AppColors.white,
@@ -96,12 +102,10 @@ class MessageCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ── Left: info ───────────────────────────────────────────────
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Customer name
                     Text(
                       customerName,
                       style: const TextStyle(
@@ -110,43 +114,11 @@ class MessageCard extends StatelessWidget {
                         color: AppColors.black,
                       ),
                     ),
-                    const SizedBox(height: 5),
-                    // Forwarded-to / not-forwarded label
-                    if (isForwarded && employeeName.isNotEmpty)
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.person_outline_rounded,
-                            size: 12,
-                            color: AppColors.greyDark,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            isAmharic
-                                ? 'ለ $employeeName ተልኳል'
-                                : 'Sent to $employeeName',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.greyDark,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    const SizedBox(height: 8),
-                    // Status chip
-                    _StatusChip(
-                      status: status,
-                      isAmharic: isAmharic,
-                      label: _stateLabel,
-                    ),
+                    _statusArea(),
                   ],
                 ),
               ),
               const SizedBox(width: 12),
-
-              // ── Right: amount + time + bank ──────────────────────────────
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -177,131 +149,103 @@ class MessageCard extends StatelessWidget {
     );
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // Pending card  — chip + "ሰርዝ" button
-  // ─────────────────────────────────────────────────────────────
-  Widget _buildPendingCard(BuildContext context) {
-    final String customerName = message['customerName'] as String;
-    final double amount = message['amount'] as double;
-    final String bank = message['bank'] as String;
-    final String time = message['time'] as String;
+  Widget _statusArea() {
+    final String? state = message['ownerState'] as String?;
+    final String label = _stateLabel ?? '';
+    if (state == null) {
+      // Not from the owner ledger: the old chip by status.
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: _StatusChip(status: (message['status'] as String?) ?? '', isAmharic: isAmharic),
+      );
+    }
+    if (label.isEmpty) return const SizedBox.shrink(); // e.g. no employee connected
 
-    return Material(
-      color: AppColors.pending.withValues(alpha: 0.05),
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: AppColors.pending.withValues(alpha: 0.30),
+    if (state == 'confirmed') {
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: _SoftChip(
+          text: label,
+          fg: AppColors.blue.withValues(alpha: 0.78),
+          bg: AppColors.blue.withValues(alpha: 0.06),
+        ),
+      );
+    }
+    if (state == 'review') {
+      // Soft, not alarming: the payment itself is fine, the owner just should look.
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: _SoftChip(
+          text: label,
+          fg: AppColors.pending.withValues(alpha: 0.9),
+          bg: AppColors.pending.withValues(alpha: 0.08),
+        ),
+      );
+    }
+
+    // checking / sent / noRequest: quiet grey line (no chip, no border).
+    final String? ago = agoLabel(message, isAmharic);
+    final bool canSkip = message['canSkip'] == true && onSkip != null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              ago == null ? label : '$label · $ago',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: AppColors.greyMedium,
+              ),
             ),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Left: info ───────────────────────────────────────────────
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Customer name
-                    Text(
-                      customerName,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14.5,
-                        color: AppColors.black,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // ✅ Pending chip: "looking for a request" or "for your review"
-                    _StatusChip(
-                      status: 'pending',
-                      isAmharic: isAmharic,
-                      label: _stateLabel,
-                    ),
-                    // Part C: the old "recorded on server" line is gone (no upload).
-                    if (elapsedLabel(message, isAmharic) != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        '${isAmharic ? 'ከገባ' : 'Received'} ${elapsedLabel(message, isAmharic)!}',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          color: AppColors.greyDark,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    // ✅ "ሰርዝ" button — ሲነካ ignored ይሆናል
-                    GestureDetector(
-                      onTap: onIgnore,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.greyBackground,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: AppColors.greyLight),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.close_rounded,
-                              size: 13,
-                              color: AppColors.greyDark,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              isAmharic ? 'ሰርዝ' : 'Dismiss',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.greyDark,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+          if (canSkip) ...[
+            const SizedBox(width: 8),
+            InkWell(
+              key: ValueKey('owner_skip_${message['id']}'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: onSkip,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                child: Text(
+                  isAmharic ? 'ዝለል' : 'Skip',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.greyDark,
+                    decoration: TextDecoration.underline,
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
-              // ── Right: amount + time + bank ──────────────────────────────
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    '${formatAmountEtb(amount)} ${isAmharic ? 'ብር' : 'ETB'}',
-                    style: const TextStyle(
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.black,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _dateTimeLabel(time),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.greyMedium,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  _BankBadge(bank: bank),
-                ],
-              ),
-            ],
-          ),
-        ),
+/// A soft, regular-weight chip (no bold, very light fill) for the two states that matter.
+class _SoftChip extends StatelessWidget {
+  final String text;
+  final Color fg;
+  final Color bg;
+  const _SoftChip({required this.text, required this.fg, required this.bg});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: fg),
       ),
     );
   }
@@ -389,14 +333,20 @@ class _StatusChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 11, color: fg),
-          const SizedBox(width: 4),
-          Text(
-            shown,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: fg,
+          // §7t: the owner labels carry their own sign (✅ ⏳ 🔍 ⚠️ 📥).
+          if (label == null || label!.isEmpty) ...[
+            Icon(icon, size: 11, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              shown,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
             ),
           ),
         ],

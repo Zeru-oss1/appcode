@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'ethiopian_date_formatter.dart';
 
 /// Per-day totals of INCOMING payments captured on this phone (local SQLite).
@@ -7,25 +9,30 @@ import 'ethiopian_date_formatter.dart';
 /// Money is kept as integer minor units (Rule 5). `double` is never used here.
 /// Part C (owner D5b + O98, 2026-11-03): counted by the real Task 6 state, not by
 /// the old server-upload status (payments are no longer uploaded).
+/// §7t (owner E2): confirmed = an employee confirmed it (claimed) ONLY; waiting =
+/// still looking for a request + offered to an employee; review = please check.
 class OwnerLedgerTotals {
   final int totalCount;
-  final int sentCount; // sent to an employee or confirmed by one
-  final int waitingCount; // still being checked, or waiting for the owner's review
-  final int noRequestCount; // no employee request took it (the owner's own income)
+  final int confirmedCount;
+  final int waitingCount;
+  final int reviewCount;
+  final int noRequestCount; // the owner's own income (no request took it)
   final int totalMinor;
 
   const OwnerLedgerTotals({
     required this.totalCount,
-    required this.sentCount,
+    required this.confirmedCount,
     required this.waitingCount,
+    required this.reviewCount,
     required this.noRequestCount,
     required this.totalMinor,
   });
 
   static const OwnerLedgerTotals empty = OwnerLedgerTotals(
     totalCount: 0,
-    sentCount: 0,
+    confirmedCount: 0,
     waitingCount: 0,
+    reviewCount: 0,
     noRequestCount: 0,
     totalMinor: 0,
   );
@@ -84,6 +91,8 @@ class OwnerLocalLedgerService {
     String? offerState,
     required bool young,
   }) {
+    // §7u: the owner pressed [ዝለል] — his own income at once, no 2-minute wait.
+    if (matchStatus == 'skipped') return OwnerPaymentState.noRequest;
     switch (offerState) {
       case 'claimed':
         return OwnerPaymentState.confirmed;
@@ -95,6 +104,7 @@ class OwnerLocalLedgerService {
       case 'overflow':
       case 'denied':
       case 'failed':
+      case 'expired': // §7t: nobody confirmed it in time (judged on server time)
         return OwnerPaymentState.review;
       case 'retry':
         return OwnerPaymentState.checking;
@@ -130,21 +140,211 @@ class OwnerLocalLedgerService {
     }
   }
 
-  /// Owner 2026-11-03: plain words that never look like "not received" and
-  /// never explain the inner checks (a cheater could learn from them).
-  static String stateLabel(OwnerPaymentState s, {required bool isAmharic}) {
+  /// Owner wording (2026-11-04): two things speak — "confirmed (by name)" and
+  /// "needs review" (both soft). Everything else is quiet grey text, or nothing
+  /// at all when no employee is connected (the top hint says it once). Never
+  /// "not received", never the inner reason (a cheater could learn from it).
+  /// An empty string = show no status line.
+  static String stateLabel(
+    OwnerPaymentState s, {
+    required bool isAmharic,
+    String? confirmedBy,
+    List<String> offeredTo = const [],
+    int employeeCount = 0,
+    bool? hasEmployee,
+  }) {
     switch (s) {
       case OwnerPaymentState.confirmed:
-        return isAmharic ? 'ሰራተኛው አረጋግጧል' : 'Confirmed by employee';
+        if (confirmedBy != null && confirmedBy.isNotEmpty) {
+          return isAmharic ? '✅ ተረጋግጧል · በ$confirmedBy' : '✅ Confirmed · by $confirmedBy';
+        }
+        return isAmharic ? '✅ ተረጋግጧል' : '✅ Confirmed';
       case OwnerPaymentState.sent:
-        return isAmharic ? 'ለሰራተኛ ተልኳል' : 'Sent to employee';
+        // Names only when they tell something: two employees in the shop. One employee: none.
+        if (employeeCount >= 2 && offeredTo.isNotEmpty) {
+          final names = offeredTo.join(isAmharic ? '፣ ' : ', ');
+          return isAmharic ? 'ጥያቄ በመፈተሽ ላይ ($names)' : 'Checking for a request ($names)';
+        }
+        return isAmharic ? 'ጥያቄ በመፈተሽ ላይ…' : 'Checking for a request…';
       case OwnerPaymentState.checking:
-        return isAmharic ? 'ገብቷል · በሂደት ላይ' : 'Received · in progress';
+        if (hasEmployee == false) return ''; // nothing to look for
+        return isAmharic ? 'ጥያቄ በመፈተሽ ላይ…' : 'Checking for a request…';
       case OwnerPaymentState.review:
-        return isAmharic ? 'ገብቷል · እርስዎ ይዩት' : 'Received · please check';
+        return isAmharic ? '⚠️ ግምገማ የሚፈልግ' : '⚠️ Needs review';
       case OwnerPaymentState.noRequest:
-        return isAmharic ? 'ገብቷል · ጥያቄ አልነበረም' : 'Received · no request';
+        if (hasEmployee == false) return '';
+        return isAmharic ? 'ያልተጋራ' : 'Not shared';
     }
+  }
+
+  /// §7u: [ዝለል] is offered only while a payment is still being checked and was
+  /// NOT offered to an employee yet, and only when the native skip would accept it
+  /// (NativePaymentDatabase.skipPaymentForOwner): offer_state empty and match
+  /// undecided / retry / none / late / ineligible. One tap, no question.
+  static bool canSkipRow({
+    String? matchStatus,
+    String? offerState,
+    required OwnerPaymentState state,
+    bool? hasEmployee,
+  }) {
+    if (state != OwnerPaymentState.checking) return false;
+    if (hasEmployee == false) return false;
+    if (offerState != null && offerState.isNotEmpty) return false;
+    switch (matchStatus) {
+      case null:
+      case 'retry':
+      case 'none':
+      case 'late':
+      case 'ineligible':
+        return true;
+    }
+    return false;
+  }
+
+  /// The owner pressed [ዝለል]: true = this payment left matching ("ያልተጋራ").
+  /// Fails closed (false) on any error; screens re-read on the change signal.
+  static Future<bool> skipPayment(String id) async {
+    if (id.isEmpty) return false;
+    try {
+      final dynamic ok = await _channel.invokeMethod('skipOwnerPayment', {'id': id});
+      // Re-read either way: a refused skip means the state changed meanwhile.
+      notifyChanged();
+      return ok == true;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] OWNER_SKIP_FAILED error=${e.runtimeType}');
+      return false;
+    }
+  }
+
+  // ── §7t employee names (owner E1 + point 3) ─────────────────────────────
+  // uid → name of this shop's employees, cached on the phone per business so
+  // names show at once (and with data off). Removed employees stay (history),
+  // bounded by [_maxNames]. Names never go to logs.
+  static const int _maxNames = 20;
+  static String _namesBusinessId = '';
+  static Map<String, String> _names = const {};
+  static bool? _hasEmployee; // null = not known yet (no banner, neutral label)
+
+  static bool? get hasConnectedEmployee => _hasEmployee;
+  // How many employees are connected right now (this session; 0 until the list arrives).
+  static int _connectedCount = 0;
+
+  static String? employeeName(String uid) {
+    final n = _names[uid];
+    return (n == null || n.trim().isEmpty) ? null : n.trim();
+  }
+
+  static String _namesKey(String businessId) => 'owner_employee_names_v1_$businessId';
+  static String _hasKey(String businessId) => 'owner_has_employee_v1_$businessId';
+
+  /// Loads the cached names of [businessId] (call when the owner screen opens).
+  static Future<void> loadEmployeeCache(String businessId) async {
+    final b = businessId.trim();
+    if (b.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_namesKey(b));
+      final decoded = raw == null ? null : jsonDecode(raw);
+      final names = <String, String>{};
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (k is String && v is String) names[k] = v;
+        });
+      }
+      _namesBusinessId = b;
+      _names = names;
+      _hasEmployee = prefs.getBool(_hasKey(b));
+      notifyChanged();
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] EMPLOYEE_CACHE_LOAD_FAILED error=${e.runtimeType}');
+    }
+  }
+
+  /// The live employee list arrived (owner_main_screen): remember names and
+  /// whether any employee is connected; screens re-read when it changed.
+  static Future<void> setEmployees(
+    String businessId,
+    List<Map<String, dynamic>> employees,
+  ) async {
+    final b = businessId.trim();
+    if (b.isEmpty) return;
+    final names = <String, String>{if (_namesBusinessId == b) ..._names};
+    var connected = false;
+    var count = 0;
+    for (final e in employees) {
+      if (e['status'] != 'accepted') continue;
+      connected = true;
+      count++;
+      final id = e['id'];
+      final name = e['name'];
+      if (id is String && id.isNotEmpty && name is String && name.trim().isNotEmpty) {
+        names.remove(id); // re-insert = most recent last
+        names[id] = name.trim();
+      }
+    }
+    while (names.length > _maxNames) {
+      names.remove(names.keys.first);
+    }
+    final changed = _namesBusinessId != b ||
+        _hasEmployee != connected ||
+        jsonEncode(names) != jsonEncode(_names);
+    _namesBusinessId = b;
+    _names = names;
+    _hasEmployee = connected;
+    final bool countChanged = _connectedCount != count;
+    _connectedCount = count;
+    if (!changed && !countChanged) return;
+    if (!changed) {
+      notifyChanged();
+      return;
+    }
+    notifyChanged();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_namesKey(b), jsonEncode(names));
+      await prefs.setBool(_hasKey(b), connected);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] EMPLOYEE_CACHE_SAVE_FAILED error=${e.runtimeType}');
+    }
+  }
+
+  /// Sign-out / account switch: forget the in-memory names (prefs stay per shop).
+  static void clearEmployeeNames() {
+    _namesBusinessId = '';
+    _names = const {};
+    _hasEmployee = null;
+    _connectedCount = 0;
+  }
+
+  /// Employee uids the payment was offered to, from native match_candidates
+  /// ("requestId:employeeUid,…"; OfferPlanner.encodeCandidates). Order kept.
+  static List<String> candidateEmployees(String? encoded) {
+    final out = <String>[];
+    for (final part in (encoded ?? '').split(',')) {
+      final bits = part.split(':');
+      if (bits.length == 2 && bits[1].trim().isNotEmpty && !out.contains(bits[1].trim())) {
+        out.add(bits[1].trim());
+      }
+    }
+    return out;
+  }
+
+  /// §7t point 2 (owner): when the earliest "looking for a request" row turns
+  /// "no request" (2 minutes after capture), or null — one timer, not a loop.
+  static Duration? nextCheckingFlip(List<Map<String, dynamic>> rows, DateTime now) {
+    Duration? best;
+    for (final m in rows) {
+      if (m['ownerState'] != OwnerPaymentState.checking.name || m['young'] != true) continue;
+      final at = m['capturedAtMs'];
+      if (at is! int) continue;
+      final left = DateTime.fromMillisecondsSinceEpoch(at).add(checkingWindow).difference(now);
+      final d = left.isNegative ? Duration.zero : left;
+      if (best == null || d < best) best = d;
+    }
+    return best;
   }
 
   /// Session-only "dismissed" ids (UI hint only; money is still counted).
@@ -209,7 +409,7 @@ class OwnerLocalLedgerService {
       // ignore: avoid_print
       print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=todayTotals groups=${raw.length}');
 
-      int sent = 0, waiting = 0, noRequest = 0, minor = 0;
+      int confirmed = 0, waiting = 0, review = 0, noRequest = 0, minor = 0;
       for (final item in raw) {
         final row = Map<String, dynamic>.from(item as Map);
         final int count = (row['item_count'] as num?)?.toInt() ?? 0;
@@ -220,21 +420,27 @@ class OwnerLocalLedgerService {
           offerState: row['offer_state'] as String?,
           young: ((row['young'] as num?)?.toInt() ?? 0) == 1,
         );
-        switch (uiStatusOf(state)) {
-          case 'forwarded':
-            sent += count;
+        switch (state) {
+          case OwnerPaymentState.confirmed:
+            confirmed += count;
             break;
-          case 'notforwarded':
+          case OwnerPaymentState.sent:
+          case OwnerPaymentState.checking:
+            waiting += count;
+            break;
+          case OwnerPaymentState.review:
+            review += count;
+            break;
+          case OwnerPaymentState.noRequest:
             noRequest += count;
             break;
-          default:
-            waiting += count;
         }
       }
       return OwnerLedgerTotals(
-        totalCount: sent + waiting + noRequest,
-        sentCount: sent,
+        totalCount: confirmed + waiting + review + noRequest,
+        confirmedCount: confirmed,
         waitingCount: waiting,
+        reviewCount: review,
         noRequestCount: noRequest,
         totalMinor: minor,
       );
@@ -300,6 +506,35 @@ class OwnerLocalLedgerService {
     final String uiStatus =
         ignoredIds.contains(id) ? 'ignored' : uiStatusOf(state);
 
+    // §7t: who it was offered to / who confirmed it (names from the local cache).
+    final List<String> offeredNames = [
+      for (final uid in candidateEmployees(row['match_candidates'] as String?))
+        employeeName(uid) ?? '',
+    ].where((n) => n.isNotEmpty).toList();
+    final String? claimedUid = row['offer_claimed_by'] as String?;
+    final String? confirmedBy = claimedUid == null
+        ? null
+        : employeeName(claimedUid);
+    String label(bool am) => stateLabel(
+      state,
+      isAmharic: am,
+      confirmedBy: confirmedBy,
+      offeredTo: offeredNames,
+      employeeCount: _connectedCount,
+      hasEmployee: _hasEmployee,
+    );
+    final String employeeShown = state == OwnerPaymentState.confirmed
+        ? (confirmedBy ?? '')
+        : '';
+    final bool canSkip =
+        !ignoredIds.contains(id) &&
+        canSkipRow(
+          matchStatus: row['match_status'] as String?,
+          offerState: row['offer_state'] as String?,
+          state: state,
+          hasEmployee: _hasEmployee,
+        );
+
     return {
       'id': id,
       'customerName': (row['sender_name'] as String?) ?? '',
@@ -312,9 +547,12 @@ class OwnerLocalLedgerService {
           : (provider.contains('cbe') ? 'CBE' : provider),
       'status': uiStatus,
       'ownerState': state.name,
-      'stateLabelAm': stateLabel(state, isAmharic: true),
-      'stateLabelEn': stateLabel(state, isAmharic: false),
-      'employeeName': '',
+      'stateLabelAm': label(true),
+      'stateLabelEn': label(false),
+      'young': young,
+      'canSkip': canSkip,
+      'capturedAtMs': capturedMs,
+      'employeeName': employeeShown,
       'time': dt != null ? _formatTime(dt) : '',
       'dateTime': dt,
       'dateLabelAm': labelAm,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/core/app_colors.dart';
-import 'message_card.dart' show elapsedLabel;
+import 'message_card.dart' show elapsedLabel, agoLabel;
 
 class MessageDetailSheet extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -166,8 +166,16 @@ class MessageDetailSheet extends StatelessWidget {
   }
 
   // Employee empty is fine when nobody asked: pending -> waiting; after the
-  // window -> no request.
+  // window -> no request. §7t: confirmed / offered without a known name.
   String _employeeFallback() {
+    switch (message['ownerState']) {
+      case 'confirmed':
+        return isAmharic ? 'ሰራተኛ' : 'Employee';
+      case 'sent':
+      case 'review':
+      case 'noRequest':
+        return '—';
+    }
     switch (message['status']) {
       case 'pending':
         return isAmharic ? 'በመጠባበቅ ላይ' : 'Waiting';
@@ -182,9 +190,15 @@ class MessageDetailSheet extends StatelessWidget {
     // Part C (D5b): the real Task 6 state from the local ledger, when present.
     final Object? state =
         isAmharic ? message['stateLabelAm'] : message['stateLabelEn'];
+    // Empty label (no employee connected): plain "income recorded".
+    if (message['ownerState'] != null &&
+        (state is! String || state.isEmpty) &&
+        message['status'] != 'ignored') {
+      return isAmharic ? 'ገቢ ተመዝግቧል' : 'Income recorded';
+    }
     if (state is String && state.isNotEmpty && message['status'] != 'ignored') {
-      final String? el =
-          message['status'] == 'pending' ? elapsedLabel(message, isAmharic) : null;
+      // §7t (owner E3): "ከX ደቂቃ በፊት" only while still in progress.
+      final String? el = agoLabel(message, isAmharic);
       return el == null ? state : '$state · $el';
     }
     switch (message['status']) {
