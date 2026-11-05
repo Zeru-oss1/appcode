@@ -85,6 +85,13 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         // window and every candidate request's life are over, judged on server time) → owner review.
         // Local only; the server offer stays "open" but the rules refuse any later claim.
         const val OFFER_EXPIRED = "expired"
+        // §8a (owner 2026-11-04): the employee sent it back ([❌ የእኔ አይደለም], server
+        // owner_review + reviewReason not_mine). Local only, so the owner's detail sheet can
+        // say "reached the employee, not confirmed"; counted exactly like OFFER_REVIEW.
+        const val OFFER_NOT_MINE = "not_mine"
+        // §8a (owner 2026-11-05): no longer confirmable AND a candidate request used its
+        // last (3rd) entry without being confirmed. Local only → owner review (detail sheet).
+        const val OFFER_WRONG_DIGITS = "wrong_digits"
 
         // v6 (2026-10-25). v5's "matched"/"suggested" were never written on a device; any such
         // row is simply final, like every non-null status except RETRY.
@@ -370,6 +377,8 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         authUid: String,
         sourceEventTimeMs: Long
     ): String? {
+        // O104 (§8a): an old/edited copy is SUSPECT from the first moment, offline too.
+        val suspectAtCapture = isSuspectAtCapture(result, authUid, sourceEventTimeMs)
         val id = generateDeterministicId(
             providerId = result.providerId,
             transactionId = result.transactionId,
@@ -394,6 +403,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 put(COL_ID, id)
                 put(COL_BUSINESS_ID, businessId)
                 put(COL_AUTH_UID, authUid) // FIX: Store auth_uid for verification
+                if (suspectAtCapture) put(COL_MATCH_STATUS, MATCH_SUSPECT)
                 put(COL_PROVIDER, result.providerId)
                 put(COL_STATUS, result.status.name)
                 put(COL_AMOUNT, result.amountMinor)
@@ -430,6 +440,30 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             db.endTransaction()
         }
     }
+
+    /**
+     * O104 (§8a): bank date/time vs arrival, judged at capture without any network. Arrival is
+     * put on the server clock with the matcher's cached sample, else the phone clock is used only
+     * when it is network-set (automatic time) — a hand-set wrong clock must not mark real
+     * payments suspect for good. Clock unknown → false: the matcher still judges it online
+     * (unchanged second check). Never throws: the payment is stored either way (Rule 6).
+     */
+    private fun isSuspectAtCapture(result: NativePaymentParser.ParseResult, authUid: String, arrivalPhoneMs: Long): Boolean {
+        return try {
+            if (result.status != NativePaymentParser.ParseStatus.PARSED) return false
+            val offset = PaymentMatchRunner.cachedServerOffsetMs(authUid)
+                ?: if (BankEventTime.phoneClockUsable(phoneClockIsNetworkTime(), System.currentTimeMillis())) 0L else null
+            BankEventTime.suspectAtCapture(
+                arrivalPhoneMs, offset, result.bankTimeMs, PaymentMatcher.bankForProvider(result.providerId) ?: "",
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "CAPTURE_TIME_CHECK_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun phoneClockIsNetworkTime(): Boolean =
+        android.provider.Settings.Global.getInt(context.contentResolver, android.provider.Settings.Global.AUTO_TIME, 0) == 1
 
     /** @deprecated Use insertPaymentEventWithAuth for dual-key security */
     @Deprecated("Use insertPaymentEventWithAuth")
@@ -663,10 +697,11 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             readableDatabase.rawQuery(
                 "SELECT COUNT(*) FROM $TABLE_EVENTS WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND " +
                     "$COL_SOURCE_TIME >= ? AND ($COL_MATCH_STATUS IN (?, ?, ?) OR " +
-                    "$COL_OFFER_STATE IN (?, ?, ?, ?, ?, ?))",
+                    "$COL_OFFER_STATE IN (?, ?, ?, ?, ?, ?, ?, ?))",
                 arrayOf(
                     businessId, authUid, sinceMs.toString(), MATCH_LATE, MATCH_CONFLICT, MATCH_SUSPECT,
-                    OFFER_LATE, OFFER_REVIEW, OFFER_DENIED, OFFER_FAILED, OFFER_OVERFLOW, OFFER_NO_CODE,
+                    OFFER_LATE, OFFER_REVIEW, OFFER_NOT_MINE, OFFER_WRONG_DIGITS, OFFER_DENIED, OFFER_FAILED,
+                    OFFER_OVERFLOW, OFFER_NO_CODE,
                 )
             ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
         } catch (e: Exception) {
@@ -763,11 +798,13 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
 
     /**
      * §7t: the server state of an OPEN offer as the owner phone last read it — CLAIMED (with the
-     * employee uid), REVIEW or EXPIRED. Only an OPEN row changes (one statement, race-safe with
-     * O91 appends); true = this call changed it.
+     * employee uid), REVIEW, NOT_MINE (§8a), EXPIRED or WRONG_DIGITS (§8a). Only an OPEN row
+     * changes (one statement, race-safe with O91 appends); true = this call changed it.
      */
     fun saveOfferStatus(id: String, state: String, claimedBy: String?): Boolean {
-        if (state != OFFER_CLAIMED && state != OFFER_REVIEW && state != OFFER_EXPIRED) return false
+        if (state != OFFER_CLAIMED && state != OFFER_REVIEW && state != OFFER_NOT_MINE &&
+            state != OFFER_EXPIRED && state != OFFER_WRONG_DIGITS
+        ) return false
         return try {
             writableDatabase.update(
                 TABLE_EVENTS,

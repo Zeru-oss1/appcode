@@ -160,7 +160,9 @@ class MessageCard extends StatelessWidget {
         child: _StatusChip(status: (message['status'] as String?) ?? '', isAmharic: isAmharic),
       );
     }
-    if (label.isEmpty) return const SizedBox.shrink(); // e.g. no employee connected
+    // §8a: "checking" has no text any more, but its [ዝለል] button must stay.
+    final bool canSkip = message['canSkip'] == true && onSkip != null;
+    if (label.isEmpty && !canSkip) return const SizedBox.shrink(); // e.g. no employee connected
 
     if (state == 'confirmed') {
       return Padding(
@@ -186,7 +188,6 @@ class MessageCard extends StatelessWidget {
 
     // checking / sent / noRequest: quiet grey text; [ዝለል] is a real button.
     final String? ago = agoLabel(message, isAmharic);
-    final bool canSkip = message['canSkip'] == true && onSkip != null;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
@@ -194,7 +195,7 @@ class MessageCard extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              ago == null ? label : '$label · $ago',
+              label.isEmpty ? '' : (ago == null ? label : '$label · $ago'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -243,7 +244,7 @@ class _SkipButton extends StatelessWidget {
               const Icon(Icons.skip_next_rounded, size: 16, color: AppColors.blue),
               const SizedBox(width: 3),
               Text(
-                isAmharic ? 'ዝለል' : 'Skip',
+                isAmharic ? 'አቋርጥ' : 'Stop', // §8a (owner): was "ዝለል"
                 style: const TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w600,
@@ -281,11 +282,11 @@ Future<void> skipPaymentWithFeedback(
           content: Text(
             ok
                 ? (isAmharic
-                    ? 'ተዘሏል፤ ለሰራተኛ አይላክም። በዛሬው ገቢ ውስጥ ይቆጠራል።'
-                    : 'Skipped: it will not go to an employee. It stays in today\'s income.')
+                    ? 'ተቋርጧል፤ ለሰራተኛ አይላክም። በዛሬው ገቢ ውስጥ ይቆጠራል።'
+                    : 'Stopped: it will not go to an employee. It stays in today\'s income.')
                 : (isAmharic
-                    ? 'መዝለል አልተቻለም፤ ክፍያው ለሰራተኛ ቀርቦ ሊሆን ይችላል።'
-                    : 'Could not skip: the payment may already be offered to an employee.'),
+                    ? 'ማቋረጥ አልተቻለም፤ ክፍያው ለሰራተኛ ቀርቦ ሊሆን ይችላል።'
+                    : 'Could not stop: the payment may already be offered to an employee.'),
           ),
         ),
       );

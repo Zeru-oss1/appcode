@@ -17,7 +17,7 @@ object OfferPlanner {
      */
     const val VERIFY_WINDOW_MS = 10L * 60_000L
 
-    // An offer can be claimed at most until paidAt + 2 + 15 + 2 min (request) and then for
+    // An offer can be claimed at most until paidAt + 3 (§8b) + 15 + 2 min (request) and then for
     // VERIFY_WINDOW_MS after it was published (published at the latest at request end + grace);
     // 1 min margin. Index entries live this long, so a still-verifiable offer always competes.
     const val WINDOW_MS = PaymentMatcher.MAX_LIFE_MS + PaymentMatcher.GRACE_BEFORE_REQUEST_MS +

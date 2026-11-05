@@ -23,7 +23,8 @@ void main() {
 
     test('owner review states', () {
       // §7t: 'expired' = nobody confirmed it in time (owner phone, server time).
-      for (final o in ['owner_review', 'no_code', 'overflow', 'denied', 'failed', 'expired']) {
+      // §8a: 'not_mine' = the employee sent it back (local state, owner phone).
+      for (final o in ['owner_review', 'not_mine', 'wrong_digits', 'no_code', 'overflow', 'denied', 'failed', 'expired']) {
         expect(s('last_four', o), OwnerPaymentState.review, reason: o);
       }
       expect(s('conflict', null), OwnerPaymentState.review);
@@ -106,11 +107,30 @@ void main() {
     });
 
     test('checking / review / not shared; no status line when no employee', () {
+      // §8b (owner phone test): the checking text is back beside [አቋርጥ].
       expect(am(OwnerPaymentState.checking), 'ጥያቄ በመፈተሽ ላይ…');
+      expect(am(OwnerPaymentState.checking, has: true), 'ጥያቄ በመፈተሽ ላይ…');
       expect(am(OwnerPaymentState.review), '⚠️ ግምገማ የሚፈልግ');
-      expect(am(OwnerPaymentState.noRequest), 'ያልተጋራ');
-      expect(am(OwnerPaymentState.noRequest, has: true), 'ያልተጋራ');
+      // §8b: no request found says so; stopped by the owner stays plain "not shared".
+      expect(am(OwnerPaymentState.noRequest), 'ያልተጋራ · ጥያቄ ያልተገኘለት');
+      expect(am(OwnerPaymentState.noRequest, has: true), 'ያልተጋራ · ጥያቄ ያልተገኘለት');
+      expect(
+        OwnerLocalLedgerService.stateLabel(OwnerPaymentState.noRequest, isAmharic: true, skipped: true),
+        'ያልተጋራ',
+      );
+      expect(
+        OwnerLocalLedgerService.stateLabel(OwnerPaymentState.noRequest, isAmharic: false),
+        'Not shared · no request found',
+      );
+      expect(
+        OwnerLocalLedgerService.stateLabel(OwnerPaymentState.noRequest, isAmharic: false, skipped: true),
+        'Not shared',
+      );
       expect(am(OwnerPaymentState.noRequest, has: false), '');
+      expect(
+        OwnerLocalLedgerService.stateLabel(OwnerPaymentState.noRequest, isAmharic: true, hasEmployee: false, skipped: true),
+        '',
+      );
       expect(am(OwnerPaymentState.checking, has: false), '');
     });
   });
@@ -212,8 +232,8 @@ void main() {
     );
   });
 
-  test('checking window = PaymentMatcher.GRACE_BEFORE_REQUEST_MS (2 min)', () {
-    expect(OwnerLocalLedgerService.checkingWindow, const Duration(minutes: 2));
+  test('checking window = PaymentMatcher.GRACE_BEFORE_REQUEST_MS (3 min, §8b)', () {
+    expect(OwnerLocalLedgerService.checkingWindow, const Duration(minutes: 3));
   });
 
   group('O92 (owner D6): ❌ የእኔ አይደለም asks once', () {

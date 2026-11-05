@@ -113,7 +113,7 @@ class OfferPlannerTest {
     }
 
     @Test fun paymentOutsideRequestWindowIsLate() {
-        assertEquals(Outcome.LATE, plan(new = offer(paidAt = t0 - 2 * min - 1)).outcome)
+        assertEquals(Outcome.LATE, plan(new = offer(paidAt = t0 - 3 * min - 1)).outcome) // §8b: 3 min grace
         assertEquals(Outcome.LATE, plan(new = offer(paidAt = t0 + 5 * min + 1), now = t0 + 6 * min).outcome)
     }
 

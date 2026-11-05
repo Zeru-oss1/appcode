@@ -55,6 +55,21 @@ object BankEventTime {
         return if (bank in BANKS_WITH_TIME) PaymentTime.Suspect else PaymentTime.Known(arrivalServerMs)
     }
 
+    /**
+     * O104 (§8a): the same rule at capture, before any network. [offsetMs] = server − phone
+     * clock; null = the clock cannot be trusted → false (the matcher judges it online later).
+     */
+    fun suspectAtCapture(arrivalPhoneMs: Long, offsetMs: Long?, bankTimeMs: Long?, bank: String): Boolean =
+        offsetMs != null && paymentTime(arrivalPhoneMs + offsetMs, bankTimeMs, bank) == PaymentTime.Suspect
+
+    // A phone clock before this (2026-01-01 UTC) was reset (e.g. after a dead battery), even
+    // with automatic time on, until the network sets it again.
+    const val MIN_PLAUSIBLE_PHONE_MS = 1_767_225_600_000L
+
+    /** §8a (review R3): the phone clock may stand in for server time at capture. Pure. */
+    fun phoneClockUsable(autoTimeOn: Boolean, phoneNowMs: Long): Boolean =
+        autoTimeOn && phoneNowMs >= MIN_PLAUSIBLE_PHONE_MS
+
     /** Telebirr SMS time (English or Amharic) in server ms, or null when absent/invalid. */
     fun telebirrMs(text: String): Long? = parse(TELEBIRR_EN, text) ?: parse(TELEBIRR_AM, text)
 

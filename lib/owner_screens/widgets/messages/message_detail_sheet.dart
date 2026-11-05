@@ -188,8 +188,15 @@ class MessageDetailSheet extends StatelessWidget {
 
   String _statusText() {
     // Part C (D5b): the real Task 6 state from the local ledger, when present.
-    final Object? state =
+    Object? state =
         isAmharic ? message['stateLabelAm'] : message['stateLabelEn'];
+    // §8a: only this sheet names the review reason (daily limit / reached the
+    // employee); the card keeps the short "needs review".
+    if (message['ownerState'] == 'review') {
+      final Object? detail =
+          isAmharic ? message['reviewDetailAm'] : message['reviewDetailEn'];
+      if (detail is String && detail.isNotEmpty) state = detail;
+    }
     // Empty label (no employee connected): plain "income recorded".
     if (message['ownerState'] != null &&
         (state is! String || state.isEmpty) &&

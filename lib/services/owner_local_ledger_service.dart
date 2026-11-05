@@ -32,6 +32,8 @@ class DailyChange {
   }
 }
 
+/// O93 (§8a): a `suspect` payment (bank date/time does not fit its arrival) is in
+/// [reviewCount] but NOT in [totalCount] / [totalMinor] — today's income.
 class OwnerLedgerTotals {
   final int totalCount;
   final int confirmedCount;
@@ -100,7 +102,7 @@ class OwnerLocalLedgerService {
   /// an unmatched payment shows "checking" this long. = PaymentMatcher
   /// .GRACE_BEFORE_REQUEST_MS (Kotlin) = the `young` flag of getOwnerTotals.
   /// Replaces the old 30-minute pendingWindowMinutes (O77).
-  static const Duration checkingWindow = Duration(minutes: 2);
+  static const Duration checkingWindow = Duration(minutes: 3); // §8b (owner): was 2
 
   /// The owner state of one payment from its native SQLite columns
   /// (match_status, offer_state; NativePaymentDatabase MATCH_* / OFFER_*).
@@ -121,6 +123,8 @@ class OwnerLocalLedgerService {
       case 'published':
         return OwnerPaymentState.sent;
       case 'owner_review':
+      case 'not_mine': // §8a: the employee sent it back
+      case 'wrong_digits': // §8a: tries used up, nobody confirmed it
       case 'no_code':
       case 'overflow':
       case 'denied':
@@ -173,6 +177,7 @@ class OwnerLocalLedgerService {
     List<String> offeredTo = const [],
     int employeeCount = 0,
     bool? hasEmployee,
+    bool skipped = false,
   }) {
     switch (s) {
       case OwnerPaymentState.confirmed:
@@ -194,15 +199,43 @@ class OwnerLocalLedgerService {
             ? '⏳ ለሰራተኛ ቀርቧል · ማረጋገጫ በመጠበቅ ላይ'
             : '⏳ Offered to employee · waiting for confirmation';
       case OwnerPaymentState.checking:
-        if (hasEmployee == false) return ''; // nothing to look for
+        // §8b (owner phone test): the text is back so [አቋርጥ] beside it makes sense.
+        if (hasEmployee == false) return '';
         return isAmharic ? 'ጥያቄ በመፈተሽ ላይ…' : 'Checking for a request…';
       case OwnerPaymentState.review:
         return isAmharic ? '⚠️ ግምገማ የሚፈልግ' : '⚠️ Needs review';
       case OwnerPaymentState.noRequest:
         if (hasEmployee == false) return '';
-        return isAmharic ? 'ያልተጋራ' : 'Not shared';
+        // §8b: stopped by the owner ([አቋርጥ]) stays plain "not shared".
+        if (skipped) return isAmharic ? 'ያልተጋራ' : 'Not shared';
+        return isAmharic ? 'ያልተጋራ · ጥያቄ ያልተገኘለት' : 'Not shared · no request found';
     }
   }
+
+  /// §8a (owner 2026-11-04): the review line of the DETAIL sheet only (the card
+  /// keeps [stateLabel]). Exactly three reasons are named; every other review
+  /// reason (equal code, ambiguous, suspect date/time, no code, overflow,
+  /// failed…) stays "needs review" so the inner rules are not shown.
+  static String reviewDetailLabel({String? offerState, required bool isAmharic}) {
+    switch (offerState) {
+      case 'denied': // rules refused the publish (the 20/50 daily offer limit)
+        return isAmharic ? '⚠️ የቀን ገደብ አልቋል' : '⚠️ Daily limit reached';
+      case 'wrong_digits': // §8a: the employee used all entries, none confirmed it
+        return isAmharic
+            ? '⚠️ በተሳሳተ ዲጂት ክፍያውን ለማረጋገጥ ተደጋግሞ ተሞክሯል'
+            : '⚠️ Repeated wrong digits entered to verify payment';
+      case 'not_mine': // employee: [❌ የእኔ አይደለም]
+      case 'expired': // nobody confirmed it in time
+        return isAmharic
+            ? '⚠️ ለሰራተኛ ደርሶ አልተረጋገጠም'
+            : '⚠️ Reached employee but not confirmed';
+    }
+    return isAmharic ? '⚠️ ግምገማ የሚፈልግ' : '⚠️ Needs review';
+  }
+
+  /// O93: false = this payment is NOT added to today's income (count + birr);
+  /// it still counts as "review" and stays in the list (Rule 6).
+  static bool countsAsIncome(String? matchStatus) => matchStatus != 'suspect';
 
   /// §7u: [ዝለል] is offered only while a payment is still being checked and was
   /// NOT offered to an employee yet, and only when the native skip would accept it
@@ -430,7 +463,10 @@ class OwnerLocalLedgerService {
       if (raw is! List) return null;
       int count = 0;
       for (final item in raw) {
-        count += ((item as Map)['item_count'] as num?)?.toInt() ?? 0;
+        final row = item as Map;
+        // O93 (§8a): same rule as today's total, so the comparison is fair.
+        if (!countsAsIncome(row['match_status'] as String?)) continue;
+        count += (row['item_count'] as num?)?.toInt() ?? 0;
       }
       return count;
     } catch (e) {
@@ -461,11 +497,17 @@ class OwnerLocalLedgerService {
       print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=todayTotals groups=${raw.length}');
 
       int confirmed = 0, waiting = 0, review = 0, noRequest = 0, minor = 0;
+      int notIncome = 0;
       for (final item in raw) {
         final row = Map<String, dynamic>.from(item as Map);
         final int count = (row['item_count'] as num?)?.toInt() ?? 0;
         final int sum = (row['sum_minor'] as num?)?.toInt() ?? 0;
-        minor += sum;
+        // Native groups by match_status, so a suspect group is exactly its rows.
+        if (countsAsIncome(row['match_status'] as String?)) {
+          minor += sum;
+        } else {
+          notIncome += count;
+        }
         final state = ownerStateOf(
           matchStatus: row['match_status'] as String?,
           offerState: row['offer_state'] as String?,
@@ -488,7 +530,7 @@ class OwnerLocalLedgerService {
         }
       }
       return OwnerLedgerTotals(
-        totalCount: confirmed + waiting + review + noRequest,
+        totalCount: confirmed + waiting + review + noRequest - notIncome,
         confirmedCount: confirmed,
         waitingCount: waiting,
         reviewCount: review,
@@ -573,7 +615,11 @@ class OwnerLocalLedgerService {
       offeredTo: offeredNames,
       employeeCount: _connectedCount,
       hasEmployee: _hasEmployee,
+      skipped: row['match_status'] == 'skipped',
     );
+    String reviewDetail(bool am) => state == OwnerPaymentState.review
+        ? reviewDetailLabel(offerState: row['offer_state'] as String?, isAmharic: am)
+        : '';
     final String employeeShown = state == OwnerPaymentState.confirmed
         ? (confirmedBy ?? '')
         : '';
@@ -600,6 +646,8 @@ class OwnerLocalLedgerService {
       'ownerState': state.name,
       'stateLabelAm': label(true),
       'stateLabelEn': label(false),
+      'reviewDetailAm': reviewDetail(true),
+      'reviewDetailEn': reviewDetail(false),
       'young': young,
       'canSkip': canSkip,
       'capturedAtMs': capturedMs,

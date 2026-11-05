@@ -46,8 +46,10 @@ class PaymentMatcherTest {
 
     @Test fun windowEdgesWithoutExtension() {
         val r = listOf(req("r1"))
-        assertEquals(Outcome.ONE_TAP, one(pay(at = t0 - 2 * min), r).outcome)
-        assertEquals(Outcome.NO_CANDIDATE, one(pay(at = t0 - 2 * min - 1), r).outcome)
+        // §8b: the grace before a request is 3 min.
+        assertEquals(3 * min, PaymentMatcher.GRACE_BEFORE_REQUEST_MS)
+        assertEquals(Outcome.ONE_TAP, one(pay(at = t0 - 3 * min), r).outcome)
+        assertEquals(Outcome.NO_CANDIDATE, one(pay(at = t0 - 3 * min - 1), r).outcome)
         assertEquals(Outcome.ONE_TAP, one(pay(at = t0 + 5 * min), r).outcome)
         // Just after expiry: waits while the [+5] decision is open; afterwards not a fit.
         assertEquals(Outcome.AWAIT_EXTENSION, one(pay(at = t0 + 5 * min + 1), r).outcome)
@@ -381,7 +383,7 @@ class PaymentMatcherTest {
 
     @Test fun noCandidateRecheckStepsAreIncreasingAndInsideTheBoundOfTheOldSingleRecheck() {
         val steps = PaymentMatcher.NO_CANDIDATE_RECHECKS_MS
-        assertEquals(14, steps.size)
+        assertEquals(15, steps.size) // §8b: +135 s
         assertEquals(3_000L, steps.first())
         for (i in 1 until 10) assertEquals(3_000L, steps[i] - steps[i - 1])
         for (i in 1 until steps.size) assertTrue(steps[i] - steps[i - 1] > PaymentMatcher.RECHECK_STEP_TOLERANCE_MS)

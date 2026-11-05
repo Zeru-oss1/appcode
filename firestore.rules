@@ -802,7 +802,7 @@ service cloud.firestore {
 
       // Owner 2026-11-03 (part 2, O91): the owner phone may add ONE request to a still OPEN
       // offer when that request would have been named had it existed at publish time —
-      // pending, live, same amount + bank, made at most 2 min after the payment (paidAt within
+      // pending, live, same amount + bank, made at most 3 min after the payment (§8b; paidAt within
       // its window), no entry typed yet, its employee still active in this shop. Nothing else
       // changes except: ONE_TAP → LAST_FOUR with the name removed (2 requests are never a
       // name-only check) and showNames switched on (never off). Employees can never do this.
@@ -831,7 +831,7 @@ service cloud.firestore {
         return req.status == 'pending' &&
                req.amountMinor == o.amountMinor && req.bank == o.bank &&
                requestLive(req) &&
-               o.paidAt >= req.createdAt - duration.value(2, 'm') &&
+               o.paidAt >= req.createdAt - duration.value(3, 'm') &&
                o.paidAt <= req.createdAt + duration.value(5 * (1 + req.get('extensions', 0)), 'm') &&
                !('attempt1' in req) &&
                d.candidateEmployeeIds == (req.employeeId in o.candidateEmployeeIds

@@ -543,6 +543,12 @@ object PaymentMatchRunner {
      * F3: reused for [CLOCK_CACHE_MS] as a (server ms, elapsedRealtime) pair, so a phone-clock
      * change in between cannot skew it; the offset itself is always taken against the clock NOW.
      */
+    /** O104: the cached server offset only (no network, never waits), or null. */
+    internal fun cachedServerOffsetMs(authUid: String): Long? {
+        val cached = clockSample?.serverNowMs(authUid, SystemClock.elapsedRealtime(), CLOCK_CACHE_MS) ?: return null
+        return cached - System.currentTimeMillis()
+    }
+
     internal suspend fun serverOffsetMs(authUid: String): Long? {
         return try {
             val user = FirebaseAuth.getInstance().currentUser ?: return null

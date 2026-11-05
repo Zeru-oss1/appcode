@@ -17,7 +17,8 @@ object PaymentMatcher {
     const val MAX_LIFE_MS = INITIAL_LIFE_MS + EXTENSION_STEP_MS * MAX_EXTENSIONS
 
     // Owner decision 2026-10-21: a payment up to 2 minutes BEFORE the request still counts.
-    const val GRACE_BEFORE_REQUEST_MS = 2L * 60L * 1000L
+    // §8b (owner 2026-11-05): 3 minutes. = Dart checkingWindow and firestore.rules appendedRequestFits.
+    const val GRACE_BEFORE_REQUEST_MS = 3L * 60L * 1000L
 
     // firestore.rules: +5 (and, in part B, the claim) is still accepted this long after
     // expiry; the slot frees after it. Same as PaymentRequest.expiryGrace (Dart).
@@ -30,7 +31,7 @@ object PaymentMatcher {
     // created at the very end of the grace is already visible.
     val NO_CANDIDATE_RECHECKS_MS = longArrayOf(
         3_000L, 6_000L, 9_000L, 12_000L, 15_000L, 18_000L, 21_000L, 24_000L, 27_000L, 30_000L,
-        45_000L, 60_000L, 90_000L, GRACE_BEFORE_REQUEST_MS + 15_000L,
+        45_000L, 60_000L, 90_000L, 135_000L, GRACE_BEFORE_REQUEST_MS + 15_000L, // §8b: +135 s step
     )
 
     // A fresh server-clock reading can land up to ~1 s earlier (token time is whole seconds):

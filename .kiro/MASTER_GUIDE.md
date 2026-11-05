@@ -300,7 +300,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 |---|---|---|
 | **Task 2** | PaymentRequest + PaymentEvent models | `lib/models/` **ሙሉ በሙሉ ባዶ ነው** |
 | **Task 4** | Employee payment request form | ሰራተኛው ክፍያ መጠየቅ አይችልም |
-| **Task 6** | Matching + atomic claims | designed ✅ / implemented ❌ |
+| **Task 6** | Matching + atomic claims | implemented ✅ · owner phone test 2026-11-05 (one employee; 2-employee test pending `O105`) → [STEP4-TASK6 §8c](work/STEP4-TASK6.md) |
 | **Task 7** | Owner verification UI | ባለቤቱ ማጽደቅ አይችልም |
 | **Task 8** | Status updates / notifications | ሰራተኛው ውጤት አያይም |
 | **Task 9** | Remote Config regex | ባንክ ቅርጸት ሲቀይር app update ይጠብቃል → ክፍያ ይጠፋል |
@@ -565,13 +565,15 @@ Exact `amountMinor` + fuzzy name + 30-ደቂቃ forward-only window + `pending` 
 Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 suggest፣ <0.5 manual።
 **Claims በ Firestore transaction ውስጥ** — first claim wins።
 > **LATEST OWNER DECISION (= ውሳኔ D27, §5.0.B — ማንም AI አይዝለለው):** unmatched valid payments remain native SQLite-only. Firestore PaymentEvent publication requires eligible request matching/exclusive binding + owner authorization + RDP-57 daily limit transaction; no event-first matching. Owner local income stays independent → [`RUNTIME_DATA_POLICY.md`](RUNTIME_DATA_POLICY.md) §8.7. Current code is not yet compliant — `FirestoreSyncWorker` uploads every payment → [`STEP2-OPEN_ISSUES.md`](work/STEP2-OPEN_ISSUES.md) `O3`.
-- [ ] **Bounded publication:** one coordinated owner/business queue, stable event IDs, finite backoff/quota cooldown and request/event/counter transaction validation — [atomic sharing and retry contract](RUNTIME_DATA_POLICY.md) RDP-57 · §8.6 · §8.7. Request cap does not replace atomicity; no counter increment before eligible matched publication.
+- [x] **Bounded publication:** one coordinated owner/business queue, stable event IDs, finite backoff/quota cooldown and request/event/counter transaction validation — [atomic sharing and retry contract](RUNTIME_DATA_POLICY.md) RDP-57 · §8.6 · §8.7. Request cap does not replace atomicity; no counter increment before eligible matched publication.
 🎯 target: 90%+ auto-match፣ <1% false positive፣ <500ms
+> ✅ 2026-11-05: Task 6 closed after the owner phone test of §8b → [STEP4-TASK6 §8c](work/STEP4-TASK6.md). ⚠️ The 2-employee phone test is not done yet (`O105`).
 
 #### 5.5.4 Task 7 — Owner verification UI
 
 > 💎 **Premium:** `allowedBanks` ያንብብ — verification queue በተፈቀዱ ባንኮች ይጣራ → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.4
 Pending claims review፣ approve/reject፣ conflict resolution።
+> 📎 2026-11-05 (partial, not ticked): in V1 the owner already sees **why** a payment needs review — card `⚠️ ግምገማ የሚፈልግ`, detail sheet: daily limit / reached employee not confirmed / repeated wrong digits / needs review → [STEP4-TASK6 §8a/§8b](work/STEP4-TASK6.md). Approve/reject and conflict resolution are **not** built.
 > **"MATCH ≠ PAYMENT CONFIRMED"** — auto-match፣ human verification፣ conflict check፣ status change ሁሉም ያስፈልጋሉ።
 
 #### 5.5.5 Task 8 — Status updates
