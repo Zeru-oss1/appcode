@@ -728,6 +728,17 @@ Display code only. Supersedes parts of §7x.
 - **Files:** ✏️ `today_payments_page.dart`, `connection_badge.dart`. The registry is unchanged.
 - **Not run:** no Dart test, analyze, build or phone test. Unknown: whether the HTTPS probe behaves correctly on the owner's operator with no package (the reason for the change); the look of the badge on a small phone; `dart format` was applied to the two changed files (a few unrelated lines of `today_payments_page.dart` were re-indented by it).
 
+## 7z. Owner phone test of §7y — badge said "Connecting…" with data OFF; bell; date (2026-11-05, not run, not phone-tested)
+
+Display code only.
+
+- **Badge flow (owner):** data/Wi-Fi off → `No internet`; a network that does not deliver (no operator package, portal) → `Connecting…`; connected → `Connected` 3 s then hidden. Cause of the wrong "Connecting…": `connectivity_plus` still listed the mobile network for a moment after data was switched off, the HTTPS probe then failed and a failed probe was always "connecting". Fix: (1) change events are debounced 700 ms; (2) after a failed probe the network is read AGAIN (if it is gone → `No internet`); (3) a probe that fails AT ONCE (< 2 s) with a host-lookup / network-unreachable error = "no way out" → `No internet`; a timeout, TLS error, reset or slow failure = `Connecting…`. `decideNetStatus(hasNetwork, probe)` + `classifyProbeError` are pure and tested.
+- **Known limit:** a phone with data on but no package whose operator answers DNS with an error at once would show `No internet` instead of `Connecting…` (cannot be told apart from code). Owner phone test decides if the 2-second rule needs changing.
+- **Bell:** circle 32 → 26, icon 17 → 14 (badge number, when it exists later, also smaller). The tap area stays about 40 px high (extra padding to the left, top and bottom only, so it does not move).
+- **Date + payment area:** the date moved 6 px lower (greeting stays on its line); the total, the three boxes and the money line moved 8 px lower; the bottom padding 18 → 16 (header ≈ 6 px taller, so the badge and the list below are ~6 px lower). Nothing else moved.
+- **Files:** ✏️ `connection_badge.dart`, `today_payments_page.dart`, `test/owner_home_connection_badge_test.dart` (updated for the new API).
+- **Not run:** no Dart test, analyze, build or phone test.
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

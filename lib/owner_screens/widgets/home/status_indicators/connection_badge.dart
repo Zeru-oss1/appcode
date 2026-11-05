@@ -9,11 +9,45 @@ import '../../../../core/core/app_colors.dart';
 
 enum NetStatus { unknown, none, connecting, connected }
 
-/// none = no network at all · connecting = a network is there but the internet
-/// does not answer · connected = the internet answers.
-NetStatus decideNetStatus({required bool hasNetwork, required bool reachable}) {
+/// What the one HTTPS request told us.
+/// ok = answered · noRoute = failed at once because there is no way out at all (data
+/// switched off, no Wi-Fi) · noAnswer = a way out exists but nothing came back in time
+/// (operator package finished, captive portal, weak signal).
+enum ProbeResult { ok, noRoute, noAnswer }
+
+/// Fast lookup / route failures mean "no internet at all"; everything else (timeout, TLS
+/// error, reset) means "a network is there but it does not deliver".
+ProbeResult classifyProbeError(Object e, Duration elapsed) {
+  if (e is SocketException && elapsed < const Duration(seconds: 2)) {
+    final msg = e.message.toLowerCase();
+    final code = e.osError?.errorCode;
+    if (msg.contains('failed host lookup') ||
+        msg.contains('network is unreachable') ||
+        msg.contains('no route to host') ||
+        code == 101 || // ENETUNREACH
+        code == 113) {
+      // EHOSTUNREACH
+      return ProbeResult.noRoute;
+    }
+  }
+  return ProbeResult.noAnswer;
+}
+
+/// none = no way out (no network, or the request fails at once) · connecting = a network
+/// is there but the internet does not answer · connected = the internet answers.
+NetStatus decideNetStatus({
+  required bool hasNetwork,
+  required ProbeResult probe,
+}) {
   if (!hasNetwork) return NetStatus.none;
-  return reachable ? NetStatus.connected : NetStatus.connecting;
+  switch (probe) {
+    case ProbeResult.ok:
+      return NetStatus.connected;
+    case ProbeResult.noRoute:
+      return NetStatus.none;
+    case ProbeResult.noAnswer:
+      return NetStatus.connecting;
+  }
 }
 
 String netStatusLabel(NetStatus s, {required bool isAmharic}) {
@@ -58,6 +92,7 @@ class _ConnectionBadgeState extends State<ConnectionBadge>
   bool _again = false;
   Timer? _nextCheck;
   Timer? _hideTimer;
+  Timer? _debounce;
   StreamSubscription<Object?>? _sub;
 
   @override
@@ -65,7 +100,14 @@ class _ConnectionBadgeState extends State<ConnectionBadge>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _sub = Connectivity().onConnectivityChanged.listen(
-      (_) => unawaited(_check()),
+      (_) {
+        // Android reports the change a moment before the network is really gone.
+        _debounce?.cancel();
+        _debounce = Timer(
+          const Duration(milliseconds: 700),
+          () => unawaited(_check()),
+        );
+      },
       onError: (Object e) {
         debugPrint(
           '[ConnectionBadge] connectivity stream error: ${e.runtimeType}',
@@ -92,10 +134,24 @@ class _ConnectionBadgeState extends State<ConnectionBadge>
     unawaited(_sub?.cancel());
     _nextCheck?.cancel();
     _hideTimer?.cancel();
+    _debounce?.cancel();
     super.dispose();
   }
 
-  Future<bool> _canReachInternet() async {
+  Future<bool> _hasNetwork(bool fallback) async {
+    try {
+      final results = await Connectivity().checkConnectivity();
+      return results.any((r) => r != ConnectivityResult.none);
+    } catch (e) {
+      debugPrint(
+        '[ConnectionBadge] connectivity read failed: ${e.runtimeType}',
+      );
+      return fallback;
+    }
+  }
+
+  Future<ProbeResult> _probe() async {
+    final started = DateTime.now();
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
       final request = await client.headUrl(Uri.https(_probeHost, '/'));
@@ -103,10 +159,10 @@ class _ConnectionBadgeState extends State<ConnectionBadge>
         const Duration(seconds: 6),
       );
       await response.drain<void>();
-      return true; // any answer over a verified TLS connection
+      return ProbeResult.ok; // any answer over a verified TLS connection
     } catch (e) {
       debugPrint('[ConnectionBadge] probe failed: ${e.runtimeType}');
-      return false;
+      return classifyProbeError(e, DateTime.now().difference(started));
     } finally {
       client.close(force: true);
     }
@@ -122,18 +178,16 @@ class _ConnectionBadgeState extends State<ConnectionBadge>
     try {
       do {
         _again = false;
-        var hasNetwork = true; // unknown → let the real probe decide
-        try {
-          final results = await Connectivity().checkConnectivity();
-          hasNetwork = results.any((r) => r != ConnectivityResult.none);
-        } catch (e) {
-          debugPrint(
-            '[ConnectionBadge] connectivity read failed: ${e.runtimeType}',
-          );
+        // unknown → let the real probe decide
+        var hasNetwork = await _hasNetwork(true);
+        var probe = ProbeResult.noRoute;
+        if (hasNetwork) {
+          probe = await _probe();
+          // The phone may have lost its network while we were probing: look again.
+          if (probe != ProbeResult.ok) hasNetwork = await _hasNetwork(true);
         }
-        final reachable = hasNetwork && await _canReachInternet();
         if (!mounted) return;
-        _apply(decideNetStatus(hasNetwork: hasNetwork, reachable: reachable));
+        _apply(decideNetStatus(hasNetwork: hasNetwork, probe: probe));
       } while (_again && mounted);
     } finally {
       _checking = false;

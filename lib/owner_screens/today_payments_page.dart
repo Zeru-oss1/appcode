@@ -644,63 +644,68 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                                 ),
                               ),
                             ),
-                            // Notification bell - cleaner design
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Container(
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: AppColors.white.withValues(
-                                      alpha: 0.20,
-                                    ),
-                                    border: Border.all(
-                                      color: AppColors.white.withValues(
-                                        alpha: 0.30,
-                                      ),
-                                      width: 1,
-                                    ),
-                                  ),
-                                  child: IconButton(
-                                    padding: EdgeInsets.zero,
-                                    onPressed: widget.onShowAnnouncements,
-                                    icon: const Icon(
-                                      Icons.notifications_none_rounded,
-                                      color: AppColors.white,
-                                      size: 17,
-                                    ),
-                                  ),
-                                ),
-                                if (widget.announcementCount > 0)
-                                  Positioned(
-                                    top: -2,
-                                    right: -2,
-                                    child: Container(
-                                      constraints: const BoxConstraints(
-                                        minWidth: 18,
-                                      ),
-                                      height: 18,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                      ),
-                                      decoration: const BoxDecoration(
-                                        color: AppColors.error,
-                                        shape: BoxShape.circle,
-                                      ),
+                            // Notification bell: small circle, tap area a bit larger than it looks
+                            GestureDetector(
+                              key: const ValueKey('home_bell'),
+                              behavior: HitTestBehavior.opaque,
+                              onTap: widget.onShowAnnouncements,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(7, 6, 0, 6),
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: 26,
+                                      height: 26,
                                       alignment: Alignment.center,
-                                      child: Text(
-                                        '${widget.announcementCount}',
-                                        style: const TextStyle(
-                                          color: AppColors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: AppColors.white.withValues(
+                                          alpha: 0.20,
+                                        ),
+                                        border: Border.all(
+                                          color: AppColors.white.withValues(
+                                            alpha: 0.30,
+                                          ),
+                                          width: 1,
                                         ),
                                       ),
+                                      child: const Icon(
+                                        Icons.notifications_none_rounded,
+                                        color: AppColors.white,
+                                        size: 14,
+                                      ),
                                     ),
-                                  ),
-                              ],
+                                    if (widget.announcementCount > 0)
+                                      Positioned(
+                                        top: -3,
+                                        right: -3,
+                                        child: Container(
+                                          constraints: const BoxConstraints(
+                                            minWidth: 16,
+                                          ),
+                                          height: 16,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                          ),
+                                          decoration: const BoxDecoration(
+                                            color: AppColors.error,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            '${widget.announcementCount}',
+                                            style: const TextStyle(
+                                              color: AppColors.white,
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
                             const SizedBox(width: 6),
                             // Premium badge: same gold hue, a little darker and smaller (icon only when premium)
@@ -757,7 +762,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
                       // ── "3 stats" Analytics card content (seamlessly integrated) ──
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 2, 20, 18),
+                        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
                         child: _buildTodayStatsContent(
                           isAmharic: isAmharic,
                           totalIncoming: _totals.totalCount,
@@ -804,7 +809,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
       children: [
         // ── Row 1: greeting under the name (left) · date under "Upgrade" (right) ──
         Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Padding(
@@ -822,25 +827,34 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
               ),
             ),
             const SizedBox(width: 8),
-            Icon(
-              Icons.calendar_today_rounded,
-              size: 12,
-              color: AppColors.white.withValues(alpha: 0.9),
-            ),
-            const SizedBox(width: 5),
-            Text(
-              _getFormattedDate(),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: AppColors.white.withValues(alpha: 0.92),
-                letterSpacing: 0.2,
+            // The date sits a little lower than the greeting line.
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.calendar_today_rounded,
+                    size: 12,
+                    color: AppColors.white.withValues(alpha: 0.9),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    _getFormattedDate(),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.white.withValues(alpha: 0.92),
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
 
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
 
         // ── Row 2: big total + 3 stats (no dividers, equal-width columns) ──
         Row(
