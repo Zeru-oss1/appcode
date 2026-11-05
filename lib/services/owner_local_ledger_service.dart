@@ -11,6 +11,27 @@ import 'ethiopian_date_formatter.dart';
 /// the old server-upload status (payments are no longer uploaded).
 /// §7t (owner E2): confirmed = an employee confirmed it (claimed) ONLY; waiting =
 /// still looking for a request + offered to an employee; review = please check.
+/// §7w: today's payment count against yesterday's whole day. Counts only (integers).
+/// Yesterday 0 → no percent (can not divide by 0); the difference is today's count.
+class DailyChange {
+  final int today;
+  final int? yesterday; // null = unknown
+  const DailyChange(this.today, this.yesterday);
+
+  bool get known => yesterday != null;
+  int get diff => today - (yesterday ?? 0);
+  bool get hasPercent => (yesterday ?? 0) > 0;
+
+  /// Rounded to the nearest whole percent (integer math), signed.
+  int get percent {
+    final int y = yesterday ?? 0;
+    if (y <= 0) return 0;
+    final int d = diff.abs();
+    final int p = (d * 100 + y ~/ 2) ~/ y;
+    return diff < 0 ? -p : p;
+  }
+}
+
 class OwnerLedgerTotals {
   final int totalCount;
   final int confirmedCount;
@@ -392,6 +413,30 @@ class OwnerLocalLedgerService {
       // ignore: avoid_print
       print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=recentIncoming error=${e.runtimeType}');
       return const [];
+    }
+  }
+
+  /// §7w: how many payments arrived on the device-local calendar day before today
+  /// (whole day, not "so far"). null = could not be read — never a fake 0.
+  Future<int?> yesterdayCount() async {
+    try {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1);
+      final end = DateTime(now.year, now.month, now.day);
+      final dynamic raw = await _channel.invokeMethod('getOwnerTotals', {
+        'fromMs': start.millisecondsSinceEpoch,
+        'toMs': end.millisecondsSinceEpoch,
+      });
+      if (raw is! List) return null;
+      int count = 0;
+      for (final item in raw) {
+        count += ((item as Map)['item_count'] as num?)?.toInt() ?? 0;
+      }
+      return count;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=yesterdayCount error=${e.runtimeType}');
+      return null;
     }
   }
 

@@ -1,24 +1,26 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
-/// System health banner — shows ONLY when notification or background service
-/// has an issue. Each issue has its own "Fix" button.
-/// Internet connectivity is handled separately by [InternetStatusPill].
+/// System health banner — shows ONLY when notification access or the phone's
+/// battery saver is a problem. Each issue has its own "Fix" button.
+/// null = not checked yet (nothing is shown, so no false alarm on opening).
 class SystemStatusBanner extends StatelessWidget {
-  final bool notificationEnabled;
-  final bool backgroundRunning;
+  final bool? notificationEnabled;
+  final bool? backgroundRunning; // battery saver may NOT stop the app
   final bool isAmharic;
-  final VoidCallback onFixPressed;
+  final VoidCallback onFixNotification;
+  final VoidCallback onFixBackground;
 
   const SystemStatusBanner({
     super.key,
     required this.notificationEnabled,
     required this.backgroundRunning,
     required this.isAmharic,
-    required this.onFixPressed,
+    required this.onFixNotification,
+    required this.onFixBackground,
   });
 
-  bool get _hasIssue => !notificationEnabled || !backgroundRunning;
+  bool get _hasIssue => notificationEnabled == false || backgroundRunning == false;
 
   @override
   Widget build(BuildContext context) {
@@ -27,10 +29,11 @@ class SystemStatusBanner extends StatelessWidget {
       curve: Curves.easeInOut,
       child: _hasIssue
           ? _HealthCard(
-              notificationEnabled: notificationEnabled,
-              backgroundRunning: backgroundRunning,
+              showNotification: notificationEnabled == false,
+              showBackground: backgroundRunning == false,
               isAmharic: isAmharic,
-              onFixPressed: onFixPressed,
+              onFixNotification: onFixNotification,
+              onFixBackground: onFixBackground,
             )
           : const SizedBox.shrink(),
     );
@@ -39,16 +42,18 @@ class SystemStatusBanner extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────────────────────
 class _HealthCard extends StatefulWidget {
-  final bool notificationEnabled;
-  final bool backgroundRunning;
+  final bool showNotification;
+  final bool showBackground;
   final bool isAmharic;
-  final VoidCallback onFixPressed;
+  final VoidCallback onFixNotification;
+  final VoidCallback onFixBackground;
 
   const _HealthCard({
-    required this.notificationEnabled,
-    required this.backgroundRunning,
+    required this.showNotification,
+    required this.showBackground,
     required this.isAmharic,
-    required this.onFixPressed,
+    required this.onFixNotification,
+    required this.onFixBackground,
   });
 
   @override
@@ -108,7 +113,7 @@ class _HealthCardState extends State<_HealthCard>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!widget.notificationEnabled)
+              if (widget.showNotification)
                 _IssueRow(
                   icon: Icons.notifications_off_rounded,
                   iconColor: AppColors.greyDark,
@@ -117,20 +122,19 @@ class _HealthCardState extends State<_HealthCard>
                       ? 'Notification ጠፍቷል — PayBirr ክፍያ ሲደርስ ላያሳውቅ ይችላል'
                       : 'Notifications off — PayBirr may miss incoming payments',
                   buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
-                  onFix: widget.onFixPressed,
-                  showDivider:
-                      !widget.notificationEnabled && !widget.backgroundRunning,
+                  onFix: widget.onFixNotification,
+                  showDivider: widget.showNotification && widget.showBackground,
                 ),
-              if (!widget.backgroundRunning)
+              if (widget.showBackground)
                 _IssueRow(
                   icon: Icons.pause_circle_outline_rounded,
                   iconColor: AppColors.greyDark,
                   iconBg: AppColors.greyBackground,
                   label: widget.isAmharic
-                      ? 'Background Service ቆሟል — ክፍያ ማስተላለፍ ሊቋረጥ ይችላል'
-                      : 'Background service stopped — payment forwarding may fail',
+                      ? 'ባትሪ ቆጣቢ PayBirrን ሊያቆም ይችላል — ክፍያ ሊያመልጥ ይችላል'
+                      : 'Battery saver may stop PayBirr — payments may be missed',
                   buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
-                  onFix: widget.onFixPressed,
+                  onFix: widget.onFixBackground,
                   showDivider: false,
                 ),
             ],

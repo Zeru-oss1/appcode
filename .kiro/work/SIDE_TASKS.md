@@ -126,6 +126,17 @@
 - [ ] **O99** ⏸️ V2 🟡 | Order: 99 | Found in: owner idea 2026-11-04 (after §7u) | Date: 2026-11-04
       Owner sends a payment to an employee **by hand** before the 2-minute request check ends (e.g. owner is busy and does not want to wait). Note: owner: register for **V2**, do not build now. It touches the money/claim guards (same-code, ONE_TAP, one claim per payment, daily limits), so it needs its own plan and owner decision. V1 only has [ዝለል] (§7u): it ENDS matching and the payment stays the owner's own income; it never sends anything.
 
+- [ ] **O100** 🟡 | Order: 100 | Found in: Step 4 / Task 6 §7w (code read) | Date: 2026-11-04
+      Owner "announcements" page shows invented tiles ("PayBirr ተሻሽሏል!", a campaign tile) written in `owner_main_screen.dart` `_AnnouncementsPage` (`announcementTileBuilder(` calls). The bell badge is now 0 (§7w) but tapping the bell still opens fake news. Fix later: real source or an honest empty page. Not touched in §7w.
+      **Status 2026-11-05 — owner decision:** the app is not released yet, so the bell may not be needed. Keep the bell as it is now (no badge number); a later task decides: real announcements, or remove the bell. When real announcements exist the count becomes permanent. Not touched in §7x.
+- [ ] **O101** 🟡 | Order: 101 | Found in: Step 4 / Task 6 §7w | Date: 2026-11-04
+      The Home banner can only check Android's own settings (notification access, battery saver). Tecno/Infinix/Xiaomi "Autostart" / vendor app-killers can still stop PayBirr and code cannot read them → the banner may stay hidden while the phone kills the app. Needs an owner-facing how-to (per brand) or a device test list; no code in §7w.
+
+- [ ] **O102** ⏸️ owner | Order: 102 | Found in: owner idea 2026-11-05 (Home header) | Date: 2026-11-05
+      Profile picture vs a **shop symbol** the owner picks (emoji / icon: shop, hotel, restaurant, café, pharmacy…). Adviser view: no photo in V1 — a photo needs Firebase Storage + upload rules + abuse/privacy handling and gives no money-safety value for a few users. A symbol picked from ~12 presets and saved **on the phone** (SharedPreferences) costs no read/write and no rules change. Later (V2): if employees should see it, one small Firestore field. Today the avatar shows the owner's first letter and opens the side menu. Owner to decide; not built.
+- [ ] **O103** 🟡 | Order: 103 | Found in: Step 4 / Task 6 §7x (code read) | Date: 2026-11-05
+      Employee "online" is fake: `owner_main_screen.dart` sets `isOnline: false` for every employee (TODO). Home "የሰራተኞች ሁኔታ" and the Employees page therefore show everyone as offline. The blue-card "Staff" count (always 0) is removed in §7x. Real online status needs a Firestore write by the employee app (Spark quota + rules change) → not for V1. Fix later: show only connected / pending (real, from `accepted` / `pending`) and drop "offline".
+
 ## 🟡 Low
 
 - [ ] **O64** 🟡 | Order: 64 | Found in: Step 4 / O63 | Date: 2026-10-19

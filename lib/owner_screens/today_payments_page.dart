@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../models/entitlements.dart';
 
 import '../core/core/app_colors.dart';
@@ -10,7 +12,7 @@ import '../services/payment_limit_exceeded_sheet.dart';
 import 'payment_premium_page.dart';
 import 'widgets/premium/upgrade_bottom_sheet.dart';
 import 'widgets/home/status_indicators/system_health_card.dart';
-import 'widgets/home/status_indicators/internet_status_pill.dart';
+import 'widgets/home/status_indicators/connection_badge.dart';
 import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
@@ -54,7 +56,7 @@ class TodayPaymentsPage extends StatefulWidget {
 }
 
 class _TodayPaymentsPageState extends State<TodayPaymentsPage>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with WidgetsBindingObserver {
   static const Color textColor = AppColors.black;
 
   final _entitlementsService = EntitlementsService();
@@ -74,7 +76,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
           ? _entitlementsService.currentForBusiness(AppSession.businessId)
           : Entitlements.free;
     } catch (e) {
-      debugPrint('[TodayPaymentsPage] entitlement read failed: ${e.runtimeType}');
+      debugPrint(
+        '[TodayPaymentsPage] entitlement read failed: ${e.runtimeType}',
+      );
       return Entitlements.free;
     }
   }
@@ -87,7 +91,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         _entitlementsService.init(businessId);
       }
     } catch (e) {
-      debugPrint('[TodayPaymentsPage] entitlement init failed: ${e.runtimeType}');
+      debugPrint(
+        '[TodayPaymentsPage] entitlement init failed: ${e.runtimeType}',
+      );
     }
   }
 
@@ -95,9 +101,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   StreamSubscription<User?>? _premiumAuthSub;
   bool _entitlementStreamFailed = false;
 
-  Entitlements get _entitlements => _entitlementStreamFailed
-      ? Entitlements.free
-      : _scopedEntitlements;
+  Entitlements get _entitlements =>
+      _entitlementStreamFailed ? Entitlements.free : _scopedEntitlements;
 
   void _refreshEntitlements({bool failed = false}) {
     if (!mounted) return;
@@ -116,19 +121,25 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         // Ignore queued payloads; render the current session-scoped value.
         (_) => _refreshEntitlements(),
         onError: (Object e) {
-          debugPrint('[TodayPaymentsPage] entitlement stream failed: ${e.runtimeType}');
+          debugPrint(
+            '[TodayPaymentsPage] entitlement stream failed: ${e.runtimeType}',
+          );
           _refreshEntitlements(failed: true);
         },
       );
       _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
         (_) => _refreshEntitlements(),
         onError: (Object e) {
-          debugPrint('[TodayPaymentsPage] auth stream failed: ${e.runtimeType}');
+          debugPrint(
+            '[TodayPaymentsPage] auth stream failed: ${e.runtimeType}',
+          );
           _refreshEntitlements(failed: true);
         },
       );
     } catch (e) {
-      debugPrint('[TodayPaymentsPage] entitlement setup failed: ${e.runtimeType}');
+      debugPrint(
+        '[TodayPaymentsPage] entitlement setup failed: ${e.runtimeType}',
+      );
       _entitlementStreamFailed = true;
     }
   }
@@ -139,24 +150,27 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     try {
       await subscription?.cancel();
     } catch (e) {
-      debugPrint('[TodayPaymentsPage] entitlement cancel failed: ${e.runtimeType}');
+      debugPrint(
+        '[TodayPaymentsPage] entitlement cancel failed: ${e.runtimeType}',
+      );
     }
   }
 
   final ScrollController _scrollController = ScrollController();
 
-  final bool _notificationEnabled = false;
-  bool? _internetConnected =
-      null; // ✅ Testing: null=checking, false=no internet, true=connected
-  final bool _backgroundRunning = false;
+  // AppColors.premium (same hue) much darker: a calm dark gold for the small header badge.
+  static const Color _darkGold = Color(0xFF8A5906);
+  static const double _avatarSize = 38;
+  static const double _avatarGap = 10;
+  bool _amountHidden = false; // eye on the money line (memory only)
 
-  // ✅ Animation controller for success banner auto-hide
-  late AnimationController _successBannerController;
-  Timer? _successBannerTimer;
-  bool _showSuccessBanner = false;
-
-
-  final int _dailyChangePercent = 18;
+  // §7w: real phone state. null = not checked yet (banner stays hidden, no false alarm).
+  static const MethodChannel _healthChannel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
+  bool? _notificationEnabled;
+  bool? _backgroundRunning; // true = battery saver may NOT stop the app
+  int? _yesterdayCount; // null = could not be read (no fake 0)
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
   // Zero Firestore reads. Part C: payments are no longer uploaded to
@@ -182,14 +196,16 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     try {
       do {
         _ledgerAgain = false;
-        final results = await Future.wait([
+        final results = await Future.wait<Object?>([
           _ledger.todayTotals(),
           _ledger.recentIncoming(limit: 20),
+          _ledger.yesterdayCount(),
         ]);
         if (!mounted) return;
         setState(() {
           _totals = results[0] as OwnerLedgerTotals;
           _localMessages = results[1] as List<Map<String, dynamic>>;
+          _yesterdayCount = results[2] as int?;
         });
         _scheduleLedgerTimers();
       } while (_ledgerAgain && mounted);
@@ -229,7 +245,28 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
       _initScopedEntitlements();
       _refreshEntitlements();
       _reloadLedger();
+      unawaited(_checkSystemHealth()); // back from Settings
     }
+  }
+
+  Future<bool> _askNative(String method) async {
+    try {
+      return (await _healthChannel.invokeMethod<bool>(method)) == true;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[TodayPaymentsPage] $method failed: ${e.runtimeType}');
+      return false; // fail closed: the banner shows
+    }
+  }
+
+  Future<void> _checkSystemHealth() async {
+    final bool notif = await _askNative('isNotificationListenerEnabled');
+    final bool battery = await _askNative('isBatteryUnrestricted');
+    if (!mounted) return;
+    setState(() {
+      _notificationEnabled = notif;
+      _backgroundRunning = battery;
+    });
   }
 
   // 1,234.50 style; integer math only (Rule 5).
@@ -247,13 +284,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   void initState() {
     super.initState();
     _listenToEntitlements();
-    _successBannerController = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-
-    // ✅ Simulate connection check (replace with actual connectivity check)
-    _checkInternetConnection();
+    unawaited(_checkSystemHealth());
 
     // Local ledger: load now, on resume, on pull-to-refresh and on every native
     // change signal (new payment, Task 6 state, employee names — §7t), plus one
@@ -279,39 +310,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     _flipTimer?.cancel();
     _agoTicker?.cancel();
     _scrollController.dispose();
-    _successBannerController.dispose();
-    _successBannerTimer?.cancel();
     super.dispose();
-  }
-
-  // ✅ Simulate internet connection check
-  void _checkInternetConnection() {
-    // Start with checking state
-    setState(() {
-      _internetConnected = null;
-    });
-
-    // Simulate checking (replace with actual connectivity package)
-    Future.delayed(const Duration(seconds: 2), () {
-      if (!mounted) return;
-      setState(() {
-        _internetConnected = true; // Connected!
-        _showSuccessBanner = true;
-      });
-
-      // Show success banner then hide after 3 seconds
-      _successBannerController.forward();
-      _successBannerTimer = Timer(const Duration(seconds: 3), () {
-        if (!mounted) return;
-        _successBannerController.reverse().then((_) {
-          if (mounted) {
-            setState(() {
-              _showSuccessBanner = false;
-            });
-          }
-        });
-      });
-    });
   }
 
   // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
@@ -354,13 +353,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     await _reloadLedger();
   }
 
-  void _onFixSystemHealthPressed() {
+  Future<void> _openHealthSettings(String method) async {
+    final bool opened = await _askNative(method);
+    if (opened || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          widget.isAmharic
-              ? 'Settings ገና አልተገናኘም'
-              : 'Settings not connected yet',
+          widget.isAmharic ? 'Settings መክፈት አልተቻለም' : 'Could not open Settings',
         ),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -377,254 +376,24 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // §7t (owner E2): ✅ confirmed by an employee ONLY · ⏳ looking for a
     // request + offered to an employee · ⚠️ please check.
     final int forwardedCount = _totals.confirmedCount;
-    final int pendingMsgCount = _totals.waitingCount;
     final int reviewCount = _totals.reviewCount;
-    int onlineEmployeesCount = widget.employees
-        .where((e) => e['isOnline'] == true)
-        .length;
-
+    final int notSharedCount = _totals.noRequestCount;
     final displayName = widget.ownerName.isNotEmpty ? widget.ownerName : 'ባለቤት';
     final initials = displayName.isNotEmpty
         ? displayName[0].toUpperCase()
         : '?';
+    final String ownerShown = widget.ownerName.trim();
+    final String greeting = ownerShown.isEmpty
+        ? (isAmharic ? 'ሰላም' : 'Hello')
+        : (isAmharic ? 'ሰላም፣ $ownerShown' : 'Hello, $ownerShown');
 
     return Scaffold(
       backgroundColor: AppColors.greyBackground,
+      // verticalDirection.up: the first child sits at the bottom, the header (last child) is
+      // painted last = on top, so the badge hanging on its edge is not covered when scrolling.
       body: Column(
+        verticalDirection: VerticalDirection.up,
         children: [
-          // ***** ቋሚ ክፍል (Fixed - scroll አይደረግበትም) *****
-          Container(
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  const Color(0xFF1E88E5), // ብርሃን ያለው ሰማያዊ
-                  const Color(0xFF1976D2), // Medium blue
-                  const Color(0xFF1565C0), // Darker blue
-                ],
-                stops: [0.0, 0.5, 1.0],
-              ),
-              // ✅ Rounded bottom corners for smooth transition
-              borderRadius: const BorderRadius.only(
-                bottomLeft: Radius.circular(32),
-                bottomRight: Radius.circular(32),
-              ),
-              // ✅ Enhanced shadow
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF1976D2).withValues(alpha: 0.30),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                  spreadRadius: 0,
-                ),
-              ],
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Column(
-                children: [
-                  // ── AppBar content (avatar, business name, bell, upgrade button) ──
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Row(
-                      children: [
-                        // Avatar - white glass effect with better size
-                        Builder(
-                          builder: (ctx) => GestureDetector(
-                            onTap: widget.onOpenDrawer,
-                            child: Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.white.withValues(alpha: 0.25),
-                                border: Border.all(
-                                  color: AppColors.white.withValues(
-                                    alpha: 0.40,
-                                  ),
-                                  width: 2,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppColors.black.withValues(
-                                      alpha: 0.08,
-                                    ),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                initials,
-                                style: const TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.white,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        // Shop name + internet pill in one row
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  widget.businessName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: AppColors.white,
-                                    fontSize: 15,
-                                    letterSpacing: 0.3,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              // ✅ Internet status pill - inside header
-                              InternetStatusPill(
-                                status: _internetConnected,
-                                showConnected: _showSuccessBanner,
-                                connectedAnimation: _successBannerController,
-                                isAmharic: isAmharic,
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Notification bell - cleaner design
-                        Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.white.withValues(alpha: 0.20),
-                                border: Border.all(
-                                  color: AppColors.white.withValues(
-                                    alpha: 0.30,
-                                  ),
-                                  width: 1,
-                                ),
-                              ),
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                onPressed: widget.onShowAnnouncements,
-                                icon: const Icon(
-                                  Icons.notifications_none_rounded,
-                                  color: AppColors.white,
-                                  size: 20,
-                                ),
-                              ),
-                            ),
-                            if (widget.announcementCount > 0)
-                              Positioned(
-                                top: -2,
-                                right: -2,
-                                child: Container(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 18,
-                                  ),
-                                  height: 18,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
-                                  ),
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.error,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    '${widget.announcementCount}',
-                                    style: const TextStyle(
-                                      color: AppColors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(width: 10),
-                        // Premium badge - keeps gold color for contrast
-                        GestureDetector(
-                          onTap: widget.onShowUpgradeTeaser,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 300),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: _entitlements.isPremium ? 10 : 12,
-                              vertical: _entitlements.isPremium ? 8 : 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.premium,
-                              borderRadius: BorderRadius.circular(999),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AppColors.premium.withValues(
-                                    alpha: 0.4,
-                                  ),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 3),
-                                ),
-                              ],
-                            ),
-                            child: _entitlements.isPremium
-                                ? const Icon(
-                                    Icons.star_rounded,
-                                    color: AppColors.white,
-                                    size: 16,
-                                  )
-                                : Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.star_rounded,
-                                        color: AppColors.white,
-                                        size: 14,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        isAmharic ? 'ያሳድጉ' : 'Upgrade',
-                                        style: const TextStyle(
-                                          color: AppColors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 11.5,
-                                          letterSpacing: 0.3,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // ── "3 stats" Analytics card content (seamlessly integrated) ──
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                    child: _buildTodayStatsContent(
-                      isAmharic: isAmharic,
-                      totalIncoming: _totals.totalCount,
-                      totalMinor: _totals.totalMinor,
-                      forwardedCount: forwardedCount,
-                      pendingCount: pendingMsgCount,
-                      reviewCount: reviewCount,
-                      activeEmployeesCount: onlineEmployeesCount,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
           // ***** Scrollable section *****
           Expanded(
             child: RefreshIndicator(
@@ -643,7 +412,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       notificationEnabled: _notificationEnabled,
                       backgroundRunning: _backgroundRunning,
                       isAmharic: isAmharic,
-                      onFixPressed: _onFixSystemHealthPressed,
+                      onFixNotification: () => _openHealthSettings(
+                        'openNotificationListenerSettings',
+                      ),
+                      onFixBackground: () =>
+                          _openHealthSettings('openBatterySettings'),
                     ),
                     const SizedBox(height: 12),
 
@@ -652,7 +425,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: _buildInsightCard(
                         isAmharic: isAmharic,
-                        changePercent: _dailyChangePercent,
+                        change: DailyChange(
+                          _totals.totalCount,
+                          _yesterdayCount,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -751,66 +527,322 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
               ),
             ),
           ),
+
+          // ***** ቋሚ ክፍል (Fixed - scroll አይደረግበትም) *****
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      const Color(0xFF1E88E5), // ብርሃን ያለው ሰማያዊ
+                      const Color(0xFF1976D2), // Medium blue
+                      const Color(0xFF1565C0), // Darker blue
+                    ],
+                    stops: [0.0, 0.5, 1.0],
+                  ),
+                  // ✅ Rounded bottom corners for smooth transition
+                  borderRadius: const BorderRadius.only(
+                    bottomLeft: Radius.circular(32),
+                    bottomRight: Radius.circular(32),
+                  ),
+                  // ✅ Enhanced shadow
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1976D2).withValues(alpha: 0.30),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
+                      spreadRadius: 0,
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Column(
+                    children: [
+                      // ── AppBar content (avatar, business name, bell, upgrade button) ──
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 2),
+                        child: Row(
+                          children: [
+                            // Avatar - white glass effect with better size
+                            Builder(
+                              builder: (ctx) => GestureDetector(
+                                onTap: widget.onOpenDrawer,
+                                child: Container(
+                                  width: _avatarSize,
+                                  height: _avatarSize,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppColors.white.withValues(
+                                      alpha: 0.25,
+                                    ),
+                                    border: Border.all(
+                                      color: AppColors.white.withValues(
+                                        alpha: 0.40,
+                                      ),
+                                      width: 2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppColors.black.withValues(
+                                          alpha: 0.08,
+                                        ),
+                                        blurRadius: 8,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    initials,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.white,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: _avatarGap),
+                            // Shop name on a soft pill, on the same line as the avatar
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.white.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: AppColors.white.withValues(
+                                        alpha: 0.24,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    widget.businessName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.white,
+                                      fontSize: 15,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // Notification bell - cleaner design
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppColors.white.withValues(
+                                      alpha: 0.20,
+                                    ),
+                                    border: Border.all(
+                                      color: AppColors.white.withValues(
+                                        alpha: 0.30,
+                                      ),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: IconButton(
+                                    padding: EdgeInsets.zero,
+                                    onPressed: widget.onShowAnnouncements,
+                                    icon: const Icon(
+                                      Icons.notifications_none_rounded,
+                                      color: AppColors.white,
+                                      size: 17,
+                                    ),
+                                  ),
+                                ),
+                                if (widget.announcementCount > 0)
+                                  Positioned(
+                                    top: -2,
+                                    right: -2,
+                                    child: Container(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 18,
+                                      ),
+                                      height: 18,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                      ),
+                                      decoration: const BoxDecoration(
+                                        color: AppColors.error,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        '${widget.announcementCount}',
+                                        style: const TextStyle(
+                                          color: AppColors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(width: 6),
+                            // Premium badge: same gold hue, a little darker and smaller (icon only when premium)
+                            GestureDetector(
+                              onTap: widget.onShowUpgradeTeaser,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 300),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: _entitlements.isPremium ? 10 : 9,
+                                  vertical: _entitlements.isPremium ? 8 : 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _darkGold,
+                                  borderRadius: BorderRadius.circular(999),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: _darkGold.withValues(alpha: 0.18),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
+                                child: _entitlements.isPremium
+                                    ? const Icon(
+                                        Icons.star_rounded,
+                                        color: AppColors.white,
+                                        size: 16,
+                                      )
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.star_rounded,
+                                            color: AppColors.white,
+                                            size: 12,
+                                          ),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            isAmharic ? 'ያሳድጉ' : 'Upgrade',
+                                            style: const TextStyle(
+                                              color: AppColors.white,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 10.5,
+                                              letterSpacing: 0.2,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // ── "3 stats" Analytics card content (seamlessly integrated) ──
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 2, 20, 18),
+                        child: _buildTodayStatsContent(
+                          isAmharic: isAmharic,
+                          totalIncoming: _totals.totalCount,
+                          totalMinor: _totals.totalMinor,
+                          forwardedCount: forwardedCount,
+                          reviewCount: reviewCount,
+                          notSharedCount: notSharedCount,
+                          greeting: greeting,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // Hangs on the bottom edge of the blue header (half on blue, half on white).
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: -8,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [ConnectionBadge(isAmharic: isAmharic)],
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  // ── Helper: Build the "3 stats" content (date badge + total + 4 stats) ──
+  // ── Helper: Build the stats content (date + total + 3 stats) ──
   Widget _buildTodayStatsContent({
     required bool isAmharic,
     required int totalIncoming,
     required int totalMinor,
     required int forwardedCount,
-    required int pendingCount,
     required int reviewCount,
-    required int activeEmployeesCount,
+    required int notSharedCount,
+    required String greeting,
   }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // ── Row 1: Date badge only (larger, more prominent) ──
+        // ── Row 1: greeting under the name (left) · date under "Upgrade" (right) ──
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // ✅ Calendar pill (date badge) - Enhanced styling
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.white.withValues(alpha: 0.20),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: AppColors.white.withValues(alpha: 0.30),
-                  width: 1.5,
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: _avatarSize + _avatarGap),
+                child: Text(
+                  greeting,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.white.withValues(alpha: 0.78),
+                  ),
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.calendar_today_rounded,
-                    size: 14,
-                    color: AppColors.white,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _getFormattedDate(),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.white,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                ],
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              Icons.calendar_today_rounded,
+              size: 12,
+              color: AppColors.white.withValues(alpha: 0.9),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              _getFormattedDate(),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.white.withValues(alpha: 0.92),
+                letterSpacing: 0.2,
               ),
             ),
           ],
         ),
 
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
 
-        // ── Row 2: big total + 4 stats (no dividers, equal-width columns) ──
+        // ── Row 2: big total + 3 stats (no dividers, equal-width columns) ──
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -840,27 +872,50 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  '${_formatMinor(totalMinor)} ${isAmharic ? 'ብር' : 'ETB'}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.white,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _amountHidden
+                          ? '•••• ${isAmharic ? 'ብር' : 'ETB'}'
+                          : '${_formatMinor(totalMinor)} ${isAmharic ? 'ብር' : 'ETB'}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.white,
+                      ),
+                    ),
+                    GestureDetector(
+                      key: const ValueKey('home_amount_eye'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          setState(() => _amountHidden = !_amountHidden),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                        child: Icon(
+                          _amountHidden
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 14,
+                          color: AppColors.white.withValues(alpha: 0.85),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
 
             const SizedBox(width: 16),
 
-            // ✅ 4 stat chips in equal-width Expanded columns (no dividers)
+            // 3 stat chips in equal-width Expanded columns (no dividers)
             Expanded(
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   Expanded(
                     child: _StatChip(
-                      icon: Icons.check_circle_rounded,
+                      icon: Icons.check_circle_outline_rounded,
                       value: forwardedCount,
                       label: isAmharic ? 'ተረጋግጧል' : 'Confirmed',
                       iconColor: AppColors.white,
@@ -868,26 +923,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                   ),
                   Expanded(
                     child: _StatChip(
-                      icon: Icons.hourglass_top_rounded,
-                      value: pendingCount,
-                      label: isAmharic ? 'ይጠበቃል' : 'Wait',
-                      iconColor: AppColors.pending,
-                    ),
-                  ),
-                  Expanded(
-                    child: _StatChip(
-                      icon: Icons.warning_amber_rounded,
+                      icon: Icons.error_outline_rounded,
                       value: reviewCount,
-                      label: isAmharic ? 'ይዩት' : 'Check',
-                      iconColor: AppColors.pending,
+                      label: isAmharic ? 'ግምገማ' : 'Review',
+                      iconColor: const Color(0xFFFFD27A),
                     ),
                   ),
                   Expanded(
                     child: _StatChip(
-                      icon: Icons.people_alt_rounded,
-                      value: activeEmployeesCount,
-                      label: isAmharic ? 'ሰራተኛ' : 'Staff',
-                      iconColor: AppColors.white,
+                      icon: Icons.remove_circle_outline_rounded,
+                      value: notSharedCount,
+                      label: isAmharic ? 'ያልተጋሩ' : 'Not shared',
+                      iconColor: AppColors.white.withValues(alpha: 0.75),
                     ),
                   ),
                 ],
@@ -899,13 +946,31 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     );
   }
 
-  // ── Helper: Build the Insight card ──
+  // ── Helper: Build the Insight card (today's payment messages vs yesterday, §7w) ──
   Widget _buildInsightCard({
     required bool isAmharic,
-    required int changePercent,
+    required DailyChange change,
   }) {
-    final bool isUp = changePercent >= 0;
-    final int pct = changePercent.abs();
+    final int diff = change.diff;
+    final bool isUp = diff > 0;
+    final bool isDown = diff < 0;
+    final String big = !change.known
+        ? '—'
+        : change.hasPercent
+        ? '${change.percent > 0 ? '+' : ''}${change.percent}%'
+        : (diff > 0 ? '+$diff' : '$diff');
+    final String? badge = !change.known
+        ? null
+        : isUp
+        ? (isAmharic ? 'ጨምሯል' : 'Increased')
+        : isDown
+        ? (isAmharic ? 'ቀንሷል' : 'Decreased')
+        : (isAmharic ? 'እኩል' : 'Same');
+    final String sub = !change.known
+        ? (isAmharic ? 'ንጽጽር አልተገኘም' : 'Comparison unavailable')
+        : (isAmharic
+              ? 'ትናንት ${change.yesterday} · ዛሬ ${change.today}'
+              : 'Yesterday ${change.yesterday} · Today ${change.today}');
 
     return GestureDetector(
       onTap: widget.onGoToMessages,
@@ -925,7 +990,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
         ),
         child: Row(
           children: [
-            // ── Trend icon — grey ─────────────────────────────────────────
             Container(
               width: 44,
               height: 44,
@@ -935,20 +999,21 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
               ),
               alignment: Alignment.center,
               child: Icon(
-                isUp ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                isDown
+                    ? Icons.trending_down_rounded
+                    : (isUp
+                          ? Icons.trending_up_rounded
+                          : Icons.trending_flat_rounded),
                 size: 22,
                 color: AppColors.greyDark,
               ),
             ),
             const SizedBox(width: 14),
-
-            // ── Text block ────────────────────────────────────────────────
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Title
                   Text(
                     isAmharic ? 'የዛሬ የክፍያ መልዕክቶች' : "Today's payment messages",
                     style: const TextStyle(
@@ -958,12 +1023,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     ),
                   ),
                   const SizedBox(height: 5),
-                  // Percent + "ጨምሯል/ቀንሷል" badge
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Text(
-                        '${isUp ? '+' : '-'}$pct%',
+                        big,
                         style: const TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -972,33 +1036,33 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                           letterSpacing: -0.5,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.greyBackground,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppColors.greyLight),
-                        ),
-                        child: Text(
-                          isUp
-                              ? (isAmharic ? 'ጨምሯል' : 'Increased')
-                              : (isAmharic ? 'ቀንሷል' : 'Decreased'),
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.greyDark,
+                      if (badge != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.greyBackground,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: AppColors.greyLight),
+                          ),
+                          child: Text(
+                            badge,
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.greyDark,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    isAmharic ? 'ከትናንት ጋር ሲነጻጸር' : 'Compared to yesterday',
+                    sub,
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.greyMedium,
@@ -1007,18 +1071,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                 ],
               ),
             ),
-
-            // ── Sparkline + blue chevron ──────────────────────────────────
             Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                _buildSparkline(AppColors.greyMedium),
-                const SizedBox(height: 4),
+                if (change.known) ...[
+                  _buildSparkline(AppColors.greyMedium, change),
+                  const SizedBox(height: 4),
+                ],
                 const Icon(
                   Icons.chevron_right_rounded,
                   size: 20,
-                  color: AppColors.blue, // ✅ ቀስቷ ብቻ ሰማያዊ
+                  color: AppColors.blue,
                 ),
               ],
             ),
@@ -1028,14 +1092,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     );
   }
 
-  // ── Helper: Build sparkline ──
-  Widget _buildSparkline(Color color) {
+  // Direction only (§7w): yesterday → today. Down if today is less, up if more,
+  // flat if equal. Two real values, nothing stored, nothing extra read.
+  Widget _buildSparkline(Color color, DailyChange change) {
+    final int diff = change.diff;
+    final List<double> points = diff > 0
+        ? const [0.2, 0.85]
+        : diff < 0
+        ? const [0.85, 0.2]
+        : const [0.5, 0.5];
     return CustomPaint(
       size: const Size(52, 22),
-      painter: _SparklinePainter(
-        points: const [0.45, 0.38, 0.60, 0.50, 0.70, 0.62, 1.0],
-        color: color,
-      ),
+      painter: _SparklinePainter(points: points, color: color),
     );
   }
 
@@ -1140,6 +1208,9 @@ class _StatChip extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 9,
             fontWeight: FontWeight.w500,

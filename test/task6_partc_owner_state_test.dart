@@ -149,6 +149,29 @@ void main() {
     });
   });
 
+  group('§7w daily change: today vs yesterday (whole days, counts)', () {
+    test('percent when yesterday had payments, rounded, signed', () {
+      expect(const DailyChange(15, 10).percent, 50);
+      expect(const DailyChange(5, 10).percent, -50);
+      expect(const DailyChange(1, 3).percent, -67);
+      expect(const DailyChange(10, 10).percent, 0);
+      expect(const DailyChange(15, 10).hasPercent, isTrue);
+    });
+
+    test('yesterday 0: no percent, the difference is today\'s count', () {
+      const c = DailyChange(4, 0);
+      expect(c.hasPercent, isFalse);
+      expect(c.diff, 4);
+      expect(const DailyChange(0, 0).diff, 0);
+    });
+
+    test('unknown yesterday is never treated as 0', () {
+      const c = DailyChange(4, null);
+      expect(c.known, isFalse);
+      expect(c.hasPercent, isFalse);
+    });
+  });
+
   test('E3: "ከX ደቂቃ በፊት" only while in progress, never on old/finished rows', () {
     final five = DateTime.now().subtract(const Duration(minutes: 5));
     expect(agoLabel({'ownerState': 'checking', 'dateTime': five}, true), 'ከ5 ደቂቃ በፊት');

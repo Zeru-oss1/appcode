@@ -1,11 +1,16 @@
 package com.example.paybirr
 
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.google.firebase.auth.FirebaseAuth
@@ -354,6 +359,63 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ triggerSync failed", e)
                         result.error("SYNC_ERROR", "Failed to trigger sync: ${e.message}", null)
+                    }
+                }
+
+                // §7w: the two things the owner's Home banner must tell the truth about.
+                // 1) Is PayBirr allowed to read notifications? (exact component match,
+                //    not a substring, so a similarly named app can not fool it)
+                "isNotificationListenerEnabled" -> {
+                    try {
+                        val me = ComponentName(applicationContext, PaybirrNotificationListenerService::class.java)
+                        val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+                        val enabled = !flat.isNullOrEmpty() && flat.split(":").any {
+                            ComponentName.unflattenFromString(it) == me
+                        }
+                        result.success(enabled)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "NOTIF_LISTENER_CHECK_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false) // fail closed: the banner shows
+                    }
+                }
+                "openNotificationListenerSettings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "NOTIF_LISTENER_SETTINGS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+                // 2) Is the phone's battery saver allowed to stop PayBirr? (Android 6+)
+                "isBatteryUnrestricted" -> {
+                    try {
+                        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        result.success(
+                            Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                pm.isIgnoringBatteryOptimizations(packageName)
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "BATTERY_CHECK_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+                "openBatterySettings" -> {
+                    try {
+                        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        try {
+                            startActivity(list)
+                        } catch (e: Exception) {
+                            startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "BATTERY_SETTINGS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
                     }
                 }
 

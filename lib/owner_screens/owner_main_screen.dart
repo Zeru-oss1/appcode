@@ -44,7 +44,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   static const Color primaryColor = Color(0xFF1565C0);
   static const Color pageBgColor = AppColors.greyBackground;
 
-  final int _announcementCount = 2;
+  // No real announcements source yet: no red number on the bell (§7w).
+  final int _announcementCount = 0;
 
   // ✅ GlobalKey for Scaffold to properly open drawer
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();

@@ -694,6 +694,40 @@ Owner after phone-testing §7u: tabs OK (no blinking any more); card wording unc
 - **Files:** ✏️ `owner_local_ledger_service.dart`, `message_card.dart`, `recent_messages_section.dart`, `notifications_log_page.dart`, `test/task6_partc_owner_state_test.dart`.
 - **Not run:** no Dart test, analyze, build or phone test.
 
+## 7w. Owner Home page: remove fakes, real banner, real daily comparison (2026-11-04, not run, not phone-tested)
+
+Only the owner Home UI + two read-only phone checks. No matching, server, employee or rules code touched.
+
+- **Removed (fake):** the 2-second "internet connected" timer and `InternetStatusPill` (widget file kept, no longer used); the fixed bell badge `2` → `0` (bell stays); the made-up sparkline points (the small graph stays, but is now real: two points, yesterday → today; down if today < yesterday, up if more, flat if equal; hidden when yesterday is unknown. No extra read or storage).
+- **Insight card (real):** today's payment count vs yesterday's WHOLE day (`OwnerLocalLedgerService.yesterdayCount`, same local `getOwnerTotals`, no server read). `DailyChange`: percent (integer math, rounded) when yesterday > 0; yesterday 0 → `+N` (today's count, no divide by 0); unknown → `—`, never a fake 0. Not hourly.
+- **Banner (real):** `MainActivity.kt` `isNotificationListenerEnabled` (exact ComponentName match in `enabled_notification_listeners`), `openNotificationListenerSettings`, `isBatteryUnrestricted` (`isIgnoringBatteryOptimizations`), `openBatterySettings` (falls back to the app details page). All try/catch, fail closed (`false` → banner shows). "Background" = the phone's battery saver may NOT stop PayBirr (the service itself can not be measured directly); wording changed from "Background Service ቆሟል". Checked on open and on resume (back from Settings); `null` before the first check = banner hidden.
+- **Registered:** O100 (fake announcements page), O101 (vendor Autostart not measurable). Owner idea V2: O99 (§7u).
+- **Files:** ✏️ `MainActivity.kt`, `today_payments_page.dart`, `system_health_card.dart`, `owner_local_ledger_service.dart`, `owner_main_screen.dart`, `test/task6_partc_owner_state_test.dart`.
+- **Not run:** no Kotlin build, Dart test, analyze or phone test. Known gap: if the app stays open past midnight the comparison refreshes on the next ledger signal/resume.
+
+## 7x. Owner Home header refinements (2026-11-05, not run, not phone-tested)
+
+Owner decisions after the Home-page review. Display code only — no money, matching, server, rules or employee code touched.
+
+- **Blue card:** the "Staff" (ሰራተኛ) box is removed (it showed a fake 0: `isOnline` is never set → O103). 3 boxes remain; existing text sizes unchanged. The date stays in the same place, smaller, with no white pill. Paddings tightened (header is a little shorter).
+- **App bar:** business name on a soft pill (white 16%, sized to the text); under it a small greeting `ሰላም፣ [ባለቤት]` / `Hello, [owner]` with no background. Avatar letter is still the owner's initial (now matches the greeting). Bell unchanged (no badge) → O100 status. "Upgrade": smaller, same gold hue a little darker (`0xFFD48809` vs `0xFFF59E0B`), bell moved closer; premium = icon only, as before.
+- **Connection badge** (`connection_badge.dart`, hangs on the bottom edge of the blue header, centered): `No internet` / `Connecting…` stay until fixed; `Connected` shows 3 s on every change into connected, then hides. "Connecting" = a network exists but a TCP handshake to `firestore.googleapis.com:443` fails (nothing is sent). Checks only while the app is in the foreground: now, on a network change, every 5 s when not connected, every 60 s when connected; all timers/subscriptions cancelled on dispose/pause. Amharic and English.
+- **Registered:** O102 (shop symbol instead of a photo — owner to decide), O103 (fake employee "online"); O100 got the owner's bell decision.
+- **Files:** 🆕 `widgets/home/status_indicators/connection_badge.dart`, 🆕 `test/owner_home_connection_badge_test.dart`; ✏️ `today_payments_page.dart`. `internet_status_pill.dart` is kept (unused).
+- **Not run:** no Dart test, analyze, build or phone test. Unknown: how the badge looks on a small phone (half of it overlaps the blue edge by design); the real-world reliability of the reachability check on Ethiopian networks; the Home tab stays mounted, so its timers keep running (cheap) while another tab is open.
+
+## 7y. Owner phone look at §7x — header alignment, badge, three boxes, eye (2026-11-05, not run, not phone-tested)
+
+Display code only. Supersedes parts of §7x.
+
+- **Header line:** avatar (38) · business-name pill · bell (smaller, 32) · Upgrade all sit on ONE centre line, raised (top padding 4), side margins 20 so the right edge matches the date and the boxes. The greeting `ሰላም፣ [ባለቤት]` moved down to the left of the date row (aligned under the pill); the date moved straight right, under "Upgrade" (same row as before).
+- **Upgrade:** much darker gold, same hue (`0xFF8A5906` from `AppColors.premium` hue 38°), calmer shadow; premium = icon only (unchanged).
+- **Blue card boxes:** `ተረጋግጧል · ግምገማ · ያልተጋሩ` (Confirmed · Review · Not shared) = `confirmedCount · reviewCount · noRequestCount` (skipped payments count as not shared). Payments still being checked / offered are in the big total but in no box. New outline icons; text sizes unchanged.
+- **Eye on the money line:** hides/shows the amount (`•••• ብር`), memory only (kept while the Home tab stays mounted).
+- **Connection badge:** grey only (no red/orange/green), smaller (10 pt, 8×3 padding), hangs 8 px under the blue edge. It is now painted ABOVE the scroll area (header is the last child of a `verticalDirection: up` Column) so scrolling no longer covers half of it. Probe changed: the §7x probe was a bare TCP connect, which succeeded on a phone with data on but no package (so "Connected" was shown wrongly). Now one HTTPS `HEAD https://firestore.googleapis.com/` with a verified TLS certificate (any HTTP answer = reachable; walled garden / captive portal fails the handshake → "Connecting…").
+- **Files:** ✏️ `today_payments_page.dart`, `connection_badge.dart`. The registry is unchanged.
+- **Not run:** no Dart test, analyze, build or phone test. Unknown: whether the HTTPS probe behaves correctly on the owner's operator with no package (the reason for the change); the look of the badge on a small phone; `dart format` was applied to the two changed files (a few unrelated lines of `today_payments_page.dart` were re-indented by it).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
