@@ -12,6 +12,7 @@ import '../services/input_validator.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
+import 'widgets/employees/invite_messages.dart';
 import 'employee_settings_page.dart';
 import 'payment_premium_page.dart';
 
@@ -100,7 +101,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   }
 
   // ── Add employee ─────────────────────────────────────────────────────────────
-  void _onAddEmployeePressed() {
+  Future<void> _onAddEmployeePressed() async {
     // O66: a count from an unloaded list could wrongly allow or block.
     if (widget.isLoading || widget.loadFailed || _inviting) return;
     // Premium stays blocked at capacity; Free can open the employee upgrade sheet.
@@ -126,7 +127,8 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
       return;
     }
 
-    Navigator.push(
+    var pageOpen = true;
+    final sent = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
         builder: (_) => AddEmployeePage(
@@ -134,9 +136,29 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           ownerEnabledBanks: _ownerEnabledBanks,
           // O63: the invitation must be written to Firestore. The row appears
           // through the owner's connections listener, not by a local add.
-          onSave: (data) => unawaited(_sendInvitation(data)),
+          onSubmit: (data) async {
+            final outcome = await _sendInvitation(data);
+            // The owner left the page while it was sending: tell him here.
+            if (!pageOpen && !outcome.sent) {
+              _showInviteSnack(outcome.message);
+            } else if (!pageOpen && outcome.sent) {
+              _showInviteSent();
+            }
+            return outcome;
+          },
         ),
       ),
+    );
+    pageOpen = false;
+    if (sent == true) _showInviteSent();
+  }
+
+  void _showInviteSent() {
+    _showInviteSnack(
+      isAmharic
+          ? 'ግብዣ ተልኳል። ሰራተኛው PayBirr ከፍቶ እስኪቀበል በመጠባበቅ ላይ ይሆናል።'
+          : 'Invitation sent. It stays pending until the employee opens PayBirr and accepts.',
+      color: AppColors.success,
     );
   }
 
@@ -202,42 +224,56 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
 
   /// O63: this page used to add the employee to the on-screen list only —
   /// no invitation was ever created, so the employee never received anything.
-  Future<void> _sendInvitation(Map<String, dynamic> data) async {
-    if (_inviting) return;
+  Future<InviteOutcome> _sendInvitation(Map<String, dynamic> data) async {
+    if (_inviting) {
+      return InviteOutcome.failed(
+        isAmharic
+            ? 'ቀዳሚው ግብዣ ገና በመላክ ላይ ነው። እባክዎ ትንሽ ይጠብቁ።'
+            : 'The previous invitation is still being sent. Please wait.',
+      );
+    }
     _inviteInFlight.value = true;
     try {
-      await _sendInvitationNow(data);
+      return await _sendInvitationNow(data);
     } catch (e) {
       debugPrint('[ManageEmployees] invitation failed: ${e.runtimeType}');
-      _showInviteSnack(
-        isAmharic
-            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
-            : 'An error occurred, please try again',
-      );
+      return InviteOutcome.failed(_t('ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ', 'An error occurred, please try again'));
     } finally {
       _inviteInFlight.value = false;
     }
   }
 
-  Future<void> _sendInvitationNow(Map<String, dynamic> data) async {
+  String _t(String am, String en) => isAmharic ? am : en;
+
+  Future<InviteOutcome> _sendInvitationNow(Map<String, dynamic> data) async {
     final user = FirebaseService.currentUser;
     final nineDigits = (data['phone'] as String? ?? '').trim();
     if (user == null) {
-      _showInviteSnack(isAmharic ? 'እባክዎ እንደገና ይግቡ' : 'Please login again');
-      return;
+      return InviteOutcome.failed(_t('እባክዎ እንደገና ይግቡ', 'Please login again'));
     }
+    // A sign-out or account switch while waiting must not touch the next
+    // session (shop id cache) or show it this account's result.
+    final uid = user.uid;
+    final generation = AppSession.scopeGeneration;
+    bool sameSession() =>
+        FirebaseService.currentUserId == uid &&
+        AppSession.scopeGeneration == generation;
+    final sessionGone = InviteOutcome.failed(
+      _t('እባክዎ እንደገና ይግቡ', 'Please login again'),
+    );
+
     if (!InputValidator.isValidEthiopianPhone(nineDigits)) {
-      _showInviteSnack(
-        isAmharic ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ' : 'Please enter a valid phone number',
+      return InviteOutcome.failed(
+        _t('ትክክለኛ ስልክ ቁጥር ያስገቡ', 'Please enter a valid phone number'),
+        aboutPhone: true,
       );
-      return;
     }
-    final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
+    final ownerPhone = await FirebaseService.getOwnerPhone(uid);
+    if (!sameSession()) return sessionGone;
     if (ownerPhone == null || ownerPhone.isEmpty) {
-      _showInviteSnack(
-        isAmharic ? 'የስልክ ቁጥር አልተገኘም' : 'Phone number not found',
+      return InviteOutcome.failed(
+        _t('የስልክ ቁጥር አልተገኘም', 'Phone number not found'),
       );
-      return;
     }
     final shopName = InputValidator.sanitizeBusinessName(
       AppSession.businessName.trim().isNotEmpty
@@ -248,89 +284,41 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     // server instead of trusting the locally cached value, which can be
     // empty or left over from another account. O69: read-only — creating a
     // business here could split the shop in two when the cache is empty.
-    final businessId = await FirebaseService.findOwnerBusinessIdOnServer(
-      user.uid,
-    );
+    final businessId = await FirebaseService.findOwnerBusinessIdOnServer(uid);
+    if (!sameSession()) return sessionGone;
     if (businessId == null) {
       debugPrint('[ManageEmployees] business not resolved on server');
-      _showInviteSnack(
+      return InviteOutcome.failed(
         await _isOffline()
-            ? (isAmharic
-                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም። ዳታ ወይም Wi-Fi አብርተው እንደገና ይሞክሩ።'
-                  : 'Could not invite: no internet. Turn on data or Wi-Fi and try again.')
-            : (isAmharic
-                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
-                  : 'Could not invite: weak internet. Please check your network and try again.'),
+            ? _t(
+                'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም። ዳታ ወይም Wi-Fi አብርተው እንደገና ይሞክሩ።',
+                'Could not invite: no internet. Turn on data or Wi-Fi and try again.',
+              )
+            : _t(
+                'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።',
+                'Could not invite: weak internet. Please check your network and try again.',
+              ),
       );
-      return;
     }
     if (businessId != AppSession.businessId) {
       debugPrint('⚠️ [ManageEmployees] cached business id differed; updated');
       AppSession.businessId = businessId;
       await AppSession.save();
+      if (!sameSession()) return sessionGone;
     }
     final result = await FirebaseService.createConnectionRequest(
-      ownerUid: user.uid,
+      ownerUid: uid,
       ownerName: AppSession.fullName,
       ownerBusinessName: shopName,
       ownerPhoneNumber: ownerPhone,
       employeePhoneNumber: InputValidator.formatPhoneInternational(nineDigits),
     );
-    switch (result) {
-      case null:
-        _showInviteSnack(
-          isAmharic
-              ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
-              : 'An error occurred, please try again',
-        );
-      case FirebaseService.inviteSelfConnected:
-        _showInviteSnack(
-          isAmharic
-              ? 'ይህ ሰራተኛ አስቀድሞ ከእርስዎ ጋር ተገናኝቷል'
-              : 'This employee is already connected to you',
-        );
-      case FirebaseService.inviteOtherConnected:
-        _showInviteSnack(
-          isAmharic
-              ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጋር ተገናኝቷል'
-              : 'This employee is already connected to another owner',
-        );
-      case FirebaseService.inviteTooMany:
-        _showInviteSnack(
-          isAmharic
-              ? 'ይህ ሰራተኛ ብዙ ግብዣዎች አሉት። ሰራተኛው የማይፈልጋቸውን ግብዣዎች ውድቅ እስኪያደርግ ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።'
-              : 'This employee has too many invitations. Wait until the employee declines the ones not wanted, then try again.',
-        );
-      case FirebaseService.inviteLookupLimit:
-        _showInviteSnack(
-          isAmharic
-              ? 'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል። እባክዎ ከአንድ ሰዓት በኋላ እንደገና ይሞክሩ።'
-              : 'You have tried many phone numbers in a short time. Please try again in one hour.',
-        );
-      case FirebaseService.inviteNetworkError:
-        _showInviteSnack(
-          isAmharic
-              ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
-              : 'Weak or no internet. Please check your network and try again.',
-        );
-      case 'SELF_CONNECTION':
-        _showInviteSnack(
-          isAmharic
-              ? 'የራስዎን ስልክ ቁጥር እንደ ሰራተኛ መጋበዝ አይችሉም'
-              : 'You cannot invite your own phone number',
-        );
-      default:
-        _showInviteSnack(
-          isAmharic
-              ? 'ጥያቄዎ ተልኳል፣ ሰራተኛዎ እስኪቀበል ይጠብቁ'
-              : 'Request sent, waiting for employee to accept',
-          color: AppColors.success,
-        );
-    }
+    if (!sameSession()) return sessionGone;
+    final failure = inviteFailureText(result, isAmharic);
+    if (failure == null) return const InviteOutcome.sent();
+    return InviteOutcome.failed(failure.text, aboutPhone: failure.aboutPhone);
   }
 
-  /// O60: removal/cancel must reach Firestore; before this it only changed
-  /// the on-screen list and the employee stayed connected.
   Future<bool> _isOffline() async {
     try {
       final results = await Connectivity().checkConnectivity();
@@ -340,6 +328,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
       return false;
     }
   }
+
+  /// O60: removal/cancel must reach Firestore; before this it only changed
+  /// the on-screen list and the employee stayed connected.
 
   Future<void> _removeOnServer(Map<String, dynamic> employee) async {
     final connectionId = (employee['connectionId'] as String? ?? '').trim();

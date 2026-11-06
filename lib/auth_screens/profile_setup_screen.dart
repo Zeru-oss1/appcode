@@ -142,12 +142,14 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         await PinSecurityService.createSecurityRecord(pin);
       }
 
-      await FirebaseService.createUserProfile(
+      // Checked: without the profile the role page cannot save the role.
+      final saved = await FirebaseService.createUserProfile(
         userId: user.uid,
         fullName: name,
         phoneNumber: widget.phoneNumber,
         role: 'pending', // Will be updated in RoleSelectionPage
       );
+      if (!saved) throw StateError('profile not saved');
 
       // ✅ CRITICAL: Save Firebase user.uid to AppSession (primary identifier)
       // Save to AppSession (local storage) - NO PIN!

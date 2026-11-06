@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart'; // For MethodChannel
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/entitlements.dart';
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
@@ -33,9 +34,28 @@ class FirebaseService {
   static const String inviteOtherConnected = 'ALREADY_CONNECTED';
   static const String inviteTooMany = 'TOO_MANY_INVITES';
   static const String inviteLookupLimit = 'LOOKUP_LIMIT';
+  // Owner 2026-11-06: the number belongs to a shop owner. The owner who typed
+  // it gets a neutral coded message (E2), never "this is an owner".
+  static const String inviteNotEligible = 'NOT_ELIGIBLE';
+  // The server refused the check for a reason other than the limit; the
+  // owner sees [inviteCheckCode] so a phone test can name the cause.
+  static const String inviteCheckFailed = 'CHECK_FAILED';
 
-  // Last number counted in lookupCounters (memory only): re-checking the
-  // same number does not spend another of the owner's lookups.
+  // Same numbers as the lookupCounters rules (5 numbers / 60 minutes).
+  static const int _maxLookupsPerWindow = 5;
+  static const Duration _lookupWindow = Duration(minutes: 60);
+
+  /// Set with [inviteLookupLimit]: minutes until a new number can be checked
+  /// (from the server window start; the phone clock only shapes the text).
+  static int lookupWaitMinutes = 60;
+
+  /// Set with [inviteCheckFailed]: L1 = counter unreadable (rules older than
+  /// this app) · L2 = server profile is not an owner · L3 = the count was
+  /// lost (another device or the window ended) · L4 = refused, cause unknown.
+  static String inviteCheckCode = '';
+
+  // Last number counted in lookupCounters (memory only, per account):
+  // re-checking the same number does not spend another of the owner's lookups.
   static String? _lastCountedPhone;
 
   // Get current user
@@ -759,8 +779,12 @@ class FirebaseService {
         case _PhoneLookup.other:
           print('   ❌ Employee works for another owner');
           return inviteOtherConnected;
-        case _PhoneLookup.unknown:
-          return null;
+        case _PhoneLookup.notEligible:
+          print('   ❌ Number cannot be an employee');
+          return inviteNotEligible;
+        case _PhoneLookup.checkFailed:
+          print('   ❌ Lookup refused (code $inviteCheckCode)');
+          return inviteCheckFailed;
         case _PhoneLookup.free:
           break;
       }
@@ -850,6 +874,14 @@ class FirebaseService {
         }
       }
       if (!created) {
+        // Every refusal used to read as "too many invitations". The slots
+        // also need the count to still cover this number (lookupCovers).
+        if (!await _countStillCovers(ownerUid, employeePhoneNumber)) {
+          _lastCountedPhone = null;
+          inviteCheckCode = 'L3';
+          print('   ❌ Count no longer covers this number');
+          return inviteCheckFailed;
+        }
         print('   ❌ Employee has too many open invitations');
         return inviteTooMany;
       }
@@ -906,27 +938,106 @@ class FirebaseService {
       }
     }
 
-    if (_lastCountedPhone == phone) {
-      final again = await readEntry();
-      if (again != null) return again;
+    final countedKey = '$ownerUid|$phone';
+    _PhoneLookup? found;
+    if (_lastCountedPhone == countedKey) found = await readEntry();
+    if (found == null) {
+      switch (await _countLookup(ownerUid, phone)) {
+        case _Count.limit:
+          return _PhoneLookup.limit;
+        case _Count.denied:
+          return _PhoneLookup.checkFailed;
+        case _Count.ok:
+          break;
+      }
+      _lastCountedPhone = countedKey;
+      found = await readEntry();
     }
-    if (!await _countLookup(ownerUid, phone)) return _PhoneLookup.limit;
-    _lastCountedPhone = phone;
-    final read = await readEntry();
-    if (read != null) return read;
+    if (found == null) {
+      try {
+        await entryRef.delete().timeout(_connectionTimeout);
+        found = _PhoneLookup.free;
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        print('   ⚠️ Phone entry refused after counting');
+        _lastCountedPhone = null;
+        inviteCheckCode = 'L3';
+        return _PhoneLookup.checkFailed;
+      }
+    }
+    if (found != _PhoneLookup.free) return found;
+    // Only a free number costs this second read (same counted lookup).
+    return await _isOwnerPhone(phone) ? _PhoneLookup.notEligible : found;
+  }
+
+  /// Owner 2026-11-06: an owner's number cannot be an employee (users rules
+  /// refuse owner → employee, so such an invitation could never be accepted).
+  /// A refused read (rules older than this app) does not block the invite:
+  /// acceptance stays refused by the rules either way.
+  static Future<bool> _isOwnerPhone(String phone) async {
     try {
-      await entryRef.delete().timeout(_connectionTimeout);
-      return _PhoneLookup.free;
+      final mark = await _firestore
+          .collection('ownerPhones')
+          .doc(phone)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      return mark.exists;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
-      print('   ⚠️ Phone entry refused after counting');
-      return _PhoneLookup.unknown;
+      print('   ⚠️ Owner-number check refused');
+      return false;
     }
   }
 
-  /// One more number in this owner's lookup window; false = limit reached.
-  static Future<bool> _countLookup(String ownerUid, String phone) async {
+  /// One more number in this owner's lookup window. A refusal is told apart
+  /// from a full window by reading the owner's own counter: before this,
+  /// every refusal (e.g. a server profile left at 'pending') read as "you
+  /// tried many numbers" for a brand-new owner (phone test 2026-11-06).
+  static Future<_Count> _countLookup(String ownerUid, String phone) async {
     final ref = _firestore.collection('lookupCounters').doc(ownerUid);
+    if (await _tryCount(ref, phone)) return _Count.ok;
+
+    final Map<String, dynamic>? counter;
+    try {
+      counter =
+          (await ref
+                  .get(const GetOptions(source: Source.server))
+                  .timeout(_connectionTimeout))
+              .data();
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      inviteCheckCode = 'L1';
+      return _Count.denied;
+    }
+    final count = (counter?['count'] as num?)?.toInt() ?? 0;
+    final start = counter?['windowStart'];
+    if (count >= _maxLookupsPerWindow && start is Timestamp) {
+      final left = start
+          .toDate()
+          .add(_lookupWindow)
+          .difference(DateTime.now())
+          .inMinutes;
+      if (left >= 0) {
+        lookupWaitMinutes = (left + 1).clamp(1, _lookupWindow.inMinutes);
+        return _Count.limit;
+      }
+    }
+
+    final role = await _serverRole(ownerUid);
+    if (role == 'pending' &&
+        await _restoreOwnerRole(ownerUid) &&
+        await _tryCount(ref, phone)) {
+      return _Count.ok;
+    }
+    inviteCheckCode = role == 'owner' ? 'L4' : 'L2';
+    return _Count.denied;
+  }
+
+  /// Increment, else start a new window; false = refused by the rules.
+  static Future<bool> _tryCount(
+    DocumentReference<Map<String, dynamic>> ref,
+    String phone,
+  ) async {
     try {
       await ref
           .update({'count': FieldValue.increment(1), 'phone': phone})
@@ -948,6 +1059,83 @@ class FirebaseService {
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return false;
       rethrow;
+    }
+  }
+
+  /// Does the owner's counter still name [phone] inside its window?
+  /// Unreadable counter = cannot tell → true (keep the old answer).
+  static Future<bool> _countStillCovers(String ownerUid, String phone) async {
+    try {
+      final counter =
+          (await _firestore
+                  .collection('lookupCounters')
+                  .doc(ownerUid)
+                  .get(const GetOptions(source: Source.server))
+                  .timeout(_connectionTimeout))
+              .data();
+      final start = counter?['windowStart'];
+      return counter?['phone'] == phone &&
+          start is Timestamp &&
+          DateTime.now().isBefore(start.toDate().add(_lookupWindow));
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      return true;
+    }
+  }
+
+  static Future<String?> _serverRole(String uid) async {
+    final profile = await _firestore
+        .collection('users')
+        .doc(uid)
+        .get(const GetOptions(source: Source.server))
+        .timeout(_connectionTimeout);
+    return profile.data()?['role'] as String?;
+  }
+
+  /// The role save at sign-up was not checked before (role_selection_page),
+  /// so a server profile could stay 'pending' while this phone runs as an
+  /// owner; rules then refuse every owner-only write. pending → owner is the
+  /// same write the role page makes. Only for the signed-in owner session.
+  static Future<bool> _restoreOwnerRole(String uid) async {
+    if (AppSession.role != 'owner' || currentUserId != uid) return false;
+    try {
+      await _firestore
+          .collection('users')
+          .doc(uid)
+          .update({'role': 'owner', 'updatedAt': FieldValue.serverTimestamp()})
+          .timeout(_connectionTimeout);
+      print('   ✅ Owner role restored on the server');
+      // The start-up marker write was refused while the role was pending.
+      unawaited(ensureOwnerPhoneEntry());
+      return true;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      return false;
+    }
+  }
+
+  /// Owner 2026-11-06: marks this owner's number so another owner who types
+  /// it is told it cannot be invited. One write per install and account;
+  /// best effort (acceptance is refused by the rules anyway).
+  static Future<void> ensureOwnerPhoneEntry() async {
+    final user = currentUser;
+    final phone = user?.phoneNumber ?? '';
+    if (user == null || phone.isEmpty || AppSession.role != 'owner') return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'ownerPhoneMarked_${user.uid}_$phone';
+      if (prefs.getBool(key) == true) return;
+      await _firestore
+          .collection('ownerPhones')
+          .doc(phone)
+          .set({
+            'ownerUid': user.uid,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      await prefs.setBool(key, true);
+    } catch (e) {
+      print('⚠️ [ensureOwnerPhoneEntry] failed: ${e.runtimeType}');
     }
   }
 
@@ -1343,7 +1531,9 @@ class FirebaseService {
 
 enum EmployeeConnectionState { connected, removed, notConnected }
 
-enum _PhoneLookup { free, self, other, limit, unknown }
+enum _PhoneLookup { free, self, other, limit, notEligible, checkFailed }
+
+enum _Count { ok, limit, denied }
 
 /// R4/O108: how an employee's answer to an invitation ended.
 enum InviteAnswer {

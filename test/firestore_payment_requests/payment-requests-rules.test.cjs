@@ -553,13 +553,13 @@ test('R4 lookup: at most 5 numbers per 60 minutes; a new window starts after tha
   await admin(d => updateDoc(doc(d, 'lookupCounters/owner'), { windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) }));
   assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), true);
 });
-test('R4 lookup: counter cannot be faked, reset early, read, or used by a non-owner', async () => {
+test('R4 lookup: counter cannot be faked, reset early, read by another, or used by a non-owner', async () => {
   await seedOwners();
   const db = as('owner', null);
   assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), true);
   await assertFails(updateDoc(doc(db, 'lookupCounters/owner'), { count: 0, phone: '+251910000002' }));
   await assertFails(setDoc(doc(db, 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
-  await assertFails(getDoc(doc(db, 'lookupCounters/owner')));
+  await assertFails(getDoc(doc(as('otherOwner', null), 'lookupCounters/owner')));
   await assertFails(setDoc(doc(as('otherOwner', null), 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
   await assertFails(setDoc(doc(as('employee', phone), 'lookupCounters/employee'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
 });
@@ -636,4 +636,43 @@ test('R4 lookup: a stale entry may be deleted by a counting owner; a live one ma
   await assertSucceeds(deleteDoc(doc(other, `employeePhones/${phone3}`))); // stale
   const snap = await assertSucceeds(entryOf(other, phone3));
   assert.strictEqual(snap.exists(), false);
+});
+
+// ── R4 phone test 2026-11-06: refusal causes + owner numbers ──
+test('R4 lookup: an owner reads only his own counter (limit vs other refusal)', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  for (let i = 1; i <= 5; i++) assert.strictEqual(await countLookup(db, 'owner', `+25191000000${i}`), true);
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), false);
+  const snap = await assertSucceeds(getDoc(doc(db, 'lookupCounters/owner')));
+  assert.strictEqual(snap.data().count, 5);
+  await assertFails(getDoc(doc(as('otherOwner', null), 'lookupCounters/owner')));
+  await assertFails(getDocs(query(collection(db, 'lookupCounters'), limit(1))));
+});
+test('R4 lookup: a profile left at pending is refused; after pending -> owner the count works', async () => {
+  await seedOwners();
+  await admin(db => updateDoc(doc(db, 'users/owner'), { role: 'pending' }));
+  const db = as('owner', null);
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), false);
+  const snap = await assertSucceeds(getDoc(doc(db, 'lookupCounters/owner')));
+  assert.strictEqual(snap.exists(), false); // not a full window: a different cause
+  await assertSucceeds(updateDoc(doc(db, 'users/owner'), { role: 'owner', updatedAt: serverTimestamp() }));
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), true);
+});
+test('R4 owner numbers: written only by that owner phone; read by another owner only after counting', async () => {
+  await seedOwners();
+  const ownerPhone = '+251933333333';
+  const mine = as('owner3', ownerPhone);
+  await assertFails(setDoc(doc(as('owner4', '+251944444444'), `ownerPhones/${ownerPhone}`), { ownerUid: 'owner4', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { ownerUid: 'owner4', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('employee', phone), `ownerPhones/${phone}`), { ownerUid: 'employee', updatedAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { ownerUid: 'owner3', updatedAt: serverTimestamp() }));
+  const other = as('owner', null);
+  await assertFails(getDoc(doc(other, `ownerPhones/${ownerPhone}`))); // not counted
+  assert.strictEqual(await countLookup(other, 'owner', ownerPhone), true);
+  const snap = await assertSucceeds(getDoc(doc(other, `ownerPhones/${ownerPhone}`)));
+  assert.strictEqual(snap.exists(), true);
+  await assertFails(getDocs(query(collection(other, 'ownerPhones'), limit(1))));
+  await assertFails(deleteDoc(doc(mine, `ownerPhones/${ownerPhone}`)));
+  await assertFails(getDoc(doc(as('employee', phone), `ownerPhones/${ownerPhone}`)));
 });

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import '../../../core/core/app_colors.dart';
 
 // ─── Locked banks map (English key → Amharic display) ─────────────────────────
@@ -9,16 +10,32 @@ const Map<String, String> _lockedBanksAmharic = {
   'Abyssinia Bank': 'አቢሲኒያ ባንክ',
 };
 
+/// Result of sending the invitation for [AddEmployeePage].
+class InviteOutcome {
+  final bool sent;
+  final String message;
+  final bool aboutPhone;
+
+  const InviteOutcome.sent() : sent = true, message = '', aboutPhone = false;
+  const InviteOutcome.failed(this.message, {this.aboutPhone = false})
+    : sent = false;
+}
+
 class AddEmployeePage extends StatefulWidget {
   final bool isAmharic;
   final List<String> ownerEnabledBanks;
-  final void Function(Map<String, dynamic> employeeData) onSave;
+
+  /// Sends the invitation. The page waits on it (loading on Save), shows a
+  /// failure in place so the owner can fix and retry, and closes with
+  /// `true` only when the invitation was sent.
+  final Future<InviteOutcome> Function(Map<String, dynamic> employeeData)
+  onSubmit;
 
   const AddEmployeePage({
     super.key,
     required this.isAmharic,
     required this.ownerEnabledBanks,
-    required this.onSave,
+    required this.onSubmit,
   });
 
   @override
@@ -36,6 +53,12 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
   bool _nameError = false;
   bool _phoneError = false;
   bool _bankError = false; // ቢያንስ አንድ ባንክ ግዴታ
+
+  // Sending state: Save shows a spinner, the form is locked, and a refusal
+  // is shown at the top of the form (Save sits in the AppBar).
+  bool _submitting = false;
+  String? _submitError;
+  final ScrollController _scroll = ScrollController();
 
   // Work hours
   TimeOfDay? _startTime;
@@ -61,6 +84,7 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
     _phoneController.dispose();
     _roleController.dispose();
     _roleFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -79,7 +103,8 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
   }
 
   // ─── Save ─────────────────────────────────────────────────────────────────────
-  void _onSave() {
+  Future<void> _onSave() async {
+    if (_submitting) return;
     bool hasError = false;
 
     // Name
@@ -164,8 +189,73 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
       data['workEndMinute'] = _endTime!.minute;
     }
 
-    widget.onSave(data);
-    Navigator.pop(context);
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _submitting = true;
+      _submitError = null;
+    });
+    InviteOutcome outcome;
+    try {
+      outcome = await widget.onSubmit(data);
+    } catch (e) {
+      debugPrint('[AddEmployeePage] submit failed: ${e.runtimeType}');
+      outcome = InviteOutcome.failed(
+        isAmharic
+            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
+            : 'An error occurred, please try again',
+      );
+    }
+    // Back pressed while sending: the employees page reports the result.
+    // While Back animates the page is still mounted but no longer current;
+    // popping then would close the employees page instead.
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (outcome.sent) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _submitting = false;
+      _submitError = outcome.message;
+      if (outcome.aboutPhone) _phoneError = true;
+    });
+    if (_scroll.hasClients) {
+      _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  Widget _buildSubmitError() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, size: 18, color: AppColors.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _submitError!,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: AppColors.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ─── Bank helpers ─────────────────────────────────────────────────────────────
@@ -483,7 +573,12 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
                     color: AppColors.black,
                   ),
                   onChanged: (_) {
-                    if (_phoneError) setState(() => _phoneError = false);
+                    if (_phoneError || _submitError != null) {
+                      setState(() {
+                        _phoneError = false;
+                        _submitError = null;
+                      });
+                    }
                   },
                   decoration: _fieldDeco(
                     label: isAmharic ? 'ስልክ ቁጥር' : 'Phone',
@@ -555,7 +650,7 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: TextButton(
-              onPressed: _onSave,
+              onPressed: _submitting ? null : _onSave,
               style: TextButton.styleFrom(
                 backgroundColor: AppColors.white.withValues(alpha: 0.18),
                 padding: const EdgeInsets.symmetric(
@@ -566,14 +661,23 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              child: Text(
-                isAmharic ? 'አስቀምጥ' : 'Save',
-                style: const TextStyle(
-                  color: AppColors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
+              child: _submitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.white,
+                      ),
+                    )
+                  : Text(
+                      isAmharic ? 'አስቀምጥ' : 'Save',
+                      style: const TextStyle(
+                        color: AppColors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
             ),
           ),
         ],
@@ -581,81 +685,86 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
       body: GestureDetector(
         onTap: () => _roleFocus.unfocus(),
         behavior: HitTestBehavior.translucent,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Form card
-              _buildForm(),
-              const SizedBox(height: 18),
+        child: AbsorbPointer(
+          absorbing: _submitting,
+          child: SingleChildScrollView(
+            controller: _scroll,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_submitError != null) _buildSubmitError(),
+                // Form card
+                _buildForm(),
+                const SizedBox(height: 18),
 
-              // Banks section
-              _sectionLabel(
-                isAmharic
-                    ? 'የክፍያው መልዕክት የሚተላለፍባቸው ባንኮች'
-                    : 'Payment Message Sources',
-                icon: Icons.account_balance_rounded,
-              ),
-              if (_bankError) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    isAmharic
-                        ? 'ቢያንስ አንድ ባንክ ይምረጡ'
-                        : 'Select at least one bank',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.error,
-                      fontWeight: FontWeight.w500,
+                // Banks section
+                _sectionLabel(
+                  isAmharic
+                      ? 'የክፍያው መልዕክት የሚተላለፍባቸው ባንኮች'
+                      : 'Payment Message Sources',
+                  icon: Icons.account_balance_rounded,
+                ),
+                if (_bankError) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      isAmharic
+                          ? 'ቢያንስ አንድ ባንክ ይምረጡ'
+                          : 'Select at least one bank',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.error,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
+                  ),
+                ],
+                ...widget.ownerEnabledBanks.map(
+                  (bank) => _bankRow(bank, _allowedBanks.contains(bank)),
+                ),
+                ..._lockedBanksAmharic.keys.map(
+                  (k) => _bankRow(k, false, locked: true),
+                ),
+                const SizedBox(height: 18),
+
+                // Pending info text — always visible
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.pending.withValues(alpha: 0.07),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: AppColors.pending.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 16,
+                        color: AppColors.pending,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isAmharic
+                              ? 'ሰራተኛው PayBirr ከፍቶ ጥያቄውን እስኪቀበል ግንኙነቱ በመጠባበቅ ላይ ይሆናል።'
+                              : 'The connection will be pending until the employee accepts via PayBirr.',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.pending,
+                            height: 1.5,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-              ...widget.ownerEnabledBanks.map(
-                (bank) => _bankRow(bank, _allowedBanks.contains(bank)),
-              ),
-              ..._lockedBanksAmharic.keys.map(
-                (k) => _bankRow(k, false, locked: true),
-              ),
-              const SizedBox(height: 18),
-
-              // Pending info text — always visible
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: AppColors.pending.withValues(alpha: 0.07),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: AppColors.pending.withValues(alpha: 0.25),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
-                      color: AppColors.pending,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isAmharic
-                            ? 'ሰራተኛው PayBirr ከፍቶ ጥያቄውን እስኪቀበል ግንኙነቱ በመጠባበቅ ላይ ይሆናል።'
-                            : 'The connection will be pending until the employee accepts via PayBirr.',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.pending,
-                          height: 1.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

@@ -12,6 +12,7 @@ import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
+import '../widgets/employees/invite_messages.dart';
 import '../../services/input_validator.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/employee_section.dart';
@@ -336,13 +337,12 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       setState(() {
         _employees[index]['status'] = 'input';
       });
-    } else if (requestId == FirebaseService.inviteLookupLimit) {
+    } else if (requestId == FirebaseService.inviteLookupLimit ||
+        requestId == FirebaseService.inviteCheckFailed ||
+        requestId == FirebaseService.inviteNotEligible) {
+      // Without these branches a new code fell into "request sent" below.
       if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል። እባክዎ ከአንድ ሰዓት በኋላ እንደገና ይሞክሩ።'
-            : 'You have tried many phone numbers in a short time. Please try again in one hour.',
-      );
+      _showSnack(inviteFailureText(requestId, widget.language == 'አማርኛ')!.text);
       setState(() {
         _employees[index]['status'] = 'input';
       });

@@ -74,10 +74,14 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       // Update role in Firestore
       final user = FirebaseService.currentUser;
       if (user != null) {
-        await FirebaseService.updateUserProfile(
+        // Was unchecked: a failed save left the server profile 'pending'
+        // while this phone ran as an owner, so the rules refused owner-only
+        // writes later (e.g. the employee lookup). Stay here and retry.
+        final saved = await FirebaseService.updateUserProfile(
           userId: user.uid,
           updates: {'role': selectedRole!},
         );
+        if (!saved) throw StateError('role not saved');
       }
 
       // Save to AppSession (local storage)

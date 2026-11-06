@@ -387,6 +387,23 @@ service cloud.firestore {
                                isOwnPhoneEntry();
     }
 
+    // Owner 2026-11-06: an owner's number cannot be invited as an employee
+    // (the users rules refuse owner -> employee). Written by the owner's own
+    // phone; another owner reads it only for a number he has just counted
+    // (same 5 numbers / 60 min limit), so it is no open owner directory.
+    match /ownerPhones/{phone} {
+      allow get: if isSignedIn() &&
+                    (request.auth.token.phone_number == phone ||
+                     (hasRole('owner') && lookupCovers(phone)));
+      allow list, delete: if false;
+      allow create, update: if isSignedIn() &&
+                               request.auth.token.phone_number == phone &&
+                               hasRole('owner') &&
+                               request.resource.data.keys().hasOnly(['ownerUid', 'updatedAt']) &&
+                               request.resource.data.ownerUid == request.auth.uid &&
+                               request.resource.data.updatedAt == request.time;
+    }
+
     // Rate limit for the lookup above: at most 5 different numbers per
     // 60 minutes per owner (owner 2026-11-06). Write-only counter.
     match /lookupCounters/{uid} {
@@ -409,7 +426,10 @@ service cloud.firestore {
                d.count == resource.data.count + 1 &&
                d.count <= 5;
       }
-      allow read, delete: if false;
+      // The owner may read his own counter (count, his last typed number,
+      // window start) to tell "limit reached" from another refusal.
+      allow get: if isOwner(uid);
+      allow list, delete: if false;
       allow create, update: if isOwner(uid) && hasRole('owner') &&
                                (isNewLookupWindow() || isNextLookup());
     }

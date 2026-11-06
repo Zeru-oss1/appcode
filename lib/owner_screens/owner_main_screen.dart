@@ -80,6 +80,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
     WidgetsBinding.instance.addObserver(this);
+    // Owner 2026-11-06: mark this number so it cannot be invited as an
+    // employee (one write per install; no-op afterwards).
+    unawaited(FirebaseService.ensureOwnerPhoneEntry());
     try {
       if (_hasCurrentPremiumSession && AppSession.businessId.trim().isNotEmpty) {
         _entitlementsService.init(AppSession.businessId);
