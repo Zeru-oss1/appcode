@@ -9,17 +9,22 @@ import '../../services/app_session.dart';
 import '../profile_setup_screen.dart';
 import '../pin_login_screen.dart';
 import 'existing_user_pin_screen.dart';
+import '../forgot_pin_screen.dart';
 
 class OTPVerificationScreen extends StatefulWidget {
   final String language;
   final String phoneNumber;
   final String verificationId;
 
+  /// O14: reached from "Forgot PIN?" (see LoginPage.pinRecovery).
+  final bool pinRecovery;
+
   const OTPVerificationScreen({
     super.key,
     required this.language,
     required this.phoneNumber,
     required this.verificationId,
+    this.pinRecovery = false,
   });
 
   @override
@@ -31,6 +36,9 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
   final FocusNode _focusNode = FocusNode();
 
   bool _isLoading = false;
+  // Resend issues a new verification id; the old one no longer matches the
+  // new SMS code (slow networks: the first code arrives late → resend).
+  late String _verificationId = widget.verificationId;
   Timer? _timer;
   int _start = 60; // 60 seconds timer
 
@@ -72,7 +80,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
     try {
       // Verify OTP with Firebase
       final userCredential = await FirebaseService.verifyOTP(
-        verificationId: widget.verificationId,
+        verificationId: _verificationId,
         smsCode: otpCode,
       );
 
@@ -110,6 +118,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
         onCodeSent: (newVerificationId) {
           if (!mounted) return;
           setState(() {
+            _verificationId = newVerificationId;
             _isLoading = false;
             _otpController.clear();
           });
@@ -117,9 +126,6 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
           _showSuccessSnackBar(
             widget.language == 'አማርኛ' ? 'ኮድ በድጋሚ ተልኳል!' : 'Code resent!',
           );
-
-          // Note: verificationId changed, but we can't update widget parameter
-          // User must enter new code with the same widget
         },
         onError: (error) {
           if (!mounted) return;
@@ -192,6 +198,25 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
 
       if (FirebaseService.isProfileComplete(userProfile)) {
         final profile = userProfile!;
+
+        // O14: "Forgot PIN?" → straight to a new PIN, only for the SAME
+        // account that was locked here (a different uid was cleared above
+        // and takes the normal path). Back from there keeps the old PIN.
+        if (widget.pinRecovery &&
+            AppSession.authUid == user.uid &&
+            FirebaseAuth.instance.currentUser?.uid == user.uid) {
+          if (!mounted) return;
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => ForgotPinScreen(
+                language: widget.language,
+                phoneNumber: widget.phoneNumber,
+                userProfile: profile,
+              ),
+            ),
+          );
+          return;
+        }
         // ════════════════════════════════════════════════════════
         // CRITICAL: SAME TRUSTED DEVICE vs NEW DEVICE / CLEARED STORAGE
         // ════════════════════════════════════════════════════════

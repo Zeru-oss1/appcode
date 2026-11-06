@@ -23,6 +23,8 @@ class PinService {
   static const String _pinOwnerUidKey = 'pin_owner_uid';
   static const String _attemptCountKey = 'pin_attempt_count';
   static const String _lockoutUntilKey = 'pin_lockout_until';
+  // O14: uid whose PIN change was started but not yet proven on the server.
+  static const String _serverSyncPendingKey = 'pin_server_sync_pending_uid';
 
   // Progressive backoff delays (in seconds)
   static const List<int> _backoffDelays = [0, 1, 2, 5, 10, 30, 60];
@@ -227,10 +229,49 @@ class PinService {
     }
   }
 
+  /// O14: written BEFORE any server PIN write. Throws if it cannot be
+  /// stored, so the change aborts before the server is touched.
+  static Future<void> markServerSyncPending(String uid) async {
+    await _storage.write(key: _serverSyncPendingKey, value: uid);
+  }
+
+  /// Read-only compare with the stored PIN (no attempt counting).
+  static Future<bool> storedPinEquals(String pin) async {
+    try {
+      return pin.isNotEmpty && await _storage.read(key: _pinKey) == pin;
+    } catch (e) {
+      debugPrint('❌ PIN compare failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  static Future<bool> isServerSyncPending(String uid) async {
+    try {
+      return uid.isNotEmpty &&
+          await _storage.read(key: _serverSyncPendingKey) == uid;
+    } catch (e) {
+      debugPrint('❌ PIN sync mark read failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Cleared only after a fresh server read proved the server holds the
+  /// phone's PIN for [uid].
+  static Future<void> clearServerSyncPending(String uid) async {
+    try {
+      if (await _storage.read(key: _serverSyncPendingKey) == uid) {
+        await _storage.delete(key: _serverSyncPendingKey);
+      }
+    } catch (e) {
+      debugPrint('❌ PIN sync mark clear failed: ${e.runtimeType}');
+    }
+  }
+
   /// Delete PIN (logout/reset)
   static Future<void> deletePin() async {
     try {
       await _storage.delete(key: _pinKey);
+      await _storage.delete(key: _serverSyncPendingKey);
       await _storage.delete(key: _pinOwnerUidKey);
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);

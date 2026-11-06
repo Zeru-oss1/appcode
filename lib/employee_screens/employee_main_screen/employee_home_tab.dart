@@ -2127,6 +2127,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ══════════════════════════════════════════════════════════════
   // Payment Input submit
   // ══════════════════════════════════════════════════════════════
+  // Owner 2026-11-06: temporary per-request cap (10,000 ETB) while the app
+  // is proven with real money; larger requests come later.
+  static const int _requestCapMinor = 1000000;
+
   Future<void> _submitPayment() async {
     if (_submitting) return;
     setState(() => _submitting = true);
@@ -2155,19 +2159,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       final int amountMinor = (amount * 100).round();
 
-      // Validate amount against MASTER_GUIDE §5.5.2 & D7 (10 ETB .. 50,000 ETB)
+      // Validate amount: 10 ETB .. owner's temporary 10,000 ETB cap
+      // (the model/rules bound PaymentRequest.maxAmountMinor stays 50,000).
       if (!InputValidator.isValidAmount(amount) ||
           amountMinor < PaymentRequest.minAmountMinor ||
-          amountMinor > PaymentRequest.maxAmountMinor) {
+          amountMinor > _requestCapMinor) {
         String errorMsg;
+        final minBirr = PaymentRequest.minAmountMinor ~/ 100;
+        final maxBirr = (_requestCapMinor ~/ 100)
+            .toString()
+            .replaceAllMapped(
+              RegExp(r'\B(?=(\d{3})+(?!\d))'),
+              (_) => ',',
+            );
         if (amountMinor < PaymentRequest.minAmountMinor) {
           errorMsg = widget.isAmharic
-              ? 'የክፍያ መጠን ቢያንስ 10 ብር መሆን አለበት'
-              : 'Amount must be at least 10 ETB';
-        } else if (amountMinor > PaymentRequest.maxAmountMinor) {
+              ? 'የክፍያ መጠን ቢያንስ $minBirr ብር መሆን አለበት'
+              : 'Amount must be at least $minBirr ETB';
+        } else if (amountMinor > _requestCapMinor) {
           errorMsg = widget.isAmharic
-              ? 'የክፍያ መጠን ከ 50,000 ብር በላይ ሊሆን አይችልም'
-              : 'Amount cannot exceed 50,000 ETB';
+              ? 'ከ $maxBirr ብር በላይ መጠየቅ የሚያስችል ባህሪ በቅርቡ ይመጣል። እባክዎ ለአሁኑ $maxBirr ብር ወይም ከዚያ በታች ያስገቡ'
+              : 'Requests above $maxBirr ETB are coming soon. For now, please enter $maxBirr ETB or less';
         } else {
           errorMsg = widget.isAmharic
               ? 'እባክዎ ትክክለኛ የክፍያ መጠን ያስገቡ'

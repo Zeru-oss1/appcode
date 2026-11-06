@@ -134,7 +134,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       return;
     }
 
-    print('🔄 Loading employees for owner: $currentUid');
+    print('🔄 Loading employees');
     _employeesLoadTimer?.cancel();
     _employeesLoadTimer = Timer(_employeesLoadTimeout, () {
       if (mounted && !_employeesLoaded) {
@@ -146,6 +146,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     _connectionsSubscription = FirebaseFirestore.instance
         .collection('connections')
         .where('ownerUid', isEqualTo: currentUid)
+        // R4: only rows this screen shows (others were skipped below anyway);
+        // bounded so years of cancelled/removed rows cost no extra reads.
+        .where('status', whereIn: ['pending', 'accepted'])
+        .limit(FirebaseService.activeConnectionListLimit)
         // O66: metadata events tell when the cache was confirmed by the server.
         .snapshots(includeMetadataChanges: true)
         .listen(
@@ -186,7 +190,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                   'status': status,
                   'connectionId': connectionDoc.id,
                 });
-                print('✅ Loaded pending employee: $employeePhone');
+                print('✅ Loaded pending employee');
                 continue;
               }
 
@@ -221,7 +225,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 'connectionId': connectionDoc.id,
               });
 
-              print('✅ Loaded employee: $fullName ($status)');
+              print('✅ Loaded employee ($status)');
             }
 
             if (mounted) {

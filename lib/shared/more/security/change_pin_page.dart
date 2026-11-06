@@ -136,28 +136,19 @@ class _ChangePinPageState extends State<ChangePinPage> {
 
       try {
         // ════════════════════════════════════════════════════════
-        // Keep the local secure PIN and the Firestore PBKDF2 verifier
-        // in sync (same architecture used by ForgotPinScreen). The
-        // remote verifier is updated FIRST so that, if it fails (e.g.
-        // offline), the local PIN is NOT changed - avoiding a local vs.
-        // server mismatch that would break new-device/OLD-PIN recovery.
+        // O14: online only (never queued offline; creates the record for
+        // legacy accounts). The server is changed and read back first;
+        // the phone saves the new PIN (bound to this uid) only after that
+        // proof. Otherwise the current PIN stays and the user is told.
         // ════════════════════════════════════════════════════════
-        try {
-          await PinSecurityService.resetPinVerifier(newPin);
-        } catch (e) {
-          // Self-heal legacy accounts that never got a security record
-          // (e.g. created before PinSecurityService existed).
-          if (e.toString().contains('No security record found')) {
-            await PinSecurityService.createSecurityRecord(newPin);
-          } else {
-            rethrow;
-          }
-        }
-
-        // Save new PIN securely on-device (bound to the current Firebase
-        // account UID - defense-in-depth against account mixing)
-        final currentUid = FirebaseAuth.instance.currentUser?.uid;
-        await PinService.savePin(newPin, ownerUid: currentUid);
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        if (uid == null) throw StateError('NOT_AUTHENTICATED');
+        final changed = await PinSecurityService.changePinOnline(
+          newPin,
+          uid: uid,
+          isCurrent: () => FirebaseAuth.instance.currentUser?.uid == uid,
+        );
+        if (!changed) throw StateError('PIN_NOT_CONFIRMED');
 
         // Keep AppSession.save() for other data
         await AppSession.save();
@@ -184,8 +175,8 @@ class _ChangePinPageState extends State<ChangePinPage> {
         setState(() => _isLoading = false);
         _showError(
           isAmharic
-              ? 'ሚስጥር ቁጥር ማሻሻል አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
-              : 'Failed to change PIN. Please try again.',
+              ? 'ሚስጥር ቁጥሩ አልተቀየረም። ኔትወርክዎን አረጋግጠው እንደገና ይሞክሩ። የድሮው ሚስጥር ቁጥር ይሰራል።'
+              : 'PIN was not changed. Check your network and try again. Your current PIN still works.',
         );
       }
     }

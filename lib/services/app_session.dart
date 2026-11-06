@@ -184,6 +184,8 @@ class AppSession {
             .timeout(_scopeRecoveryTimeout);
       }
       if (!isCurrent()) return false;
+      await _ensureEmployeePhoneEntry(db, phone, scope, isCurrent);
+      if (!isCurrent()) return false;
       _employeeScopeBusinessId = scope.businessId;
       businessId = scope.businessId;
       // Memory-only: a restart must re-confirm the invitation, not trust prefs.
@@ -228,6 +230,36 @@ class AppSession {
         EntitlementsService().stop();
       }
       return false;
+    }
+  }
+
+  /// R4: employees who accepted before employeePhones existed get their
+  /// entry here (one read per bind), so other owners see "already employed".
+  /// Best effort: a failure never blocks the employee's own work.
+  static Future<void> _ensureEmployeePhoneEntry(
+    FirebaseFirestore db,
+    String phone,
+    EmployeeEntitlementScope scope,
+    bool Function() isCurrent,
+  ) async {
+    if (phone.isEmpty) return;
+    try {
+      final entryRef = db.collection('employeePhones').doc(phone);
+      final entry = await entryRef
+          .get(const GetOptions(source: Source.server))
+          .timeout(_scopeRecoveryTimeout);
+      if (!isCurrent() || entry.data()?['connectionId'] == scope.connectionId) {
+        return;
+      }
+      await entryRef
+          .set({
+            'ownerUid': scope.ownerUid,
+            'connectionId': scope.connectionId,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_scopeRecoveryTimeout);
+    } catch (e) {
+      debugPrint('[AppSession] phone entry backfill failed: ${e.runtimeType}');
     }
   }
 

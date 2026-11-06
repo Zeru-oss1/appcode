@@ -1,14 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/pin_service.dart';
+import '../services/pin_security_service.dart';
 import '../services/global_error_handler.dart';
 import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
 import 'role_selection_page.dart';
+import 'login/login_page.dart';
 
 /// PinLoginScreen is used in TWO contexts:
 ///
@@ -139,6 +143,9 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       if (currentUser != null) {
         // Fire-and-forget (no await)
         _performBackgroundValidation(currentUser.uid);
+        // O14: a PIN change not proven on the server is settled now (no
+        // cost unless one is pending; never throws).
+        unawaited(PinSecurityService.reconcileWithLocalPin(pin));
       }
     } else if (result.isLockedOut) {
       // Show lockout message
@@ -163,6 +170,45 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
               : 'Please wait ${result.backoffSeconds} seconds',
         );
       }
+    }
+  }
+
+  bool _recoveryOpening = false;
+
+  /// O14 / O22: "Forgot PIN?" → real OTP for THIS account → new PIN.
+  /// The current PIN is NOT deleted first: a failed, slow or abandoned OTP
+  /// leaves the user where they were. Capture keeps running (lock ≠ logout).
+  Future<void> _onForgotPin(bool isAmharic) async {
+    if (_recoveryOpening) return;
+    _recoveryOpening = true;
+    try {
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(isAmharic ? 'የሚስጥር ቁጥር ዳግም ማስጀመር' : 'Reset PIN'),
+          content: Text(
+            isAmharic
+                ? 'አዲስ የሚስጥር ቁጥር ለማውጣት በስልክ ቁጥርዎ የማረጋገጫ ኮድ (OTP) ይላክልዎታል። መቀጠል ይፈልጋሉ?'
+                : 'To set a new PIN, we will verify your phone number with an OTP code. Continue?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(isAmharic ? 'አይ' : 'Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(isAmharic ? 'አዎ፣ ቀጥል' : 'Continue'),
+            ),
+          ],
+        ),
+      );
+      if (proceed != true || !mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const LoginPage(pinRecovery: true)),
+      );
+    } finally {
+      _recoveryOpening = false;
     }
   }
 
@@ -407,20 +453,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
               const SizedBox(height: 20),
               // ── Forgot PIN ────────────────────────────────────────────
               TextButton(
-                onPressed: () {
-                  // Note: Forgot PIN requires authenticated user + existing profile
-                  // From PIN login screen, user must complete OTP first
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        isAmharic
-                            ? 'እባክዎ መጀመሪያ ስልክ ቁጥርዎን ያስገቡ እና OTP ያረጋግጡ'
-                            : 'Please enter your phone number and verify OTP first',
-                      ),
-                      backgroundColor: AppColors.pending,
-                    ),
-                  );
-                },
+                onPressed: () => _onForgotPin(isAmharic),
                 child: Text(
                   isAmharic ? 'የሚስጥር ቁጥር ረስተዋል?' : 'Forgot PIN?',
                   style: const TextStyle(

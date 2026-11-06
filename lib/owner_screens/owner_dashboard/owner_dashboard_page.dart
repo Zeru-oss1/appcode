@@ -167,7 +167,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
             }
           },
           onError: (error) {
-            print('🔴 Firebase Stream Error: $error');
+            print('🔴 Firebase Stream Error: ${error.runtimeType}');
           },
         );
   }
@@ -247,7 +247,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       });
       return;
     }
-    print('   ✅ Owner phone resolved: $ownerPhone');
+    print('   ✅ Owner phone resolved');
 
     // An owner cannot invite themselves as an employee. Checked here (before
     // any Firestore writes) so the mistake is caught instantly; the service
@@ -293,12 +293,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       employeePhoneNumber: phone,
     );
 
-    print('🔍 [OwnerDashboard] createConnectionRequest returned: $requestId');
-    print('   Owner UID: ${user.uid}');
-    print('   Owner Name: ${widget.ownerName}');
-    print('   Business: $businessName');
-    print('   Owner Phone: $ownerPhone');
-    print('   Employee Phone: $phone');
+    // O107: no ids, names or phone numbers in logs.
+    print('🔍 [OwnerDashboard] createConnectionRequest finished');
 
     if (requestId == null) {
       if (!mounted) return;
@@ -310,7 +306,17 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       setState(() {
         _employees[index]['status'] = 'input';
       });
-    } else if (requestId == 'ALREADY_CONNECTED') {
+    } else if (requestId == FirebaseService.inviteSelfConnected) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ይህ ሰራተኛ አስቀድሞ ከእርስዎ ጋር ተገናኝቷል'
+            : 'This employee is already connected to you',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == FirebaseService.inviteOtherConnected) {
       if (!mounted) return;
       _showSnack(
         widget.language == 'አማርኛ'
@@ -320,15 +326,38 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       setState(() {
         _employees[index]['status'] = 'input';
       });
-    } else if (requestId == 'PENDING_FROM_OTHER') {
+    } else if (requestId == FirebaseService.inviteTooMany) {
       if (!mounted) return;
       _showSnack(
         widget.language == 'አማርኛ'
-            ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጥያቄ አለው'
-            : 'This employee has a pending request from another owner',
+            ? 'ይህ ሰራተኛ ብዙ ግብዣዎች አሉት። ሰራተኛው የማይፈልጋቸውን ግብዣዎች ውድቅ እስኪያደርግ ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።'
+            : 'This employee has too many invitations. Wait until the employee declines the ones not wanted, then try again.',
       );
       setState(() {
         _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == FirebaseService.inviteLookupLimit) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል። እባክዎ ከአንድ ሰዓት በኋላ እንደገና ይሞክሩ።'
+            : 'You have tried many phone numbers in a short time. Please try again in one hour.',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+      });
+    } else if (requestId == FirebaseService.inviteNetworkError) {
+      if (!mounted) return;
+      _showSnack(
+        widget.language == 'አማርኛ'
+            ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+            : 'Weak or no internet. Please check your network and try again.',
+      );
+      setState(() {
+        _employees[index]['status'] = 'input';
+        // A write sent just before the network dropped can still arrive;
+        // the listener then marks this row by phone.
+        _employees[index]['phoneNumber'] = phone;
       });
     } else if (requestId == 'SELF_CONNECTION') {
       // Defense in depth: the service layer rejected a self-connection that
@@ -548,7 +577,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         }
         return;
       }
-      print('   ✅ Phone: $ownerPhone');
+      print('   ✅ Phone resolved');
 
       print('🏢 [$logTag] Creating business...');
       final businessId = await FirebaseService.createOwnerBusiness(
@@ -594,7 +623,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         ),
       );
     } on FirebaseException catch (e) {
-      print('❌ [$logTag Firebase Error] ${e.code}: ${e.message}');
+      print('❌ [$logTag Firebase Error] ${e.code}');
       String errorMessage;
       if (e.code == 'unavailable' || e.code == 'deadline-exceeded') {
         errorMessage = widget.language == 'አማርኛ'
@@ -611,7 +640,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       }
       if (mounted) _showSnack(errorMessage);
     } on PlatformException catch (e) {
-      print('❌ [$logTag Platform Error] ${e.code}: ${e.message}');
+      print('❌ [$logTag Platform Error] ${e.code}');
       if (mounted) {
         _showSnack(
           widget.language == 'አማርኛ'
@@ -620,7 +649,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         );
       }
     } catch (e) {
-      print('❌ [$logTag Unexpected Error] $e');
+      print('❌ [$logTag Unexpected Error] ${e.runtimeType}');
       if (mounted) {
         _showSnack(
           widget.language == 'አማርኛ'

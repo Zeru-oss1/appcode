@@ -33,7 +33,7 @@ class OwnerDashboardTexts {
       'error_business_name': 'እባክዎ የንግድዎን ስም ያስገቡ!',
       'error_business_name_short': 'የንግድ ስም ቢያንስ 3 ፊደል መሆን አለበት!',
       'error_phone': 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!',
-      'error_self_connection': 'የራስዎን ስልክ ቁጥር እንደ ሰራተኛ ማከል አይችሉም።',
+      'error_self_connection': 'የራስዎን ስልክ ቁጥር እንደ ሰራተኛ መጋበዝ አይችሉም።',
       'need_employee': 'እባክዎ ቢያንስ አንድ ሰራተኛ ያክሉ ወይም "ለጊዜው ዝለል" የሚለውን ይጫኑ።',
       'exit_title': 'መውጣት ይፈልጋሉ?',
       'exit_confirm': 'አዎ',

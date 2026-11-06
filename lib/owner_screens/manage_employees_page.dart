@@ -259,8 +259,8 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                   ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም። ዳታ ወይም Wi-Fi አብርተው እንደገና ይሞክሩ።'
                   : 'Could not invite: no internet. Turn on data or Wi-Fi and try again.')
             : (isAmharic
-                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው ወይም ሰርቨሩ አልመለሰም። እንደገና ይሞክሩ።'
-                  : 'Could not invite: weak internet or no server reply. Try again.'),
+                  ? 'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+                  : 'Could not invite: weak internet. Please check your network and try again.'),
       );
       return;
     }
@@ -283,22 +283,40 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
               ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
               : 'An error occurred, please try again',
         );
-      case 'ALREADY_CONNECTED':
+      case FirebaseService.inviteSelfConnected:
+        _showInviteSnack(
+          isAmharic
+              ? 'ይህ ሰራተኛ አስቀድሞ ከእርስዎ ጋር ተገናኝቷል'
+              : 'This employee is already connected to you',
+        );
+      case FirebaseService.inviteOtherConnected:
         _showInviteSnack(
           isAmharic
               ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጋር ተገናኝቷል'
               : 'This employee is already connected to another owner',
         );
-      case 'PENDING_FROM_OTHER':
+      case FirebaseService.inviteTooMany:
         _showInviteSnack(
           isAmharic
-              ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጥያቄ አለው'
-              : 'This employee has a pending request from another owner',
+              ? 'ይህ ሰራተኛ ብዙ ግብዣዎች አሉት። ሰራተኛው የማይፈልጋቸውን ግብዣዎች ውድቅ እስኪያደርግ ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።'
+              : 'This employee has too many invitations. Wait until the employee declines the ones not wanted, then try again.',
+        );
+      case FirebaseService.inviteLookupLimit:
+        _showInviteSnack(
+          isAmharic
+              ? 'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል። እባክዎ ከአንድ ሰዓት በኋላ እንደገና ይሞክሩ።'
+              : 'You have tried many phone numbers in a short time. Please try again in one hour.',
+        );
+      case FirebaseService.inviteNetworkError:
+        _showInviteSnack(
+          isAmharic
+              ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+              : 'Weak or no internet. Please check your network and try again.',
         );
       case 'SELF_CONNECTION':
         _showInviteSnack(
           isAmharic
-              ? 'የራስዎን ስልክ ቁጥር መጠቀም አይችሉም'
+              ? 'የራስዎን ስልክ ቁጥር እንደ ሰራተኛ መጋበዝ አይችሉም'
               : 'You cannot invite your own phone number',
         );
       default:

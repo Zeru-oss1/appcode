@@ -86,9 +86,11 @@ test('employee cannot write another users profile selector', async () => {
  await assertFails(updateDoc(doc(employee(),'users/otherEmployee'),{entitlementConnectionId:'invitation'}));
 });
 
-test('employee may set its own selector without granting arbitrary business access', async () => {
+// O106 (2026-11-05): the selector may only name the user's own accepted
+// invitation, so a forged value is now refused instead of merely useless.
+test('employee may keep its own selector; a forged selector is refused', async () => {
  await assertSucceeds(updateDoc(doc(employee(),'users/employee'),{entitlementConnectionId:'invitation'}));
  await assertSucceeds(getDoc(doc(employee(),'businesses/shop')));
- await assertSucceeds(updateDoc(doc(employee(),'users/employee'),{entitlementConnectionId:'forged'}));
- await assertFails(getDoc(doc(employee(),'businesses/shop')));
+ await assertFails(updateDoc(doc(employee(),'users/employee'),{entitlementConnectionId:'forged'}));
+ await assertSucceeds(getDoc(doc(employee(),'businesses/shop')));
 });

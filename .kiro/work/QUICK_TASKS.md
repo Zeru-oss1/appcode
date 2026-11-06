@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-11-05** the highest used is `O105` (in `SIDE_TASKS.md`), so the next free is **`O106`**, then `O107` …. An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-11-05** the highest used is `O108` (in `SIDE_TASKS.md`), so the next free is **`O109`**, then `O110` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 
@@ -44,15 +44,8 @@
 
 ## 📋 List
 
-- [x] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14 → **done 2026-10-15** · `ec42ad3` (docs only — 8 references now `archive/…`; history text unchanged; no phone test applies)
-      `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but `MASTER_GUIDE.md` still cites their **old root paths in 8 places**. Listed by section, because line numbers shift (numbers valid 2026-10-14): header "የሚተካቸው" (5) · §0.3 stale table (54, 55) · §2.3.1 (154) · §3.3.1 (213) · §4.1 (283) · §4.2 (295) · §8.2 "⚠️ ታሪክ ብቻ" (758). Mostly names or history only — fix the path, never rewrite the history. Note: **`MASTER_GUIDE.md` only** — leave the historical `reviews/*.md` and `archive/WHERE_WE_ARE.md` itself untouched. The `.kiro/README.md` FCM wording is a separate open item in [MASTER_GUIDE §5.0.F](../MASTER_GUIDE.md) → not registered here.
-- [x] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15 → **done 2026-10-15** · `e3798d3` (merged in PR #4; docs only — no phone test applies)
-      [`STEP4-TASK4.md`](STEP4-TASK4.md) §4 (row 🧪) tells the owner to run `git apply step4_task4_employee_form_and_limits.patch`, but **no patch by that name ever existed** — the file that was briefly at the repo root was `step4_task4_employee_form_and_limits_numbers_fixed.patch`, and it is gone as of 2026-10-15. The work is already committed (`3b96e59`), so the instruction should just say so and keep only the two verification commands (`flutter test test/task4_employee_request_form_test.dart` · `flutter analyze`). Note: **one file**, wording only — no ID, no result claim and no other row is changed; the ✅/📋 verification split stays exactly as written.
 
-- [ ] **O80** 🟢 | Order: 4 | Found in: Step 4 / Task 6 part B2-1 (docs) | Date: 2026-10-26
-      [`STEP4-TASK6.md`](STEP4-TASK6.md) header line "Status" still says "part A code written (2026-10-21) … Parts B and C not started". Parts A v6, B1, B2-1, B2-2 exist as diffs (not phone-tested). One line, docs only; status authority stays `PROGRESS.md`. Note: owner told 2026-10-26
-      **Status 2026-10-26 — done in the docs (no phone test applies):** header line corrected; diff `paybirr-O79-O80-2026-10-26.diff`.
-      **Status 2026-11-03:** `STEP4-TASK6.md` header updated again (parts A + B in code, part C scope → §7q). Not ticked: no commit hash yet.
+> ℹ️ 2026-11-05: O42, O47, O55 and O80 moved to ✅ Completed below (rows unchanged except O80 status).
 
 > ℹ️ Before 2026-10-14 this register was empty:
 >
@@ -68,7 +61,18 @@
 
 > A row is never deleted. ☑ means **the owner's phone test passed**, with a commit hash.
 
-*(none yet)*
+- [x] **O42** 🟢 | Order: 1 | Found in: Documentation — `.kiro` root cleanup | Date: 2026-10-14 → **done 2026-10-15** · `ec42ad3` (docs only — 8 references now `archive/…`; history text unchanged; no phone test applies)
+      `COMPLETE_PROJECT_STATUS.md` and `WHERE_WE_ARE.md` moved to `.kiro/archive/` on 2026-10-14, but `MASTER_GUIDE.md` still cites their **old root paths in 8 places**. Listed by section, because line numbers shift (numbers valid 2026-10-14): header "የሚተካቸው" (5) · §0.3 stale table (54, 55) · §2.3.1 (154) · §3.3.1 (213) · §4.1 (283) · §4.2 (295) · §8.2 "⚠️ ታሪክ ብቻ" (758). Mostly names or history only — fix the path, never rewrite the history. Note: **`MASTER_GUIDE.md` only** — leave the historical `reviews/*.md` and `archive/WHERE_WE_ARE.md` itself untouched. The `.kiro/README.md` FCM wording is a separate open item in [MASTER_GUIDE §5.0.F](../MASTER_GUIDE.md) → not registered here.
+- [x] **O47** 🟢 | Order: 2 | Found in: Step 4 / Task 4 review | Date: 2026-10-15 → **done 2026-10-15** · `e3798d3` (merged in PR #4; docs only — no phone test applies)
+      [`STEP4-TASK4.md`](STEP4-TASK4.md) §4 (row 🧪) tells the owner to run `git apply step4_task4_employee_form_and_limits.patch`, but **no patch by that name ever existed** — the file that was briefly at the repo root was `step4_task4_employee_form_and_limits_numbers_fixed.patch`, and it is gone as of 2026-10-15. The work is already committed (`3b96e59`), so the instruction should just say so and keep only the two verification commands (`flutter test test/task4_employee_request_form_test.dart` · `flutter analyze`). Note: **one file**, wording only — no ID, no result claim and no other row is changed; the ✅/📋 verification split stays exactly as written.
+- [x] **O55** 🟠 | Order: 3 | Found in: owner phone test of `O43` (PR #7) | Date: 2026-10-16 → **done 2026-10-21** · `2275153`
+      `lib/owner_screens/manage_employees_page.dart` `_onAddEmployeePressed()` (:76-78) does `if (_employees.length >= _employeeLimit) return;` — at the limit the "ሰራተኛ ጨምር" button only turns grey with a 🔒 and **does nothing**; it never offers Premium. Dashboard (`showPremiumDialog`) and Home (`showPaymentLimitExceededSheet`) already show the upgrade prompt. Fix: at the limit call `showPaymentLimitExceededSheet(... usedCount: _employees.length, limitCount: _employeeLimit, isPremium: _isPremiumUser, isHardBlock: true, onSeePlans: → PaymentPremiumPage)`, same as `today_payments_page.dart` `_onAddEmployeeFromHome()`. 1 file, no rules/auth/payment change; numbers from Entitlements (Rule 13). **Status 2026-10-16: code written** (`fix/o55-manage-employees-premium-prompt`); Owner phone test found payment wording and grey Free CTA incorrect; owner approved expanded scope for employee-specific sheet text, Entitlements-backed benefits, blue Free CTA and disabled grey/locked Premium-at-cap CTA in Manage Employees (Home employee prompt aligned). **Correction code written**, static checks only; Flutter/Gradle/device retest pending, checkbox stays unchecked.
+      ✅ Owner phone test 2026-10-21 (build `2275153`): employee-specific Premium prompt shown at the limit.
+- [x] **O80** 🟢 | Order: 4 | Found in: Step 4 / Task 6 part B2-1 (docs) | Date: 2026-10-26 → **done 2026-11-05** (docs only — no phone test applies; commit hash: add after the owner commits the R4 diff)
+      [`STEP4-TASK6.md`](STEP4-TASK6.md) header line "Status" still says "part A code written (2026-10-21) … Parts B and C not started". Parts A v6, B1, B2-1, B2-2 exist as diffs (not phone-tested). One line, docs only; status authority stays `PROGRESS.md`. Note: owner told 2026-10-26
+      **Status 2026-10-26 — done in the docs (no phone test applies):** header line corrected; diff `paybirr-O79-O80-2026-10-26.diff`.
+      **Status 2026-11-03:** `STEP4-TASK6.md` header updated again (parts A + B in code, part C scope → §7q). Not ticked: no commit hash yet.
+      **Status 2026-11-05:** the header had gone stale again (still said "in progress … part C not started" although Task 6 closed in §8c). Corrected in the R4 diff: closed 2026-11-05, `O105` pending, Task 7 ⏸️ V2 → [STEP4-TASK_R4](STEP4-TASK_R4.md)
 
 ---
 
@@ -83,7 +87,3 @@
 | [`DEFERRED_TASKS.md`](../DEFERRED_TASKS.md) | #1 Gradle/APK · #2 Rules Playground · #3 crash-loop worker |
 | [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md) | `S1-1`…`S2-10` (Stage 1/2) — a **separate ID system** |
 | [`PROGRESS.md`](../PROGRESS.md) | **the only** authority for "where are we" |
-
-- [x] **O55** 🟠 | Order: 3 | Found in: owner phone test of `O43` (PR #7) | Date: 2026-10-16 → **done 2026-10-21** · `2275153`
-      `lib/owner_screens/manage_employees_page.dart` `_onAddEmployeePressed()` (:76-78) does `if (_employees.length >= _employeeLimit) return;` — at the limit the "ሰራተኛ ጨምር" button only turns grey with a 🔒 and **does nothing**; it never offers Premium. Dashboard (`showPremiumDialog`) and Home (`showPaymentLimitExceededSheet`) already show the upgrade prompt. Fix: at the limit call `showPaymentLimitExceededSheet(... usedCount: _employees.length, limitCount: _employeeLimit, isPremium: _isPremiumUser, isHardBlock: true, onSeePlans: → PaymentPremiumPage)`, same as `today_payments_page.dart` `_onAddEmployeeFromHome()`. 1 file, no rules/auth/payment change; numbers from Entitlements (Rule 13). **Status 2026-10-16: code written** (`fix/o55-manage-employees-premium-prompt`); Owner phone test found payment wording and grey Free CTA incorrect; owner approved expanded scope for employee-specific sheet text, Entitlements-backed benefits, blue Free CTA and disabled grey/locked Premium-at-cap CTA in Manage Employees (Home employee prompt aligned). **Correction code written**, static checks only; Flutter/Gradle/device retest pending, checkbox stays unchecked.
-      ✅ Owner phone test 2026-10-21 (build `2275153`): employee-specific Premium prompt shown at the limit.

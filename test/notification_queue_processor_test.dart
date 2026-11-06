@@ -13,6 +13,9 @@ import 'package:paybirr/services/notification_listener_service.dart';
 /// - Parsers (separate tests)
 /// - LocalDatabase (separate tests)
 /// - SyncQueue (separate tests)
+/// Must equal the channel in notification_listener_service.dart.
+const String _channelName = 'com.example.paybirr/notification_listener';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -27,7 +30,7 @@ void main() {
       // Mock MethodChannel
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               methodCallLog.add(call);
 
@@ -50,7 +53,7 @@ void main() {
       methodCallLog.clear();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             null,
           );
     });
@@ -118,7 +121,7 @@ void main() {
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               methodCallLog.add(call);
 
@@ -141,7 +144,7 @@ void main() {
       methodCallLog.clear();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             null,
           );
     });
@@ -162,7 +165,7 @@ void main() {
     test('FIX #2: incrementRetryCount called on parse failure', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               methodCallLog.add(call);
 
@@ -199,7 +202,7 @@ void main() {
     test('FIX #2: Max retries (3) - message deleted', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               methodCallLog.add(call);
 
@@ -236,7 +239,7 @@ void main() {
     test('FIX #4: PlatformException handling', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               if (call.method == 'getQueuedNotifications') {
                 throw PlatformException(
@@ -254,7 +257,7 @@ void main() {
     test('FIX #4: Empty queue handling', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-            const MethodChannel('paybirr/notifications'),
+            const MethodChannel(_channelName),
             (MethodCall call) async {
               if (call.method == 'getQueuedNotifications') {
                 return [];

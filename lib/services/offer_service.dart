@@ -32,7 +32,8 @@ class OfferService extends ChangeNotifier {
   final FirebaseAuth _auth;
 
   static const int listLimit = 10; // = firestore.rules list bound
-  static const Duration window = Duration(minutes: 20);
+  static const int windowMinutes = 20;
+  static const Duration window = Duration(minutes: windowMinutes);
   static const Duration refreshEvery = Duration(minutes: 5);
   static const Duration _retryAfterError = Duration(minutes: 1);
   static const int _maxErrors = 3;

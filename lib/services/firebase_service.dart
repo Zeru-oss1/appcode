@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart'; // For MethodChannel
 
+import '../models/entitlements.dart';
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
 
 /// Firebase Service - የFirebase operations ሁሉ እዚህ ይገኛሉ
@@ -9,6 +12,31 @@ import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
 class FirebaseService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  // R4: read caps for `connections` lists (Spark quota is shared by all
+  // shops). Live rows (pending + accepted) never exceed the largest plan's
+  // employee count; double it so a duplicate/legacy row cannot hide a real one.
+  static int get activeConnectionListLimit =>
+      Entitlements.premium().maxEmployees * 2;
+  static const int connectionHistoryLimit = 10;
+  // Owner 2026-11-06: an employee sees at most 3 open invitations; the same
+  // 3 is enforced per phone by firestore.rules (inviteSlots 1..3).
+  static const int maxOpenInvitations = 3;
+  static const int invitationListLimit = maxOpenInvitations;
+  static const Duration _connectionTimeout = Duration(seconds: 8);
+
+  /// [createConnectionRequest] results besides an invitation id / null.
+  /// O108: weak / missing network. A retry is safe: a write that landed
+  /// meanwhile is found by check #2.
+  static const String inviteNetworkError = 'NETWORK';
+  static const String inviteSelfConnected = 'ALREADY_CONNECTED_SELF';
+  static const String inviteOtherConnected = 'ALREADY_CONNECTED';
+  static const String inviteTooMany = 'TOO_MANY_INVITES';
+  static const String inviteLookupLimit = 'LOOKUP_LIMIT';
+
+  // Last number counted in lookupCounters (memory only): re-checking the
+  // same number does not spend another of the owner's lookups.
+  static String? _lastCountedPhone;
 
   // Get current user
   static User? get currentUser => _auth.currentUser;
@@ -92,12 +120,12 @@ class FirebaseService {
   ///
   /// Complies with Phase 1.4.10 (Decoupled Identity): ownerPhone is display-only
   static Future<String?> getOwnerPhone(String ownerUid) async {
-    print('📞 [getOwnerPhone] Starting read-through cache for: $ownerUid');
+    print('📞 [getOwnerPhone] Starting read-through cache');
 
     // Step A: Try Firebase currentUserPhoneNumber
     final fbPhone = currentUserPhoneNumber;
     if (fbPhone != null && fbPhone.isNotEmpty) {
-      print('   ✅ Step A: Found in currentUserPhoneNumber: $fbPhone');
+      print('   ✅ Step A: Found in currentUserPhoneNumber');
       return fbPhone;
     }
     print('   ⚠️ Step A: currentUserPhoneNumber empty');
@@ -105,19 +133,19 @@ class FirebaseService {
     // Step B: Try AppSession (in-memory cache)
     final sessionPhone = _getPhoneFromSession();
     if (sessionPhone != null && sessionPhone.isNotEmpty) {
-      print('   ✅ Step B: Found in AppSession: $sessionPhone');
+      print('   ✅ Step B: Found in AppSession');
       return sessionPhone;
     }
     print('   ⚠️ Step B: AppSession.phoneNumber empty');
 
     // Step C: Fallback to Firestore users doc (SINGLE READ)
-    print('   🌐 Step C: Reading from Firestore users/$ownerUid...');
+    print('   🌐 Step C: Reading from Firestore users doc...');
     try {
       final userDoc = await getUserProfile(ownerUid);
       final firestorePhone = userDoc?['phoneNumber'] as String?;
 
       if (firestorePhone != null && firestorePhone.isNotEmpty) {
-        print('   ✅ Step C: Found in Firestore: $firestorePhone');
+        print('   ✅ Step C: Found in Firestore');
 
         // CACHE IMMEDIATELY to avoid future Firestore reads
         AppSession.phoneNumber = firestorePhone;
@@ -130,7 +158,7 @@ class FirebaseService {
         return null;
       }
     } catch (e) {
-      print('   ❌ Step C: Firestore read failed: $e');
+      print('   ❌ Step C: Firestore read failed: ${e.runtimeType}');
       return null;
     }
   }
@@ -192,7 +220,7 @@ class FirebaseService {
         }
 
         await docRef.update(updates);
-        print('✅ Existing user profile updated (resumed onboarding): $userId');
+        print('✅ Existing user profile updated (resumed onboarding)');
         return true;
       }
 
@@ -446,8 +474,6 @@ class FirebaseService {
       }
 
       print('🏢 [ONLINE-GATED] Creating business document...');
-      print('   ownerUid: $ownerUid');
-      print('   businessName: $businessName');
 
       // Step 1: Generate client-side businessId (standard Firestore 20-char ID)
       final businessRef = _firestore.collection('businesses').doc();
@@ -670,11 +696,8 @@ class FirebaseService {
     required String employeePhoneNumber,
   }) async {
     try {
+      // R4: no phone numbers or names in logs.
       print('🔥 [createConnectionRequest] Starting...');
-      print('   ownerUid: $ownerUid');
-      print('   ownerName: $ownerName');
-      print('   businessName: $ownerBusinessName');
-      print('   employeePhone: $employeePhoneNumber');
 
       // ════════════════════════════════════════════════════
       // CRITICAL CHECK #0: Owner cannot connect to their own phone number
@@ -694,54 +717,72 @@ class FirebaseService {
         return null;
       }
 
-      // ════════════════════════════════════════════════════
-      // CRITICAL CHECK #1: Employee already connected to ANY owner?
+      // R4: firestore.rules let an owner read only his own invitations, so
+      // both checks are scoped to this owner. Another shop's employee is
+      // refused when he tries to accept (rules + acceptConnection).
+      // Server only: a stale cache must not decide "no invitation yet".
+      // ══════════════════════════════════════════════════════════════
+      // CHECK #1: Employee already connected to THIS owner?
+      // (own data, so it costs no lookup)
       // ══════════════════════════════════════════════════════════════
       print('   Check 1: Employee already connected?');
       final employeeConnected = await _firestore
           .collection('connections')
+          .where('ownerUid', isEqualTo: ownerUid)
           .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
           .where('status', isEqualTo: 'accepted')
           .limit(1)
-          .get();
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
 
       print('      Result: ${employeeConnected.docs.isNotEmpty}');
       if (employeeConnected.docs.isNotEmpty) {
-        // Employee already has an owner!
-        print('   ❌ Employee already connected to another owner');
-        return 'ALREADY_CONNECTED'; // Special return value
+        print('   ❌ Employee already connected to this owner');
+        return inviteSelfConnected;
       }
 
       // ══════════════════════════════════════════════════════════════
-      // CRITICAL CHECK #2: Employee has pending invitation from ANY owner?
+      // CHECK #2: employed by another shop? One read of the phone's entry
+      // (no other shop's invitation is read). Checked before re-sending an
+      // own pending invitation: the phone may have joined another shop since.
+      // Another owner's PENDING
+      // invitation does not block: the employee declines the ones he does
+      // not want and accepts one.
+      // ══════════════════════════════════════════════════════════════
+      print('   Check 2: Employed elsewhere?');
+      switch (await _lookupEmployeePhone(ownerUid, employeePhoneNumber)) {
+        case _PhoneLookup.limit:
+          print('   ❌ Lookup limit reached');
+          return inviteLookupLimit;
+        case _PhoneLookup.self:
+          return inviteSelfConnected;
+        case _PhoneLookup.other:
+          print('   ❌ Employee works for another owner');
+          return inviteOtherConnected;
+        case _PhoneLookup.unknown:
+          return null;
+        case _PhoneLookup.free:
+          break;
+      }
+
+      // ══════════════════════════════════════════════════════════════
+      // CHECK #3: Pending invitation from THIS owner? → resend = same doc
       // NOTE: We only check 'pending' status - cancelled/rejected are inactive
       // ══════════════════════════════════════════════════════════════
-      print('   Check 2: Pending invitations?');
+      print('   Check 3: Pending invitations?');
       final pendingInvitations = await _firestore
           .collection('connections')
+          .where('ownerUid', isEqualTo: ownerUid)
           .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
           .where('status', isEqualTo: 'pending')
-          .get();
+          .limit(5)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 8));
 
       print('      Result: ${pendingInvitations.docs.length} pending');
       if (pendingInvitations.docs.isNotEmpty) {
-        // Check if it's from the SAME owner (can resend)
-        final existingFromThisOwner = pendingInvitations.docs.firstWhere(
-          (doc) => doc.data()['ownerUid'] == ownerUid,
-          orElse: () => pendingInvitations.docs.first,
-        );
-
-        if (existingFromThisOwner.data()['ownerUid'] == ownerUid) {
-          // Same owner resending → Return existing request
-          print(
-            '   ✅ Returning existing pending request: ${existingFromThisOwner.id}',
-          );
-          return existingFromThisOwner.id;
-        } else {
-          // Different owner has pending invitation!
-          print('   ❌ Employee has pending invitation from another owner');
-          return 'PENDING_FROM_OTHER'; // Special return value
-        }
+        print('   ✅ Returning existing pending request');
+        return pendingInvitations.docs.first.id;
       }
 
       // O56: a cancelled invitation is never revived. firestore.rules lets
@@ -757,31 +798,74 @@ class FirebaseService {
       // Primary Key: ownerUid (Firebase Auth UID)
       // Display Attributes: ownerPhoneNumber, ownerName (non-authoritative)
       // Association Key: ownerUid → businessId (via businesses collection)
-      final docRef = await _firestore.collection('connections').add({
-        'ownerUid': ownerUid, // ← PRIMARY IDENTIFIER
-        'ownerName': ownerName, // Display only
-        'ownerBusinessName': ownerBusinessName, // Display only
-        'ownerPhoneNumber':
-            ownerPhoneNumber, // Display only (NOT used for auth)
-        'employeePhoneNumber': employeePhoneNumber,
-        // O52: lets the employee address this shop's paymentRequests;
-        // firestore.rules requires it and verifies the caller owns it.
-        'ownerBusinessId': ownerBusinessId,
-        'employeeUid': null,
-        'employeeName': null,
-        'status': 'pending',
-        'requestedAt': FieldValue.serverTimestamp(),
-        'respondedAt': null,
-        'note': null,
-      });
+      // O108: bounded; a timeout does not cancel the queued write, so a
+      // retry finds a landed invitation through check #2.
+      // Owner 2026-11-06: the invitation claims one of the phone's 3 open-
+      // invitation slots in the same batch; rules refuse a slot that is in use.
+      final newRef = _firestore.collection('connections').doc();
+      var created = false;
+      for (var slot = 1; slot <= maxOpenInvitations && !created; slot++) {
+        final batch = _firestore.batch();
+        batch.set(newRef, {
+          'ownerUid': ownerUid, // ← PRIMARY IDENTIFIER
+          'ownerName': ownerName, // Display only
+          'ownerBusinessName': ownerBusinessName, // Display only
+          'ownerPhoneNumber':
+              ownerPhoneNumber, // Display only (NOT used for auth)
+          'employeePhoneNumber': employeePhoneNumber,
+          // O52: lets the employee address this shop's paymentRequests;
+          // firestore.rules requires it and verifies the caller owns it.
+          'ownerBusinessId': ownerBusinessId,
+          'inviteSlot': slot,
+          'employeeUid': null,
+          'employeeName': null,
+          'status': 'pending',
+          'requestedAt': FieldValue.serverTimestamp(),
+          'respondedAt': null,
+          'note': null,
+        });
+        final marker = {
+          'connectionId': newRef.id,
+          'createdAt': FieldValue.serverTimestamp(),
+        };
+        batch.set(
+          _firestore
+              .collection('inviteSlots')
+              .doc('${employeePhoneNumber}_$slot'),
+          marker,
+        );
+        // One open invitation per owner and phone (rules).
+        batch.set(
+          _firestore
+              .collection('inviteOwners')
+              .doc('${employeePhoneNumber}_$ownerUid'),
+          marker,
+        );
+        try {
+          await batch.commit().timeout(_connectionTimeout);
+          created = true;
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+          print('   Slot $slot in use');
+        }
+      }
+      if (!created) {
+        print('   ❌ Employee has too many open invitations');
+        return inviteTooMany;
+      }
 
-      print('   ✅ Success! Document ID: ${docRef.id}');
-      return docRef.id;
+      print('   ✅ Invitation created');
+      return newRef.id;
+    } on TimeoutException {
+      print('   ⏳ [createConnectionRequest] network timeout');
+      return inviteNetworkError;
+    } on FirebaseException catch (e) {
+      print('❌ [createConnectionRequest] failed: ${e.code}');
+      return _isNetworkError(e) ? inviteNetworkError : null;
     } catch (e, stackTrace) {
       print('━━━━━━━━━━━━━━━━━━━━━━━━━━');
       print('❌ ERROR in createConnectionRequest:');
       print('   Type: ${e.runtimeType}');
-      print('   Message: $e');
       if (e.toString().contains('PERMISSION_DENIED')) {
         print('   🔴 FIRESTORE RULES BLOCKING!');
         print(
@@ -793,6 +877,77 @@ class FirebaseService {
       print('   ${stackTrace.toString().split('\n').take(5).join('\n   ')}');
       print('━━━━━━━━━━━━━━━━━━━━━━━━━━');
       return null;
+    }
+  }
+
+  /// R4 (owner 2026-11-06): is [phone] employed by a shop right now?
+  /// Counts the number in lookupCounters first (rules: 5 numbers / 60 min),
+  /// then reads employeePhones/{phone}. A refused read is either a stale
+  /// entry (removed employee) or a lost count: deleting is allowed only for
+  /// a stale entry, so that tells them apart. Network errors propagate.
+  static Future<_PhoneLookup> _lookupEmployeePhone(
+    String ownerUid,
+    String phone,
+  ) async {
+    final entryRef = _firestore.collection('employeePhones').doc(phone);
+    // null = refused: number not counted, or the entry is stale (= free).
+    Future<_PhoneLookup?> readEntry() async {
+      try {
+        final entry = await entryRef
+            .get(const GetOptions(source: Source.server))
+            .timeout(_connectionTimeout);
+        if (!entry.exists) return _PhoneLookup.free;
+        return entry.data()?['ownerUid'] == ownerUid
+            ? _PhoneLookup.self
+            : _PhoneLookup.other;
+      } on FirebaseException catch (e) {
+        if (e.code == 'permission-denied') return null;
+        rethrow;
+      }
+    }
+
+    if (_lastCountedPhone == phone) {
+      final again = await readEntry();
+      if (again != null) return again;
+    }
+    if (!await _countLookup(ownerUid, phone)) return _PhoneLookup.limit;
+    _lastCountedPhone = phone;
+    final read = await readEntry();
+    if (read != null) return read;
+    try {
+      await entryRef.delete().timeout(_connectionTimeout);
+      return _PhoneLookup.free;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      print('   ⚠️ Phone entry refused after counting');
+      return _PhoneLookup.unknown;
+    }
+  }
+
+  /// One more number in this owner's lookup window; false = limit reached.
+  static Future<bool> _countLookup(String ownerUid, String phone) async {
+    final ref = _firestore.collection('lookupCounters').doc(ownerUid);
+    try {
+      await ref
+          .update({'count': FieldValue.increment(1), 'phone': phone})
+          .timeout(_connectionTimeout);
+      return true;
+    } on FirebaseException catch (e) {
+      // not-found = first lookup; permission-denied = window over or full.
+      if (e.code != 'permission-denied' && e.code != 'not-found') rethrow;
+    }
+    try {
+      await ref
+          .set({
+            'count': 1,
+            'phone': phone,
+            'windowStart': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      return true;
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') return false;
+      rethrow;
     }
   }
 
@@ -863,18 +1018,9 @@ class FirebaseService {
               .trim(),
         );
       }
-      // A 'removed' invitation is the owner's record of the removal; it does
-      // not depend on the profile still pointing at the owner.
-      final removed = await _firestore
-          .collection('connections')
-          .where('employeeUid', isEqualTo: employeeUid)
-          .where('status', isEqualTo: 'removed')
-          .limit(1)
-          .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 8));
-      if (removed.docs.isNotEmpty) {
-        return const EmployeeConnectionCheck(EmployeeConnectionState.removed);
-      }
+      // R4: "removed" = the profile still points at a shop that is no longer
+      // live. An old 'removed' invitation alone is not enough: after leaving
+      // (pointer cleared) it would show the notice again on every start.
       final profile = await _firestore
           .collection('users')
           .doc(employeeUid)
@@ -920,11 +1066,18 @@ class FirebaseService {
   static Stream<List<Map<String, dynamic>>> listenToConnectionRequests(
     String employeePhoneNumber,
   ) {
+    // R4: rules allow this list only for the OTP-verified phone itself, so
+    // prefer the signed-in number over a cached session copy.
+    final verifiedPhone = currentUserPhoneNumber ?? '';
+    final phone = verifiedPhone.isNotEmpty
+        ? verifiedPhone
+        : employeePhoneNumber;
     return _firestore
         .collection('connections')
-        .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
+        .where('employeePhoneNumber', isEqualTo: phone)
         .where('status', isEqualTo: 'pending')
         .orderBy('requestedAt', descending: true)
+        .limit(invitationListLimit)
         .snapshots()
         .map((snapshot) {
           return snapshot.docs.map((doc) {
@@ -935,131 +1088,163 @@ class FirebaseService {
         });
   }
 
-  /// Accept connection (Employee accepts invitation)
-  static Future<bool> acceptConnection({
+  /// Accept connection (Employee accepts invitation). The result says why,
+  /// so the screen can tell the employee what to do; an accept that already
+  /// landed on an earlier (timed-out) try counts as [InviteAnswer.done].
+  static Future<InviteAnswer> acceptConnection({
     required String requestId,
     required String employeeUid,
     required String employeeName,
   }) async {
     try {
+      // O107: no ids, names or phone numbers in logs.
       print('🔥 [acceptConnection] Starting...');
-      print('   requestId: $requestId');
-      print('   employeeUid: $employeeUid');
-      print('   employeeName: $employeeName');
-
-      // Get the connection request
-      final requestDoc = await _firestore
-          .collection('connections')
-          .doc(requestId)
-          .get();
-
+      final requestRef = _firestore.collection('connections').doc(requestId);
+      // O108: server only + bounded - a cached "pending" must not decide.
+      final requestDoc = await requestRef
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
       if (!requestDoc.exists) {
         print('❌ Connection request not found');
-        return false;
+        return InviteAnswer.invitationGone;
       }
 
-      final requestData = requestDoc.data() as Map<String, dynamic>;
-      final status = requestData['status'] as String;
-      print('   Current status: $status');
+      final requestData = requestDoc.data() ?? const <String, dynamic>{};
+      final status = requestData['status'] as String? ?? '';
+      final ownerUid = (requestData['ownerUid'] as String? ?? '').trim();
+      final invitedPhone = (requestData['employeePhoneNumber'] as String? ?? '')
+          .trim();
 
-      // ══════════════════════════════════════════════════════════════
-      // CRITICAL CHECK: Status must be 'pending'!
-      // ══════════════════════════════════════════════════════════════
-      if (status != 'pending') {
+      // O108: an earlier accept whose answer was lost on a weak network has
+      // already landed - that is a success, not "status is not pending".
+      if (status == 'accepted' && requestData['employeeUid'] == employeeUid) {
+        print('✅ Already accepted by this employee');
+        return InviteAnswer.done;
+      }
+      if (status != 'pending' || ownerUid.isEmpty || invitedPhone.isEmpty) {
         print('❌ Cannot accept: status is $status (not pending)');
-        return false; // Owner cancelled or already accepted/rejected
+        return InviteAnswer.invitationGone; // cancelled / answered already
       }
 
-      final ownerUid = requestData['ownerUid'] as String;
-      print('   ownerUid: $ownerUid');
-
-      // ══════════════════════════════════════════════════════════════
-      // ✅ CRITICAL: Ensure employee document exists before updating
-      // ══════════════════════════════════════════════════════════════
-      final employeeDoc = await _firestore
-          .collection('users')
-          .doc(employeeUid)
-          .get();
+      final employeeRef = _firestore.collection('users').doc(employeeUid);
+      final employeeDoc = await employeeRef
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
 
       if (!employeeDoc.exists) {
+        // Should exist from profile setup; firestore.rules need it before
+        // the accept batch (one-shop check reads it).
         print('⚠️ Employee document does not exist, creating it...');
-        // Create employee document (should have been created in profile setup, but safety check)
-        await _firestore.collection('users').doc(employeeUid).set({
-          'fullName': employeeName,
-          'phoneNumber': currentUserPhoneNumber ?? '',
-          'role': 'employee',
-          'createdAt': FieldValue.serverTimestamp(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-        print('   ✓ Employee document created');
+        await employeeRef
+            .set({
+              'fullName': employeeName,
+              'phoneNumber': currentUserPhoneNumber ?? '',
+              'role': 'employee',
+              'createdAt': FieldValue.serverTimestamp(),
+              'updatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_connectionTimeout);
       } else {
-        // Check if already connected to another owner
-        final employeeData = employeeDoc.data() as Map<String, dynamic>;
-        final existingOwnerUid = employeeData['connectedOwnerUid'] as String?;
-        print('   Employee existing owner: $existingOwnerUid');
-
-        if (existingOwnerUid != null) {
-          print('❌ Employee already connected to another owner');
-          return false; // Prevent multiple connections
+        final existingOwnerUid =
+            (employeeDoc.data()?['connectedOwnerUid'] as String? ?? '').trim();
+        if (existingOwnerUid.isNotEmpty) {
+          // The pointer can be stale: removed by that owner, app reinstalled
+          // before the notice was confirmed. Only a live shop blocks - also
+          // of the same owner (no second live invitation). A stale pointer
+          // is replaced by the batch below (firestore.rules R4/O106).
+          final live = await _firestore
+              .collection('connections')
+              .where('employeeUid', isEqualTo: employeeUid)
+              .where('status', isEqualTo: 'accepted')
+              .limit(1)
+              .get(const GetOptions(source: Source.server))
+              .timeout(_connectionTimeout);
+          if (live.docs.isNotEmpty) {
+            final liveOwner = live.docs.first.data()['ownerUid'];
+            print('❌ Employee already connected');
+            return liveOwner == ownerUid
+                ? InviteAnswer.sameShop
+                : InviteAnswer.otherShop;
+          }
         }
       }
 
-      print('   Creating batch write...');
-      // Start a batch write for atomic updates
+      // Invitation + own profile in one atomic batch. firestore.rules
+      // (R4/O106) require the profile to point at exactly this invitation.
       final batch = _firestore.batch();
-
-      // 1. Update connection request
-      batch.update(requestDoc.reference, {
+      batch.update(requestRef, {
         'employeeUid': employeeUid,
         'employeeName': employeeName,
         'status': 'accepted',
         'respondedAt': FieldValue.serverTimestamp(),
       });
-      print('   ✓ Batch 1: Update connection');
-
-      // 2. Update owner's document (add employee to connectedEmployees array)
-      // THIS WILL FAIL DUE TO FIRESTORE SECURITY RULES! Employee cannot modify owner's doc.
-      // We don't use this field anyway, we query connections collection directly.
-      print('   ✓ Batch 2: Skipped (Not allowed to edit owner doc)');
-
-      // 3. Update employee's document (set connectedOwnerUid)
-      final employeeRef = _firestore.collection('users').doc(employeeUid);
+      // The owner's doc is not touched: employees may not write it, and the
+      // app reads the connections collection instead.
       batch.update(employeeRef, {
         'connectedOwnerUid': ownerUid,
+        'entitlementConnectionId': requestId,
+        'role': 'employee',
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      print('   ✓ Batch 3: Update employee');
-
-      // Commit all changes atomically
-      print('   Committing batch...');
-      await batch.commit();
+      // R4: lets other owners see "already employed" without reading this
+      // invitation (rules require it in the accept batch).
+      batch.set(_firestore.collection('employeePhones').doc(invitedPhone), {
+        'ownerUid': ownerUid,
+        'connectionId': requestId,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit().timeout(_connectionTimeout);
       print('✅ Connection accepted successfully!');
-      return true;
+      return InviteAnswer.done;
+    } on TimeoutException {
+      print('⏳ [acceptConnection] network timeout');
+      return InviteAnswer.network;
+    } on FirebaseException catch (e) {
+      print('❌ [acceptConnection] failed: ${e.code}');
+      return _answerFor(e);
     } catch (e) {
-      print('━━━━━━━━━━━━━━━━━━━━━━━━━━');
-      print('❌ ERROR in acceptConnection:');
-      print('   Type: ${e.runtimeType}');
-      print('   Message: $e');
-      print('━━━━━━━━━━━━━━━━━━━━━━━━━━');
-      return false;
+      print('❌ [acceptConnection] failed: ${e.runtimeType}');
+      return InviteAnswer.failed;
     }
   }
 
-  /// Reject connection (Employee declines invitation)
-  static Future<bool> rejectConnection(String requestId) async {
+  static InviteAnswer _answerFor(FirebaseException e) {
+    if (_isNetworkError(e)) return InviteAnswer.network;
+    if (e.code == 'not-found') return InviteAnswer.invitationGone;
+    // Rules said no; the reason stays internal (not shown to anyone).
+    if (e.code == 'permission-denied') return InviteAnswer.refused;
+    return InviteAnswer.failed;
+  }
+
+  /// Offline / server unreachable: the outcome is unknown, not refused.
+  static bool _isNetworkError(FirebaseException e) =>
+      e.code == 'unavailable' || e.code == 'deadline-exceeded';
+
+  /// Reject connection (Employee declines invitation).
+  static Future<InviteAnswer> rejectConnection(String requestId) async {
     try {
       final uid = currentUserId;
-      if (uid == null) return false;
+      if (uid == null) return InviteAnswer.failed;
 
-      await _firestore.collection('connections').doc(requestId).update({
-        'status': 'rejected',
-        'employeeUid': uid, // Required by Firestore rules
-        'respondedAt': FieldValue.serverTimestamp(),
-      });
-      return true;
+      await _firestore
+          .collection('connections')
+          .doc(requestId)
+          .update({
+            'status': 'rejected',
+            'employeeUid': uid, // Required by Firestore rules
+            'respondedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      return InviteAnswer.done;
+    } on TimeoutException {
+      print('⏳ [rejectConnection] network timeout');
+      return InviteAnswer.network;
+    } on FirebaseException catch (e) {
+      print('❌ [rejectConnection] failed: ${e.code}');
+      return _answerFor(e);
     } catch (e) {
-      print('Error rejecting connection: $e');
-      return false;
+      print('❌ [rejectConnection] failed: ${e.runtimeType}');
+      return InviteAnswer.failed;
     }
   }
 
@@ -1071,6 +1256,7 @@ class FirebaseService {
         .collection('connections')
         .where('ownerUid', isEqualTo: ownerUid)
         .orderBy('requestedAt', descending: true)
+        .limit(connectionHistoryLimit)
         .snapshots()
         .map((snapshot) {
           return snapshot.docs.map((doc) {
@@ -1156,6 +1342,19 @@ class FirebaseService {
 }
 
 enum EmployeeConnectionState { connected, removed, notConnected }
+
+enum _PhoneLookup { free, self, other, limit, unknown }
+
+/// R4/O108: how an employee's answer to an invitation ended.
+enum InviteAnswer {
+  done,
+  network,
+  otherShop,
+  sameShop,
+  invitationGone,
+  refused,
+  failed,
+}
 
 class EmployeeConnectionCheck {
   const EmployeeConnectionCheck(

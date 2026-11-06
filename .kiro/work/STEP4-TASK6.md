@@ -1,6 +1,6 @@
 # Step 4 / Task 6 — Matching + atomic claims
 
-- **Status:** in progress — part A and part B (B1 … §7p) exist in code; owner phone-tested up to §7o, §7p not yet; **part C not started — its scope is fixed in [§7q](#7q-part-c-scope--registry-triage-2026-11-03-documents-only)**. Current status: last row of [`PROGRESS.md`](../PROGRESS.md).
+- **Status:** ✅ closed 2026-11-05 after the owner's phone test ([§8c](#8c-task-6-closed--owner-phone-test-of-8b--handoff-2026-11-05-documents-only)); 2-employee phone test still pending (`O105`); Task 7 ⏸️ V2 (owner 2026-11-05). Current status: last row of [`PROGRESS.md`](../PROGRESS.md).
 - **Date:** 2026-10-21 · **Who:** Hoplite (AI), owner decisions by the owner
 - **MASTER_GUIDE:** §5.5.3 · **Registry:** `O3`, `O68`, `R3`, `O36`, `O39`, `O41`
 
@@ -784,7 +784,7 @@ Base: main `5fff48c` + §8a (one diff). Owner tested §8a on the phone and asked
 - **Owner phone test 2026-11-05 (owner-stated):** the §8b changes work on the phone (wrong digits → review, "checking" text, 3-minute window, "no request found"). With §7u/§7v/§8a already tested, Step 4 / Task 6 (part A, B, C, §8a, §8b) is **closed** in MASTER_GUIDE §5.5.3.
 - ⚠️ **The 2-employee phone test has not been done yet — to test later (`O105`).** All Task 6 phone tests used one employee. Not yet seen: two employees with the same amount (code, names), one employee with 3 wrong digits while the other still confirms, "offered to A and B", the Premium employee limit.
 - **Registry:** O3, O74, O27, O39, O68, O77, O84, O92, O93, O98 → ✅ Completed (O84: crash path not reproducible in a normal phone test — closed by owner instruction). New `O105` (2-employee test). Still open from this work: `O104` (suspect at capture when the clock is not trusted; rows below 10 birr decided before the time check), `O5` (Amharic **incoming** SMS), `O41` (sender `127` spoofing), `R7` (invitation accept test).
-- **Task 7:** partly covered in V1 — the owner sees the review reason on the detail sheet (§8a/§8b). Approve/reject and conflict resolution are not built; Task 7 not ticked.
+- **Task 7:** ⏸️ V2 (owner 2026-11-05) — in V1 the owner only sees the review reason on the detail sheet (§8a/§8b). Approve/reject and conflict resolution move to V2; Task 7 not ticked.
 - **Commit hash:** §8a/§8b are not on GitHub yet (main is `5fff48c`). The owner pushes `paybirr-8a…` + `paybirr-8b…` + this documents diff; add the hash to the completed rows then.
 - **Rules:** §8b changed `firestore.rules` (grace 3 min) — must be deployed (owner).
 - **Handoff — where we are:** Task 6 closed; next is a new task chosen by the owner. Touched in §8a–§8c: `NativePaymentDatabase.kt`, `OfferStatusWatch.kt`, `PaymentMatchRunner.kt`, `PaymentMatcher.kt`, `BankEventTime.kt`, `OfferPlanner.kt` (comment), `firestore.rules`, `owner_local_ledger_service.dart`, `message_card.dart`, `message_detail_sheet.dart`, tests (`BankEventTimeCaptureTest.kt`, `OfferStatusWatchTest.kt`, `PaymentMatcherTest.kt`, `OfferPlannerTest.kt`, `task6_8a_review_reasons_test.dart`, `task6_partc_owner_state_test.dart`), docs (`STEP4-TASK6.md`, `SIDE_TASKS.md`, `QUICK_TASKS.md`, `MASTER_GUIDE.md`, `PROGRESS.md`, `GLOSSARY.md`).

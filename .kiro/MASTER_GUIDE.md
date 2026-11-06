@@ -301,7 +301,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | **Task 2** | PaymentRequest + PaymentEvent models | `lib/models/` **ሙሉ በሙሉ ባዶ ነው** |
 | **Task 4** | Employee payment request form | ሰራተኛው ክፍያ መጠየቅ አይችልም |
 | **Task 6** | Matching + atomic claims | implemented ✅ · owner phone test 2026-11-05 (one employee; 2-employee test pending `O105`) → [STEP4-TASK6 §8c](work/STEP4-TASK6.md) |
-| **Task 7** | Owner verification UI | ባለቤቱ ማጽደቅ አይችልም |
+| **Task 7** | Owner verification UI | ⏸️ V2 (owner 2026-11-05) — V1 shows only the review reason → [STEP4-TASK6 §8c](work/STEP4-TASK6.md) |
 | **Task 8** | Status updates / notifications | ሰራተኛው ውጤት አያይም |
 | **Task 9** | Remote Config regex | ባንክ ቅርጸት ሲቀይር app update ይጠብቃል → ክፍያ ይጠፋል |
 
@@ -573,7 +573,7 @@ Confidence = name (0–0.7) + time (0–0.3)። ≥0.9 auto፣ 0.7–0.89 sugges
 
 > 💎 **Premium:** `allowedBanks` ያንብብ — verification queue በተፈቀዱ ባንኮች ይጣራ → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.4
 Pending claims review፣ approve/reject፣ conflict resolution።
-> 📎 2026-11-05 (partial, not ticked): in V1 the owner already sees **why** a payment needs review — card `⚠️ ግምገማ የሚፈልግ`, detail sheet: daily limit / reached employee not confirmed / repeated wrong digits / needs review → [STEP4-TASK6 §8a/§8b](work/STEP4-TASK6.md). Approve/reject and conflict resolution are **not** built.
+> ⏸️ **V2 (owner 2026-11-05):** Task 7 is moved to V2 — not built in V1, not ticked. What V1 already has: the owner sees **why** a payment needs review — card `⚠️ ግምገማ የሚፈልግ`, detail sheet: daily limit / reached employee not confirmed / repeated wrong digits / needs review → [STEP4-TASK6 §8a/§8b](work/STEP4-TASK6.md). Approve/reject and conflict resolution are **not** built.
 > **"MATCH ≠ PAYMENT CONFIRMED"** — auto-match፣ human verification፣ conflict check፣ status change ሁሉም ያስፈልጋሉ።
 
 #### 5.5.5 Task 8 — Status updates

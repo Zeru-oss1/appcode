@@ -11,7 +11,12 @@ import 'otp_verification_screen.dart';
 import 'contact_support_page.dart';
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key});
+  /// O14 / O22: opened from "Forgot PIN?" on the PIN screen. Always sends a
+  /// real OTP, only for the locked account's own number, and leads to a
+  /// new PIN. The current PIN stays valid until the new one is saved.
+  final bool pinRecovery;
+
+  const LoginPage({super.key, this.pinRecovery = false});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -39,6 +44,10 @@ class _LoginPageState extends State<LoginPage> {
       'invalid_phone': 'እባክዎ ትክክለኛ ስልክ ቁጥር ያስገቡ!',
       'error': 'ስህተት አጋጥሟል: ',
       'invalid_otp': 'ያስገቡት ኮድ ትክክል አይደለም!',
+      'recovery_title': 'PIN ዳግም ማስጀመር',
+      'recovery_wrong_phone':
+          'ይህ የዚህ መለያ ስልክ ቁጥር አይደለም። እባክዎ የመለያዎን ስልክ ቁጥር ያስገቡ።',
+      'back': 'ተመለስ',
     },
     'English': {
       'hint': 'Enter Phone Number',
@@ -53,8 +62,22 @@ class _LoginPageState extends State<LoginPage> {
       'invalid_phone': 'Please enter a valid phone number!',
       'error': 'An error occurred: ',
       'invalid_otp': 'The code you entered is incorrect!',
+      'recovery_title': 'Reset PIN',
+      'recovery_wrong_phone':
+          'This is not this account\'s phone number. Please enter your account\'s number.',
+      'back': 'Back',
     },
   };
+
+  @override
+  void initState() {
+    super.initState();
+    // Recovery: prefill the locked account's number (+2519XXXXXXXX → 09…).
+    final phone = AppSession.phoneNumber;
+    if (widget.pinRecovery && phone.startsWith('+251') && phone.length == 13) {
+      _phoneController.text = '0${phone.substring(4)}';
+    }
+  }
 
   @override
   void dispose() {
@@ -94,8 +117,9 @@ class _LoginPageState extends State<LoginPage> {
     // ════════════════════════════════════════════════════════════
     // SAME TRUSTED DEVICE CHECK (Rule 2: Fail Closed if uncertain)
     // ════════════════════════════════════════════════════════════
-    // After a normal logout, Firebase Auth stays signed in on purpose
-    // (see owner_drawer.dart / employee_more_dialogs.dart). This is also
+    // Only App Lock keeps Firebase Auth signed in on purpose (G1 owner /
+    // O28 employee); a full logout calls signOut() and falls through to OTP.
+    // The live session here usually comes from App Lock. This is also
     // the screen the user lands on after backing out of the app from an
     // onboarding step. If ALL of the following hold, this is the SAME
     // trusted device AND the same account, so no OTP is sent - the user
@@ -113,8 +137,21 @@ class _LoginPageState extends State<LoginPage> {
     //      NOT trusted - it falls through to a real OTP.
     //
     // Any mismatch or missing piece falls through to real OTP (fail closed).
+    // O14: PIN recovery never takes this shortcut (it would only reopen the
+    // PIN screen) and is limited to the locked account's own number.
+    if (widget.pinRecovery &&
+        (AppSession.phoneNumber.isEmpty ||
+            fullPhone != AppSession.phoneNumber)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(texts[selectedLanguage]!['recovery_wrong_phone']!),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
     final currentUser = FirebaseAuth.instance.currentUser;
-    final hasLocalPin = currentUser == null
+    final hasLocalPin = currentUser == null || widget.pinRecovery
         ? false
         : await PinService.hasPinForUid(currentUser.uid);
     final isSameTrustedAccount =
@@ -166,6 +203,7 @@ class _LoginPageState extends State<LoginPage> {
               language: selectedLanguage,
               phoneNumber: fullPhone,
               verificationId: verificationId,
+              pinRecovery: widget.pinRecovery,
             ),
           ),
         );
@@ -221,28 +259,42 @@ class _LoginPageState extends State<LoginPage> {
                 children: [
                   Row(
                     children: [
-                      // ✅ ሎጎው ከ እገዛ አጠገብ በግራ ጥግ ገብቷል
-                      Container(
-                        width: 35,
-                        height: 35,
-                        decoration: BoxDecoration(
-                          color: AppColors.white,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: primaryColor.withValues(alpha: 0.15),
-                              blurRadius: 10,
+                      // Recovery: a back arrow in the logo's place (same size,
+                      // so narrow screens do not overflow).
+                      if (widget.pinRecovery)
+                        SizedBox(
+                          width: 35,
+                          height: 35,
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            tooltip: texts[selectedLanguage]!['back'],
+                            icon: Icon(Icons.arrow_back, color: primaryColor),
+                            onPressed: () => Navigator.of(context).maybePop(),
+                          ),
+                        )
+                      else
+                        // ✅ ሎጎው ከ እገዛ አጠገብ በግራ ጥግ ገብቷል
+                        Container(
+                          width: 35,
+                          height: 35,
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: primaryColor.withValues(alpha: 0.15),
+                                blurRadius: 10,
+                              ),
+                            ],
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(5.0),
+                            child: Image.asset(
+                              'assets/logo.png',
+                              fit: BoxFit.contain,
                             ),
-                          ],
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(5.0),
-                          child: Image.asset(
-                            'assets/logo.png',
-                            fit: BoxFit.contain,
                           ),
                         ),
-                      ),
                       const SizedBox(width: 8),
                       TextButton.icon(
                         onPressed: () => _openHelpPage(context),
@@ -357,7 +409,10 @@ class _LoginPageState extends State<LoginPage> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Text(
-                                        texts[selectedLanguage]!['login_title']!,
+                                        texts[selectedLanguage]![widget
+                                                .pinRecovery
+                                            ? 'recovery_title'
+                                            : 'login_title']!,
                                         style: TextStyle(
                                           fontSize: 30,
                                           fontWeight: FontWeight.bold,

@@ -49,6 +49,10 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
   StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
   Map<String, dynamic>? _currentInvitation;
   bool _isProcessing = false;
+  // O108: invitation whose accept was sent but not confirmed (weak network).
+  String? _unconfirmedAcceptId;
+  // R4: all open invitations (up to 3); one is shown at a time.
+  List<Map<String, dynamic>> _invitations = const [];
 
   @override
   void initState() {
@@ -70,35 +74,60 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         FirebaseService.listenToConnectionRequests(widget.employeePhone).listen(
           (invitations) {
             if (!mounted) return;
-
-            if (invitations.isNotEmpty) {
-              // Found invitation
-              final invitation = invitations.first;
-              setState(() {
-                _currentInvitation = invitation;
-                _screenState = _ScreenState.invitationFound;
-              });
-            } else {
-              // No invitations
-              if (_screenState != _ScreenState.connecting &&
-                  _screenState != _ScreenState.permission &&
-                  _screenState != _ScreenState.success) {
-                setState(() {
-                  _currentInvitation = null;
-                  _screenState = _ScreenState.waiting;
-                });
-              }
+            _invitations = invitations;
+            // R4: never swap the invitation being answered or already
+            // accepted (several owners may invite the same employee).
+            if (_isProcessing ||
+                _screenState == _ScreenState.connecting ||
+                _screenState == _ScreenState.permission ||
+                _screenState == _ScreenState.success) {
+              return;
             }
+            // O108: the invitation left the pending list right after an
+            // unconfirmed accept - ask the server whether it landed.
+            final unconfirmed = _unconfirmedAcceptId;
+            if (unconfirmed != null &&
+                _currentInvitation?['id'] == unconfirmed &&
+                !invitations.any((i) => i['id'] == unconfirmed)) {
+              _handleConnect();
+              return;
+            }
+            _showNextInvitation();
           },
           onError: (error) {
-            print('🔴 Firebase Stream Error: $error');
+            print('🔴 Firebase Stream Error: ${error.runtimeType}');
             if (!mounted) return;
             setState(() => _screenState = _ScreenState.offline);
           },
         );
   }
 
+  /// Keep the shown invitation while it is still open, else show the next
+  /// one, else wait.
+  void _showNextInvitation({String? skipId}) {
+    final open = _invitations.where((i) => i['id'] != skipId).toList();
+    final currentId = _currentInvitation?['id'];
+    final keep = open.where((i) => i['id'] == currentId).toList();
+    setState(() {
+      _currentInvitation = keep.isNotEmpty
+          ? keep.first
+          : (open.isNotEmpty ? open.first : null);
+      _screenState = _currentInvitation == null
+          ? _ScreenState.waiting
+          : _ScreenState.invitationFound;
+    });
+  }
+
   void _handleRefresh() {
+    // O108: an unconfirmed accept may have landed while the invitation
+    // already left the list - ask the server before clearing it.
+    final unconfirmed = _unconfirmedAcceptId;
+    if (unconfirmed != null &&
+        !_isProcessing &&
+        _currentInvitation?['id'] == unconfirmed) {
+      _handleConnect();
+      return;
+    }
     // Restart stream listener
     _connectionSubscription?.cancel();
     setState(() {
@@ -131,17 +160,25 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
     }
 
     // Accept connection in Firestore
-    final success = await FirebaseService.acceptConnection(
-      requestId: _currentInvitation!['id'],
+    final invitation = _currentInvitation!;
+    final requestId = invitation['id'] as String;
+    final answer = await FirebaseService.acceptConnection(
+      requestId: requestId,
       employeeUid: user.uid,
       employeeName: widget.employeeName,
     );
 
     if (!mounted) return;
+    // Signed out / another account while waiting: change nothing.
+    if (FirebaseService.currentUserId != user.uid) return;
 
-    if (success) {
+    // O108: after a network failure the accept may still land; a retry or
+    // refresh asks again first (an accept that landed counts as done).
+    _unconfirmedAcceptId = answer == InviteAnswer.network ? requestId : null;
+
+    if (answer == InviteAnswer.done) {
       // Save business name to session
-      AppSession.businessName = _currentInvitation!['ownerBusinessName'] ?? '';
+      AppSession.businessName = invitation['ownerBusinessName'] ?? '';
       AppSession.employeeName = widget.employeeName;
       AppSession.role = 'employee';
       // ✅ authUid is already set in ProfileSetupScreen, preserve it here
@@ -151,16 +188,52 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         _isProcessing = false;
         _screenState = _ScreenState.permission;
       });
+      return;
+    }
+
+    _showError(_answerMessage(answer, accepting: true));
+    _isProcessing = false;
+    if (answer == InviteAnswer.invitationGone) {
+      // Cancelled by the owner meanwhile: show the next one or wait.
+      _showNextInvitation(skipId: requestId);
     } else {
-      _showError(
-        _currentLanguage == 'አማርኛ'
-            ? 'ግንኙነት መፍጠር አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
-            : 'Failed to connect, please try again',
-      );
-      setState(() {
-        _isProcessing = false;
-        _screenState = _ScreenState.invitationFound;
-      });
+      setState(() => _screenState = _ScreenState.invitationFound);
+    }
+  }
+
+  /// R4/O108: one clear sentence per reason. Rule details stay internal.
+  String _answerMessage(InviteAnswer answer, {required bool accepting}) {
+    final am = _currentLanguage == 'አማርኛ';
+    switch (answer) {
+      case InviteAnswer.network:
+        return am
+            ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+            : 'Weak or no internet. Please check your network and try again.';
+      case InviteAnswer.otherShop:
+        return am
+            ? 'ከሌላ ሱቅ ጋር አስቀድመው ተገናኝተዋል። ይህን ግብዣ ለመቀበል የቀድሞው ባለቤት ከሰራተኞቹ ዝርዝር ማስወገድ አለበት።'
+            : 'You are already connected to another shop. To accept this invitation, that owner must first remove you from their team.';
+      case InviteAnswer.sameShop:
+        return am
+            ? 'ከዚህ ሱቅ ጋር አስቀድመው ተገናኝተዋል። አፑን ዘግተው እንደገና ይክፈቱ።'
+            : 'You are already connected to this shop. Close and reopen the app.';
+      case InviteAnswer.invitationGone:
+        return am
+            ? 'ይህ ግብዣ ተሰርዟል። ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
+            : 'This invitation was cancelled. Ask the owner to send a new one.';
+      case InviteAnswer.refused:
+        return am
+            ? 'ይህን ግብዣ መቀበል አልተቻለም። ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
+            : 'This invitation cannot be accepted. Ask the owner to send a new one.';
+      case InviteAnswer.done:
+      case InviteAnswer.failed:
+        return accepting
+            ? (am
+                  ? 'ግንኙነት መፍጠር አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
+                  : 'Failed to connect, please try again')
+            : (am
+                  ? 'መሰረዝ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
+                  : 'Failed to decline, please try again');
     }
   }
 
@@ -169,26 +242,20 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
 
     setState(() => _isProcessing = true);
 
-    final success = await FirebaseService.rejectConnection(
-      _currentInvitation!['id'],
-    );
+    final declinedId = _currentInvitation!['id'] as String;
+    final answer = await FirebaseService.rejectConnection(declinedId);
 
     if (!mounted) return;
 
-    if (success) {
-      setState(() {
-        _isProcessing = false;
-        _currentInvitation = null;
-        _screenState = _ScreenState.waiting;
-      });
-    } else {
-      _showError(
-        _currentLanguage == 'አማርኛ'
-            ? 'መሰረዝ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
-            : 'Failed to decline, please try again',
-      );
-      setState(() => _isProcessing = false);
+    // Declined, or already cancelled by the owner: either way it is gone;
+    // show the next open invitation, if any.
+    if (answer == InviteAnswer.done || answer == InviteAnswer.invitationGone) {
+      _isProcessing = false;
+      _showNextInvitation(skipId: declinedId);
+      return;
     }
+    _showError(_answerMessage(answer, accepting: false));
+    setState(() => _isProcessing = false);
   }
 
   void _handlePermissionContinue() {

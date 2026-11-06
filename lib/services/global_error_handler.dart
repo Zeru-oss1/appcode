@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'app_session.dart';
+import 'profile_fields.dart';
 import '../auth_screens/role_selection_page.dart';
 import '../auth_screens/login/login_page.dart';
 
@@ -265,6 +266,8 @@ class GlobalErrorHandler {
   static Future<ValidationResult> mandatorySilentValidation(
     String userId,
   ) async {
+    // O13: a sign-out / account change during the read makes it stale.
+    final generation = AppSession.scopeGeneration;
     try {
       debugPrint('🔄 [MANDATORY] Silent validation started (1 read)');
 
@@ -325,7 +328,6 @@ class GlobalErrorHandler {
       // Check if OWNER's account was deleted (affects employees)
       // ════════════════════════════════════════════════════════════
 
-      final serverRole = serverData['role'] ?? '';
       final businessId = serverData['businessId'] ?? '';
 
       if (localRole == 'employee' && businessId.isNotEmpty) {
@@ -356,31 +358,44 @@ class GlobalErrorHandler {
       // Compare server vs local (detect changes)
       // ════════════════════════════════════════════════════════════
 
-      final serverBusinessId = serverData['businessId'] ?? '';
-      final serverBusinessName = serverData['businessName'] ?? '';
-      // An employee's users doc never holds the shop (it lives on the
-      // accepted invitation). Copying its empty fields wiped the local shop
-      // name, and the next cold start routed to EmployeeConnectionPage.
-      final syncShopFields = serverRole != 'employee';
+      if (generation != AppSession.scopeGeneration ||
+          FirebaseAuth.instance.currentUser?.uid != userId) {
+        debugPrint('⚠️ [MANDATORY] Session changed during read - not applied');
+        return ValidationResult(
+          isValid: true,
+          reason: null,
+          requiresAction: false,
+        );
+      }
+
+      // O13: owners hold `primaryBusinessId` (createOwnerBusiness); the old
+      // `businessId` read was always empty and wiped the owner's shop. An
+      // employee's shop lives on the accepted invitation, never here.
+      final merged = ProfileFields.mergeServerProfile(
+        serverData,
+        localRole: AppSession.role,
+        localBusinessId: AppSession.businessId,
+        localBusinessName: AppSession.businessName,
+      );
 
       bool hasChanges = false;
       List<String> changes = [];
 
-      if (serverRole != AppSession.role) {
-        changes.add('role: ${AppSession.role} → $serverRole');
-        AppSession.role = serverRole;
+      if (merged.role != AppSession.role) {
+        changes.add('role: ${AppSession.role} → ${merged.role}');
+        AppSession.role = merged.role;
         hasChanges = true;
       }
 
-      if (syncShopFields && serverBusinessId != AppSession.businessId) {
+      if (merged.businessId != AppSession.businessId) {
         changes.add('businessId changed');
-        AppSession.businessId = serverBusinessId;
+        AppSession.businessId = merged.businessId;
         hasChanges = true;
       }
 
-      if (syncShopFields && serverBusinessName != AppSession.businessName) {
+      if (merged.businessName != AppSession.businessName) {
         changes.add('businessName changed');
-        AppSession.businessName = serverBusinessName;
+        AppSession.businessName = merged.businessName;
         hasChanges = true;
       }
 

@@ -60,6 +60,46 @@ service cloud.firestore {
       // For now, return false (no rate limiting)
       return false;
     }
+
+    // R4/O106: an employee's shop pointer (users.connectedOwnerUid +
+    // entitlementConnectionId) may only follow a live accepted invitation.
+    function connectionPath(id) {
+      return /databases/$(database)/documents/connections/$(id);
+    }
+    function employeePhonePath(phone) {
+      return /databases/$(database)/documents/employeePhones/$(phone);
+    }
+    function inviteSlotPath(phone, n) {
+      return /databases/$(database)/documents/inviteSlots/$(phone + '_' + string(n));
+    }
+    function inviteOwnerPath(phone, ownerUid) {
+      return /databases/$(database)/documents/inviteOwners/$(phone + '_' + ownerUid);
+    }
+    function lookupCounterPath(uid) {
+      return /databases/$(database)/documents/lookupCounters/$(uid);
+    }
+    // R4: the caller counted this number within the last 60 minutes.
+    // No counter document = error = denied (fail closed); one call only.
+    function lookupCovers(phone) {
+      let c = get(lookupCounterPath(request.auth.uid)).data;
+      return c.phone == phone &&
+             request.time <= c.windowStart + duration.value(60, 'm');
+    }
+    // Deleted or no longer accepted (removed by the owner) = stale pointer.
+    function isStaleConnection(id) {
+      return !exists(connectionPath(id)) || get(connectionPath(id)).data.status != 'accepted';
+    }
+    // The profile holds no live shop except invitation connId. When the
+    // profile names an invitation, that decides (also for the same owner: no
+    // second live invitation). A legacy profile with an owner but no
+    // invitation id is free only for that same owner.
+    function isProfileFreeFor(profile, ownerUid, connId) {
+      let prevOwner = profile.get('connectedOwnerUid', null);
+      let prevConn = profile.get('entitlementConnectionId', null);
+      let hasConn = prevConn is string && prevConn != '';
+      return (hasConn && (prevConn == connId || isStaleConnection(prevConn))) ||
+             (!hasConn && (prevOwner == null || prevOwner == '' || prevOwner == ownerUid));
+    }
     
     // ========================================================================
     // USERS COLLECTION
@@ -77,8 +117,43 @@ service cloud.firestore {
                        request.resource.data.role in ['owner', 'employee', 'pending'] &&
                        request.resource.data.createdAt == request.time &&
                        !request.resource.data.keys().hasAny([
-                         'isPremium', 'premiumPlan', 'premiumExpiresAt'
+                         'isPremium', 'premiumPlan', 'premiumExpiresAt',
+                         // O106: shop pointers only come with an accepted invitation
+                         'connectedOwnerUid', 'entitlementConnectionId'
                        ]);
+
+      // O106: the shop pointers change only (a) together with an accepted
+      // invitation of this user - accept batch or the scope bind in
+      // app_session.dart - or (b) when leaving a shop whose invitation is no
+      // longer accepted (FirebaseService.leaveRemovedBusiness).
+      function isOwnAcceptedConnection(conn, ownerUid) {
+        return conn.status == 'accepted' &&
+               conn.employeeUid == request.auth.uid &&
+               ownerUid is string && ownerUid != '' &&
+               conn.ownerUid == ownerUid;
+      }
+      function pointsAtOwnAcceptedConnection() {
+        let data = request.resource.data;
+        let id = data.get('entitlementConnectionId', '');
+        let ownerUid = data.get('connectedOwnerUid', '');
+        return data.role == 'employee' &&
+               id is string && id != '' &&
+               existsAfter(connectionPath(id)) &&
+               isOwnAcceptedConnection(getAfter(connectionPath(id)).data, ownerUid) &&
+               isProfileFreeFor(resource.data, ownerUid, id);
+      }
+      // A legacy profile (owner but no invitation id) cannot prove its shop
+      // is gone: fail closed; fix such a profile in the Firebase Console.
+      function isLeavingStaleShop() {
+        let data = request.resource.data;
+        let prevOwner = resource.data.get('connectedOwnerUid', null);
+        let prevConn = resource.data.get('entitlementConnectionId', null);
+        return data.role == 'pending' &&
+               !('connectedOwnerUid' in data) &&
+               !('entitlementConnectionId' in data) &&
+               ((prevConn is string && prevConn != '' && isStaleConnection(prevConn)) ||
+                ((prevConn == null || prevConn == '') && (prevOwner == null || prevOwner == '')));
+      }
       
       // Allow update: Only own profile with valid fields
       // O37: the client can NEVER set, change or remove the premium fields
@@ -104,7 +179,13 @@ service cloud.firestore {
                         (resource.data.role == 'employee' &&
                          request.resource.data.role == 'pending' &&
                          !('connectedOwnerUid' in request.resource.data) &&
-                         !('entitlementConnectionId' in request.resource.data)));
+                         !('entitlementConnectionId' in request.resource.data))) &&
+                       // O106: no free hand on the shop pointers
+                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                          'connectedOwnerUid', 'entitlementConnectionId'
+                        ]) ||
+                        pointsAtOwnAcceptedConnection() ||
+                        isLeavingStaleShop());
       
       // Allow delete: Never (keep data for audit)
       allow delete: if false;
@@ -167,8 +248,56 @@ service cloud.firestore {
     // ========================================================================
     
     match /connections/{connectionId} {
-      // Allow read: Any authenticated user can read (needed to check if employee is already connected)
-      allow read: if isSignedIn();
+      // R4: only the two sides of an invitation may read it - the shop owner,
+      // the employee who answered it, or the OTP-verified invited phone while
+      // it is still pending. No cross-shop lookup by phone number.
+      function isConnectionParty() {
+        return resource.data.ownerUid == request.auth.uid ||
+               resource.data.employeeUid == request.auth.uid ||
+               (resource.data.status == 'pending' &&
+                resource.data.employeePhoneNumber == request.auth.token.phone_number);
+      }
+
+      // R4/O106: one shop per employee. Accept only while the caller's profile
+      // holds no live shop of another owner (a removed shop's pointer is stale),
+      // and the same batch must point the profile at this invitation.
+      function employeeProfilePath() {
+        return /databases/$(database)/documents/users/$(request.auth.uid);
+      }
+      // The same batch also points employeePhones/{phone} at this invitation,
+      // so another owner can learn "already employed" without reading it.
+      function isFreeToAccept() {
+        let after = getAfter(employeeProfilePath()).data;
+        let phoneEntry = employeePhonePath(resource.data.employeePhoneNumber);
+        return isProfileFreeFor(get(employeeProfilePath()).data, resource.data.ownerUid, connectionId) &&
+               after.get('connectedOwnerUid', null) == resource.data.ownerUid &&
+               after.get('entitlementConnectionId', null) == connectionId &&
+               after.get('role', null) == 'employee' &&
+               existsAfter(phoneEntry) &&
+               getAfter(phoneEntry).data.connectionId == connectionId;
+      }
+
+      // R4 (owner 2026-11-06): at most 3 open invitations per phone and one
+      // per owner. The invitation claims inviteSlots/{phone}_{1..3} and
+      // inviteOwners/{phone}_{owner} in the same batch; both are free again
+      // once their invitation is no longer pending. Only a number the owner
+      // has counted (lookupCounters) can be invited.
+      function claimsInviteSlot() {
+        let phone = request.resource.data.employeePhoneNumber;
+        let n = request.resource.data.get('inviteSlot', 0);
+        let slot = inviteSlotPath(phone, n);
+        let mark = inviteOwnerPath(phone, request.auth.uid);
+        return n in [1, 2, 3] &&
+               lookupCovers(phone) &&
+               existsAfter(slot) &&
+               getAfter(slot).data.connectionId == connectionId &&
+               existsAfter(mark) &&
+               getAfter(mark).data.connectionId == connectionId;
+      }
+
+      allow get: if isSignedIn() && isConnectionParty();
+      // Bounded lists only (Spark quota is shared by every shop).
+      allow list: if isSignedIn() && request.query.limit <= 10 && isConnectionParty();
       
       // Allow create: Only owners sending connection requests
       allow create: if hasRole('owner') &&
@@ -178,7 +307,8 @@ service cloud.firestore {
                        // O52: shop pointer for the employee; must be the caller's own business
                        request.resource.data.ownerBusinessId is string &&
                        request.resource.data.ownerBusinessId.size() > 0 &&
-                       get(/databases/$(database)/documents/businesses/$(request.resource.data.ownerBusinessId)).data.ownerId == request.auth.uid;
+                       get(/databases/$(database)/documents/businesses/$(request.resource.data.ownerBusinessId)).data.ownerId == request.auth.uid &&
+                       claimsInviteSlot();
       
       // Allow update: Employee accepting/rejecting, owner canceling
       allow update: if isSignedIn() &&
@@ -189,7 +319,8 @@ service cloud.firestore {
                          (request.auth.uid == request.resource.data.employeeUid &&
                           request.auth.token.phone_number == resource.data.employeePhoneNumber &&
                           request.resource.data.status in ['accepted', 'rejected'] &&
-                          resource.data.status == 'pending') ||
+                          resource.data.status == 'pending' &&
+                          (request.resource.data.status == 'rejected' || isFreeToAccept())) ||
                          
                          // Owner canceling pending request
                          (request.auth.uid == resource.data.ownerUid &&
@@ -210,13 +341,118 @@ service cloud.firestore {
                          'ownerUid', 'employeePhoneNumber'
                        ]) &&
                        // O52: the shop pointer is fixed at invitation time
-                       !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerBusinessId']);
+                       !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerBusinessId', 'inviteSlot']);
       
       // Allow delete: Owner can delete accepted/rejected connections
       allow delete: if isOwner(resource.data.ownerUid) &&
                        resource.data.status in ['accepted', 'rejected', 'cancelled', 'removed'];
     }
     
+    // ========================================================================
+    // R4 (owner 2026-11-06): "is this phone already employed?" without
+    // reading another shop's invitation. One small entry per phone, written
+    // by the employee in the accept batch; it only says which owner. A
+    // removed/deleted invitation makes it stale (= free) at once.
+    // ========================================================================
+
+    match /employeePhones/{phone} {
+      function isLiveEntry() {
+        return !exists(employeePhonePath(phone)) ||
+               !isStaleConnection(get(employeePhonePath(phone)).data.connectionId);
+      }
+      function isOwnPhoneEntry() {
+        let d = request.resource.data;
+        let conn = getAfter(connectionPath(d.connectionId)).data;
+        return d.keys().hasOnly(['ownerUid', 'connectionId', 'updatedAt']) &&
+               d.updatedAt == request.time &&
+               conn.status == 'accepted' &&
+               conn.employeeUid == request.auth.uid &&
+               conn.employeePhoneNumber == phone &&
+               conn.ownerUid == d.ownerUid &&
+               (resource == null ||
+                resource.data.connectionId == d.connectionId ||
+                isStaleConnection(resource.data.connectionId));
+      }
+      // An owner reads only a number he has just counted, and only while the
+      // entry is live. A stale entry (employee removed) is refused; the owner
+      // then deletes it (allowed only when stale) and the number is free.
+      allow get: if isSignedIn() &&
+                    (request.auth.token.phone_number == phone ||
+                     (hasRole('owner') && lookupCovers(phone) && isLiveEntry()));
+      allow delete: if isSignedIn() && hasRole('owner') && lookupCovers(phone) &&
+                       isStaleConnection(resource.data.connectionId);
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               request.auth.token.phone_number == phone &&
+                               isOwnPhoneEntry();
+    }
+
+    // Rate limit for the lookup above: at most 5 different numbers per
+    // 60 minutes per owner (owner 2026-11-06). Write-only counter.
+    match /lookupCounters/{uid} {
+      function isNewLookupWindow() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
+               isValidPhone(d.phone) &&
+               d.count == 1 &&
+               d.windowStart == request.time &&
+               (resource == null ||
+                request.time > resource.data.windowStart + duration.value(60, 'm'));
+      }
+      function isNextLookup() {
+        let d = request.resource.data;
+        return resource != null &&
+               d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
+               isValidPhone(d.phone) &&
+               request.time <= resource.data.windowStart + duration.value(60, 'm') &&
+               d.windowStart == resource.data.windowStart &&
+               d.count == resource.data.count + 1 &&
+               d.count <= 5;
+      }
+      allow read, delete: if false;
+      allow create, update: if isOwner(uid) && hasRole('owner') &&
+                               (isNewLookupWindow() || isNextLookup());
+    }
+
+    // Open-invitation markers (see claimsInviteSlot). Write-only. A marker
+    // is free when missing or its invitation is no longer pending.
+    function isFreeInviteMarker() {
+      return resource == null ||
+             !exists(connectionPath(resource.data.connectionId)) ||
+             get(connectionPath(resource.data.connectionId)).data.status != 'pending';
+    }
+    function newInviteMarker() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['connectionId', 'createdAt']) &&
+             d.createdAt == request.time;
+    }
+    // The marker names the caller's own new pending invitation, and its id
+    // is derived from that invitation (phone + slot, or phone + owner).
+    function isOwnPendingInvitation(conn) {
+      return conn.ownerUid == request.auth.uid && conn.status == 'pending';
+    }
+    function invitationAfter() {
+      return getAfter(connectionPath(request.resource.data.connectionId)).data;
+    }
+    match /inviteSlots/{slotId} {
+      allow read, delete: if false;
+      function isOwnSlot(conn) {
+        return isOwnPendingInvitation(conn) &&
+               slotId == conn.employeePhoneNumber + '_' + string(conn.inviteSlot);
+      }
+      allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
+                               isOwnSlot(invitationAfter());
+    }
+    match /inviteOwners/{markId} {
+      allow read, delete: if false;
+      function isOwnMark(conn) {
+        return isOwnPendingInvitation(conn) &&
+               markId == conn.employeePhoneNumber + '_' + request.auth.uid;
+      }
+      allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
+                               isOwnMark(invitationAfter());
+    }
+
     // ========================================================================
     // APP VERSION COLLECTION (For force update feature)
     // ========================================================================

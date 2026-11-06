@@ -5,6 +5,7 @@ import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
+import '../../services/profile_fields.dart';
 import '../forgot_pin_screen.dart';
 import '../role_selection_page.dart';
 import '../../owner_screens/owner_main_screen.dart';
@@ -106,6 +107,8 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       // Verify against PBKDF2 verifier in user_security/{uid}
       // Server-enforced rate limiting (5 attempts, 15min lockout)
 
+      // O14: the account verified below must still be the signed-in one.
+      final expectedUid = FirebaseAuth.instance.currentUser?.uid;
       final result = await PinSecurityService.verifyPinAgainstFirestore(pin);
 
       if (!result['success']) {
@@ -142,19 +145,29 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       // ✅ PIN VERIFIED - Save locally and restore account
       final user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw Exception('User not authenticated');
+      if (user == null || user.uid != expectedUid) {
+        throw Exception('User not authenticated');
+      }
 
       await PinService.savePin(pin, ownerUid: user.uid);
 
       final profile = widget.userProfile;
+      // O14: local shop values may fill gaps only for this same account.
+      final sameAccount = AppSession.authUid == user.uid;
 
       AppSession.language = widget.language;
       AppSession.fullName = profile['fullName'] ?? '';
       AppSession.phoneNumber = widget.phoneNumber;
       AppSession.authUid = user.uid;
       AppSession.role = profile['role'] ?? '';
-      AppSession.businessId = profile['businessId'] ?? '';
-      AppSession.businessName = profile['businessName'] ?? '';
+      AppSession.businessId = ProfileFields.businessId(
+        profile,
+        fallback: sameAccount ? AppSession.businessId : '',
+      );
+      AppSession.businessName = ProfileFields.nonEmptyOr(
+        profile['businessName'],
+        sameAccount ? AppSession.businessName : '',
+      );
       AppSession.employeeName = profile['employeeName'] ?? '';
 
       await AppSession.save();

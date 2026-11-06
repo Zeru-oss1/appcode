@@ -315,6 +315,11 @@ class PayBirrApp extends StatelessWidget {
       // The local shop name can be missing although the employee is still
       // connected (older builds wiped it). Ask the server before routing.
       var employeeCheckOffline = false;
+      // Removed by the owner (e.g. app reinstalled before the notice was
+      // confirmed): go on to EmployeeMainScreen, which shows the notice and
+      // clears the stale shop pointer on [እሺ]. The invitation page would
+      // skip both.
+      var employeeRemoved = false;
       // authUid was synced to the signed-in user above.
       if (AppSession.businessName.isEmpty && AppSession.authUid.isNotEmpty) {
         fb.EmployeeConnectionCheck? check;
@@ -338,9 +343,14 @@ class PayBirrApp extends StatelessWidget {
             debugPrint('[STARTUP] shop name save failed: ${e.runtimeType}');
           }
           debugPrint('[STARTUP] Employee still connected → shop name restored');
+        } else if (check.state == fb.EmployeeConnectionState.removed) {
+          employeeRemoved = true;
+          debugPrint('[STARTUP] Employee removed → notice on main screen');
         }
       }
-      if (AppSession.businessName.isEmpty && !employeeCheckOffline) {
+      if (AppSession.businessName.isEmpty &&
+          !employeeCheckOffline &&
+          !employeeRemoved) {
         debugPrint(
           '[STARTUP] Employee without business → EmployeeConnectionPage',
         );

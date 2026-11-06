@@ -6,6 +6,7 @@ import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
 import '../services/input_validator.dart';
+import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../employee_screens/employee_main_screen.dart';
@@ -158,41 +159,74 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       _errorMessage = null;
     });
 
+    // A sign-out / account change during any await makes this run stale.
+    final generation = AppSession.scopeGeneration;
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) {
         throw Exception(isAmharic ? 'መለያ አልተረጋገጠም' : 'Not authenticated');
       }
+      final uid = user.uid;
+      bool stillCurrent() =>
+          generation == AppSession.scopeGeneration &&
+          FirebaseAuth.instance.currentUser?.uid == uid;
 
-      // Check if security record exists
-      final hasRecord = await PinSecurityService.hasSecurityRecord();
-      if (!hasRecord) {
+      // O14: online only. The server is changed and read back first; the
+      // phone saves the new PIN only after that proof. Otherwise the
+      // phone PIN is untouched and the user is told.
+      final changed = await PinSecurityService.changePinOnline(
+        pin,
+        uid: uid,
+        isCurrent: stillCurrent,
+      );
+      // Signed out / another account during the wait → stop.
+      if (!stillCurrent()) {
+        throw Exception(isAmharic ? 'መለያ አልተረጋገጠም' : 'Not authenticated');
+      }
+      if (!changed) {
         throw Exception(
           isAmharic
-              ? 'የደህንነት መዝገብ አልተገኘም። እባክዎ ድጋፍ ያግኙ።'
-              : 'No security record found. Please contact support.',
+              ? 'PIN አልተቀየረም። ኔትወርክዎን አረጋግጠው እንደገና ይሞክሩ።'
+              : 'PIN was not changed. Check your network and try again.',
         );
       }
 
-      // Reset PIN verifier in Firestore
-      await PinSecurityService.resetPinVerifier(pin);
-
-      // Save new PIN locally
-      await PinService.savePin(pin, ownerUid: user.uid);
-
       // Load existing profile into AppSession
       final profile = widget.userProfile;
+      // O14: local shop values may fill gaps only for this same account.
+      final sameAccount = AppSession.authUid == user.uid;
 
       AppSession.language = widget.language;
       AppSession.fullName = profile['fullName'] ?? '';
       AppSession.phoneNumber = widget.phoneNumber;
       AppSession.authUid = user.uid;
       AppSession.role = profile['role'] ?? '';
-      AppSession.businessId = profile['businessId'] ?? '';
-      AppSession.businessName = profile['businessName'] ?? '';
+      AppSession.businessId = ProfileFields.businessId(
+        profile,
+        fallback: sameAccount ? AppSession.businessId : '',
+      );
+      AppSession.businessName = ProfileFields.nonEmptyOr(
+        profile['businessName'],
+        sameAccount ? AppSession.businessName : '',
+      );
       AppSession.employeeName = profile['employeeName'] ?? '';
 
       await AppSession.save();
+
+      // G1 / RDP-30: bind the native capture scope to this uid + business.
+      if (AppSession.role == 'owner') {
+        final bound = await AppSession.ensureOwnerCaptureScope();
+        if (!mounted) return;
+        if (!bound) {
+          // Fail closed: no owner navigation without a valid capture scope.
+          // The new PIN is already saved; a retry repeats it safely.
+          throw Exception(
+            isAmharic
+                ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                : 'Payment capture could not be started. Please try again.',
+          );
+        }
+      }
 
       debugPrint('✅ [ForgotPin] PIN reset & account restored');
       debugPrint('   Role: ${AppSession.role}');
@@ -204,10 +238,17 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       _navigateToMainScreen();
     } catch (e) {
       if (!mounted) return;
+      // Own messages are shown; timeouts / Firebase errors are not (no
+      // technical text on screen).
+      final own = e.toString().startsWith('Exception: ');
       setState(() {
         _isResetting = false;
         _hasError = true;
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
+        _errorMessage = own
+            ? e.toString().replaceAll('Exception: ', '')
+            : (isAmharic
+                  ? 'PIN መቀየር አልተቻለም። ኔትወርክዎን አረጋግጠው እንደገና ይሞክሩ።'
+                  : 'Could not reset PIN. Check your network and try again.');
       });
       _clearFields();
     }

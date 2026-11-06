@@ -5,8 +5,8 @@ const path = require('node:path');
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, getDoc, updateDoc, collection, getDocs, query, where, orderBy, limit,
-  writeBatch, serverTimestamp, Timestamp } = require('firebase/firestore');
+const { doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, orderBy, limit,
+  writeBatch, serverTimestamp, Timestamp, increment } = require('firebase/firestore');
 
 let env;
 const phone = '+251911111111';
@@ -302,4 +302,338 @@ test('Task 6: owner phone can count accepted employees of this shop (limit 2)', 
   const snap = await assertSucceeds(getDocs(query(collection(as('owner', null), 'connections'), where('ownerUid', '==', 'owner'),
     where('ownerBusinessId', '==', 'shop'), where('status', '==', 'accepted'), limit(2))));
   assert.strictEqual(snap.size, 2);
+});
+
+// ── R4: connections are readable only by the two sides; one shop per employee ──
+const phone3 = '+251933333333';
+const phone4 = '+251977777777';
+// employee3 is free unless employee3Owner is given; otherShop belongs to employee4.
+async function seedR4({ employee3Owner = null, profile = true } = {}) {
+  const requestedAt = Timestamp.fromMillis(Date.now() - 60 * 1000);
+  await admin(async db => {
+    await setDoc(doc(db, 'connections/otherShop'), { status: 'accepted', ownerUid: 'otherOwner', employeeUid: 'employee4',
+      employeePhoneNumber: phone4, ownerBusinessId: 'other', ownerPhoneNumber: '+251944444444', requestedAt });
+    await setDoc(doc(db, 'connections/invite3'), { status: 'pending', ownerUid: 'owner', employeeUid: null,
+      employeePhoneNumber: phone3, ownerBusinessId: 'shop', ownerPhoneNumber: '+251955555555', requestedAt });
+    if (profile) await setDoc(doc(db, 'users/employee3'), { role: 'employee', phoneNumber: phone3, createdAt: Timestamp.fromMillis(1),
+      ...(employee3Owner === null ? {} : { connectedOwnerUid: employee3Owner }) });
+  });
+}
+// Mirrors FirebaseService.acceptConnection: invitation + own profile + phone entry in one batch.
+function acceptBatch(db, invitation, ownerUid, { profile = true, profileOwner = ownerUid, status = 'accepted',
+  connId = invitation, role = 'employee', entry = true } = {}) {
+  const batch = writeBatch(db);
+  batch.update(doc(db, `connections/${invitation}`), { employeeUid: 'employee3', employeeName: 'Abebe', status,
+    respondedAt: serverTimestamp() });
+  if (profile) batch.update(doc(db, 'users/employee3'), { connectedOwnerUid: profileOwner,
+    entitlementConnectionId: connId, role, updatedAt: serverTimestamp() });
+  if (entry) batch.set(doc(db, `employeePhones/${phone3}`), { ownerUid, connectionId: invitation, updatedAt: serverTimestamp() });
+  return batch.commit();
+}
+const acceptInvite3 = (db, opts = {}) => acceptBatch(db, 'invite3', 'owner', opts);
+const connectionsOf = db => collection(db, 'connections');
+
+test('R4: owner A cannot read owner B connections (get, list by owner, list by phone)', async () => {
+  await seedR4();
+  await assertFails(getDoc(doc(as('owner', null), 'connections/otherShop')));
+  await assertFails(getDocs(query(connectionsOf(as('owner', null)), where('ownerUid', '==', 'otherOwner'), limit(5))));
+  // The old cross-shop check in createConnectionRequest:
+  await assertFails(getDocs(query(connectionsOf(as('owner', null)), where('employeePhoneNumber', '==', phone4),
+    where('status', '==', 'accepted'), limit(1))));
+});
+test('R4: a signed-in stranger cannot get or list invitations', async () => {
+  await seedR4();
+  await assertFails(getDoc(doc(as('stranger', '+251966666666'), 'connections/invite3')));
+  await assertFails(getDocs(query(connectionsOf(as('stranger', '+251966666666')), where('status', '==', 'pending'), limit(5))));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'connections/invite3')));
+});
+test('R4: employee B cannot read an invitation sent to employee A phone', async () => {
+  await seedR4();
+  await assertFails(getDoc(doc(as('employee2', phone2), 'connections/invite3')));
+  await assertFails(getDocs(query(connectionsOf(as('employee2', phone2)), where('employeePhoneNumber', '==', phone3),
+    where('status', '==', 'pending'), orderBy('requestedAt', 'desc'), limit(10))));
+});
+test('R4: owner reads his own invitations; invited phone reads its pending invitation', async () => {
+  await seedR4();
+  await assertSucceeds(getDoc(doc(as('owner', null), 'connections/invite3')));
+  // owner_main_screen + createConnectionRequest queries
+  await assertSucceeds(getDocs(query(connectionsOf(as('owner', null)), where('ownerUid', '==', 'owner'),
+    where('status', 'in', ['pending', 'accepted']), limit(4))));
+  // Bounded lists only
+  await assertFails(getDocs(query(connectionsOf(as('owner', null)), where('ownerUid', '==', 'owner'), limit(25))));
+  await assertFails(getDocs(query(connectionsOf(as('owner', null)), where('ownerUid', '==', 'owner'))));
+  await assertSucceeds(getDocs(query(connectionsOf(as('owner', null)), where('ownerUid', '==', 'owner'),
+    where('employeePhoneNumber', '==', phone3), where('status', '==', 'pending'), limit(5))));
+  // listenToConnectionRequests + acceptConnection's first read
+  const snap = await assertSucceeds(getDocs(query(connectionsOf(as('employee3', phone3)), where('employeePhoneNumber', '==', phone3),
+    where('status', '==', 'pending'), orderBy('requestedAt', 'desc'), limit(10))));
+  assert.strictEqual(snap.size, 1);
+  await assertSucceeds(getDoc(doc(as('employee3', phone3), 'connections/invite3')));
+  // checkEmployeeConnection / getAcceptedOwnerContact: by own UID
+  await assertSucceeds(getDocs(query(connectionsOf(as('employee3', phone3)), where('employeeUid', '==', 'employee3'),
+    where('status', '==', 'accepted'), limit(1))));
+});
+test('R4: the phone path ends when the invitation is no longer pending', async () => {
+  await seedR4();
+  await admin(db => updateDoc(doc(db, 'connections/invite3'), { status: 'cancelled' }));
+  await assertFails(getDoc(doc(as('employee3', phone3), 'connections/invite3')));
+});
+test('R4: employee already connected to owner B cannot accept owner A invitation', async () => {
+  await seedR4({ employee3Owner: 'otherOwner' });
+  await assertFails(acceptInvite3(as('employee3', phone3)));
+});
+test('R4: a free employee accepts; another phone or a profile not pointed here is denied', async () => {
+  await seedR4();
+  await assertFails(acceptInvite3(as('employee3', phone2))); // R7: another phone
+  await assertFails(acceptInvite3(as('employee3', phone3), { profile: false }));
+  await assertFails(acceptInvite3(as('employee3', phone3), { profileOwner: 'otherOwner' }));
+  await assertFails(acceptInvite3(as('employee3', phone3), { connId: 'otherShop' }));
+  await assertFails(acceptInvite3(as('employee3', phone3), { role: 'pending' }));
+  await assertFails(acceptInvite3(as('employee3', phone3), { entry: false })); // phone entry is required
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+});
+test('R4: accept without an employee profile is denied (fail closed)', async () => {
+  await seedR4({ profile: false });
+  await assertFails(acceptInvite3(as('employee3', phone3)));
+});
+test('R4: rejecting needs no free profile', async () => {
+  await seedR4({ employee3Owner: 'otherOwner' });
+  await assertSucceeds(updateDoc(doc(as('employee3', phone3), 'connections/invite3'),
+    { status: 'rejected', employeeUid: 'employee3', respondedAt: serverTimestamp() }));
+});
+
+// ── O106: shop pointers follow a live accepted invitation only ──
+// employee3 works for otherOwner through connections/shopB (accepted) unless shopBStatus says otherwise.
+async function seedO106({ shopBStatus = 'accepted', withConnId = true } = {}) {
+  await seedR4();
+  await admin(async db => {
+    await setDoc(doc(db, 'connections/shopB'), { status: shopBStatus, ownerUid: 'otherOwner', employeeUid: 'employee3',
+      employeePhoneNumber: phone3, ownerBusinessId: 'other' });
+    await setDoc(doc(db, 'users/employee3'), { role: 'employee', phoneNumber: phone3, createdAt: Timestamp.fromMillis(1),
+      connectedOwnerUid: 'otherOwner', ...(withConnId ? { entitlementConnectionId: 'shopB' } : {}) });
+  });
+}
+const leave = db => updateDoc(doc(db, 'users/employee3'), { role: 'pending', connectedOwnerUid: deleteField(),
+  entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() });
+
+test('O106: a modified app cannot clear or move its shop pointer while the shop is live', async () => {
+  await seedO106();
+  const db = as('employee3', phone3);
+  await assertFails(leave(db));
+  await assertFails(updateDoc(doc(db, 'users/employee3'), { connectedOwnerUid: deleteField() }));
+  await assertFails(updateDoc(doc(db, 'users/employee3'), { entitlementConnectionId: deleteField() }));
+  await assertFails(updateDoc(doc(db, 'users/employee3'), { connectedOwnerUid: 'owner', entitlementConnectionId: 'invite3' }));
+  await assertFails(acceptInvite3(db)); // second shop
+});
+test('O106: after the owner removed him, the employee leaves; then a new shop can be accepted', async () => {
+  await seedO106({ shopBStatus: 'removed' });
+  const db = as('employee3', phone3);
+  await assertSucceeds(leave(db));
+  await assertSucceeds(acceptInvite3(db));
+});
+test('O106: a stale pointer (removed shop) does not block accepting in one batch', async () => {
+  await seedO106({ shopBStatus: 'removed' });
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+});
+test('O106: a deleted old invitation counts as stale', async () => {
+  await seedO106();
+  await admin(db => deleteDoc(doc(db, 'connections/shopB')));
+  await assertSucceeds(leave(as('employee3', phone3)));
+});
+test('O106: legacy pointer without invitation id blocks another owner, not the same owner', async () => {
+  await seedO106({ shopBStatus: 'removed', withConnId: false });
+  await assertFails(acceptInvite3(as('employee3', phone3)));
+  await admin(db => updateDoc(doc(db, 'users/employee3'), { connectedOwnerUid: 'owner' }));
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+});
+test('O106: legacy live employee (no invitation id) cannot clear the pointer to reach another shop', async () => {
+  await seedO106({ withConnId: false });
+  const db = as('employee3', phone3);
+  await assertFails(leave(db));
+  await assertFails(acceptInvite3(db));
+});
+test('O106: same owner cannot get a second live invitation accepted', async () => {
+  await seedO106();
+  await admin(async db => {
+    await setDoc(doc(db, 'connections/shopB2'), { status: 'pending', ownerUid: 'otherOwner', employeeUid: null,
+      employeePhoneNumber: phone3, ownerBusinessId: 'other' });
+  });
+  await assertFails(acceptBatch(as('employee3', phone3), 'shopB2', 'otherOwner'));
+});
+test('O106: same owner re-invites after removal - accepted in one batch', async () => {
+  await seedO106({ shopBStatus: 'removed' });
+  await admin(db => setDoc(doc(db, 'connections/shopB2'), { status: 'pending', ownerUid: 'otherOwner', employeeUid: null,
+    employeePhoneNumber: phone3, ownerBusinessId: 'other' }));
+  await assertSucceeds(acceptBatch(as('employee3', phone3), 'shopB2', 'otherOwner'));
+});
+test('O106: the old employee APK accept batch (no invitation id / role / phone entry) is refused', async () => {
+  await seedR4();
+  const db = as('employee3', phone3);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'connections/invite3'), { employeeUid: 'employee3', employeeName: 'Abebe', status: 'accepted',
+    respondedAt: serverTimestamp() });
+  batch.update(doc(db, 'users/employee3'), { connectedOwnerUid: 'owner', updatedAt: serverTimestamp() });
+  await assertFails(batch.commit());
+});
+test('O106: scope bind may re-point the selector only to its own accepted invitation', async () => {
+  await seedO106();
+  const db = as('employee3', phone3);
+  await admin(db2 => updateDoc(doc(db2, 'users/employee3'), { entitlementConnectionId: deleteField() }));
+  await assertFails(updateDoc(doc(db, 'users/employee3'), { entitlementConnectionId: 'invite3' })); // not accepted
+  await assertFails(updateDoc(doc(db, 'users/employee3'), { entitlementConnectionId: 'otherShop' })); // not his
+  await assertSucceeds(updateDoc(doc(db, 'users/employee3'), { entitlementConnectionId: 'shopB' }));
+});
+test('O106: a new profile cannot be born with shop pointers', async () => {
+  const db = as('newbie', '+251988888888');
+  await assertFails(setDoc(doc(db, 'users/newbie'), { role: 'employee', phoneNumber: '+251988888888', fullName: 'Abebe',
+    createdAt: serverTimestamp(), connectedOwnerUid: 'owner' }));
+  await assertFails(setDoc(doc(db, 'users/newbie'), { role: 'employee', phoneNumber: '+251988888888', fullName: 'Abebe',
+    createdAt: serverTimestamp(), entitlementConnectionId: 'invite3' }));
+  await assertSucceeds(setDoc(doc(db, 'users/newbie'), { role: 'employee', phoneNumber: '+251988888888', fullName: 'Abebe',
+    createdAt: serverTimestamp() }));
+});
+
+// ── R4 (owner 2026-11-06): "employed elsewhere?" lookup, lookup limit, 3 open invitations per phone ──
+async function seedOwners() {
+  await admin(async db => {
+    for (const uid of ['owner', 'otherOwner', 'owner3', 'owner4']) {
+      await setDoc(doc(db, `users/${uid}`), { role: 'owner', phoneNumber: '+251900000000', createdAt: Timestamp.fromMillis(1) });
+    }
+    await setDoc(doc(db, 'businesses/shop3'), { businessId: 'shop3', ownerId: 'owner3', businessName: 'Shop3' });
+    await setDoc(doc(db, 'businesses/shop4'), { businessId: 'shop4', ownerId: 'owner4', businessName: 'Shop4' });
+  });
+}
+// Mirrors FirebaseService.createConnectionRequest: count the number, then
+// invitation + its slot + the owner's marker in one batch.
+async function invite(db, ownerUid, business, id, slot, phone = phone4, { count = true, mark = true } = {}) {
+  if (count) assert.strictEqual(await countLookup(db, ownerUid, phone), true);
+  const batch = writeBatch(db);
+  batch.set(doc(db, `connections/${id}`), { ownerUid, ownerName: 'Owner', ownerBusinessName: 'Shop',
+    ownerPhoneNumber: '+251900000000', employeePhoneNumber: phone, ownerBusinessId: business,
+    ...(slot ? { inviteSlot: slot } : {}), employeeUid: null, employeeName: null, status: 'pending',
+    requestedAt: serverTimestamp(), respondedAt: null, note: null });
+  if (slot) batch.set(doc(db, `inviteSlots/${phone}_${slot}`), { connectionId: id, createdAt: serverTimestamp() });
+  if (mark) batch.set(doc(db, `inviteOwners/${phone}_${ownerUid}`), { connectionId: id, createdAt: serverTimestamp() });
+  return batch.commit();
+}
+// Mirrors FirebaseService._countLookup: increment, else start a new window.
+async function countLookup(db, uid, phone) {
+  try { await updateDoc(doc(db, `lookupCounters/${uid}`), { count: increment(1), phone }); return true; } catch (e) { /* new window */ }
+  try { await setDoc(doc(db, `lookupCounters/${uid}`), { count: 1, phone, windowStart: serverTimestamp() }); return true; } catch (e) { return false; }
+}
+const entryOf = (db, phone) => getDoc(doc(db, `employeePhones/${phone}`));
+
+test('R4 lookup: an owner reads a phone entry only after counting that number', async () => {
+  await seedR4(); await seedOwners();
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+  const other = as('otherOwner', null);
+  await assertFails(entryOf(other, phone3)); // not counted
+  assert.strictEqual(await countLookup(other, 'otherOwner', phone3), true);
+  const snap = await assertSucceeds(entryOf(other, phone3));
+  assert.strictEqual(snap.data().ownerUid, 'owner'); // "connected to another owner"
+  await assertFails(entryOf(other, phone4)); // a different number needs its own count
+  await assertFails(getDocs(query(collection(other, 'employeePhones'), limit(1)))); // no listing
+});
+test('R4 lookup: unknown number reads as free; removed employee reads as free (stale)', async () => {
+  await seedR4(); await seedOwners();
+  const other = as('otherOwner', null);
+  assert.strictEqual(await countLookup(other, 'otherOwner', phone4), true);
+  const snap = await assertSucceeds(entryOf(other, phone4));
+  assert.strictEqual(snap.exists(), false);
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+  await admin(db => updateDoc(doc(db, 'connections/invite3'), { status: 'removed' }));
+  assert.strictEqual(await countLookup(other, 'otherOwner', phone3), true);
+  await assertFails(entryOf(other, phone3)); // stale entry: refused = free
+});
+test('R4 lookup: at most 5 numbers per 60 minutes; a new window starts after that', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  for (let i = 1; i <= 5; i++) assert.strictEqual(await countLookup(db, 'owner', `+25191000000${i}`), true);
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), false);
+  await admin(d => updateDoc(doc(d, 'lookupCounters/owner'), { windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) }));
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), true);
+});
+test('R4 lookup: counter cannot be faked, reset early, read, or used by a non-owner', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), true);
+  await assertFails(updateDoc(doc(db, 'lookupCounters/owner'), { count: 0, phone: '+251910000002' }));
+  await assertFails(setDoc(doc(db, 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+  await assertFails(getDoc(doc(db, 'lookupCounters/owner')));
+  await assertFails(setDoc(doc(as('otherOwner', null), 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('employee', phone), 'lookupCounters/employee'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+});
+test('R4 lookup: a phone entry is written only by that phone for its own accepted invitation', async () => {
+  await seedR4(); await seedOwners();
+  const e3 = as('employee3', phone3);
+  // no accepted invitation yet
+  await assertFails(setDoc(doc(e3, `employeePhones/${phone3}`), { ownerUid: 'owner', connectionId: 'invite3', updatedAt: serverTimestamp() }));
+  // someone else's accepted invitation
+  await assertFails(setDoc(doc(e3, `employeePhones/${phone3}`), { ownerUid: 'otherOwner', connectionId: 'otherShop', updatedAt: serverTimestamp() }));
+  // another phone's entry
+  await assertFails(setDoc(doc(e3, `employeePhones/${phone4}`), { ownerUid: 'otherOwner', connectionId: 'otherShop', updatedAt: serverTimestamp() }));
+  await assertSucceeds(acceptInvite3(e3));
+  await assertSucceeds(entryOf(e3, phone3)); // own entry (backfill read)
+  await assertFails(deleteDoc(doc(e3, `employeePhones/${phone3}`)));
+});
+test('R4 invite: up to 3 open invitations per phone from different owners; the 4th is refused', async () => {
+  await seedOwners();
+  await assertSucceeds(invite(as('owner', null), 'owner', 'shop', 'i1', 1));
+  await assertSucceeds(invite(as('otherOwner', null), 'otherOwner', 'other', 'i2', 2));
+  await assertSucceeds(invite(as('owner3', null), 'owner3', 'shop3', 'i3', 3));
+  for (const slot of [1, 2, 3]) await assertFails(invite(as('owner4', null), 'owner4', 'shop4', 'i4', slot));
+});
+test('R4 invite: a declined or cancelled invitation frees its slot', async () => {
+  await seedOwners();
+  await assertSucceeds(invite(as('owner', null), 'owner', 'shop', 'i1', 1));
+  await assertFails(invite(as('owner4', null), 'owner4', 'shop4', 'i4', 1));
+  await assertSucceeds(updateDoc(doc(as('owner', null), 'connections/i1'), { status: 'cancelled', respondedAt: serverTimestamp() }));
+  await assertSucceeds(invite(as('owner4', null), 'owner4', 'shop4', 'i4', 1));
+});
+test('R4 invite: no slot, a slot of another phone, or a 4th slot id is refused', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 0)); // old APK shape
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 4));
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 1, phone4, { mark: false }));
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'connections/i1'), { ownerUid: 'owner', employeePhoneNumber: phone4, ownerBusinessId: 'shop',
+    inviteSlot: 1, employeeUid: null, status: 'pending', requestedAt: serverTimestamp() });
+  batch.set(doc(db, `inviteSlots/${phone3}_1`), { connectionId: 'i1', createdAt: serverTimestamp() });
+  await assertFails(batch.commit());
+  await assertFails(getDoc(doc(db, `inviteSlots/${phone4}_1`)));
+});
+test('R4 invite: an employee lists at most 3 open invitations', async () => {
+  await seedOwners();
+  await assertSucceeds(invite(as('owner', null), 'owner', 'shop', 'i1', 1));
+  const e4 = as('employee4', phone4);
+  await assertSucceeds(getDocs(query(collection(e4, 'connections'), where('employeePhoneNumber', '==', phone4),
+    where('status', '==', 'pending'), orderBy('requestedAt', 'desc'), limit(3))));
+});
+test('R4 invite: one open invitation per owner and phone; again after cancel', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  await assertSucceeds(invite(db, 'owner', 'shop', 'i1', 1));
+  await assertFails(invite(db, 'owner', 'shop', 'i2', 2)); // same owner, same phone
+  await assertSucceeds(updateDoc(doc(db, 'connections/i1'), { status: 'cancelled', respondedAt: serverTimestamp() }));
+  await assertSucceeds(invite(db, 'owner', 'shop', 'i2', 2));
+});
+test('R4 invite: only a counted number can be invited (lookup limit also limits invitations)', async () => {
+  await seedOwners();
+  const db = as('owner', null);
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 1, phone4, { count: false }));
+  assert.strictEqual(await countLookup(db, 'owner', phone3), true); // another number counted last
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 1, phone4, { count: false }));
+});
+test('R4 lookup: a stale entry may be deleted by a counting owner; a live one may not', async () => {
+  await seedR4(); await seedOwners();
+  await assertSucceeds(acceptInvite3(as('employee3', phone3)));
+  const other = as('otherOwner', null);
+  await assertFails(deleteDoc(doc(other, `employeePhones/${phone3}`))); // not counted
+  assert.strictEqual(await countLookup(other, 'otherOwner', phone3), true);
+  await assertFails(deleteDoc(doc(other, `employeePhones/${phone3}`))); // live
+  await admin(db => updateDoc(doc(db, 'connections/invite3'), { status: 'removed' }));
+  await assertSucceeds(deleteDoc(doc(other, `employeePhones/${phone3}`))); // stale
+  const snap = await assertSucceeds(entryOf(other, phone3));
+  assert.strictEqual(snap.exists(), false);
 });
