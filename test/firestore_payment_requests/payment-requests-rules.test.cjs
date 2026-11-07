@@ -663,15 +663,17 @@ test('R4 owner numbers: written only by that owner phone; read by another owner 
   await seedOwners();
   const ownerPhone = '+251933333333';
   const mine = as('owner3', ownerPhone);
-  await assertFails(setDoc(doc(as('owner4', '+251944444444'), `ownerPhones/${ownerPhone}`), { ownerUid: 'owner4', updatedAt: serverTimestamp() }));
-  await assertFails(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { ownerUid: 'owner4', updatedAt: serverTimestamp() }));
-  await assertFails(setDoc(doc(as('employee', phone), `ownerPhones/${phone}`), { ownerUid: 'employee', updatedAt: serverTimestamp() }));
-  await assertSucceeds(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { ownerUid: 'owner3', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('owner4', '+251944444444'), `ownerPhones/${ownerPhone}`), { updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('employee', phone), `ownerPhones/${phone}`), { updatedAt: serverTimestamp() }));
+  // No uid (or any other field) is shared through the marker.
+  await assertFails(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { ownerUid: 'owner3', updatedAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(mine, `ownerPhones/${ownerPhone}`), { updatedAt: serverTimestamp() }));
   const other = as('owner', null);
   await assertFails(getDoc(doc(other, `ownerPhones/${ownerPhone}`))); // not counted
   assert.strictEqual(await countLookup(other, 'owner', ownerPhone), true);
   const snap = await assertSucceeds(getDoc(doc(other, `ownerPhones/${ownerPhone}`)));
   assert.strictEqual(snap.exists(), true);
+  assert.deepStrictEqual(Object.keys(snap.data()), ['updatedAt']);
   await assertFails(getDocs(query(collection(other, 'ownerPhones'), limit(1))));
   await assertFails(deleteDoc(doc(mine, `ownerPhones/${ownerPhone}`)));
   await assertFails(getDoc(doc(as('employee', phone), `ownerPhones/${ownerPhone}`)));

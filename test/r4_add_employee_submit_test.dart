@@ -120,9 +120,107 @@ void main() {
       inviteFailureText(FirebaseService.inviteLookupLimit, true)!.text,
       contains('23'),
     );
+    FirebaseService.lookupWaitMinutes = null;
+    final noClock =
+        inviteFailureText(FirebaseService.inviteLookupLimit, true)!.text;
+    expect(noClock, contains('ብዙ ስልክ ቁጥሮችን'));
+    expect(noClock, isNot(contains('null')));
     FirebaseService.inviteCheckCode = 'L2';
     final t = inviteFailureText(FirebaseService.inviteCheckFailed, true)!.text;
     expect(t, contains('L2'));
     expect(t, isNot(contains('ብዙ ስልክ ቁጥሮችን')));
+  });
+
+  // Main cause decision (reviewer 2026-11-06): limit vs other refusal must
+  // not depend on the phone clock.
+  group('lookupLimitState', () {
+    final start = DateTime.utc(2026, 11, 6, 12, 0);
+
+    test('full counter in its window = limit with minutes left', () {
+      final s = FirebaseService.lookupLimitState(
+        count: 5,
+        windowStart: start,
+        now: start.add(const Duration(minutes: 40)),
+      );
+      expect(s.limit, isTrue);
+      expect(s.waitMinutes, 20);
+      expect(
+        FirebaseService.lookupLimitState(
+          count: 5,
+          windowStart: start,
+          now: start.add(const Duration(minutes: 59, seconds: 30)),
+        ).waitMinutes,
+        1,
+      );
+    });
+
+    test('phone clock 3 hours ahead: still the limit, no minute number', () {
+      final s = FirebaseService.lookupLimitState(
+        count: 5,
+        windowStart: start,
+        now: start.add(const Duration(hours: 3)),
+      );
+      expect(s.limit, isTrue);
+      expect(s.waitMinutes, isNull);
+    });
+
+    test('phone clock behind the window start: limit, no minute number', () {
+      final s = FirebaseService.lookupLimitState(
+        count: 5,
+        windowStart: start,
+        now: start.subtract(const Duration(hours: 2)),
+      );
+      expect(s.limit, isTrue);
+      expect(s.waitMinutes, isNull);
+    });
+
+    test('counter not full (or missing) = not the limit', () {
+      for (final count in [0, 1, 4]) {
+        final s = FirebaseService.lookupLimitState(
+          count: count,
+          windowStart: start,
+          now: start,
+        );
+        expect(s.limit, isFalse, reason: 'count $count');
+      }
+      expect(
+        FirebaseService.lookupLimitState(
+          count: 0,
+          windowStart: null,
+          now: start,
+        ).limit,
+        isFalse,
+      );
+    });
+  });
+
+  test('refusal code: a known cause wins over a code', () {
+    // Employee account: L2 even when the counter is unreadable (old rules).
+    expect(FirebaseService.lookupRefusalCode('employee'), 'L2');
+    expect(
+      FirebaseService.lookupRefusalCode('employee', counterReadable: false),
+      'L2',
+    );
+    for (final role in ['owner', 'pending', null]) {
+      expect(
+        FirebaseService.lookupRefusalCode(role, counterReadable: false),
+        'L1',
+        reason: '$role',
+      );
+    }
+    expect(FirebaseService.lookupRefusalCode('owner'), 'L4');
+    for (final role in ['pending', null, '']) {
+      expect(FirebaseService.lookupRefusalCode(role), 'L5', reason: '$role');
+    }
+  });
+
+  test('L2 is explained in plain words, not only a code', () {
+    FirebaseService.inviteCheckCode = 'L2';
+    final am = inviteFailureText(FirebaseService.inviteCheckFailed, true)!;
+    final en = inviteFailureText(FirebaseService.inviteCheckFailed, false)!;
+    expect(am.text, contains('በሰራተኛነት ተመዝግቧል'));
+    expect(am.text, contains('ሰራተኛ ባለቤት መሆን ስለማይችል'));
+    expect(en.text, contains('registered as an employee'));
+    expect(am.aboutPhone, isFalse);
   });
 }

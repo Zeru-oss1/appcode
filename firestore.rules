@@ -399,8 +399,8 @@ service cloud.firestore {
       allow create, update: if isSignedIn() &&
                                request.auth.token.phone_number == phone &&
                                hasRole('owner') &&
-                               request.resource.data.keys().hasOnly(['ownerUid', 'updatedAt']) &&
-                               request.resource.data.ownerUid == request.auth.uid &&
+                               // Existence is the answer; no uid is shared.
+                               request.resource.data.keys().hasOnly(['updatedAt']) &&
                                request.resource.data.updatedAt == request.time;
     }
 

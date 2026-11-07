@@ -45,13 +45,59 @@ class FirebaseService {
   static const int _maxLookupsPerWindow = 5;
   static const Duration _lookupWindow = Duration(minutes: 60);
 
-  /// Set with [inviteLookupLimit]: minutes until a new number can be checked
-  /// (from the server window start; the phone clock only shapes the text).
-  static int lookupWaitMinutes = 60;
+  /// Set with [inviteLookupLimit]: minutes until a new number can be checked;
+  /// null = the phone clock disagrees with the server, so no number is shown.
+  static int? lookupWaitMinutes;
 
-  /// Set with [inviteCheckFailed]: L1 = counter unreadable (rules older than
-  /// this app) · L2 = server profile is not an owner · L3 = the count was
-  /// lost (another device or the window ended) · L4 = refused, cause unknown.
+  // The whole invite check ends within this (each step still ≤ 8 s): before,
+  // 8 s per step could add up to about a minute of spinning on 2G.
+  static const Duration _inviteBudget = Duration(seconds: 25);
+  static Stopwatch? _inviteClock;
+
+  /// Time limit for one step of the invite check (monotonic, not the phone
+  /// clock). Budget used up → TimeoutException → "check your network".
+  static Duration get _step {
+    final clock = _inviteClock;
+    if (clock == null) return _connectionTimeout;
+    final left = _inviteBudget - clock.elapsed;
+    if (left <= Duration.zero) throw TimeoutException('invite budget');
+    return left < _connectionTimeout ? left : _connectionTimeout;
+  }
+
+  /// R4: what a refused count means, from the owner's own counter. The cause
+  /// never uses the phone clock: the server already refused a new window, so
+  /// a full counter means its window is still running on the server. Only
+  /// the minutes use the phone clock, and a clock that disagrees gives null.
+  static ({bool limit, int? waitMinutes}) lookupLimitState({
+    required int count,
+    required DateTime? windowStart,
+    required DateTime now,
+  }) {
+    if (count < _maxLookupsPerWindow) return (limit: false, waitMinutes: null);
+    if (windowStart == null) return (limit: true, waitMinutes: null);
+    final left = windowStart.add(_lookupWindow).difference(now);
+    if (left.isNegative || left > _lookupWindow) {
+      return (limit: true, waitMinutes: null);
+    }
+    final minutes = (left.inSeconds + 59) ~/ 60; // round up
+    return (limit: true, waitMinutes: minutes < 1 ? 1 : minutes);
+  }
+
+  /// Code for a refused count that is not the limit. A known cause wins:
+  /// L2 = this account is an employee on the server (an employee cannot be
+  /// an owner) · L1 = counter unreadable (rules older than this app) ·
+  /// L4 = owner, cause unknown · L5 = no / unknown profile role.
+  static String lookupRefusalCode(
+    String? serverRole, {
+    bool counterReadable = true,
+  }) {
+    if (serverRole == 'employee') return 'L2';
+    if (!counterReadable) return 'L1';
+    return serverRole == 'owner' ? 'L4' : 'L5';
+  }
+
+  /// Set with [inviteCheckFailed]: see [lookupRefusalCode]; L3 = the count
+  /// was lost (another device or the window ended).
   static String inviteCheckCode = '';
 
   // Last number counted in lookupCounters (memory only, per account):
@@ -715,6 +761,7 @@ class FirebaseService {
     required String ownerPhoneNumber,
     required String employeePhoneNumber,
   }) async {
+    _inviteClock = Stopwatch()..start();
     try {
       // R4: no phone numbers or names in logs.
       print('🔥 [createConnectionRequest] Starting...');
@@ -753,7 +800,7 @@ class FirebaseService {
           .where('status', isEqualTo: 'accepted')
           .limit(1)
           .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 8));
+          .timeout(_step);
 
       print('      Result: ${employeeConnected.docs.isNotEmpty}');
       if (employeeConnected.docs.isNotEmpty) {
@@ -801,7 +848,7 @@ class FirebaseService {
           .where('status', isEqualTo: 'pending')
           .limit(5)
           .get(const GetOptions(source: Source.server))
-          .timeout(const Duration(seconds: 8));
+          .timeout(_step);
 
       print('      Result: ${pendingInvitations.docs.length} pending');
       if (pendingInvitations.docs.isNotEmpty) {
@@ -866,7 +913,7 @@ class FirebaseService {
           marker,
         );
         try {
-          await batch.commit().timeout(_connectionTimeout);
+          await batch.commit().timeout(_step);
           created = true;
         } on FirebaseException catch (e) {
           if (e.code != 'permission-denied') rethrow;
@@ -909,6 +956,8 @@ class FirebaseService {
       print('   ${stackTrace.toString().split('\n').take(5).join('\n   ')}');
       print('━━━━━━━━━━━━━━━━━━━━━━━━━━');
       return null;
+    } finally {
+      _inviteClock = null;
     }
   }
 
@@ -927,7 +976,7 @@ class FirebaseService {
       try {
         final entry = await entryRef
             .get(const GetOptions(source: Source.server))
-            .timeout(_connectionTimeout);
+            .timeout(_step);
         if (!entry.exists) return _PhoneLookup.free;
         return entry.data()?['ownerUid'] == ownerUid
             ? _PhoneLookup.self
@@ -955,7 +1004,7 @@ class FirebaseService {
     }
     if (found == null) {
       try {
-        await entryRef.delete().timeout(_connectionTimeout);
+        await entryRef.delete().timeout(_step);
         found = _PhoneLookup.free;
       } on FirebaseException catch (e) {
         if (e.code != 'permission-denied') rethrow;
@@ -980,7 +1029,7 @@ class FirebaseService {
           .collection('ownerPhones')
           .doc(phone)
           .get(const GetOptions(source: Source.server))
-          .timeout(_connectionTimeout);
+          .timeout(_step);
       return mark.exists;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
@@ -997,39 +1046,42 @@ class FirebaseService {
     final ref = _firestore.collection('lookupCounters').doc(ownerUid);
     if (await _tryCount(ref, phone)) return _Count.ok;
 
-    final Map<String, dynamic>? counter;
+    var counterReadable = true;
+    Map<String, dynamic>? counter;
     try {
       counter =
           (await ref
                   .get(const GetOptions(source: Source.server))
-                  .timeout(_connectionTimeout))
+                  .timeout(_step))
               .data();
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
-      inviteCheckCode = 'L1';
-      return _Count.denied;
+      counterReadable = false; // rules older than this app
     }
-    final count = (counter?['count'] as num?)?.toInt() ?? 0;
-    final start = counter?['windowStart'];
-    if (count >= _maxLookupsPerWindow && start is Timestamp) {
-      final left = start
-          .toDate()
-          .add(_lookupWindow)
-          .difference(DateTime.now())
-          .inMinutes;
-      if (left >= 0) {
-        lookupWaitMinutes = (left + 1).clamp(1, _lookupWindow.inMinutes);
+    if (counterReadable) {
+      final start = counter?['windowStart'];
+      final state = lookupLimitState(
+        count: (counter?['count'] as num?)?.toInt() ?? 0,
+        windowStart: start is Timestamp ? start.toDate() : null,
+        now: DateTime.now(),
+      );
+      if (state.limit) {
+        lookupWaitMinutes = state.waitMinutes;
         return _Count.limit;
       }
     }
 
+    // Second read only when the counter does not explain the refusal. Also
+    // read when the counter is unreadable: an employee account must be told
+    // so in plain words, whatever rules are deployed (own profile is
+    // readable under old rules too).
     final role = await _serverRole(ownerUid);
     if (role == 'pending' &&
         await _restoreOwnerRole(ownerUid) &&
         await _tryCount(ref, phone)) {
       return _Count.ok;
     }
-    inviteCheckCode = role == 'owner' ? 'L4' : 'L2';
+    inviteCheckCode = lookupRefusalCode(role, counterReadable: counterReadable);
     return _Count.denied;
   }
 
@@ -1041,7 +1093,7 @@ class FirebaseService {
     try {
       await ref
           .update({'count': FieldValue.increment(1), 'phone': phone})
-          .timeout(_connectionTimeout);
+          .timeout(_step);
       return true;
     } on FirebaseException catch (e) {
       // not-found = first lookup; permission-denied = window over or full.
@@ -1054,7 +1106,7 @@ class FirebaseService {
             'phone': phone,
             'windowStart': FieldValue.serverTimestamp(),
           })
-          .timeout(_connectionTimeout);
+          .timeout(_step);
       return true;
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return false;
@@ -1062,7 +1114,8 @@ class FirebaseService {
     }
   }
 
-  /// Does the owner's counter still name [phone] inside its window?
+  /// Does the owner's counter still name [phone]? (No phone-clock window
+  /// check: a wrong clock must not turn "too many invitations" into L3.)
   /// Unreadable counter = cannot tell → true (keep the old answer).
   static Future<bool> _countStillCovers(String ownerUid, String phone) async {
     try {
@@ -1071,12 +1124,9 @@ class FirebaseService {
                   .collection('lookupCounters')
                   .doc(ownerUid)
                   .get(const GetOptions(source: Source.server))
-                  .timeout(_connectionTimeout))
+                  .timeout(_step))
               .data();
-      final start = counter?['windowStart'];
-      return counter?['phone'] == phone &&
-          start is Timestamp &&
-          DateTime.now().isBefore(start.toDate().add(_lookupWindow));
+      return counter?['phone'] == phone;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
       return true;
@@ -1088,7 +1138,7 @@ class FirebaseService {
         .collection('users')
         .doc(uid)
         .get(const GetOptions(source: Source.server))
-        .timeout(_connectionTimeout);
+        .timeout(_step);
     return profile.data()?['role'] as String?;
   }
 
@@ -1103,7 +1153,7 @@ class FirebaseService {
           .collection('users')
           .doc(uid)
           .update({'role': 'owner', 'updatedAt': FieldValue.serverTimestamp()})
-          .timeout(_connectionTimeout);
+          .timeout(_step);
       print('   ✅ Owner role restored on the server');
       // The start-up marker write was refused while the role was pending.
       unawaited(ensureOwnerPhoneEntry());
@@ -1123,15 +1173,13 @@ class FirebaseService {
     if (user == null || phone.isEmpty || AppSession.role != 'owner') return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key = 'ownerPhoneMarked_${user.uid}_$phone';
+      // v2: the marker no longer carries the owner's uid (rewritten once).
+      final key = 'ownerPhoneMark_v2_${user.uid}_$phone';
       if (prefs.getBool(key) == true) return;
       await _firestore
           .collection('ownerPhones')
           .doc(phone)
-          .set({
-            'ownerUid': user.uid,
-            'updatedAt': FieldValue.serverTimestamp(),
-          })
+          .set({'updatedAt': FieldValue.serverTimestamp()})
           .timeout(_connectionTimeout);
       await prefs.setBool(key, true);
     } catch (e) {

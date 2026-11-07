@@ -53,15 +53,31 @@ import '../../../services/firebase_service.dart';
       );
     case FirebaseService.inviteLookupLimit:
       final m = FirebaseService.lookupWaitMinutes;
+      // null = the phone clock disagrees with the server: no minute number.
       return (
-        text: t(
-          'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል። እባክዎ ከ$m ደቂቃ በኋላ እንደገና ይሞክሩ።',
-          'You have tried many phone numbers in a short time. Please try again in $m minutes.',
-        ),
+        text: m == null
+            ? t(
+                'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል (በሰዓት 5)። እባክዎ ትንሽ ቆይተው (ቢበዛ በአንድ ሰዓት ውስጥ) እንደገና ይሞክሩ።',
+                'You have tried many phone numbers in a short time (5 per hour). Please try again later (within one hour).',
+              )
+            : t(
+                'በአጭር ጊዜ ብዙ ስልክ ቁጥሮችን ሞክረዋል (በሰዓት 5)። እባክዎ ከ$m ደቂቃ በኋላ እንደገና ይሞክሩ።',
+                'You have tried many phone numbers in a short time (5 per hour). Please try again in $m minutes.',
+              ),
         aboutPhone: false,
       );
     case FirebaseService.inviteCheckFailed:
       final c = FirebaseService.inviteCheckCode;
+      // Known cause: said in plain words (owner 2026-11-06).
+      if (c == 'L2') {
+        return (
+          text: t(
+            'ይህ የእርስዎ ስልክ ቁጥር በሰራተኛነት ተመዝግቧል። በህጉ መሰረት ሰራተኛ ባለቤት መሆን ስለማይችል ሰራተኛ መጋበዝ አይችሉም። ሱቅ ለመክፈት በሰራተኛነት ያልተመዘገበ ሌላ ስልክ ቁጥር ይጠቀሙ። (ኮድ L2)',
+            'Your phone number is registered as an employee. By the rules an employee cannot be an owner, so you cannot invite employees. To run a shop, use another phone number that is not registered as an employee. (code L2)',
+          ),
+          aboutPhone: false,
+        );
+      }
       return (
         text: t(
           'ቁጥሩን ማረጋገጥ አልተቻለም (ኮድ $c)። እባክዎ ትንሽ ቆይተው እንደገና ይሞክሩ፤ ከቀጠለ ይህን ኮድ ለድጋፍ ይንገሩ።',
