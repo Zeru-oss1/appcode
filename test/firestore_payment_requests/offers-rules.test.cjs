@@ -71,6 +71,15 @@ function publish(db, { ref = 'REF1', offer = {}, secret = { kind: 'phone', code:
 test('owner publishes offer + secret + counter + index in one commit', async () => {
   await assertSucceeds(publish(owner()).commit);
 });
+// §19 (owner choice ሀ): no offer from a shop that is not active.
+test('§19: a shop in setup (or left) cannot publish an offer', async () => {
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { setupState: 'setup' }));
+  await assertFails(publish(owner()).commit);
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { setupState: 'abandoned' }));
+  await assertFails(publish(owner()).commit);
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { setupState: 'active' }));
+  await assertSucceeds(publish(owner()).commit);
+});
 test('each part alone is denied (offer, secret, counter must travel together)', async () => {
   await assertFails(publish(owner(), { withSecret: false }).commit);
   await assertFails(publish(owner(), { withCounter: false }).commit);

@@ -397,7 +397,9 @@ class GlobalErrorHandler {
           AppSession.role == 'owner' || AppSession.role == 'employee';
       if (!serverFinal &&
           localFinal &&
-          !(AppSession.role == 'owner' && AppSession.businessId.isNotEmpty)) {
+          !(AppSession.role == 'owner' &&
+              AppSession.businessId.isNotEmpty &&
+              !AppSession.shopSetupOpen)) {
         // Owner 2026-11-07: the role is final only after the shop / accept
         // step; until then the server stays 'pending' by design. Keep the
         // local choice (was: switched to 'pending' underneath its screen).

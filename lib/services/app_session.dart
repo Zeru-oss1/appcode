@@ -48,6 +48,7 @@ class AppSession {
       'business_id'; // NEW: For Firebase tenant isolation
   static const keyEmployeeName = 'employee_name';
   static const keyIsPremium = 'is_premium';
+  static const keyShopSetupOpen = 'shop_setup_open';
 
   // ─── In-memory session values ──────────────────────────────────────────────
   static String language = 'English';
@@ -58,6 +59,9 @@ class AppSession {
   static String role = '';
   static String businessName = '';
   static String businessId = ''; // NEW: Cached business_id from Firestore
+  /// §19: [businessId] names a shop still in setup (invitations only, no
+  /// payment work). Cleared when the shop becomes active or is left.
+  static bool shopSetupOpen = false;
   static String employeeName = '';
 
   // Legacy default only; owner premium UI reads EntitlementsService.
@@ -285,6 +289,7 @@ class AppSession {
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
     businessId = prefs.getString(keyBusinessId) ?? '';
+    shopSetupOpen = prefs.getBool(keyShopSetupOpen) ?? false;
     employeeName = prefs.getString(keyEmployeeName) ?? '';
     isPremium = prefs.getBool(keyIsPremium) ?? isPremium;
 
@@ -317,6 +322,7 @@ class AppSession {
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
     await prefs.setString(keyBusinessId, businessId);
+    await prefs.setBool(keyShopSetupOpen, shopSetupOpen);
     await prefs.setString(keyEmployeeName, employeeName);
     await prefs.setBool(keyIsPremium, isPremium);
 
@@ -434,6 +440,31 @@ class AppSession {
       generation == scopeGeneration &&
       FirebaseAuth.instance.currentUser?.uid == uid;
 
+  // ─── ownerNeedsSetup ──────────────────────────────────────────────────────
+  /// §19: after a fresh login (OTP / new PIN) an owner's shop may still be
+  /// in setup — then no profile pointer exists. true = open the setup page
+  /// (shop in setup restored here, or no shop yet); false = active shop;
+  /// null = the server could not be asked (caller stays fail-closed).
+  static Future<bool?> ownerNeedsSetup() async {
+    if (role != 'owner') return false;
+    if (businessId.isNotEmpty) return shopSetupOpen;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return null;
+    final generation = scopeGeneration;
+    final shop = await fb.FirebaseService.findOwnerShopOnServer(uid);
+    if (!_isScopeBindCurrent(generation, uid) || shop.failed) return null;
+    if (shop.exists && shop.state == fb.ShopSetupState.active) return false;
+    if (shop.exists && shop.state == fb.ShopSetupState.setup) {
+      businessId = shop.businessId;
+      if (businessName.isEmpty) businessName = shop.businessName;
+      shopSetupOpen = true;
+    } else {
+      shopSetupOpen = false;
+    }
+    await save();
+    return true;
+  }
+
   // ─── ensureOwnerCaptureScope ─────────────────────────────────────────────
   /// G1 / RDP-30: capture may resume only after login established a valid uid
   /// AND businessId. Binds the native scope to the CURRENT FirebaseAuth uid.
@@ -456,6 +487,11 @@ class AppSession {
       debugPrint(
         '[AppSession] CAPTURE_SCOPE_BIND_REJECTED reason=AUTH_UID_MISMATCH',
       );
+      return false;
+    }
+    if (shopSetupOpen) {
+      // §19: a shop in setup is no payment scope (callers open the setup).
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=SHOP_SETUP');
       return false;
     }
 
@@ -581,6 +617,7 @@ class AppSession {
     try {
       final prefs = await SharedPreferences.getInstance();
       prefsCleared = await prefs.remove(keyBusinessId);
+      prefsCleared = await prefs.remove(keyShopSetupOpen) && prefsCleared;
     } catch (e) {
       prefsCleared = false;
       debugPrint(
@@ -588,6 +625,7 @@ class AppSession {
       );
     }
     businessId = '';
+    shopSetupOpen = false;
 
     final complete = nativeCleared && prefsCleared;
     debugPrint(
@@ -647,6 +685,7 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
+    shopSetupOpen = false;
     employeeName = '';
     isPremium = false;
 
@@ -703,6 +742,7 @@ class AppSession {
     await prefs.remove(keyRole);
     await prefs.remove(keyBusinessName);
     await prefs.remove(keyBusinessId);
+    await prefs.remove(keyShopSetupOpen);
     await prefs.remove(keyEmployeeName);
 
     // Delete the old account's local secure PIN - it must never be
@@ -715,6 +755,7 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
+    shopSetupOpen = false;
     employeeName = '';
 
     debugPrint(

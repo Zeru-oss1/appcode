@@ -96,13 +96,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   // the route transition cannot push a second screen.
   bool _hasNavigated = false;
 
+  // §19: Back is asking the server whether the setup may be left.
+  bool _leaving = false;
+  // §19: rows of an earlier setup are restored once from the listener.
+  bool _rowsRestored = false;
+
   bool get _isSkipSubmitting => _activeAction == _DashboardAction.skip;
   bool get _isContinueSubmitting =>
       _activeAction == _DashboardAction.continueSetup;
 
   /// True when no new action may start — one is already running, or we have
   /// already left this screen.
-  bool get _isLocked => _activeAction != null || _hasNavigated;
+  bool get _isLocked => _activeAction != null || _hasNavigated || _leaving;
 
   String _t(String key) => OwnerDashboardTexts.get(widget.language, key);
 
@@ -115,7 +120,54 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     _initScopedEntitlements();
     _businessNameController = TextEditingController(text: widget.businessName);
     _employees.add({'controller': TextEditingController(), 'status': 'input'});
+    // Review §19: rows are restored only for a setup from an earlier visit;
+    // a page opened without a shop never restores (its own first invite
+    // would otherwise show twice).
+    _rowsRestored = AppSession.businessId.isEmpty;
     _startListeningToConnections();
+    unawaited(_resumeSetup());
+  }
+
+  /// §19: reopened with a shop from an earlier setup (swipe away, reboot,
+  /// new login). The server decides: an employee joined meanwhile (or
+  /// Continue/Skip on another phone) → the main screen after the same steps
+  /// as Continue; the setup was left on another phone → only the name stays.
+  /// Offline: nothing changes here; Back / Continue ask the server again.
+  Future<void> _resumeSetup() async {
+    final uid = FirebaseService.currentUserId;
+    final businessId = AppSession.businessId;
+    if (uid == null || businessId.isEmpty) return;
+    final generation = AppSession.scopeGeneration;
+    try {
+      final shop = await FirebaseService.findOwnerShopOnServer(uid);
+      if (!mounted ||
+          shop.failed ||
+          generation != AppSession.scopeGeneration ||
+          FirebaseService.currentUserId != uid ||
+          AppSession.businessId != businessId) {
+        return;
+      }
+      if (shop.exists &&
+          shop.businessId == businessId &&
+          shop.state == ShopSetupState.active) {
+        final name = InputValidator.sanitizeBusinessName(
+          _businessNameController.text.trim().isEmpty
+              ? shop.businessName
+              : _businessNameController.text.trim(),
+        );
+        // Not while Back's dialog or another action is open (_isLocked).
+        await _persistBusinessAndOpenMainScreen(
+          action: _DashboardAction.continueSetup,
+          sanitizedName: name,
+        );
+      } else if (!shop.exists || shop.state == ShopSetupState.abandoned) {
+        AppSession.businessId = '';
+        AppSession.shopSetupOpen = false;
+        await AppSession.save();
+      }
+    } catch (e) {
+      print('⚠️ [OwnerDashboard] setup resume failed: ${e.runtimeType}');
+    }
   }
 
   @override
@@ -137,6 +189,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         .listen(
           (connections) {
             if (!mounted) return;
+            _restoreSetupRows(connections);
 
             // Update employee status based on Firestore data
             for (var emp in _employees) {
@@ -175,6 +228,51 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         );
   }
 
+  /// §19: after a reopen the rows start empty; invitations of this setup
+  /// shop (waiting or joined) come back once, each number only once.
+  void _restoreSetupRows(List<Map<String, dynamic>> connections) {
+    if (_rowsRestored) return;
+    final businessId = AppSession.businessId;
+    // An empty list may be an offline cache: wait for a real answer.
+    if (businessId.isEmpty || connections.isEmpty) return;
+    _rowsRestored = true;
+    final shown = _employees
+        .map((e) => e['phoneNumber'] as String?)
+        .whereType<String>()
+        .toSet();
+    final restored = <Map<String, dynamic>>[];
+    for (final c in connections) {
+      final status = c['status'] as String?;
+      final phone = c['employeePhoneNumber'] as String?;
+      if (c['ownerBusinessId'] != businessId ||
+          phone == null ||
+          (status != 'pending' && status != 'accepted') ||
+          !shown.add(phone)) {
+        continue;
+      }
+      restored.add({
+        'controller': TextEditingController(text: localPhoneOf(phone)),
+        'status': status == 'accepted' ? 'connected' : 'pending',
+        'requestId': c['id'],
+        'phoneNumber': phone,
+        if (c['employeeName'] != null) 'employeeName': c['employeeName'],
+      });
+    }
+    if (restored.isEmpty) return;
+    setState(() {
+      // An untouched empty first row makes room for the restored ones.
+      final first = _employees.isNotEmpty ? _employees.first : null;
+      if (first != null &&
+          first['status'] == 'input' &&
+          first['phoneNumber'] == null &&
+          (first['controller'] as TextEditingController).text.trim().isEmpty) {
+        (first['controller'] as TextEditingController).dispose();
+        _employees.removeAt(0);
+      }
+      _employees.insertAll(0, restored);
+    });
+  }
+
   void _showSnack(String message, {Color color = Colors.redAccent}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -204,7 +302,13 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       return;
     }
     FocusScope.of(context).unfocus();
-    setState(() => row['sending'] = true);
+    // Review §19: the number is known before the write, so the listener's
+    // early (local) event matches this row instead of adding another.
+    final typedPhone = normalizeInvitePhone(controller.text);
+    setState(() {
+      row['sending'] = true;
+      if (typedPhone != null) row['phoneNumber'] = typedPhone;
+    });
 
     InviteOutcome outcome;
     try {
@@ -218,15 +322,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         ownerName: widget.ownerName,
         shopName: businessName,
         resolveBusinessId: (uid, ownerPhone) async {
-          final businessId = await FirebaseService.createOwnerBusiness(
+          // §19: the shop is created in setup (no payment work yet).
+          final shop = await FirebaseService.createOwnerBusiness(
             ownerUid: uid,
             businessName: businessName,
             ownerPhoneNumber: ownerPhone,
+            activate: false,
           );
           AppSession.businessName = businessName;
-          AppSession.businessId = businessId;
+          AppSession.businessId = shop.businessId;
+          AppSession.shopSetupOpen = !shop.active;
           await AppSession.save();
-          return businessId;
+          return shop.businessId;
         },
       );
     } on RoleLockException catch (e) {
@@ -510,17 +617,21 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       print('   ✅ Phone resolved');
 
       print('🏢 [$logTag] Creating business...');
-      final businessId = await FirebaseService.createOwnerBusiness(
+      // §19: Continue/Skip makes the shop active (final).
+      final shop = await FirebaseService.createOwnerBusiness(
         ownerUid: user.uid,
         businessName: sanitizedName,
         ownerPhoneNumber: ownerPhone,
+        activate: true,
       );
+      final businessId = shop.businessId;
 
-      print('✅ [$logTag] Business ID: $businessId');
+      print('✅ [$logTag] Business ready');
 
       // Keep the typed business name for the next screen and the next launch.
       AppSession.businessName = sanitizedName;
       AppSession.businessId = businessId;
+      AppSession.shopSetupOpen = false;
       await AppSession.save();
 
       // Send to Native Kotlin (non-fatal)
@@ -598,6 +709,116 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
   }
 
+  // ════════════════════════════════════════════════════════════
+  // BACK — §19 (owner 2026-11-07)
+  //
+  // Identity is already established by Firebase Phone Auth, so Back never
+  // walks into the OTP/login stack; it may only return to role choice, and
+  // only while the setup is unfinished:
+  //  · only a shop name typed → back at once (no warning);
+  //  · an invitation is waiting → cancel it first;
+  //  · an employee joined → the shop is approved, no way back;
+  //  · a shop record exists, nobody waiting/joined → confirm, then the
+  //    server leaves the setup and releases the role in one step.
+  // Not while a request, Skip or Continue is running.
+  // ════════════════════════════════════════════════════════════
+  Future<void> _onBackPressed() async {
+    if (_isLocked || _employees.any((e) => e['sending'] == true)) return;
+    final am = widget.language == 'አማርኛ';
+    final step = setupBackStep(
+      shopCreated: AppSession.businessId.isNotEmpty,
+      anyPending: _employees.any((e) => e['status'] == 'pending'),
+      anyConnected: _employees.any((e) => e['status'] == 'connected'),
+    );
+    switch (step) {
+      case SetupBackStep.leaveNow:
+        _openRoleChoice();
+        return;
+      case SetupBackStep.cancelInvitesFirst:
+        _showSnack(_t('back_cancel_first'), color: AppColors.pending);
+        return;
+      case SetupBackStep.shopApproved:
+        _showSnack(_t('back_shop_approved'), color: AppColors.success);
+        return;
+      case SetupBackStep.confirmLeave:
+        break;
+    }
+
+    // _leaving also during the dialog: a late resume (shop became active)
+    // must not replace this page under an open dialog.
+    setState(() => _leaving = true);
+    final leave = await showSkipWarningDialog(
+      context: context,
+      title: _t('back_title'),
+      message: _t('back_message'),
+      backLabel: _t('back_stay'),
+      continueLabel: _t('back_leave'),
+    );
+    if (!mounted) return;
+    final uid = FirebaseService.currentUserId;
+    if (!leave || uid == null) {
+      setState(() => _leaving = false);
+      return;
+    }
+    final generation = AppSession.scopeGeneration;
+
+    final answer = await FirebaseService.abandonOwnerSetup(uid);
+    if (!mounted) return;
+    if (generation != AppSession.scopeGeneration ||
+        FirebaseService.currentUserId != uid) {
+      setState(() => _leaving = false);
+      return;
+    }
+    switch (answer) {
+      case SetupLeave.done:
+        // Server: shop left, role pending. The phone follows (a restart now
+        // opens role choice, not this page).
+        AppSession.businessId = '';
+        AppSession.shopSetupOpen = false;
+        AppSession.role = '';
+        await AppSession.save();
+        if (!mounted) return;
+        _hasNavigated = true;
+        _openRoleChoice();
+        return;
+      case SetupLeave.pendingInvites:
+        _showSnack(_t('back_cancel_first'), color: AppColors.pending);
+      case SetupLeave.active:
+        _showSnack(_t('back_shop_approved'), color: AppColors.success);
+      case SetupLeave.network:
+        _showSnack(
+          am
+              ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+              : 'Weak or no internet. Please check your network and try again.',
+        );
+      case SetupLeave.refused:
+        _showSnack(
+          am
+              ? 'መመለስ አልተቻለም (ኮድ B1)። እባክዎ ይህን ኮድ ለድጋፍ ይንገሩ።'
+              : 'Could not go back (code B1). Please tell support this code.',
+        );
+    }
+    setState(() => _leaving = false);
+  }
+
+  void _openRoleChoice() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => RoleSelectionPage(
+          language: widget.language,
+          fullName: widget.ownerName,
+          phoneNumber: AppSession.phoneNumber,
+        ),
+      ),
+      (route) => false,
+    );
+  }
+
   // ============================================================
   // UI / BUILD
   // ============================================================
@@ -608,41 +829,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-
-        // BACK AFTER OTP (business registration step).
-        // Identity is already established by real Firebase Phone Auth, so
-        // back must never walk into the OTP/login stack. Two cases:
-        //
-        //  1. Reached from RoleSelectionPage during onboarding (canPop) →
-        //     go back one step to role selection, which is the only
-        //     backwards move allowed after verification.
-        //  2. Opened directly as the startup destination (main.dart routes
-        //     an owner with no businessId here, nothing below on the
-        //     stack) → offer to leave the app. On the next launch the user
-        //     lands on LoginPage, enters the same number, and — being the
-        //     same trusted device with a local PIN — unlocks with the PIN
-        //     and is returned right here. No OTP is re-sent.
-        // Not while a request, Skip or Continue is running: the shop could
-        // still be created after leaving this screen.
-        if (_isLocked || _employees.any((e) => e['sending'] == true)) return;
-        final navigator = Navigator.of(context);
-        if (navigator.canPop()) {
-          navigator.pop();
-          return;
-        }
-
-        // Owner 2026-11-07: before the shop step is finished the owner may
-        // go back to role choice (the role is not final yet).
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => RoleSelectionPage(
-              language: widget.language,
-              fullName: widget.ownerName,
-              phoneNumber: AppSession.phoneNumber,
-            ),
-          ),
-          (route) => false,
-        );
+        await _onBackPressed();
       },
       child: Scaffold(
         backgroundColor: AppColors.greyBackground,

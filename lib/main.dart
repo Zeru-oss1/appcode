@@ -298,7 +298,8 @@ class PayBirrApp extends StatelessWidget {
     // ═══════════════════════════════════════════════════════════════
 
     if (AppSession.role == 'owner') {
-      if (AppSession.businessId.isEmpty) {
+      // §19: an unfinished shop setup reopens the setup page (after the PIN).
+      if (AppSession.businessId.isEmpty || AppSession.shopSetupOpen) {
         // Review 2026-11-07: this page opened without the PIN, like the
         // employee page did. PIN first; then shop setup.
         debugPrint('[STARTUP] Owner without businessId → PIN → OwnerDashboardPage');

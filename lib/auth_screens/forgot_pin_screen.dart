@@ -11,6 +11,7 @@ import '../services/input_validator.dart';
 import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
+import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 
 /// Forgot PIN Recovery Screen (V1 with Firestore Verifier)
 ///
@@ -223,6 +224,16 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
 
       await AppSession.save();
 
+      // §19: a shop still in setup (or none yet) reopens the setup page;
+      // no payment scope is bound for it.
+      if (AppSession.role == 'owner' &&
+          await AppSession.ownerNeedsSetup() == true) {
+        if (!mounted) return;
+        setState(() => _isResetting = false);
+        _openOwnerSetup();
+        return;
+      }
+
       // G1 / RDP-30: bind the native capture scope to this uid + business.
       if (AppSession.role == 'owner') {
         final bound = await AppSession.ensureOwnerCaptureScope();
@@ -275,6 +286,23 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNodes[0].requestFocus();
     });
+  }
+
+  void _openOwnerSetup() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => OwnerDashboardPage(
+          language: AppSession.language.isEmpty
+              ? 'English'
+              : AppSession.language,
+          ownerName: AppSession.fullName.isEmpty
+              ? 'Owner'
+              : AppSession.fullName,
+          businessName: AppSession.businessName,
+        ),
+      ),
+      (route) => false,
+    );
   }
 
   void _navigateToMainScreen() {

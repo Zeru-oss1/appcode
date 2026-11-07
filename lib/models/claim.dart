@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 /// Status of a payment claim (`MASTER_GUIDE.md` §5.5.1, §5.5.3, §5.5.4).
 ///
@@ -98,6 +98,11 @@ class Claim {
     };
   }
 
+  /// Debug-only parse diagnostic: fixed reason code, never document data.
+  static void _logReject(String reason) {
+    if (kDebugMode) debugPrint('[Claim] rejected: $reason');
+  }
+
   static Claim? fromFirestoreMap(
     String docId,
     Map<String, dynamic>? data,
@@ -105,14 +110,20 @@ class Claim {
     if (data == null) return null;
     try {
       final rawAmount = data['amountMinor'];
-      if (rawAmount is! int) return null;
+      if (rawAmount is! int) {
+        _logReject('invalid_amount_type');
+        return null;
+      }
 
       final rawConfidence = data['confidence'];
       final confidence =
           rawConfidence is num ? rawConfidence.toDouble() : 0.0;
 
       final createdAt = _readDateTime(data['createdAt']);
-      if (createdAt == null) return null;
+      if (createdAt == null) {
+        _logReject('missing_created_at');
+        return null;
+      }
 
       final claim = Claim(
         claimId: (data['claimId'] as String?)?.trim().isNotEmpty == true
@@ -130,9 +141,13 @@ class Claim {
         verifiedAt: _readDateTime(data['verifiedAt']),
       );
 
-      return claim.isValid ? claim : null;
-    } catch (e) {
-      debugPrint('[Claim] parse failed: ${e.runtimeType}');
+      if (!claim.isValid) {
+        _logReject('invalid_model');
+        return null;
+      }
+      return claim;
+    } catch (_) {
+      _logReject('parse_exception');
       return null;
     }
   }

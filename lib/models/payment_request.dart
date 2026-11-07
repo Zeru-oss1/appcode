@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 /// Lifecycle states of an employee payment request (`MASTER_GUIDE.md` §5.5.1, `RUNTIME_DATA_POLICY.md` §8.7).
 enum PaymentRequestStatus {
@@ -191,6 +191,11 @@ class PaymentRequest {
     };
   }
 
+  /// Debug-only parse diagnostic: fixed reason code, never document data.
+  static void _logReject(String reason) {
+    if (kDebugMode) debugPrint('[PaymentRequest] rejected: $reason');
+  }
+
   static PaymentRequest? fromFirestoreMap(
     String docId,
     Map<String, dynamic>? data,
@@ -198,10 +203,16 @@ class PaymentRequest {
     if (data == null) return null;
     try {
       final rawAmount = data['amountMinor'];
-      if (rawAmount is! int) return null;
+      if (rawAmount is! int) {
+        _logReject('invalid_amount_type');
+        return null;
+      }
 
       final createdAt = _readDateTime(data['createdAt']);
-      if (createdAt == null) return null;
+      if (createdAt == null) {
+        _logReject('missing_created_at');
+        return null;
+      }
 
       // Life comes only from the server-counted extensions (rules check the
       // same formula); a stored expiresAt is never trusted.
@@ -231,9 +242,13 @@ class PaymentRequest {
         updatedAt: _readDateTime(data['updatedAt']),
       );
 
-      return req.isValid ? req : null;
-    } catch (e) {
-      debugPrint('[PaymentRequest] parse failed: ${e.runtimeType}');
+      if (!req.isValid) {
+        _logReject('invalid_model');
+        return null;
+      }
+      return req;
+    } catch (_) {
+      _logReject('parse_exception');
       return null;
     }
   }

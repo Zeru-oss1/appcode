@@ -40,6 +40,13 @@ class OwnerDashboardTexts {
       'exit_cancel': 'አይ',
       'yes': 'አዎ',
       'no': 'አይ',
+      // §19: Back from the shop setup.
+      'back_title': 'ወደ ሚና ምርጫ ይመለሱ?',
+      'back_message': 'የዚህ ሱቅ ዝግጅት ይተዋል። ከዚያ ሚናዎን እንደገና ይመርጣሉ።',
+      'back_stay': 'ይቆዩ',
+      'back_leave': 'ተመለስ',
+      'back_cancel_first': 'ለመመለስ በመጠባበቅ ላይ ያሉትን ግብዣዎች መጀመሪያ ይሰርዙ።',
+      'back_shop_approved': 'ሰራተኛ ስለተገናኘ ሱቅዎ ጸድቋል። ለመቀጠል «እሺ ቀጥል»ን ይጫኑ።',
     },
     'English': {
       'header_title': 'PayBirr',
@@ -84,6 +91,15 @@ class OwnerDashboardTexts {
       'exit_cancel': 'No',
       'yes': 'Yes',
       'no': 'No',
+      'back_title': 'Go back to role choice?',
+      'back_message':
+          'This shop setup will be left. Then you choose your role again.',
+      'back_stay': 'Stay',
+      'back_leave': 'Go back',
+      'back_cancel_first':
+          'To go back, first cancel the invitations that are still waiting.',
+      'back_shop_approved':
+          'An employee joined, so your shop is approved. Tap Continue.',
     },
   };
 

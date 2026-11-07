@@ -722,10 +722,12 @@ async function seedLimit({ premium = false } = {}) {
     }
   });
 }
-function acceptInto(n, slot) {
+function acceptInto(n, slot, { activate = false } = {}) {
   const p = `+25196100000${n}`;
   const db = as(`emp${n}`, p);
   const batch = writeBatch(db);
+  // §19: the app's accept also makes a setup shop active (same batch).
+  if (activate) batch.update(doc(db, 'businesses/shop5'), { setupState: 'active' });
   batch.update(doc(db, `connections/inv${n}`), { employeeUid: `emp${n}`, employeeName: 'E', status: 'accepted',
     employeeSlot: slot, respondedAt: serverTimestamp() });
   batch.update(doc(db, `users/emp${n}`), { connectedOwnerUid: 'owner5', entitlementConnectionId: `inv${n}`,
@@ -830,9 +832,10 @@ test('R4: the shop owner writes the phone entry of his own accepted employee onl
   await assertSucceeds(setDoc(doc(owner, 'employeePhones/+251961000001'), { ownerUid: 'owner5', connectionId: 'inv1', updatedAt: serverTimestamp() }));
 });
 // ── Review 2026-11-07: shop + pointer atomic · legacy employees hold a slot ──
-function newShop(db, uid, shopId, { pointer = true, pointTo = shopId } = {}) {
+function newShop(db, uid, shopId, { pointer = true, pointTo = shopId, setupState = 'setup' } = {}) {
   const batch = writeBatch(db);
   batch.set(doc(db, `businesses/${shopId}`), { businessId: shopId, ownerId: uid, businessName: 'New', isPremium: false,
+    ...(setupState === null ? {} : { setupState }),
     todayEventCount: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   if (pointer) batch.set(doc(db, `owners/${uid}`), { businessId: pointTo, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   return batch.commit();
@@ -864,9 +867,162 @@ test('limit: a legacy employee (no slot) is given one by his owner; then the fre
   await assertFails(claim(owner, 2)); // beyond the free plan
   await assertFails(claim(owner, 'x'));
   await assertSucceeds(claim(owner, 1));
-  await assertFails(claim(owner, 1)); // held (repeat after reinstall)
+  // §19 fix: his own repeat (lost answer / reinstall) is a no-op, not refused
+  await assertSucceeds(claim(owner, 1));
+  await assertFails(claim(owner, 2)); // still beyond the free plan
   await assertFails(acceptInto(2, 1)); // the shop is full now
   await assertFails(acceptInto(2, 2));
   await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'removed' }));
   await assertSucceeds(acceptInto(2, 1)); // removing him frees the slot
+});
+
+// ── §19 owner 2026-11-07: shop setup vs approved shop · Back · accept race ──
+const ownerPhone5 = '+251900000005';
+async function seedSetup({ state = 'setup' } = {}) {
+  await seedLimit();
+  await admin(async d => {
+    await updateDoc(doc(d, 'businesses/shop5'), { setupState: state });
+    await setDoc(doc(d, 'users/owner5'), { role: 'owner', phoneNumber: ownerPhone5, fullName: 'O', createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, 'owners/owner5'), { businessId: 'shop5' });
+    await setDoc(doc(d, `ownerPhones/${ownerPhone5}`), { updatedAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, 'inviteOwners/+251961000001_owner5'), { connectionId: 'inv1', createdAt: Timestamp.fromMillis(1) });
+  });
+}
+function leaveSetup(db = as('owner5', ownerPhone5), { role = true, shop = true, mark = true } = {}) {
+  const b = writeBatch(db);
+  if (shop) b.update(doc(db, 'businesses/shop5'), { setupState: 'abandoned', updatedAt: serverTimestamp() });
+  if (role) b.update(doc(db, 'users/owner5'), { role: 'pending', updatedAt: serverTimestamp() });
+  if (mark) b.delete(doc(db, `ownerPhones/${ownerPhone5}`));
+  return b.commit();
+}
+const shopState = async () => {
+  let snap;
+  await admin(async d => { snap = await getDoc(doc(d, 'businesses/shop5')); });
+  return snap.data().setupState;
+};
+test('§19 shop: an APK older than §19 (no setupState) cannot create a shop', async () => {
+  const p = '+251963000009';
+  await admin(d => setDoc(doc(d, 'users/o19'), { role: 'owner', phoneNumber: p, fullName: 'O', createdAt: Timestamp.fromMillis(1) }));
+  await assertFails(newShop(as('o19', p), 'o19', 'shop19', { setupState: null }));
+  await assertFails(newShop(as('o19', p), 'o19', 'shop19', { setupState: 'abandoned' }));
+  await assertSucceeds(newShop(as('o19', p), 'o19', 'shop19', { setupState: 'active' }));
+});
+test('§19 accept: a setup shop becomes active in the accept batch; without it (old APK) the accept is refused', async () => {
+  await seedSetup();
+  await assertFails(acceptInto(1, 1)); // shop would stay in setup
+  await assertSucceeds(acceptInto(1, 1, { activate: true }));
+  assert.strictEqual(await shopState(), 'active');
+});
+test('§19 accept: an active / pre-§19 shop accepts with or without the activation write', async () => {
+  await seedLimit({ premium: true });
+  await assertSucceeds(acceptInto(1, 1)); // old employee APK, shop without the field
+  await assertSucceeds(acceptInto(2, 2, { activate: true }));
+});
+test('§19 back: the owner leaves an unfinished setup only together with the role release', async () => {
+  await seedSetup();
+  await assertFails(leaveSetup(undefined, { role: false, mark: false })); // shop alone
+  await assertFails(leaveSetup(undefined, { shop: false })); // role alone: the shop exists
+  await assertFails(leaveSetup(undefined, { mark: false })); // owner mark left behind
+  await assertSucceeds(leaveSetup());
+  assert.strictEqual(await shopState(), 'abandoned');
+});
+test('§19 back after accept: refused (the shop is approved); accept after back: refused', async () => {
+  await seedSetup();
+  await assertSucceeds(acceptInto(1, 1, { activate: true }));
+  await assertFails(leaveSetup());
+  await env.clearFirestore();
+  await seedSetup();
+  await assertSucceeds(leaveSetup());
+  await assertFails(acceptInto(1, 1, { activate: true }));
+  await assertFails(acceptInto(1, 1));
+});
+test('§19 race: accept and back at the same moment — exactly one wins', async () => {
+  await seedSetup();
+  const results = await Promise.allSettled([acceptInto(1, 1, { activate: true }), leaveSetup()]);
+  assert.strictEqual(results.filter(r => r.status === 'fulfilled').length, 1);
+});
+function inviteFromShop5(phone, id) {
+  const owner = as('owner5', ownerPhone5);
+  const b = writeBatch(owner);
+  b.set(doc(owner, `connections/${id}`), { ownerUid: 'owner5', employeePhoneNumber: phone, ownerBusinessId: 'shop5',
+    inviteSlot: 1, status: 'pending', requestedAt: serverTimestamp() });
+  b.set(doc(owner, `inviteSlots/${phone}_1`), { connectionId: id, createdAt: serverTimestamp() });
+  b.set(doc(owner, `inviteOwners/${phone}_owner5`), { connectionId: id, createdAt: serverTimestamp() });
+  return b.commit();
+}
+const countFor = phone => admin(d => setDoc(doc(d, 'lookupCounters/owner5'), { phone, windowStart: Timestamp.now(), count: 1 }));
+test('§19 left shop: no new invitation; the invited phone may read it (message), not a setup one', async () => {
+  await seedSetup();
+  await countFor('+251961000004');
+  await assertSucceeds(inviteFromShop5('+251961000004', 'inv4')); // control: setup shop invites
+  const emp = as('emp1', '+251961000001');
+  await assertFails(getDoc(doc(emp, 'businesses/shop5'))); // setup: not readable
+  await admin(d => updateDoc(doc(d, 'connections/inv4'), { status: 'cancelled' }));
+  await assertSucceeds(leaveSetup());
+  await assertSucceeds(getDoc(doc(emp, 'businesses/shop5'))); // left + his pending invitation
+  await assertFails(getDoc(doc(as('emp9', '+251961000009'), 'businesses/shop5'))); // not invited
+  await admin(d => updateDoc(doc(d, 'users/owner5'), { role: 'owner' })); // only the shop state differs
+  await countFor('+251961000006');
+  await assertFails(inviteFromShop5('+251961000006', 'inv6'));
+});
+test('§19 owner steps: setup -> active and abandoned -> setup (as owner) only; never back from active', async () => {
+  await seedSetup();
+  const owner = as('owner5', ownerPhone5);
+  await assertFails(updateDoc(doc(owner, 'businesses/shop5'), { setupState: 'abandoned', businessName: 'X' }));
+  await assertSucceeds(updateDoc(doc(owner, 'businesses/shop5'), { setupState: 'active', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(owner, 'businesses/shop5'), { setupState: 'setup', updatedAt: serverTimestamp() }));
+  await assertFails(leaveSetup());
+  await env.clearFirestore();
+  await seedSetup({ state: 'abandoned' });
+  await admin(d => updateDoc(doc(d, 'users/owner5'), { role: 'pending' }));
+  await assertFails(updateDoc(doc(owner, 'businesses/shop5'), { setupState: 'setup', businessName: 'Again', updatedAt: serverTimestamp() }));
+  await admin(d => updateDoc(doc(d, 'users/owner5'), { role: 'owner' }));
+  await assertSucceeds(updateDoc(doc(owner, 'businesses/shop5'), { setupState: 'setup', businessName: 'Again', updatedAt: serverTimestamp() }));
+});
+test('§19 an employee cannot change another shop\'s state, nor leave a shop in setup', async () => {
+  await seedSetup();
+  await assertSucceeds(acceptInto(1, 1, { activate: true }));
+  const emp = as('emp1', '+251961000001');
+  await assertFails(updateDoc(doc(emp, 'businesses/shop5'), { setupState: 'abandoned' }));
+  await assertFails(updateDoc(doc(emp, 'businesses/other'), { setupState: 'active' }));
+});
+test('§19 (ሀ): no payment request into a shop that is not active', async () => {
+  await admin(d => updateDoc(doc(d, 'businesses/shop'), { setupState: 'setup' }));
+  await assertFails(create(as(), { slot: 1 }).commit);
+  await admin(d => updateDoc(doc(d, 'businesses/shop'), { setupState: 'active' }));
+  await assertSucceeds(create(as(), { slot: 1 }).commit);
+});
+test('§19 review: the owner cannot drop setupState (it must be written as a step)', async () => {
+  await seedSetup();
+  const owner = as('owner5', ownerPhone5);
+  await assertFails(updateDoc(doc(owner, 'businesses/shop5'), { setupState: deleteField(), updatedAt: serverTimestamp() }));
+});
+test('§19 review: a pending invitee cannot activate a setup shop on his own', async () => {
+  await seedSetup();
+  await assertFails(updateDoc(doc(as('emp1', '+251961000001'), 'businesses/shop5'), { setupState: 'active' }));
+});
+test('§19 review: the owner cannot rewrite a slot held by another live employee', async () => {
+  await seedLimit({ premium: true });
+  await assertSucceeds(acceptInto(2, 1));
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'accepted', employeeUid: 'emp1' })); // legacy, no slot
+  await assertFails(setDoc(doc(as('owner5', null), 'businesses/shop5/employeeSlots/1'),
+    { connectionId: 'inv1', createdAt: serverTimestamp() }));
+});
+// Worst case for the access-call limit (20 per batch, 10 per write): the
+// employee was removed from another shop (stale pointer + stale phone entry)
+// and takes a slot freed by a removed employee, in a setup shop.
+test('§19 review: worst-case accept batch stays inside the rules access limits', async () => {
+  await seedSetup();
+  const p = '+251961000001';
+  await admin(async d => {
+    await setDoc(doc(d, 'connections/old1'), { status: 'removed', ownerUid: 'otherOwner', employeeUid: 'emp1',
+      employeePhoneNumber: p, ownerBusinessId: 'other' });
+    await updateDoc(doc(d, 'users/emp1'), { role: 'employee', connectedOwnerUid: 'otherOwner', entitlementConnectionId: 'old1' });
+    await setDoc(doc(d, `employeePhones/${p}`), { ownerUid: 'otherOwner', connectionId: 'old1', updatedAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, 'connections/gone'), { status: 'removed', ownerUid: 'owner5', employeeUid: 'empX',
+      employeePhoneNumber: '+251961000099', ownerBusinessId: 'shop5', employeeSlot: 1 });
+    await setDoc(doc(d, 'businesses/shop5/employeeSlots/1'), { connectionId: 'gone', createdAt: Timestamp.fromMillis(1) });
+  });
+  await assertSucceeds(acceptInto(1, 1, { activate: true }));
+  assert.strictEqual(await shopState(), 'active');
 });

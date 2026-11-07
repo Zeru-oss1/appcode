@@ -7,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/entitlements.dart';
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
+import 'shop_setup_state.dart';
+
+export 'shop_setup_state.dart';
 
 /// Firebase Service - የFirebase operations ሁሉ እዚህ ይገኛሉ
 /// ይህ አዲስ file ነው - ምንም አያበላሽም
@@ -499,10 +502,16 @@ class FirebaseService {
   /// - No ownerUidHistory, no branchCount, no rollback logic
   ///
   /// Returns: businessId ONLY after server confirmation (BLOCKS on network)
-  static Future<String> createOwnerBusiness({
+  /// §19 (owner 2026-11-07): [activate] false = the setup page sends an
+  /// invitation; the shop stays in setup, so no payment work starts (no
+  /// native business id, no profile pointer). true = Continue/Skip: the shop
+  /// becomes active. A shop the owner left is taken up again (one shop per
+  /// owner, never a second one).
+  static Future<OwnerShopResult> createOwnerBusiness({
     required String ownerUid,
     required String businessName,
     required String ownerPhoneNumber,
+    required bool activate,
   }) async {
     // Owner 2026-11-07: the role becomes final here, before the shop.
     final lock = await lockOwnerRole(ownerUid);
@@ -519,7 +528,8 @@ class FirebaseService {
           .get(const GetOptions(source: Source.server));
 
       if (existingBusinesses.docs.isNotEmpty) {
-        final existingBusinessId = existingBusinesses.docs.first.id;
+        final existing = existingBusinesses.docs.first;
+        final existingBusinessId = existing.id;
         final ownerPointer = _firestore.collection('owners').doc(ownerUid);
         final ownerPointerSnapshot = await ownerPointer.get();
 
@@ -533,17 +543,41 @@ class FirebaseService {
           });
         }
 
-        // Keep native payment processing in sync when the app recovers an
-        // existing business instead of creating a new one.
-        const platform = MethodChannel(
-          'com.example.paybirr/notification_listener',
-        );
-        await platform.invokeMethod('setBusinessId', {
-          'businessId': existingBusinessId,
-        });
+        final shopRef = existing.reference;
+        var state = shopSetupStateOf(existing.data());
+        if (state == ShopSetupState.abandoned) {
+          // The owner chose owner again after leaving the setup.
+          await shopRef
+              .update({
+                'setupState': 'setup',
+                'businessName': businessName,
+                'updatedAt': FieldValue.serverTimestamp(),
+              })
+              .timeout(_connectionTimeout);
+          state = ShopSetupState.setup;
+        }
+        if (state == ShopSetupState.setup && activate) {
+          state = await _activateShop(shopRef);
+        }
+        if (state == ShopSetupState.active) {
+          if (activate) {
+            await _savePrimaryBusiness(ownerUid, existingBusinessId, businessName);
+          }
+          // Keep native payment processing in sync when the app recovers an
+          // existing business instead of creating a new one.
+          const platform = MethodChannel(
+            'com.example.paybirr/notification_listener',
+          );
+          await platform.invokeMethod('setBusinessId', {
+            'businessId': existingBusinessId,
+          });
+        }
 
-        print('   ✅ Reusing existing business: $existingBusinessId');
-        return existingBusinessId;
+        print('   ✅ Reusing existing business ($state)');
+        return OwnerShopResult(
+          existingBusinessId,
+          active: state == ShopSetupState.active,
+        );
       }
 
       print('🏢 [ONLINE-GATED] Creating business document...');
@@ -551,7 +585,6 @@ class FirebaseService {
       // Step 1: Generate client-side businessId (standard Firestore 20-char ID)
       final businessRef = _firestore.collection('businesses').doc();
       final businessId = businessRef.id; // 20 alphanumeric characters
-      print('   📝 Generated businessId: $businessId');
 
       // Step 2: V1 FLAT SCHEMA - no ownerUidHistory, no branchCount
       final businessData = {
@@ -560,6 +593,7 @@ class FirebaseService {
         'ownerPhoneNumber': ownerPhoneNumber,
         'businessName': businessName,
         'isPremium': false,
+        'setupState': activate ? 'active' : 'setup',
         'todayEventCount': 0,
         'todayEventDate': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
@@ -589,18 +623,13 @@ class FirebaseService {
       }
       print('   ✅ Server confirmed business document created');
 
-      print('   📍 Pointer document confirmed: owners/$ownerUid → $businessId');
-
-      // Step 6: Update user profile (non-critical, best-effort)
-      try {
-        await _firestore.collection('users').doc(ownerUid).update({
-          'primaryBusinessId': businessId,
-          'businessName': businessName,
-          'updatedAt': FieldValue.serverTimestamp(),
-        });
-      } catch (e) {
-        print('   ⚠️ User profile update failed (non-critical): $e');
+      if (!activate) {
+        // §19: setup only — no payment scope until the shop is active.
+        print('   🧩 Shop created in setup');
+        return OwnerShopResult(businessId, active: false);
       }
+
+      await _savePrimaryBusiness(ownerUid, businessId, businessName);
 
       // Step 7: ONLY NOW save to EncryptedSharedPreferences + arm SyncQueue
       print('   💾 Saving to local storage + arming SyncQueue...');
@@ -611,10 +640,168 @@ class FirebaseService {
       print('   ✅ Local storage saved + FirestoreSyncWorker scheduled');
 
       print('   🎉 Business creation complete (ONLINE-GATED)');
-      return businessId;
+      return OwnerShopResult(businessId, active: true);
     } catch (e) {
-      print('   ❌ Error creating business: $e');
+      print('   ❌ Error creating business: ${e.runtimeType}');
       rethrow;
+    }
+  }
+
+  /// §19: setup -> active. An employee's accept may have done it already
+  /// (the rules then refuse this write): re-read, active either way.
+  static Future<ShopSetupState> _activateShop(
+    DocumentReference<Map<String, dynamic>> shopRef,
+  ) async {
+    try {
+      await shopRef
+          .update({
+            'setupState': 'active',
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      return ShopSetupState.active;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      final again = await shopRef
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      final state = shopSetupStateOf(again.data());
+      if (state == ShopSetupState.active) return state;
+      rethrow;
+    }
+  }
+
+  /// Profile pointer for the active shop (best effort, as before §19).
+  static Future<void> _savePrimaryBusiness(
+    String ownerUid,
+    String businessId,
+    String businessName,
+  ) async {
+    try {
+      await _firestore.collection('users').doc(ownerUid).update({
+        'primaryBusinessId': businessId,
+        'businessName': businessName,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      print('   ⚠️ User profile update failed (non-critical): ${e.runtimeType}');
+    }
+  }
+
+  /// §19: this owner's shop and its setup state, from the server only.
+  /// [OwnerShopLookup.failed] on any error (offline, timeout): the caller
+  /// must not decide anything from it.
+  static Future<OwnerShopLookup> findOwnerShopOnServer(String ownerUid) async {
+    if (ownerUid.trim().isEmpty) return const OwnerShopLookup.failed();
+    try {
+      final snapshot = await _firestore
+          .collection('businesses')
+          .where('ownerId', isEqualTo: ownerUid.trim())
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      if (snapshot.docs.isEmpty) return const OwnerShopLookup.none();
+      final doc = snapshot.docs.first;
+      final data = doc.data();
+      return OwnerShopLookup(
+        doc.id,
+        (data['businessName'] as String? ?? '').trim(),
+        shopSetupStateOf(data),
+      );
+    } catch (e) {
+      print('❌ [findOwnerShopOnServer] failed: ${e.runtimeType}');
+      return const OwnerShopLookup.failed();
+    }
+  }
+
+  /// §19 (owner 2026-11-07): Back from an unfinished shop setup. The server
+  /// decides: a waiting invitation must be cancelled first; an accepted
+  /// employee (or Continue/Skip) made the shop final. Otherwise the shop is
+  /// left and the role released in ONE batch (rules require both), so an
+  /// accept and this Back can never both succeed. The Firebase account,
+  /// old invitations (they stay cancelled/declined) and history are kept.
+  static Future<SetupLeave> abandonOwnerSetup(String uid) async {
+    try {
+      final shops = await _firestore
+          .collection('businesses')
+          .where('ownerId', isEqualTo: uid)
+          .limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      if (shops.docs.isEmpty) {
+        // No shop yet: only an unfinished role (as before §19).
+        if (await _serverRole(uid) != 'owner') return SetupLeave.done;
+        return await releaseUnfinishedRole(uid, 'owner')
+            ? SetupLeave.done
+            : SetupLeave.refused;
+      }
+      final shop = shops.docs.first;
+      switch (shopSetupStateOf(shop.data())) {
+        case ShopSetupState.active:
+          return SetupLeave.active;
+        case ShopSetupState.abandoned:
+          // Left already (an earlier answer was lost): release the role if
+          // that part is still open.
+          if (await _serverRole(uid) != 'owner') return SetupLeave.done;
+          return await releaseUnfinishedRole(uid, 'owner')
+              ? SetupLeave.done
+              : SetupLeave.refused;
+        case ShopSetupState.setup:
+          break;
+      }
+
+      final open = await _firestore
+          .collection('connections')
+          .where('ownerUid', isEqualTo: uid)
+          .where('status', whereIn: ['pending', 'accepted'])
+          .limit(connectionHistoryLimit)
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      var pending = false;
+      for (final c in open.docs) {
+        if (c.data()['ownerBusinessId'] != shop.id) continue;
+        if (c.data()['status'] == 'accepted') return SetupLeave.active;
+        pending = true;
+      }
+      if (pending) return SetupLeave.pendingInvites;
+
+      final batch = _firestore.batch();
+      batch.update(shop.reference, {
+        'setupState': 'abandoned',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      batch.update(_firestore.collection('users').doc(uid), {
+        'role': 'pending',
+        'connectedOwnerUid': FieldValue.delete(),
+        'entitlementConnectionId': FieldValue.delete(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      final phone = currentUser?.phoneNumber ?? '';
+      if (phone.isNotEmpty) {
+        batch.delete(_firestore.collection('ownerPhones').doc(phone));
+      }
+      try {
+        await batch.commit().timeout(_connectionTimeout);
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        // An accept (or Continue/Skip on another phone) landed first.
+        final again = await shop.reference
+            .get(const GetOptions(source: Source.server))
+            .timeout(_connectionTimeout);
+        return shopSetupStateOf(again.data()) == ShopSetupState.active
+            ? SetupLeave.active
+            : SetupLeave.refused;
+      }
+      print('   ✅ Shop setup left, role released');
+      return SetupLeave.done;
+    } on TimeoutException {
+      return SetupLeave.network;
+    } on FirebaseException catch (e) {
+      print('❌ [abandonOwnerSetup] failed: ${e.code}');
+      return _isNetworkError(e) ? SetupLeave.network : SetupLeave.refused;
+    } catch (e) {
+      print('❌ [abandonOwnerSetup] failed: ${e.runtimeType}');
+      return SetupLeave.refused;
     }
   }
 
@@ -673,6 +860,13 @@ class FirebaseService {
             .limit(1)
             .get();
 
+        if (querySnapshot.docs.isNotEmpty &&
+            shopSetupStateOf(querySnapshot.docs.first.data()) !=
+                ShopSetupState.active) {
+          // §19: a shop in setup (or left) is not a payment scope.
+          print('   [INFO] Shop not active yet');
+          return null;
+        }
         if (querySnapshot.docs.isNotEmpty) {
           final businessId = querySnapshot.docs.first.id;
           print('   [SUCCESS] Found businessId from Firestore: $businessId');
@@ -1220,6 +1414,23 @@ class FirebaseService {
         return const RoleChoice(RoleChoiceState.saved);
       }
       if (serverRole == role) return const RoleChoice(RoleChoiceState.saved);
+      if (serverRole == 'owner') {
+        // §19: an owner in shop setup may leave it (no waiting invitation,
+        // nobody joined); an active shop keeps the owner role.
+        switch (await abandonOwnerSetup(uid)) {
+          case SetupLeave.done:
+            return const RoleChoice(RoleChoiceState.saved);
+          case SetupLeave.network:
+            return const RoleChoice(RoleChoiceState.network);
+          case SetupLeave.pendingInvites:
+          case SetupLeave.active:
+          case SetupLeave.refused:
+            return const RoleChoice(
+              RoleChoiceState.otherRole,
+              serverRole: 'owner',
+            );
+        }
+      }
       return await releaseUnfinishedRole(uid, serverRole)
           ? const RoleChoice(RoleChoiceState.saved)
           : RoleChoice(RoleChoiceState.otherRole, serverRole: serverRole);
@@ -1453,7 +1664,10 @@ class FirebaseService {
       final prefs = await SharedPreferences.getInstance();
       for (var i = 0; i < pending.length && i < freeSlots.length; i++) {
         final connectionId = pending[i];
-        final key = 'legacySlot_$connectionId';
+        // v2 (§19): v1 was saved also after a refusal, e.g. while the rules
+        // without employeeSlots were still deployed, so the slot was never
+        // written (owner's console 2026-11-07: no employeeSlots).
+        final key = 'legacySlot_v2_$connectionId';
         _legacySlotsDone.add(connectionId);
         if (prefs.getBool(key) == true) continue;
         try {
@@ -1468,9 +1682,11 @@ class FirebaseService {
               })
               .timeout(_connectionTimeout);
         } on FirebaseException catch (e) {
-          // Refused: the slot is held already (also by this employee from an
-          // earlier run) or beyond the plan. Nothing more to do here.
+          // Refused: beyond the plan or held by another employee. Tried
+          // again on the next app start, never marked done.
           if (e.code != 'permission-denied') rethrow;
+          print('⚠️ [legacySlot] refused');
+          continue;
         }
         await prefs.setBool(key, true);
       }
@@ -1747,6 +1963,12 @@ class FirebaseService {
               .doc('$slot'),
           {'connectionId': requestId, 'createdAt': FieldValue.serverTimestamp()},
         );
+        // §19: a shop still in setup becomes active with this accept. The
+        // write also orders accept and the owner's Back: whichever lands
+        // second is refused (a left shop can never be joined).
+        batch.update(_firestore.collection('businesses').doc(businessId), {
+          'setupState': 'active',
+        });
         try {
           await batch.commit().timeout(_connectionTimeout);
           print('✅ Connection accepted successfully!');
@@ -1776,6 +1998,20 @@ class FirebaseService {
         return InviteAnswer.done;
       }
       if (afterData['status'] != 'pending') return InviteAnswer.invitationGone;
+      // §19: the owner left this shop's setup (Back) before the accept.
+      // Readable for the invited phone only in that case (rules).
+      try {
+        final shop = await _firestore
+            .collection('businesses')
+            .doc(businessId)
+            .get(const GetOptions(source: Source.server))
+            .timeout(_connectionTimeout);
+        if (shopSetupStateOf(shop.data()) == ShopSetupState.abandoned) {
+          return InviteAnswer.shopClosed;
+        }
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+      }
       return InviteAnswer.shopFull;
     } on TimeoutException {
       print('⏳ [acceptConnection] network timeout');
@@ -1950,6 +2186,9 @@ class RoleChoice {
 enum InviteAnswer {
   /// Every employee slot of the shop is taken (or the accept was refused).
   shopFull,
+
+  /// §19: the owner went back from this shop's setup (abandoned).
+  shopClosed,
   done,
   network,
   otherShop,
@@ -1977,4 +2216,36 @@ class EmployeeConnectionCheck {
   String get shopLabel => ownerBusinessName.isNotEmpty
       ? ownerBusinessName
       : (ownerName.isNotEmpty ? ownerName : 'PayBirr');
+}
+
+/// §19: [FirebaseService.createOwnerBusiness] result. [active] false = the
+/// shop is still in setup (no payment work yet).
+class OwnerShopResult {
+  const OwnerShopResult(this.businessId, {required this.active});
+  final String businessId;
+  final bool active;
+}
+
+/// §19: [FirebaseService.findOwnerShopOnServer] result.
+class OwnerShopLookup {
+  const OwnerShopLookup(this.businessId, this.businessName, this.state)
+    : failed = false;
+  const OwnerShopLookup.none()
+    : businessId = '',
+      businessName = '',
+      state = ShopSetupState.abandoned,
+      failed = false;
+  const OwnerShopLookup.failed()
+    : businessId = '',
+      businessName = '',
+      state = ShopSetupState.abandoned,
+      failed = true;
+  final String businessId;
+  final String businessName;
+  final ShopSetupState state;
+
+  /// Offline / timeout / refused: nothing is known.
+  final bool failed;
+
+  bool get exists => businessId.isNotEmpty;
 }

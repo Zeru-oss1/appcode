@@ -35,6 +35,12 @@ void main() {
     'exit_title',
     'exit_confirm',
     'exit_cancel',
+    'back_title',
+    'back_message',
+    'back_stay',
+    'back_leave',
+    'back_cancel_first',
+    'back_shop_approved',
   ];
 
   for (final language in OwnerDashboardTexts.values.keys) {

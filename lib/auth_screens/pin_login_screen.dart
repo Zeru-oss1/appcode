@@ -124,7 +124,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // G1 / RDP-30: owner capture resumes only with a uid-bound native scope.
       // After app-lock this is an idempotent local re-bind; after a full
       // sign-out + OTP it re-binds (recovering businessId once if needed).
-      if (AppSession.role == 'owner' && !widget.openOwnerSetup) {
+      if (AppSession.role == 'owner' && !_opensOwnerSetup) {
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
         if (!bound) {
@@ -267,6 +267,12 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     }
   }
 
+  /// §19: an owner whose shop is still in setup goes back to the setup page
+  /// (also when this screen was opened by the app lock / login page).
+  bool get _opensOwnerSetup =>
+      widget.openOwnerSetup ||
+      (AppSession.role == 'owner' && AppSession.shopSetupOpen);
+
   /// FLOW B routing — reads AppSession.role and navigates with pushAndRemoveUntil
   /// so the PIN screen (and everything behind it) is fully removed from the stack.
   void _navigateAfterLogin() {
@@ -274,7 +280,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     final role = AppSession.role;
     debugPrint('[PinLoginScreen._navigateAfterLogin] role="$role"');
 
-    if (role == 'owner' && widget.openOwnerSetup) {
+    if (role == 'owner' && _opensOwnerSetup) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
           builder: (_) => OwnerDashboardPage(

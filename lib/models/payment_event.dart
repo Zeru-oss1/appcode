@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 /// Authoritative payment event model (`MASTER_GUIDE.md` §5.5.1, `RUNTIME_DATA_POLICY.md` §3.2, §6.1).
 ///
@@ -106,6 +106,11 @@ class PaymentEvent {
     };
   }
 
+  /// Debug-only parse diagnostic: fixed reason code, never document data.
+  static void _logReject(String reason) {
+    if (kDebugMode) debugPrint('[PaymentEvent] rejected: $reason');
+  }
+
   static PaymentEvent? fromFirestoreMap(
     String docId,
     Map<String, dynamic>? data,
@@ -113,7 +118,10 @@ class PaymentEvent {
     if (data == null) return null;
     try {
       final rawAmount = data['amountMinor'];
-      if (rawAmount is! int) return null;
+      if (rawAmount is! int) {
+        _logReject('invalid_amount_type');
+        return null;
+      }
 
       final eventId =
           (data['eventId'] as String?)?.trim().isNotEmpty == true
@@ -126,6 +134,7 @@ class PaymentEvent {
 
       // Enforce Rule 19 idempotency: docId and eventId must match
       if (docId.trim().isNotEmpty && eventId != docId.trim()) {
+        _logReject('event_id_mismatch');
         return null;
       }
 
@@ -140,7 +149,10 @@ class PaymentEvent {
       final createdAt = _readDateTime(data['createdAt']);
       final sourceEventTime =
           _readDateTime(data['sourceEventTime']) ?? createdAt;
-      if (createdAt == null || sourceEventTime == null) return null;
+      if (createdAt == null || sourceEventTime == null) {
+        _logReject('missing_created_at');
+        return null;
+      }
 
       final rawMasked = (data['senderAccount'] as String?)?.trim();
       final safeMasked =
@@ -165,9 +177,13 @@ class PaymentEvent {
         syncStatus: (data['syncStatus'] as String?) ?? 'synced',
       );
 
-      return event.isValid ? event : null;
-    } catch (e) {
-      debugPrint('[PaymentEvent] parse failed: ${e.runtimeType}');
+      if (!event.isValid) {
+        _logReject('invalid_model');
+        return null;
+      }
+      return event;
+    } catch (_) {
+      _logReject('parse_exception');
       return null;
     }
   }

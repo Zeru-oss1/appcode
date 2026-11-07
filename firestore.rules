@@ -105,6 +105,20 @@ service cloud.firestore {
     function isStaleConnection(id) {
       return !exists(connectionPath(id)) || get(connectionPath(id)).data.status != 'accepted';
     }
+    // §19 (owner 2026-11-07): a shop is 'setup' until Continue/Skip or its
+    // first accepted employee, then 'active'; a setup the owner left is
+    // 'abandoned'. No field = a shop from before §19 = active.
+    function businessPath(bid) {
+      return /databases/$(database)/documents/businesses/$(bid);
+    }
+    function setupStateOf(data) {
+      return data.get('setupState', 'active');
+    }
+    // The owner's shop is left (abandoned) in this same batch.
+    function isSetupLeftAfter(uid) {
+      let bid = get(/databases/$(database)/documents/owners/$(uid)).data.businessId;
+      return setupStateOf(getAfter(businessPath(bid)).data) == 'abandoned';
+    }
     // The profile holds no live shop except invitation connId. When the
     // profile names an invitation, that decides (also for the same owner: no
     // second live invitation). A legacy profile with an owner but no
@@ -154,7 +168,6 @@ service cloud.firestore {
         let ownerUid = data.get('connectedOwnerUid', '');
         return data.role == 'employee' &&
                id is string && id != '' &&
-               existsAfter(connectionPath(id)) &&
                isOwnAcceptedConnection(getAfter(connectionPath(id)).data, ownerUid) &&
                isProfileFreeFor(resource.data, ownerUid, id);
       }
@@ -202,7 +215,8 @@ service cloud.firestore {
                         // role choice (owner mark removed in the same batch).
                         (resource.data.role == 'owner' &&
                          request.resource.data.role == 'pending' &&
-                         !exists(/databases/$(database)/documents/owners/$(userId)) &&
+                         (!exists(/databases/$(database)/documents/owners/$(userId)) ||
+                          isSetupLeftAfter(userId)) &&
                          !existsAfter(ownerPhonePath(resource.data.phoneNumber)))) &&
                        // O106: no free hand on the shop pointers
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -297,7 +311,6 @@ service cloud.firestore {
                after.get('connectedOwnerUid', null) == resource.data.ownerUid &&
                after.get('entitlementConnectionId', null) == connectionId &&
                after.get('role', null) == 'employee' &&
-               existsAfter(phoneEntry) &&
                getAfter(phoneEntry).data.connectionId == connectionId;
       }
 
@@ -328,9 +341,15 @@ service cloud.firestore {
         let bid = resource.data.ownerBusinessId;
         let n = request.resource.data.get('employeeSlot', 0);
         let slot = employeeSlotPath(bid, n);
+        // §19: a missing slot errors in getAfter = refused (no existsAfter
+        // needed; the accept batch is close to the 20 access-call limit).
         return n is int && n >= 1 && n <= maxEmployeesOf(bid) &&
-               existsAfter(slot) &&
                getAfter(slot).data.connectionId == connectionId;
+      }
+      // §19: no new invitation into a shop the owner has left.
+      function isOwnOpenShop(bid) {
+        let b = get(businessPath(bid)).data;
+        return b.ownerId == request.auth.uid && setupStateOf(b) != 'abandoned';
       }
 
       allow get: if isSignedIn() && isConnectionParty();
@@ -345,7 +364,7 @@ service cloud.firestore {
                        // O52: shop pointer for the employee; must be the caller's own business
                        request.resource.data.ownerBusinessId is string &&
                        request.resource.data.ownerBusinessId.size() > 0 &&
-                       get(/databases/$(database)/documents/businesses/$(request.resource.data.ownerBusinessId)).data.ownerId == request.auth.uid &&
+                       isOwnOpenShop(request.resource.data.ownerBusinessId) &&
                        claimsInviteSlot();
       
       // Allow update: Employee accepting/rejecting, owner canceling
@@ -652,14 +671,67 @@ service cloud.firestore {
                  'businessId', 'ownerId', 'ownerPhoneNumber', 'businessName',
                  'isPremium', 'subscriptionTier', 'premiumPlan', 'premiumExpiresAt',
                  'todayEventCount', 'todayEventDate', 'lastSyncTimestamp',
-                 'createdAt', 'updatedAt'
+                 'createdAt', 'updatedAt', 'setupState'
                ]) &&
                connectionId is string && connectionId.size() > 0 &&
                acceptedEmployeeConnection(connectionId);
       }
+      // §19 (owner choice ሐ): the invited phone of a still-pending invitation
+      // may read a shop only once its owner has left it (abandoned), so the
+      // employee is told "you cannot join this shop" instead of "it is full".
+      // Such a shop never became active (no payments, no employees).
+      function hasPendingInvitationHere() {
+        let phone = request.auth.token.phone_number;
+        let mark = get(inviteOwnerPath(phone, resource.data.ownerId)).data;
+        let conn = get(connectionPath(mark.connectionId)).data;
+        return conn.status == 'pending' &&
+               conn.ownerBusinessId == businessId &&
+               conn.employeePhoneNumber == phone;
+      }
+      function isInvitedToLeftShop() {
+        return setupStateOf(resource.data) == 'abandoned' &&
+               resource.data.keys().hasOnly([
+                 'businessId', 'ownerId', 'ownerPhoneNumber', 'businessName',
+                 'isPremium', 'todayEventCount', 'todayEventDate',
+                 'createdAt', 'updatedAt', 'setupState'
+               ]) &&
+               hasPendingInvitationHere();
+      }
+      // §19 setup steps. Owner: setup -> active (Continue/Skip), setup ->
+      // abandoned only together with the role release (users -> pending),
+      // abandoned -> setup when he chooses owner again (role final first).
+      function isOwnerSetupStep() {
+        let before = setupStateOf(resource.data);
+        let after = request.resource.data.get('setupState', '');
+        let keys = request.resource.data.diff(resource.data).affectedKeys();
+        return resource.data.ownerId == request.auth.uid &&
+               ((before == 'setup' && after == 'active' &&
+                 keys.hasOnly(['setupState', 'updatedAt'])) ||
+                (before == 'setup' && after == 'abandoned' &&
+                 keys.hasOnly(['setupState', 'updatedAt']) &&
+                 getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'pending') ||
+                (before == 'abandoned' && after == 'setup' &&
+                 keys.hasOnly(['setupState', 'businessName', 'updatedAt']) &&
+                 isValidBusinessName(request.resource.data.businessName) &&
+                 hasRole('owner')));
+      }
+      // §19: the accept batch makes a setup shop active (never a left one).
+      // Writing the shop document puts accept and "back" in one order: the
+      // later of the two is refused.
+      function isAcceptActivation() {
+        let connId = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('entitlementConnectionId', '');
+        let conn = getAfter(connectionPath(connId)).data;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['setupState']) &&
+               request.resource.data.get('setupState', '') == 'active' &&
+               setupStateOf(resource.data) != 'abandoned' &&
+               conn.status == 'accepted' &&
+               conn.employeeUid == request.auth.uid &&
+               conn.ownerBusinessId == businessId;
+      }
       allow get: if isSignedIn() &&
                     (resource.data.ownerId == request.auth.uid ||
-                     isConnectedEmployee());
+                     isConnectedEmployee() ||
+                     isInvitedToLeftShop());
       allow list: if isSignedIn() &&
                      request.query.limit <= 10 &&
                      resource.data.ownerId == request.auth.uid;
@@ -678,6 +750,10 @@ service cloud.firestore {
                        getAfter(/databases/$(database)/documents/owners/$(request.auth.uid)).data.businessId == businessId &&
                        request.resource.data.keys().hasAll(['ownerId', 'businessId', 'isPremium', 'createdAt']) &&
                        request.resource.data.createdAt == request.time &&
+                       // §19: a new shop starts in setup (or active after
+                       // Skip). An APK older than §19 sends no state and is
+                       // refused (owner decision 2026-11-07).
+                       request.resource.data.get('setupState', '') in ['setup', 'active'] &&
                        // DIRECTIVE 4: isPremium MUST exist AND equal false (no bypass)
                        request.resource.data.isPremium == false &&
                        // R2: the client cannot pre-set the server-only limit fields
@@ -689,11 +765,20 @@ service cloud.firestore {
       // premium or daily-limit fields. Only server/admin can (Admin SDK).
       // Uses resource.data directly (same document) - no extra get() read.
       allow update: if isSignedIn() &&
-                       resource.data.ownerId == request.auth.uid &&
-                       !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                         'ownerId', 'businessId', 'createdAt', 'isPremium',
-                         'subscriptionTier', 'todayEventCount', 'lastSyncTimestamp'
-                       ]);
+                       ((resource.data.ownerId == request.auth.uid &&
+                         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                           'ownerId', 'businessId', 'createdAt', 'isPremium',
+                           'subscriptionTier', 'todayEventCount', 'lastSyncTimestamp',
+                           // §19: only through the steps below
+                           'setupState'
+                         ])) ||
+                        isOwnerSetupStep() ||
+                        isAcceptActivation());
+
+      // §19 (owner choice ሀ): payments only in an active shop.
+      function isShopActive() {
+        return setupStateOf(get(businessPath(businessId)).data) == 'active';
+      }
       
       // Allow delete: Never (keep business data for audit)
       allow delete: if false;
@@ -734,7 +819,8 @@ service cloud.firestore {
                  // Rule 18: the invitation's own shop, not another shop of
                  // the same owner.
                  conn.ownerBusinessId == businessId &&
-                 get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid;
+                 get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid &&
+                 isShopActive();
         }
 
         allow get: if isSignedIn() &&
@@ -878,7 +964,11 @@ service cloud.firestore {
                  conn.status == 'accepted' &&
                  conn.employeeUid == request.auth.uid &&
                  conn.ownerBusinessId == businessId &&
-                 string(conn.get('employeeSlot', 0)) == slotId;
+                 string(conn.get('employeeSlot', 0)) == slotId &&
+                 // §19: a setup shop becomes active in this same batch; a
+                 // left (abandoned) shop can never be joined. (Here, not in
+                 // the connection rule: that write is near its 10 calls.)
+                 setupStateOf(getAfter(businessPath(businessId)).data) == 'active';
         }
         // An employee accepted before slots existed holds none, so the shop
         // looked one short. Its owner claims a slot for him (within the plan).
@@ -894,7 +984,11 @@ service cloud.firestore {
                  int(slotId) >= 1 && int(slotId) <= maxEmployeesOf(businessId);
         }
         allow read, delete: if false;
-        allow create, update: if isSignedIn() && isFreeEmployeeSlot() &&
+        // §19 fix: the owner's repeat of his own legacy claim (answer lost /
+        // first try refused by older rules) is a no-op, not a refusal.
+        allow create, update: if isSignedIn() &&
+                                 (isFreeEmployeeSlot() ||
+                                  resource.data.connectionId == request.resource.data.connectionId) &&
                                  (isOwnAccept() || isOwnersLegacyEmployee());
       }
 
@@ -1213,7 +1307,7 @@ service cloud.firestore {
         allow list: if isBusinessOwner() ||
                        (isSignedIn() && request.query.limit <= 10 &&
                         request.auth.uid in resource.data.candidateEmployeeIds);
-        allow create: if isBusinessOwner() && isValidNewOffer(offerId) && countsThisOffer(offerId);
+        allow create: if isBusinessOwner() && isShopActive() && isValidNewOffer(offerId) && countsThisOffer(offerId);
         allow update: if (isBusinessOwner() && (isOwnerOfferUpdate() || isOwnerCandidateAppend())) ||
                          (isSignedIn() && (isEmployeeClaim(offerId) || isEmployeeReject()));
         allow delete: if false;

@@ -226,6 +226,11 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         return am
             ? 'ይህ ሱቅ የሰራተኛ ገደቡ ሞልቷል፣ ስለዚህ ግብዣውን መቀበል አልተቻለም። ባለቤቱን ያነጋግሩ።'
             : 'This shop has reached its employee limit, so the invitation cannot be accepted. Contact the owner.';
+      case InviteAnswer.shopClosed:
+        // §19 (owner wording): the owner left this shop's setup.
+        return am
+            ? 'የዚህ ንግድ ሰራተኛ መሆን አይችሉም። እባክዎ ባለቤቱን ያነጋግሩ።'
+            : 'You cannot become an employee of this business. Please contact the owner.';
       case InviteAnswer.refused:
         return am
             ? 'ይህን ግብዣ መቀበል አልተቻለም። ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
