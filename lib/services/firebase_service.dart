@@ -100,6 +100,10 @@ class FirebaseService {
   /// was lost (another device or the window ended).
   static String inviteCheckCode = '';
 
+  /// Set by [createConnectionRequest]: the id returned is this owner's
+  /// invitation that was already waiting (no new one was created).
+  static bool lastInviteExisting = false;
+
   // Last number counted in lookupCounters (memory only, per account):
   // re-checking the same number does not spend another of the owner's lookups.
   static String? _lastCountedPhone;
@@ -500,6 +504,9 @@ class FirebaseService {
     required String businessName,
     required String ownerPhoneNumber,
   }) async {
+    // Owner 2026-11-07: the role becomes final here, before the shop.
+    final lock = await lockOwnerRole(ownerUid);
+    if (lock.state != RoleChoiceState.saved) throw RoleLockException(lock);
     try {
       // Registration can be reached from employee setup or either onboarding
       // action. Reuse an existing business so retries never create duplicates.
@@ -559,9 +566,19 @@ class FirebaseService {
         'updatedAt': FieldValue.serverTimestamp(),
       };
 
-      // Step 3: Write to Firestore and WAIT FOR SERVER CONFIRMATION
+      // Step 3: shop + owner pointer in ONE batch (rules require it), so an
+      // interrupted registration never leaves a shop without its pointer.
+      // WAITS FOR SERVER CONFIRMATION.
       print('   ⏳ Writing to Firestore (BLOCKING until server confirms)...');
-      await businessRef.set(businessData);
+      final pointerRef = _firestore.collection('owners').doc(ownerUid);
+      final batch = _firestore.batch();
+      batch.set(businessRef, businessData);
+      batch.set(pointerRef, {
+        'businessId': businessId,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      await batch.commit();
 
       // Step 4: Verify server write (not from cache)
       final snapshot = await businessRef.get();
@@ -572,13 +589,6 @@ class FirebaseService {
       }
       print('   ✅ Server confirmed business document created');
 
-      // Step 5: Write pointer document (owners/{ownerUid} → businessId)
-      final pointerRef = _firestore.collection('owners').doc(ownerUid);
-      await pointerRef.set({
-        'businessId': businessId,
-        'createdAt': FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
       print('   📍 Pointer document confirmed: owners/$ownerUid → $businessId');
 
       // Step 6: Update user profile (non-critical, best-effort)
@@ -762,6 +772,7 @@ class FirebaseService {
     required String employeePhoneNumber,
   }) async {
     _inviteClock = Stopwatch()..start();
+    lastInviteExisting = false;
     try {
       // R4: no phone numbers or names in logs.
       print('🔥 [createConnectionRequest] Starting...');
@@ -853,6 +864,7 @@ class FirebaseService {
       print('      Result: ${pendingInvitations.docs.length} pending');
       if (pendingInvitations.docs.isNotEmpty) {
         print('   ✅ Returning existing pending request');
+        lastInviteExisting = true;
         return pendingInvitations.docs.first.id;
       }
 
@@ -921,6 +933,20 @@ class FirebaseService {
         }
       }
       if (!created) {
+        // The same invitation sent at the same moment from another device
+        // of this owner: that is "already waiting", not "too many".
+        final landed = await _firestore
+            .collection('connections')
+            .where('ownerUid', isEqualTo: ownerUid)
+            .where('employeePhoneNumber', isEqualTo: employeePhoneNumber)
+            .where('status', isEqualTo: 'pending')
+            .limit(1)
+            .get(const GetOptions(source: Source.server))
+            .timeout(_step);
+        if (landed.docs.isNotEmpty) {
+          lastInviteExisting = true;
+          return landed.docs.first.id;
+        }
         // Every refusal used to read as "too many invitations". The slots
         // also need the count to still cover this number (lookupCovers).
         if (!await _countStillCovers(ownerUid, employeePhoneNumber)) {
@@ -1152,7 +1178,11 @@ class FirebaseService {
   /// owner; rules then refuse every owner-only write. pending → owner is the
   /// same write the role page makes. Only for the signed-in owner session.
   static Future<bool> _restoreOwnerRole(String uid) async {
-    if (AppSession.role != 'owner' || currentUserId != uid) return false;
+    if (AppSession.role != 'owner' ||
+        AppSession.businessId.isEmpty ||
+        currentUserId != uid) {
+      return false;
+    }
     try {
       await _firestore
           .collection('users')
@@ -1169,13 +1199,72 @@ class FirebaseService {
     }
   }
 
-  /// Owner 2026-11-07: one phone number = one account = one role (owner or
-  /// employee); a change needs account deletion (V2). The role is written
-  /// only while the server profile is still 'pending'; an owner choice also
-  /// marks the number in the same batch so it cannot be invited. Before,
-  /// the role page wrote blindly and a refused write still let the phone
-  /// run as an owner while the server said employee (phone test 2026-11-07).
-  static Future<RoleChoice> chooseRole(String uid, String role) async {
+  /// Owner 2026-11-07: one phone number = one account = one role. The role
+  /// becomes final only when its step is complete — owner: the shop exists
+  /// ([lockOwnerRole] inside [createOwnerBusiness]); employee: an invitation
+  /// is accepted (accept batch). The role page only checks (no write), so
+  /// back from the invitation page / shop setup can choose again.
+  /// An unfinished final role (owner without shop, employee without shop)
+  /// is released here; a finished one is never changed (rules decide).
+  static Future<RoleChoice> checkRoleChoice(String uid, String role) async {
+    final ref = _firestore.collection('users').doc(uid);
+    try {
+      final snap = await ref
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      if (!snap.exists) {
+        return const RoleChoice(RoleChoiceState.refused, code: 'R2');
+      }
+      final serverRole = (snap.data()?['role'] as String?) ?? '';
+      if (serverRole != 'owner' && serverRole != 'employee') {
+        return const RoleChoice(RoleChoiceState.saved);
+      }
+      if (serverRole == role) return const RoleChoice(RoleChoiceState.saved);
+      return await releaseUnfinishedRole(uid, serverRole)
+          ? const RoleChoice(RoleChoiceState.saved)
+          : RoleChoice(RoleChoiceState.otherRole, serverRole: serverRole);
+    } on TimeoutException {
+      return const RoleChoice(RoleChoiceState.network);
+    } on FirebaseException catch (e) {
+      print('❌ [checkRoleChoice] failed: ${e.code}');
+      return _isNetworkError(e)
+          ? const RoleChoice(RoleChoiceState.network)
+          : const RoleChoice(RoleChoiceState.refused, code: 'R1');
+    }
+  }
+
+  /// Unfinished role → 'pending'. Owner: only while no shop exists (rules:
+  /// no owners/{uid}); the owner mark goes in the same batch. Employee: only
+  /// without a live shop (rules: pointers must be stale or absent).
+  /// false = refused (finished role); network errors propagate.
+  static Future<bool> releaseUnfinishedRole(String uid, String serverRole) async {
+    final ref = _firestore.collection('users').doc(uid);
+    final batch = _firestore.batch();
+    batch.update(ref, {
+      'role': 'pending',
+      'connectedOwnerUid': FieldValue.delete(),
+      'entitlementConnectionId': FieldValue.delete(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    final phone = currentUser?.phoneNumber ?? '';
+    if (serverRole == 'owner' && phone.isNotEmpty) {
+      batch.delete(_firestore.collection('ownerPhones').doc(phone));
+    }
+    try {
+      await batch.commit().timeout(_connectionTimeout);
+      print('   ✅ Unfinished role released');
+      return true;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      return false;
+    }
+  }
+
+  /// Shop creation step: role pending -> owner + owner mark in ONE batch,
+  /// before the shop is written. Rules allow pending -> owner only, so an
+  /// accept that landed first (role employee) makes this fail: never two
+  /// roles, also with a delayed answer or two phones at once.
+  static Future<RoleChoice> lockOwnerRole(String uid) async {
     final ref = _firestore.collection('users').doc(uid);
     var legacyProfileSeen = false;
     try {
@@ -1189,41 +1278,64 @@ class FirebaseService {
       // users rules require createdAt to stay unchanged: a profile without
       // it (very old build) refuses every update — code R3, not R1.
       legacyProfileSeen = snap.data()?['createdAt'] == null;
-      if (serverRole == 'owner' || serverRole == 'employee') {
-        return serverRole == role
-            ? const RoleChoice(RoleChoiceState.saved)
-            : RoleChoice(RoleChoiceState.otherRole, serverRole: serverRole);
-      }
       final phone = currentUser?.phoneNumber ?? '';
+      if (serverRole == 'employee') {
+        return const RoleChoice(
+          RoleChoiceState.otherRole,
+          serverRole: 'employee',
+        );
+      }
+      if (serverRole == 'owner' && phone.isNotEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getBool(_ownerMarkKey(uid, phone)) == true) {
+          return const RoleChoice(RoleChoiceState.saved); // already final
+        }
+      }
       final batch = _firestore.batch();
-      batch.update(ref, {
-        'role': role,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      if (role == 'owner' && phone.isNotEmpty) {
+      if (serverRole != 'owner') {
+        batch.update(ref, {
+          'role': 'owner',
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      if (phone.isNotEmpty) {
         batch.set(_firestore.collection('ownerPhones').doc(phone), {
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }
       try {
         await batch.commit().timeout(_connectionTimeout);
-        if (role == 'owner' && phone.isNotEmpty) {
-          await _rememberOwnerMark(uid, phone);
-        }
+        if (phone.isNotEmpty) await _rememberOwnerMark(uid, phone);
       } on FirebaseException catch (e) {
-        if (e.code != 'permission-denied' || role != 'owner') rethrow;
-        // Rules older than this app refuse the marker: save the role alone;
-        // the owner screens add the marker later (ensureOwnerPhoneEntry).
+        if (e.code != 'permission-denied' || serverRole == 'owner') rethrow;
+        // Rules older than this app refuse the mark: save the role alone;
+        // OwnerMainScreen adds the mark later (ensureOwnerPhoneEntry).
         await ref
-            .update({'role': role, 'updatedAt': FieldValue.serverTimestamp()})
+            .update({'role': 'owner', 'updatedAt': FieldValue.serverTimestamp()})
             .timeout(_connectionTimeout);
       }
       return const RoleChoice(RoleChoiceState.saved);
     } on TimeoutException {
       return const RoleChoice(RoleChoiceState.network);
     } on FirebaseException catch (e) {
-      print('❌ [chooseRole] failed: ${e.code}');
+      print('❌ [lockOwnerRole] failed: ${e.code}');
       if (_isNetworkError(e)) return const RoleChoice(RoleChoiceState.network);
+      if (e.code == 'permission-denied' && !legacyProfileSeen) {
+        // An accept may have landed meanwhile (role employee now).
+        try {
+          final again = await ref
+              .get(const GetOptions(source: Source.server))
+              .timeout(_connectionTimeout);
+          if (again.data()?['role'] == 'employee') {
+            return const RoleChoice(
+              RoleChoiceState.otherRole,
+              serverRole: 'employee',
+            );
+          }
+        } catch (_) {
+          print('⚠️ [lockOwnerRole] re-read failed');
+        }
+      }
       return RoleChoice(
         RoleChoiceState.refused,
         code: legacyProfileSeen ? 'R3' : 'R1',
@@ -1260,7 +1372,12 @@ class FirebaseService {
   static Future<void> ensureOwnerPhoneEntry() async {
     final user = currentUser;
     final phone = user?.phoneNumber ?? '';
-    if (user == null || phone.isEmpty || AppSession.role != 'owner') return;
+    if (user == null ||
+        phone.isEmpty ||
+        AppSession.role != 'owner' ||
+        AppSession.businessId.isEmpty) {
+      return; // the shop step writes the mark (lockOwnerRole)
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final key = _ownerMarkKey(user.uid, phone);
@@ -1273,6 +1390,93 @@ class FirebaseService {
       await prefs.setBool(key, true);
     } catch (e) {
       print('⚠️ [ensureOwnerPhoneEntry] failed: ${e.runtimeType}');
+    }
+  }
+
+  static final Set<String> _employeeEntriesDone = <String>{};
+
+  /// Owner 2026-11-07 (phone test): an employee who accepted before
+  /// employeePhones existed — and never opened a newer app — looked free, so
+  /// another owner's invitation said "sent". The shop owner writes the entry
+  /// for his own accepted employee (rules: isOwnersEmployeeEntry). Once per
+  /// invitation and install; best effort, never throws.
+  static Future<void> ensureEmployeePhoneEntryAsOwner({
+    required String connectionId,
+    required String employeePhone,
+  }) async {
+    final uid = currentUserId;
+    if (uid == null || connectionId.isEmpty || employeePhone.isEmpty) return;
+    if (!_employeeEntriesDone.add(connectionId)) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'employeeEntry_$connectionId';
+      if (prefs.getBool(key) == true) return;
+      await _firestore
+          .collection('employeePhones')
+          .doc(employeePhone)
+          .set({
+            'ownerUid': uid,
+            'connectionId': connectionId,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      await prefs.setBool(key, true);
+    } catch (e) {
+      _employeeEntriesDone.remove(connectionId); // retried on the next load
+      print('⚠️ [employeeEntry] backfill failed: ${e.runtimeType}');
+    }
+  }
+
+  static final Set<String> _legacySlotsDone = <String>{};
+
+  /// Review 2026-11-07: employees accepted before employee slots existed hold
+  /// none, so the shop limit missed them. The owner claims a slot for each
+  /// (rules: isOwnersLegacyEmployee). Slots are assigned in a fixed order
+  /// (free numbers ascending, invitations sorted) so a repeat after a
+  /// reinstall picks the same slot. Best effort, never throws.
+  static Future<void> ensureLegacyEmployeeSlotsAsOwner({
+    required String businessId,
+    required List<String> legacyConnectionIds,
+    required Set<int> usedSlots,
+  }) async {
+    if (currentUserId == null || businessId.isEmpty) return;
+    final pending =
+        legacyConnectionIds.where((id) => !_legacySlotsDone.contains(id)).toList()
+          ..sort();
+    if (pending.isEmpty) return;
+    final maxSlots = Entitlements.premium().maxEmployees;
+    final freeSlots = [
+      for (var n = 1; n <= maxSlots; n++)
+        if (!usedSlots.contains(n)) n,
+    ];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (var i = 0; i < pending.length && i < freeSlots.length; i++) {
+        final connectionId = pending[i];
+        final key = 'legacySlot_$connectionId';
+        _legacySlotsDone.add(connectionId);
+        if (prefs.getBool(key) == true) continue;
+        try {
+          await _firestore
+              .collection('businesses')
+              .doc(businessId)
+              .collection('employeeSlots')
+              .doc('${freeSlots[i]}')
+              .set({
+                'connectionId': connectionId,
+                'createdAt': FieldValue.serverTimestamp(),
+              })
+              .timeout(_connectionTimeout);
+        } on FirebaseException catch (e) {
+          // Refused: the slot is held already (also by this employee from an
+          // earlier run) or beyond the plan. Nothing more to do here.
+          if (e.code != 'permission-denied') rethrow;
+        }
+        await prefs.setBool(key, true);
+      }
+    } catch (e) {
+      _legacySlotsDone.removeAll(pending); // retried on the next load
+      print('⚠️ [legacySlot] backfill failed: ${e.runtimeType}');
     }
   }
 
@@ -1374,8 +1578,9 @@ class FirebaseService {
           .collection('users')
           .doc(employeeUid)
           .update({
-            // Owner 2026-11-07: one number = one role. A removed employee
-            // stays an employee (was 'pending', which let him pick owner).
+            // Owner 2026-11-07: a removed employee has no role and chooses
+            // again (role page right after the notice).
+            'role': 'pending',
             'connectedOwnerUid': FieldValue.delete(),
             'entitlementConnectionId': FieldValue.delete(),
             'updatedAt': FieldValue.serverTimestamp(),
@@ -1471,6 +1676,11 @@ class FirebaseService {
             })
             .timeout(_connectionTimeout);
       } else {
+        // One number = one role: an owner account can never accept.
+        if (employeeDoc.data()?['role'] == 'owner') {
+          print('❌ Owner account cannot accept');
+          return InviteAnswer.refused;
+        }
         final existingOwnerUid =
             (employeeDoc.data()?['connectedOwnerUid'] as String? ?? '').trim();
         if (existingOwnerUid.isNotEmpty) {
@@ -1495,33 +1705,78 @@ class FirebaseService {
         }
       }
 
-      // Invitation + own profile in one atomic batch. firestore.rules
-      // (R4/O106) require the profile to point at exactly this invitation.
-      final batch = _firestore.batch();
-      batch.update(requestRef, {
-        'employeeUid': employeeUid,
-        'employeeName': employeeName,
-        'status': 'accepted',
-        'respondedAt': FieldValue.serverTimestamp(),
-      });
-      // The owner's doc is not touched: employees may not write it, and the
-      // app reads the connections collection instead.
-      batch.update(employeeRef, {
-        'connectedOwnerUid': ownerUid,
-        'entitlementConnectionId': requestId,
-        'role': 'employee',
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      // R4: lets other owners see "already employed" without reading this
-      // invitation (rules require it in the accept batch).
-      batch.set(_firestore.collection('employeePhones').doc(invitedPhone), {
-        'ownerUid': ownerUid,
-        'connectionId': requestId,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-      await batch.commit().timeout(_connectionTimeout);
-      print('✅ Connection accepted successfully!');
-      return InviteAnswer.done;
+      // Owner 2026-11-07: the shop's employee limit holds at accept time.
+      // The batch claims employeeSlots/{n}; rules allow n <= the shop's
+      // maxEmployees (from its plan) and refuse a slot held by another live
+      // employee, so two people accepting at once cannot both pass.
+      final businessId = (requestData['ownerBusinessId'] as String? ?? '')
+          .trim();
+      if (businessId.isEmpty) return InviteAnswer.refused;
+      final maxSlots = Entitlements.premium().maxEmployees;
+      for (var slot = 1; slot <= maxSlots; slot++) {
+        // Invitation + own profile in one atomic batch. firestore.rules
+        // (R4/O106) require the profile to point at exactly this invitation.
+        final batch = _firestore.batch();
+        batch.update(requestRef, {
+          'employeeUid': employeeUid,
+          'employeeName': employeeName,
+          'status': 'accepted',
+          'employeeSlot': slot,
+          'respondedAt': FieldValue.serverTimestamp(),
+        });
+        // The owner's doc is not touched: employees may not write it, and
+        // the app reads the connections collection instead.
+        batch.update(employeeRef, {
+          'connectedOwnerUid': ownerUid,
+          'entitlementConnectionId': requestId,
+          'role': 'employee',
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        // R4: lets other owners see "already employed" without reading this
+        // invitation (rules require it in the accept batch).
+        batch.set(_firestore.collection('employeePhones').doc(invitedPhone), {
+          'ownerUid': ownerUid,
+          'connectionId': requestId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        batch.set(
+          _firestore
+              .collection('businesses')
+              .doc(businessId)
+              .collection('employeeSlots')
+              .doc('$slot'),
+          {'connectionId': requestId, 'createdAt': FieldValue.serverTimestamp()},
+        );
+        try {
+          await batch.commit().timeout(_connectionTimeout);
+          print('✅ Connection accepted successfully!');
+          return InviteAnswer.done;
+        } on FirebaseException catch (e) {
+          if (e.code != 'permission-denied') rethrow;
+          print('   Employee slot $slot refused');
+        }
+      }
+      // Every slot refused. The invitation may have been accepted from this
+      // account's other device, or answered/cancelled meanwhile: only a still
+      // pending invitation means the shop is full. A refused read: the
+      // invitation is no longer pending and not ours (rules) = gone.
+      final DocumentSnapshot<Map<String, dynamic>> after;
+      try {
+        after = await requestRef
+            .get(const GetOptions(source: Source.server))
+            .timeout(_connectionTimeout);
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied') rethrow;
+        return InviteAnswer.invitationGone;
+      }
+      final afterData = after.data();
+      if (afterData == null) return InviteAnswer.invitationGone;
+      if (afterData['status'] == 'accepted' &&
+          afterData['employeeUid'] == employeeUid) {
+        return InviteAnswer.done;
+      }
+      if (afterData['status'] != 'pending') return InviteAnswer.invitationGone;
+      return InviteAnswer.shopFull;
     } on TimeoutException {
       print('⏳ [acceptConnection] network timeout');
       return InviteAnswer.network;
@@ -1675,7 +1930,13 @@ enum _Count { ok, limit, denied }
 
 enum RoleChoiceState { saved, otherRole, network, refused }
 
-/// [FirebaseService.chooseRole] result. [serverRole] is set with
+/// [FirebaseService.createOwnerBusiness] could not make the role final.
+class RoleLockException implements Exception {
+  const RoleLockException(this.choice);
+  final RoleChoice choice;
+}
+
+/// [FirebaseService.checkRoleChoice] / [FirebaseService.lockOwnerRole] result. [serverRole] is set with
 /// [RoleChoiceState.otherRole]; [code] with [RoleChoiceState.refused]
 /// (R1 = server refused the write · R2 = no server profile).
 class RoleChoice {
@@ -1687,6 +1948,8 @@ class RoleChoice {
 
 /// R4/O108: how an employee's answer to an invitation ended.
 enum InviteAnswer {
+  /// Every employee slot of the shop is taken (or the accept was refused).
+  shopFull,
   done,
   network,
   otherShop,

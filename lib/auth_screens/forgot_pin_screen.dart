@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../employee_screens/employee_start_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -9,7 +11,6 @@ import '../services/input_validator.dart';
 import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
-import '../employee_screens/employee_main_screen.dart';
 
 /// Forgot PIN Recovery Screen (V1 with Firestore Verifier)
 ///
@@ -293,21 +294,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         (route) => false,
       );
     } else if (role == 'employee') {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (_) => EmployeeMainScreen(
-            language: AppSession.language,
-            businessName: AppSession.businessName.isNotEmpty
-                ? AppSession.businessName
-                : 'የቢዝነስ አካውንት',
-            employeeName: AppSession.fullName.isNotEmpty
-                ? AppSession.fullName
-                : AppSession.employeeName,
-            employeePhone: AppSession.phoneNumber,
-          ),
-        ),
-        (route) => false,
-      );
+      unawaited(_openEmployeeStart());
     } else {
       // Onboarding was never finished (role still 'pending' / empty).
       // The account is real and the PIN has just been re-established, so
@@ -324,6 +311,17 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         (route) => false,
       );
     }
+  }
+
+  /// Owner 2026-11-07: no shop → straight to the invitation page (the main
+  /// screen used to flash first).
+  Future<void> _openEmployeeStart() async {
+    final page = await employeeStartPage(language: AppSession.language);
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => page),
+      (route) => false,
+    );
   }
 
   @override

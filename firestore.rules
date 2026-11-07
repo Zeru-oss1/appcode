@@ -75,6 +75,19 @@ service cloud.firestore {
     function inviteOwnerPath(phone, ownerUid) {
       return /databases/$(database)/documents/inviteOwners/$(phone + '_' + ownerUid);
     }
+    function employeeSlotPath(bid, n) {
+      return /databases/$(database)/documents/businesses/$(bid)/employeeSlots/$(string(n));
+    }
+    // Mirrors Entitlements.fromBusinessMap (Dart) maxEmployees, like
+    // offerDailyLimit mirrors the daily limit: premium only while valid.
+    function maxEmployeesOf(bid) {
+      let b = get(/databases/$(database)/documents/businesses/$(bid)).data;
+      let tier = b.get('subscriptionTier', 'free');
+      let exp = b.get('premiumExpiresAt', null);
+      let premium = tier is string && tier.trim().lower() == 'premium' &&
+                    (exp == null || (exp is timestamp && exp > request.time));
+      return premium ? 2 : 1;
+    }
     function ownerPhonePath(phone) {
       return /databases/$(database)/documents/ownerPhones/$(phone);
     }
@@ -151,9 +164,8 @@ service cloud.firestore {
         let data = request.resource.data;
         let prevOwner = resource.data.get('connectedOwnerUid', null);
         let prevConn = resource.data.get('entitlementConnectionId', null);
-        // 'employee' (owner 2026-11-07: a removed employee stays one);
-        // 'pending' only for APKs older than that.
-        return data.role in ['pending', 'employee'] &&
+        // Owner 2026-11-07: a removed employee has no role and chooses again.
+        return data.role == 'pending' &&
                !('connectedOwnerUid' in data) &&
                !('entitlementConnectionId' in data) &&
                ((prevConn is string && prevConn != '' && isStaleConnection(prevConn)) ||
@@ -184,7 +196,14 @@ service cloud.firestore {
                         (resource.data.role == 'employee' &&
                          request.resource.data.role == 'pending' &&
                          !('connectedOwnerUid' in request.resource.data) &&
-                         !('entitlementConnectionId' in request.resource.data))) &&
+                         !('entitlementConnectionId' in request.resource.data)) ||
+                        // Owner 2026-11-07: the role is final only once the
+                        // shop exists; before that the owner may go back to
+                        // role choice (owner mark removed in the same batch).
+                        (resource.data.role == 'owner' &&
+                         request.resource.data.role == 'pending' &&
+                         !exists(/databases/$(database)/documents/owners/$(userId)) &&
+                         !existsAfter(ownerPhonePath(resource.data.phoneNumber)))) &&
                        // O106: no free hand on the shop pointers
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
                           'connectedOwnerUid', 'entitlementConnectionId'
@@ -302,6 +321,18 @@ service cloud.firestore {
                getAfter(mark).data.connectionId == connectionId;
       }
 
+      // Owner 2026-11-07: the employee limit holds at accept time too. The
+      // accept claims businesses/{shop}/employeeSlots/{n} (n <= the shop's
+      // maxEmployees) in the same batch; two accepts cannot share a slot.
+      function claimsEmployeeSlot() {
+        let bid = resource.data.ownerBusinessId;
+        let n = request.resource.data.get('employeeSlot', 0);
+        let slot = employeeSlotPath(bid, n);
+        return n is int && n >= 1 && n <= maxEmployeesOf(bid) &&
+               existsAfter(slot) &&
+               getAfter(slot).data.connectionId == connectionId;
+      }
+
       allow get: if isSignedIn() && isConnectionParty();
       // Bounded lists only (Spark quota is shared by every shop).
       allow list: if isSignedIn() && request.query.limit <= 10 && isConnectionParty();
@@ -327,7 +358,8 @@ service cloud.firestore {
                           request.auth.token.phone_number == resource.data.employeePhoneNumber &&
                           request.resource.data.status in ['accepted', 'rejected'] &&
                           resource.data.status == 'pending' &&
-                          (request.resource.data.status == 'rejected' || isFreeToAccept())) ||
+                          (request.resource.data.status == 'rejected' ||
+                           (isFreeToAccept() && claimsEmployeeSlot()))) ||
                          
                          // Owner canceling pending request
                          (request.auth.uid == resource.data.ownerUid &&
@@ -380,6 +412,22 @@ service cloud.firestore {
                 resource.data.connectionId == d.connectionId ||
                 isStaleConnection(resource.data.connectionId));
       }
+      // Owner 2026-11-07: employees who accepted before this entry existed
+      // (and never opened a newer app) looked free to other owners. Their
+      // shop owner writes the entry for his own accepted employee.
+      function isOwnersEmployeeEntry() {
+        let d = request.resource.data;
+        let conn = get(connectionPath(d.connectionId)).data;
+        return d.keys().hasOnly(['ownerUid', 'connectionId', 'updatedAt']) &&
+               d.updatedAt == request.time &&
+               conn.status == 'accepted' &&
+               conn.ownerUid == request.auth.uid &&
+               d.ownerUid == request.auth.uid &&
+               conn.employeePhoneNumber == phone &&
+               (resource == null ||
+                resource.data.connectionId == d.connectionId ||
+                isStaleConnection(resource.data.connectionId));
+      }
       // An owner reads only a number he has just counted, and only while the
       // entry is live. A stale entry (employee removed) is refused; the owner
       // then deletes it (allowed only when stale) and the number is free.
@@ -390,8 +438,9 @@ service cloud.firestore {
                        isStaleConnection(resource.data.connectionId);
       allow list: if false;
       allow create, update: if isSignedIn() &&
-                               request.auth.token.phone_number == phone &&
-                               isOwnPhoneEntry();
+                               ((request.auth.token.phone_number == phone &&
+                                 isOwnPhoneEntry()) ||
+                                isOwnersEmployeeEntry());
     }
 
     // Owner 2026-11-06: an owner's number cannot be invited as an employee
@@ -402,7 +451,12 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     (request.auth.token.phone_number == phone ||
                      (hasRole('owner') && lookupCovers(phone)));
-      allow list, delete: if false;
+      allow list: if false;
+      // Going back from an unfinished owner registration (role -> pending in
+      // the same batch). A real owner can never remove the mark.
+      allow delete: if isSignedIn() &&
+                       request.auth.token.phone_number == phone &&
+                       getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'owner';
       // getAfter: also in the same batch that sets role pending -> owner
       // (role page), so a new owner is marked from the first moment.
       allow create, update: if isSignedIn() &&
@@ -615,6 +669,13 @@ service cloud.firestore {
       // V1 FLAT SCHEMA: No ownerUidHistory, no branchCount
       allow create: if isSignedIn() &&
                        request.resource.data.ownerId == request.auth.uid &&
+                       // Owner 2026-11-07: only a final owner, and together
+                       // with owners/{uid} in one batch. No shop without its
+                       // pointer (which ends "back to role choice"), and a
+                       // delayed write after a role release/accept is refused.
+                       hasRole('owner') &&
+                       existsAfter(/databases/$(database)/documents/owners/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/owners/$(request.auth.uid)).data.businessId == businessId &&
                        request.resource.data.keys().hasAll(['ownerId', 'businessId', 'isPremium', 'createdAt']) &&
                        request.resource.data.createdAt == request.time &&
                        // DIRECTIVE 4: isPremium MUST exist AND equal false (no bypass)
@@ -801,6 +862,42 @@ service cloud.firestore {
       // stays) or 2 min past its expiry by SERVER time (request.time), never
       // by the phone clock. Two phones racing for one
       // slot: the second write is an update of a held slot and is denied.
+      // Employee slots (see claimsEmployeeSlot). Free when missing or when
+      // its invitation is no longer accepted (removed employee). Write-only.
+      match /employeeSlots/{slotId} {
+        function isFreeEmployeeSlot() {
+          return resource == null ||
+                 !exists(connectionPath(resource.data.connectionId)) ||
+                 get(connectionPath(resource.data.connectionId)).data.status != 'accepted';
+        }
+        function isOwnAccept() {
+          let d = request.resource.data;
+          let conn = getAfter(connectionPath(d.connectionId)).data;
+          return d.keys().hasOnly(['connectionId', 'createdAt']) &&
+                 d.createdAt == request.time &&
+                 conn.status == 'accepted' &&
+                 conn.employeeUid == request.auth.uid &&
+                 conn.ownerBusinessId == businessId &&
+                 string(conn.get('employeeSlot', 0)) == slotId;
+        }
+        // An employee accepted before slots existed holds none, so the shop
+        // looked one short. Its owner claims a slot for him (within the plan).
+        function isOwnersLegacyEmployee() {
+          let d = request.resource.data;
+          let conn = get(connectionPath(d.connectionId)).data;
+          return d.keys().hasOnly(['connectionId', 'createdAt']) &&
+                 d.createdAt == request.time &&
+                 conn.status == 'accepted' &&
+                 conn.ownerUid == request.auth.uid &&
+                 conn.ownerBusinessId == businessId &&
+                 !('employeeSlot' in conn) &&
+                 int(slotId) >= 1 && int(slotId) <= maxEmployeesOf(businessId);
+        }
+        allow read, delete: if false;
+        allow create, update: if isSignedIn() && isFreeEmployeeSlot() &&
+                                 (isOwnAccept() || isOwnersLegacyEmployee());
+      }
+
       match /requestSlots/{slotId} {
         function slotRequestPath(requestId) {
           return /databases/$(database)/documents/businesses/$(businessId)/paymentRequests/$(requestId);

@@ -8,11 +8,10 @@ import '../models/entitlements.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/firebase_service.dart';
-import '../services/input_validator.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
-import 'widgets/employees/invite_messages.dart';
+import 'widgets/employees/invite_flow.dart';
 import 'employee_settings_page.dart';
 import 'payment_premium_page.dart';
 
@@ -128,7 +127,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     }
 
     var pageOpen = true;
-    final sent = await Navigator.push<bool>(
+    final result = await Navigator.push<InviteOutcome>(
       context,
       MaterialPageRoute(
         builder: (_) => AddEmployeePage(
@@ -139,27 +138,28 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           onSubmit: (data) async {
             final outcome = await _sendInvitation(data);
             // The owner left the page while it was sending: tell him here.
-            if (!pageOpen && !outcome.sent) {
-              _showInviteSnack(outcome.message);
-            } else if (!pageOpen && outcome.sent) {
-              _showInviteSent();
-            }
+            if (!pageOpen) _showInviteOutcome(outcome);
             return outcome;
           },
         ),
       ),
     );
     pageOpen = false;
-    if (sent == true) _showInviteSent();
+    if (result != null) _showInviteOutcome(result);
   }
 
-  void _showInviteSent() {
-    _showInviteSnack(
-      isAmharic
-          ? 'ግብዣ ተልኳል። ሰራተኛው PayBirr ከፍቶ እስኪቀበል በመጠባበቅ ላይ ይሆናል።'
-          : 'Invitation sent. It stays pending until the employee opens PayBirr and accepts.',
-      color: AppColors.success,
-    );
+  void _showInviteOutcome(InviteOutcome outcome) {
+    switch (outcome.kind) {
+      case InviteKind.sent:
+        _showInviteSnack(inviteSentText(isAmharic), color: AppColors.success);
+      case InviteKind.alreadyPending:
+        _showInviteSnack(
+          inviteAlreadyPendingText(isAmharic),
+          color: AppColors.pending,
+        );
+      case InviteKind.failed:
+        _showInviteSnack(outcome.message);
+    }
   }
 
   void _cancelOrRemoveEmployee(Map<String, dynamic> employee) {
@@ -246,77 +246,27 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   String _t(String am, String en) => isAmharic ? am : en;
 
   Future<InviteOutcome> _sendInvitationNow(Map<String, dynamic> data) async {
-    final user = FirebaseService.currentUser;
-    final nineDigits = (data['phone'] as String? ?? '').trim();
-    if (user == null) {
-      return InviteOutcome.failed(_t('እባክዎ እንደገና ይግቡ', 'Please login again'));
-    }
-    // A sign-out or account switch while waiting must not touch the next
-    // session (shop id cache) or show it this account's result.
-    final uid = user.uid;
-    final generation = AppSession.scopeGeneration;
-    bool sameSession() =>
-        FirebaseService.currentUserId == uid &&
-        AppSession.scopeGeneration == generation;
-    final sessionGone = InviteOutcome.failed(
-      _t('እባክዎ እንደገና ይግቡ', 'Please login again'),
-    );
-
-    if (!InputValidator.isValidEthiopianPhone(nineDigits)) {
+    try {
+      // Owner 2026-11-07: the same flow and answers as OwnerDashboardPage.
+      return await sendEmployeeInvitation(
+        isAmharic: isAmharic,
+        rawPhone: (data['phone'] as String? ?? ''),
+        ownerName: AppSession.fullName,
+        shopName: AppSession.businessName.trim().isNotEmpty
+            ? AppSession.businessName.trim()
+            : widget.businessName,
+        // The shop already exists here. O69: read-only — creating one could
+        // split the shop in two when the cached id is empty.
+        resolveBusinessId: (uid, _) =>
+            FirebaseService.findOwnerBusinessIdOnServer(uid),
+      );
+    } on RoleLockException {
       return InviteOutcome.failed(
-        _t('ትክክለኛ ስልክ ቁጥር ያስገቡ', 'Please enter a valid phone number'),
-        aboutPhone: true,
+        isAmharic
+            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
+            : 'An error occurred, please try again',
       );
     }
-    final ownerPhone = await FirebaseService.getOwnerPhone(uid);
-    if (!sameSession()) return sessionGone;
-    if (ownerPhone == null || ownerPhone.isEmpty) {
-      return InviteOutcome.failed(
-        _t('የስልክ ቁጥር አልተገኘም', 'Phone number not found'),
-      );
-    }
-    final shopName = InputValidator.sanitizeBusinessName(
-      AppSession.businessName.trim().isNotEmpty
-          ? AppSession.businessName.trim()
-          : widget.businessName,
-    );
-    // The invitation needs this owner's real shop id. Resolve it from the
-    // server instead of trusting the locally cached value, which can be
-    // empty or left over from another account. O69: read-only — creating a
-    // business here could split the shop in two when the cache is empty.
-    final businessId = await FirebaseService.findOwnerBusinessIdOnServer(uid);
-    if (!sameSession()) return sessionGone;
-    if (businessId == null) {
-      debugPrint('[ManageEmployees] business not resolved on server');
-      return InviteOutcome.failed(
-        await _isOffline()
-            ? _t(
-                'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔት የለም። ዳታ ወይም Wi-Fi አብርተው እንደገና ይሞክሩ።',
-                'Could not invite: no internet. Turn on data or Wi-Fi and try again.',
-              )
-            : _t(
-                'ሰራተኛውን መጋበዝ አልተቻለም፦ ኢንተርኔቱ ደካማ ነው። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።',
-                'Could not invite: weak internet. Please check your network and try again.',
-              ),
-      );
-    }
-    if (businessId != AppSession.businessId) {
-      debugPrint('⚠️ [ManageEmployees] cached business id differed; updated');
-      AppSession.businessId = businessId;
-      await AppSession.save();
-      if (!sameSession()) return sessionGone;
-    }
-    final result = await FirebaseService.createConnectionRequest(
-      ownerUid: uid,
-      ownerName: AppSession.fullName,
-      ownerBusinessName: shopName,
-      ownerPhoneNumber: ownerPhone,
-      employeePhoneNumber: InputValidator.formatPhoneInternational(nineDigits),
-    );
-    if (!sameSession()) return sessionGone;
-    final failure = inviteFailureText(result, isAmharic);
-    if (failure == null) return const InviteOutcome.sent();
-    return InviteOutcome.failed(failure.text, aboutPhone: failure.aboutPhone);
   }
 
   Future<bool> _isOffline() async {

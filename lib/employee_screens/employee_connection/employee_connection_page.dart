@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import '../employee_main_screen.dart';
 import '../../services/app_session.dart';
 import '../../services/firebase_service.dart';
-import '../../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
-import '../../auth_screens/login/login_page.dart';
+import '../../auth_screens/role_selection_page.dart';
 import 'connection_top_bar.dart';
 import 'waiting_invitation_view.dart';
 import 'invitation_found_view.dart';
@@ -223,6 +222,10 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
         return am
             ? 'ይህ ግብዣ ተሰርዟል። ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
             : 'This invitation was cancelled. Ask the owner to send a new one.';
+      case InviteAnswer.shopFull:
+        return am
+            ? 'ይህ ሱቅ የሰራተኛ ገደቡ ሞልቷል፣ ስለዚህ ግብዣውን መቀበል አልተቻለም። ባለቤቱን ያነጋግሩ።'
+            : 'This shop has reached its employee limit, so the invitation cannot be accepted. Contact the owner.';
       case InviteAnswer.refused:
         return am
             ? 'ይህን ግብዣ መቀበል አልተቻለም። ባለቤቱ አዲስ ግብዣ እንዲልክልዎ ይጠይቁ።'
@@ -267,30 +270,28 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
     });
   }
 
-  /// Phone test 2026-11-07: back here closed the app and the next start
-  /// came straight back — no way out. Back now offers a full sign-out.
-  Future<void> _offerSignOut(bool isAmharic) async {
-    final yes = await showExitConfirmDialog(
-      context: context,
-      title: isAmharic
-          ? 'ከአካውንቱ ወጥተው ወደ መግቢያ ገጽ መመለስ ይፈልጋሉ?'
-          : 'Sign out and go back to the login page?',
-      yesLabel: isAmharic ? 'አዎ፣ ውጣ' : 'Yes, sign out',
-      noLabel: isAmharic ? 'አይ' : 'No',
-    );
-    if (!yes || !mounted || _isProcessing) return;
-    final result = await AppSession.signOutFully();
-    if (!mounted) return;
-    if (!result.firebaseSignedOut) {
+  /// Owner 2026-11-07: until an invitation is accepted the role is not
+  /// final, so back returns to role choice (was: closed the app — a trap).
+  /// Not while an accept is unconfirmed: it may still land (then the number
+  /// is an employee and the rules refuse any owner step anyway).
+  void _backToRoleChoice(bool isAmharic) {
+    if (_isProcessing) return;
+    if (_unconfirmedAcceptId != null) {
       _showError(
         isAmharic
-            ? 'መውጣት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
-            : 'Could not sign out. Please try again.',
+            ? 'ግብዣውን መቀበልዎ ገና አልተረጋገጠም። ኢንተርኔት ሲመለስ ገጹን ያድሱ።'
+            : 'Your acceptance is not confirmed yet. Refresh when the internet is back.',
       );
       return;
     }
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
+      MaterialPageRoute(
+        builder: (_) => RoleSelectionPage(
+          language: _currentLanguage,
+          fullName: widget.employeeName,
+          phoneNumber: widget.employeePhone,
+        ),
+      ),
       (route) => false,
     );
   }
@@ -389,13 +390,16 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
           return;
         }
 
+        if (_isProcessing || _unconfirmedAcceptId != null) {
+          _backToRoleChoice(isAmharic);
+          return;
+        }
         final navigator = Navigator.of(context);
         if (navigator.canPop()) {
           navigator.pop();
           return;
         }
-
-        await _offerSignOut(isAmharic);
+        _backToRoleChoice(isAmharic);
       },
       child: _buildScaffold(isAmharic),
     );

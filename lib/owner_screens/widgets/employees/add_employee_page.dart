@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/core/app_colors.dart';
+import 'invite_flow.dart';
+
+export 'invite_flow.dart' show InviteOutcome, InviteKind;
 
 // ─── Locked banks map (English key → Amharic display) ─────────────────────────
 const Map<String, String> _lockedBanksAmharic = {
@@ -10,24 +13,13 @@ const Map<String, String> _lockedBanksAmharic = {
   'Abyssinia Bank': 'አቢሲኒያ ባንክ',
 };
 
-/// Result of sending the invitation for [AddEmployeePage].
-class InviteOutcome {
-  final bool sent;
-  final String message;
-  final bool aboutPhone;
-
-  const InviteOutcome.sent() : sent = true, message = '', aboutPhone = false;
-  const InviteOutcome.failed(this.message, {this.aboutPhone = false})
-    : sent = false;
-}
-
 class AddEmployeePage extends StatefulWidget {
   final bool isAmharic;
   final List<String> ownerEnabledBanks;
 
   /// Sends the invitation. The page waits on it (loading on Save), shows a
-  /// failure in place so the owner can fix and retry, and closes with
-  /// `true` only when the invitation was sent.
+  /// failure in place so the owner can fix and retry, and closes with the
+  /// [InviteOutcome] only when it was sent (or was already waiting).
   final Future<InviteOutcome> Function(Map<String, dynamic> employeeData)
   onSubmit;
 
@@ -89,17 +81,11 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
   }
 
   // ─── Phone validation ─────────────────────────────────────────────────────────
+  // Same check as the dashboard (owner 2026-11-07): 09…, 9… and +2519…
+  // are one number; anything else is refused before sending.
   (bool, String?) _validatePhone(String input) {
-    final digits = input.trim();
-    if (digits.isEmpty) return (false, null); // ግዴታ — ባዶ አይፈቀድም
-    if (digits.startsWith('09') || digits.startsWith('07')) {
-      if (digits.length == 10) return (true, digits.substring(1));
-      return (false, null);
-    } else if (digits.startsWith('9') || digits.startsWith('7')) {
-      if (digits.length == 9) return (true, digits);
-      return (false, null);
-    }
-    return (false, null);
+    final phone = normalizeInvitePhone(input);
+    return phone == null ? (false, null) : (true, phone);
   }
 
   // ─── Save ─────────────────────────────────────────────────────────────────────
@@ -210,7 +196,7 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
     // popping then would close the employees page instead.
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     if (outcome.sent) {
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(outcome);
       return;
     }
     setState(() {
@@ -564,8 +550,8 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
                   inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9+]')),
+                    LengthLimitingTextInputFormatter(13),
                   ],
                   style: const TextStyle(
                     fontSize: 14,

@@ -87,6 +87,7 @@ class EmployeeSection extends StatelessWidget {
                 hint: t('employee_hint'),
                 sendLabel: t('send_request'),
                 onSend: () => onSendRequest(index),
+                sending: employees[index]['sending'] == true,
                 emptyHint: index == 0 ? t('employee_empty_hint') : null,
               );
             } else {
@@ -157,6 +158,7 @@ class _EmployeeInputRow extends StatelessWidget {
   final String sendLabel;
   final VoidCallback onSend;
   final String? emptyHint;
+  final bool sending;
 
   const _EmployeeInputRow({
     required this.controller,
@@ -164,6 +166,7 @@ class _EmployeeInputRow extends StatelessWidget {
     required this.sendLabel,
     required this.onSend,
     this.emptyHint,
+    this.sending = false,
   });
 
   @override
@@ -220,6 +223,7 @@ class _EmployeeInputRow extends StatelessWidget {
           // Phone Input with cleaner styling
           TextField(
             controller: controller,
+            enabled: !sending,
             keyboardType: TextInputType.phone,
             maxLength: 10,
             inputFormatters: [
@@ -287,7 +291,7 @@ class _EmployeeInputRow extends StatelessWidget {
             width: double.infinity,
             height: 48,
             child: ElevatedButton(
-              onPressed: onSend,
+              onPressed: sending ? null : onSend,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.blue,
                 foregroundColor: AppColors.white,
@@ -296,13 +300,22 @@ class _EmployeeInputRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              child: Text(
-                sendLabel,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                ),
-              ),
+              child: sending
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.white,
+                      ),
+                    )
+                  : Text(
+                      sendLabel,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
             ),
           ),
         ],

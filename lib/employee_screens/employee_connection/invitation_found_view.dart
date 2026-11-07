@@ -37,6 +37,48 @@ class InvitationFoundView extends StatefulWidget {
 }
 
 class _InvitationFoundViewState extends State<InvitationFoundView> {
+  bool _confirmOpen = false;
+
+  /// Owner 2026-11-07: accepting makes the role and the shop final, so the
+  /// employee confirms first. [ተመለስ] changes nothing.
+  Future<void> _confirmConnect() async {
+    if (_confirmOpen || widget.isConnecting || widget.isDeclining) return;
+    _confirmOpen = true;
+    try {
+      final am = widget.isAmharic;
+      final shop = widget.businessName.trim().isEmpty
+          ? (am ? 'ይህ ሱቅ' : 'this shop')
+          : widget.businessName.trim();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(am ? 'ከ$shop ጋር መገናኘት?' : 'Connect with $shop?'),
+          content: Text(
+            am
+                ? 'እርግጠኛ ነዎት ይህ ግብዣ ትክክል ነው? ከተገናኙ በኋላ በራስዎ ሚና ወይም ሱቅ መቀየር አይችሉም፤ ባለቤቱ ከሱቁ ማስወገድ ያስፈልገዋል።'
+                : 'Are you sure this invitation is right? After you connect you cannot change your role or shop yourself; the owner has to remove you from the shop.',
+            style: const TextStyle(height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('connect_confirm_back'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(am ? 'ተመለስ' : 'Back'),
+            ),
+            ElevatedButton(
+              key: const ValueKey('connect_confirm_ok'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(am ? 'አዎ፣ ተገናኝ' : 'Yes, connect'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true && mounted) widget.onConnect();
+    } finally {
+      _confirmOpen = false;
+    }
+  }
+
   void _showDeclineSheet() {
     showModalBottomSheet(
       context: context,
@@ -188,7 +230,7 @@ class _InvitationFoundViewState extends State<InvitationFoundView> {
               child: ElevatedButton(
                 onPressed: widget.isConnecting || widget.isDeclining
                     ? null
-                    : widget.onConnect,
+                    : _confirmConnect,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: InvitationFoundView.primaryColor,
                   disabledBackgroundColor: InvitationFoundView.primaryColor

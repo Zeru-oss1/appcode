@@ -166,6 +166,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
             print('📡 Received ${snapshot.docs.length} connections');
 
             final List<Map<String, dynamic>> loadedEmployees = [];
+            final usedSlots = <int>{};
+            final legacyConnectionIds = <String>[];
+            var legacyBusinessId = '';
 
             for (var connectionDoc in snapshot.docs) {
               final data = connectionDoc.data();
@@ -199,6 +202,21 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
               // O60: removed / rejected / cancelled are not employees.
               if (status != 'accepted' || employeeUid == null) continue;
+              if (employeePhone != null && !snapshot.metadata.isFromCache) {
+                unawaited(
+                  FirebaseService.ensureEmployeePhoneEntryAsOwner(
+                    connectionId: connectionDoc.id,
+                    employeePhone: employeePhone,
+                  ),
+                );
+              }
+              final slot = data['employeeSlot'];
+              if (slot is int) {
+                usedSlots.add(slot);
+              } else if (data['ownerBusinessId'] is String) {
+                legacyConnectionIds.add(connectionDoc.id);
+                legacyBusinessId = data['ownerBusinessId'] as String;
+              }
 
               // ✅ FIX: Use data from the connection document instead of fetching from 'users' collection.
               // Firestore rules prevent owners from reading employee user profiles directly.
@@ -229,6 +247,18 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               });
 
               print('✅ Loaded employee ($status)');
+            }
+
+            // Only from a server answer: a partial cache could hide a slot.
+            if (legacyConnectionIds.isNotEmpty &&
+                !snapshot.metadata.isFromCache) {
+              unawaited(
+                FirebaseService.ensureLegacyEmployeeSlotsAsOwner(
+                  businessId: legacyBusinessId,
+                  legacyConnectionIds: legacyConnectionIds,
+                  usedSlots: usedSlots,
+                ),
+              );
             }
 
             if (mounted) {

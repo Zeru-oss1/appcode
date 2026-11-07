@@ -1,3 +1,4 @@
+import '../employee_screens/employee_start_route.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -11,7 +12,6 @@ import '../services/global_error_handler.dart';
 import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
-import '../employee_screens/employee_main_screen.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 import 'role_selection_page.dart';
 import 'login/login_page.dart';
@@ -318,21 +318,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         (route) => false,
       );
     } else if (role == 'employee') {
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (_) => EmployeeMainScreen(
-            language: AppSession.language,
-            businessName: AppSession.businessName.isNotEmpty
-                ? AppSession.businessName
-                : 'የቢዝነስ አካውንት',
-            employeeName: AppSession.fullName.isNotEmpty
-                ? AppSession.fullName
-                : AppSession.employeeName,
-            employeePhone: AppSession.phoneNumber,
-          ),
-        ),
-        (route) => false,
-      );
+      unawaited(_openEmployeeStart());
     } else {
       // Safety net: role not yet saved (e.g. app killed mid FLOW A).
       // Send to RoleSelectionPage so user can pick their role again.
@@ -389,6 +375,17 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
           onChanged: (v) => _onDigitChanged(v, index),
         ),
       ),
+    );
+  }
+
+  /// Owner 2026-11-07: no shop → straight to the invitation page (the main
+  /// screen used to flash first).
+  Future<void> _openEmployeeStart() async {
+    final page = await employeeStartPage(language: AppSession.language);
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => page),
+      (route) => false,
     );
   }
 

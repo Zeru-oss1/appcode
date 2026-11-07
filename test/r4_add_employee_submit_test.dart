@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/owner_screens/widgets/employees/add_employee_page.dart';
 import 'package:paybirr/owner_screens/widgets/employees/invite_messages.dart';
+import 'package:paybirr/owner_screens/widgets/employees/invite_flow.dart';
 import 'package:paybirr/services/firebase_service.dart';
 
 Future<void> _openPage(
@@ -222,5 +223,77 @@ void main() {
     expect(am.text, contains('ሰራተኛ ባለቤት መሆን ስለማይችል'));
     expect(en.text, contains('registered as an employee'));
     expect(am.aboutPhone, isFalse);
+  });
+
+  // Owner 2026-11-07: OwnerDashboardPage and the employees page use the same
+  // sendEmployeeInvitation flow; these are its decisions.
+  group('shared invite decisions (both pages)', () {
+    test('09…, 9…, +2519… and 2519… are one number', () {
+      for (final raw in [
+        '0911223344',
+        '911223344',
+        '+251911223344',
+        '251911223344',
+        ' 0911 223 344 ',
+      ]) {
+        expect(normalizeInvitePhone(raw), '+251911223344', reason: raw);
+      }
+      for (final raw in ['', '091122334', '0811223344', 'abc', '+25191122334']) {
+        expect(normalizeInvitePhone(raw), isNull, reason: raw);
+      }
+    });
+
+    test('a new invitation id = sent; an existing one = already waiting', () {
+      final sent = inviteOutcomeFor(
+        'aB3xYz9connectionId1',
+        existing: false,
+        isAmharic: true,
+      );
+      expect(sent.kind, InviteKind.sent);
+      expect(sent.connectionId, 'aB3xYz9connectionId1');
+      final waiting = inviteOutcomeFor(
+        'aB3xYz9connectionId1',
+        existing: true,
+        isAmharic: true,
+      );
+      expect(waiting.kind, InviteKind.alreadyPending);
+      expect(inviteAlreadyPendingText(true), contains('በመጠባበቅ ላይ'));
+    });
+
+    test('codes, null and unknown answers are never "sent"', () {
+      for (final code in [
+        null,
+        FirebaseService.inviteSelfConnected,
+        FirebaseService.inviteOtherConnected,
+        FirebaseService.inviteNotEligible,
+        FirebaseService.inviteTooMany,
+        FirebaseService.inviteLookupLimit,
+        FirebaseService.inviteCheckFailed,
+        FirebaseService.inviteNetworkError,
+        'SELF_CONNECTION',
+        'SOME_NEW_CODE',
+      ]) {
+        final o = inviteOutcomeFor(code, existing: false, isAmharic: true);
+        expect(o.kind, InviteKind.failed, reason: '$code');
+        expect(o.message, isNotEmpty, reason: '$code');
+      }
+    });
+
+    test('owner number = E2, the number field is marked', () {
+      final o = inviteOutcomeFor(
+        FirebaseService.inviteNotEligible,
+        existing: false,
+        isAmharic: true,
+      );
+      expect(o.message, 'ይህ ቁጥር እንደ ሰራተኛ ሊጋበዝ አይችልም (ኮድ E2)።');
+      expect(o.aboutPhone, isTrue);
+    });
+
+    test('success text is the agreed sentence', () {
+      expect(
+        inviteSentText(true),
+        'ግብዣ ተልኳል። ሰራተኛው PayBirr ከፍቶ እስኪቀበል በመጠባበቅ ላይ ይሆናል።',
+      );
+    });
   });
 }

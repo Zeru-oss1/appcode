@@ -13,13 +13,14 @@ import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
-import '../widgets/employees/invite_messages.dart';
+import '../widgets/employees/invite_flow.dart';
+import '../../auth_screens/role_selection_page.dart';
+import '../../services/global_error_handler.dart';
 import '../../services/input_validator.dart';
 import 'owner_dashboard_texts.dart';
 import 'owner_employee/employee_section.dart';
 import 'widgets/business_name_card.dart';
 import 'widgets/continue_button.dart';
-import 'widgets/exit_confirm_dialog.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/premium_dialog.dart';
 import 'widgets/skip_warning_dialog.dart';
@@ -112,9 +113,6 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
     _initScopedEntitlements();
-    // Owner 2026-11-07: a new owner may invite from this page before ever
-    // reaching OwnerMainScreen; mark the number here too (no-op once done).
-    unawaited(FirebaseService.ensureOwnerPhoneEntry());
     _businessNameController = TextEditingController(text: widget.businessName);
     _employees.add({'controller': TextEditingController(), 'status': 'input'});
     _startListeningToConnections();
@@ -194,196 +192,124 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   // ============================================================
 
   void _sendRequest(int index) async {
-    TextEditingController controller = _employees[index]['controller'];
-    String phone = controller.text.trim();
-
-    // Validate using InputValidator service
-    if (!InputValidator.isValidEthiopianPhone(phone)) {
-      _showSnack(_t('error_phone'));
-      return;
-    }
-
-    // ✅ FIX: Format phone with +251 prefix for Firebase
-    phone = InputValidator.formatPhoneInternational(phone);
-
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _employees[index]['status'] = 'pending';
-    });
-
-    // ✅ FIREBASE: Create connection request in Firestore
-    final user = FirebaseService.currentUser;
-    if (user == null) {
-      _showSnack(
-        widget.language == 'አማርኛ' ? 'እባክዎ እንደገና ይግቡ' : 'Please login again',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-      return;
-    }
-
+    final row = _employees[index];
+    if (row['sending'] == true) return; // double tap: one request only
+    final am = widget.language == 'አማርኛ';
+    final TextEditingController controller = row['controller'];
     final businessName = InputValidator.sanitizeBusinessName(
       _businessNameController.text.trim(),
     );
     if (!InputValidator.isValidBusinessName(businessName)) {
       _showSnack(_t('error_business_name'));
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
       return;
     }
+    FocusScope.of(context).unfocus();
+    setState(() => row['sending'] = true);
 
-    // ✅ READ-THROUGH CACHE: Resilient phone retrieval (Rule 24: Cost Control)
-    // Step A → B → C fallback hierarchy with automatic caching
-    print(
-      '📞 [OwnerDashboard] Retrieving owner phone via read-through cache...',
-    );
-    final ownerPhone = await FirebaseService.getOwnerPhone(user.uid);
-
-    if (ownerPhone == null || ownerPhone.isEmpty) {
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'የስልክ ቁጥር አልተገኘም'
-            : 'Phone number not found',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-      return;
-    }
-    print('   ✅ Owner phone resolved');
-
-    // An owner cannot invite themselves as an employee. Checked here (before
-    // any Firestore writes) so the mistake is caught instantly; the service
-    // layer repeats this check server-side as defense in depth.
-    if (phone == ownerPhone) {
-      if (!mounted) return;
-      _showSnack(_t('error_self_connection'));
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-      return;
-    }
-
-    // A connection must always belong to a registered business. This creates
-    // the business on the first employee request and reuses it thereafter.
+    InviteOutcome outcome;
     try {
-      final businessId = await FirebaseService.createOwnerBusiness(
-        ownerUid: user.uid,
-        businessName: businessName,
-        ownerPhoneNumber: ownerPhone,
+      // Owner 2026-11-07: the same flow and answers as the employees page.
+      // The shop is created first (createOwnerBusiness reuses an existing
+      // one, so a retry never makes a second shop; it also makes the owner
+      // role final). The typed number stays in the field on any failure.
+      outcome = await sendEmployeeInvitation(
+        isAmharic: am,
+        rawPhone: controller.text,
+        ownerName: widget.ownerName,
+        shopName: businessName,
+        resolveBusinessId: (uid, ownerPhone) async {
+          final businessId = await FirebaseService.createOwnerBusiness(
+            ownerUid: uid,
+            businessName: businessName,
+            ownerPhoneNumber: ownerPhone,
+          );
+          AppSession.businessName = businessName;
+          AppSession.businessId = businessId;
+          await AppSession.save();
+          return businessId;
+        },
       );
-      AppSession.businessName = businessName;
-      AppSession.businessId = businessId;
-      await AppSession.save();
+    } on RoleLockException catch (e) {
+      if (mounted) setState(() => row['sending'] = false);
+      await _handleRoleLockFailure(e.choice);
+      return;
+    } on FirebaseException catch (e) {
+      final network = e.code == 'unavailable' || e.code == 'deadline-exceeded';
+      outcome = InviteOutcome.failed(
+        network
+            ? (am
+                  ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+                  : 'Weak or no internet. Please check your network and try again.')
+            : (am
+                  ? 'ንግድዎን መመዝገብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                  : 'Unable to register your business. Please try again.'),
+      );
     } catch (e) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
+      print('❌ [OwnerDashboard] invite failed: ${e.runtimeType}');
+      outcome = InviteOutcome.failed(
+        am
             ? 'ንግድዎን መመዝገብ አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
             : 'Unable to register your business. Please try again.',
       );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-      return;
     }
+    if (!mounted) return;
+    final phone = normalizeInvitePhone(controller.text) ?? '';
+    setState(() {
+      row['sending'] = false;
+      switch (outcome.kind) {
+        case InviteKind.sent:
+        case InviteKind.alreadyPending:
+          row['status'] = 'pending';
+          row['requestId'] = outcome.connectionId;
+          row['phoneNumber'] = phone;
+        case InviteKind.failed:
+          row['status'] = 'input';
+          // A write sent just before the network dropped can still arrive;
+          // the listener then marks this row by phone.
+          row['phoneNumber'] = phone;
+      }
+    });
+    switch (outcome.kind) {
+      case InviteKind.sent:
+        _showSnack(inviteSentText(am), color: AppColors.success);
+      case InviteKind.alreadyPending:
+        _showSnack(inviteAlreadyPendingText(am), color: AppColors.pending);
+      case InviteKind.failed:
+        _showSnack(outcome.message);
+    }
+  }
 
-    final requestId = await FirebaseService.createConnectionRequest(
-      ownerUid: user.uid,
-      ownerName: widget.ownerName,
-      ownerBusinessName: businessName,
-      ownerPhoneNumber: ownerPhone,
-      employeePhoneNumber: phone,
-    );
-
-    // O107: no ids, names or phone numbers in logs.
-    print('🔍 [OwnerDashboard] createConnectionRequest finished');
-
-    if (requestId == null) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ'
-            : 'An error occurred, please try again',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else if (requestId == FirebaseService.inviteSelfConnected) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ይህ ሰራተኛ አስቀድሞ ከእርስዎ ጋር ተገናኝቷል'
-            : 'This employee is already connected to you',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else if (requestId == FirebaseService.inviteOtherConnected) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ይህ ሰራተኛ ከሌላ ባለቤት ጋር ተገናኝቷል'
-            : 'This employee is already connected to another owner',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else if (requestId == FirebaseService.inviteTooMany) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ይህ ሰራተኛ ብዙ ግብዣዎች አሉት። ሰራተኛው የማይፈልጋቸውን ግብዣዎች ውድቅ እስኪያደርግ ይጠብቁ፣ ከዚያ እንደገና ይሞክሩ።'
-            : 'This employee has too many invitations. Wait until the employee declines the ones not wanted, then try again.',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else if (requestId == FirebaseService.inviteLookupLimit ||
-        requestId == FirebaseService.inviteCheckFailed ||
-        requestId == FirebaseService.inviteNotEligible) {
-      // Without these branches a new code fell into "request sent" below.
-      if (!mounted) return;
-      _showSnack(inviteFailureText(requestId, widget.language == 'አማርኛ')!.text);
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else if (requestId == FirebaseService.inviteNetworkError) {
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
-            : 'Weak or no internet. Please check your network and try again.',
-      );
-      setState(() {
-        _employees[index]['status'] = 'input';
-        // A write sent just before the network dropped can still arrive;
-        // the listener then marks this row by phone.
-        _employees[index]['phoneNumber'] = phone;
-      });
-    } else if (requestId == 'SELF_CONNECTION') {
-      // Defense in depth: the service layer rejected a self-connection that
-      // slipped past the client-side check above (e.g. a stale ownerPhone).
-      if (!mounted) return;
-      _showSnack(_t('error_self_connection'));
-      setState(() {
-        _employees[index]['status'] = 'input';
-      });
-    } else {
-      // ✅ SUCCESS - Show confirmation message
-      if (!mounted) return;
-      _showSnack(
-        widget.language == 'አማርኛ'
-            ? 'ጥያቄዎ ተልኳል፣ ሰራተኛዎ እስኪቀበል ይጠብቁ'
-            : 'Request sent, waiting for employee to accept',
-        color: AppColors.success, // Green success color
-      );
-      setState(() {
-        _employees[index]['requestId'] = requestId;
-        _employees[index]['phoneNumber'] = phone;
-      });
+  /// The role could not be made final at the shop step (owner 2026-11-07).
+  Future<void> _handleRoleLockFailure(RoleChoice choice) async {
+    if (!mounted) return;
+    final am = widget.language == 'አማርኛ';
+    switch (choice.state) {
+      case RoleChoiceState.otherRole:
+        // An accept landed first (another phone / delayed answer): this
+        // number is an employee now. Explain, sign out, back to login.
+        await GlobalErrorHandler.showRoleTakenDialog(
+          context,
+          choice.serverRole,
+        );
+        final result = await AppSession.signOutFully();
+        if (!mounted || !result.firebaseSignedOut) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+          (route) => false,
+        );
+      case RoleChoiceState.network:
+        _showSnack(
+          am
+              ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+              : 'Weak or no internet. Please check your network and try again.',
+        );
+      case RoleChoiceState.refused:
+      case RoleChoiceState.saved:
+        _showSnack(
+          am
+              ? 'ሱቁን መመዝገብ አልተቻለም (ኮድ ${choice.code})። እባክዎ ይህን ኮድ ለድጋፍ ይንገሩ።'
+              : 'The shop could not be registered (code ${choice.code}). Please tell support this code.',
+        );
     }
   }
 
@@ -626,6 +552,8 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           ),
         ),
       );
+    } on RoleLockException catch (e) {
+      await _handleRoleLockFailure(e.choice);
     } on FirebaseException catch (e) {
       print('❌ [$logTag Firebase Error] ${e.code}');
       String errorMessage;
@@ -694,36 +622,25 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         //     lands on LoginPage, enters the same number, and — being the
         //     same trusted device with a local PIN — unlocks with the PIN
         //     and is returned right here. No OTP is re-sent.
+        // Not while a request, Skip or Continue is running: the shop could
+        // still be created after leaving this screen.
+        if (_isLocked || _employees.any((e) => e['sending'] == true)) return;
         final navigator = Navigator.of(context);
         if (navigator.canPop()) {
           navigator.pop();
           return;
         }
 
-        // Review 2026-11-07: closing the app here was a trap (every start
-        // came back to this page). Offer a full sign-out to the login page.
-        final am = widget.language == 'አማርኛ';
-        final signOut = await showExitConfirmDialog(
-          context: context,
-          title: am
-              ? 'ከአካውንቱ ወጥተው ወደ መግቢያ ገጽ መመለስ ይፈልጋሉ?'
-              : 'Sign out and go back to the login page?',
-          yesLabel: am ? 'አዎ፣ ውጣ' : 'Yes, sign out',
-          noLabel: _t('exit_cancel'),
-        );
-        if (!signOut || !context.mounted) return;
-        final result = await AppSession.signOutFully();
-        if (!context.mounted) return;
-        if (!result.firebaseSignedOut) {
-          _showSnack(
-            am
-                ? 'መውጣት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
-                : 'Could not sign out. Please try again.',
-          );
-          return;
-        }
+        // Owner 2026-11-07: before the shop step is finished the owner may
+        // go back to role choice (the role is not final yet).
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginPage()),
+          MaterialPageRoute(
+            builder: (_) => RoleSelectionPage(
+              language: widget.language,
+              fullName: widget.ownerName,
+              phoneNumber: AppSession.phoneNumber,
+            ),
+          ),
           (route) => false,
         );
       },

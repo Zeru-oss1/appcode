@@ -6,7 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/employee_screens/employee_connection/invitation_found_view.dart';
 import 'package:paybirr/services/profile_fields.dart';
 
-Widget _view({bool connecting = false, bool declining = false}) => MaterialApp(
+Widget _view({
+  bool connecting = false,
+  bool declining = false,
+  VoidCallback? onConnect,
+}) => MaterialApp(
   home: Scaffold(
     body: SingleChildScrollView(
       child: InvitationFoundView(
@@ -17,7 +21,7 @@ Widget _view({bool connecting = false, bool declining = false}) => MaterialApp(
         invitationTime: 'just now',
         isConnecting: connecting,
         isDeclining: declining,
-        onConnect: () {},
+        onConnect: onConnect ?? () {},
         onDeclineConfirmed: () {},
       ),
     ),
@@ -76,6 +80,33 @@ void main() {
       );
       expect(buttons, isNotEmpty);
       expect(buttons.every((b) => b.onPressed != null), isTrue);
+    });
+  });
+
+  group('accept warning (owner 2026-11-07)', () {
+    testWidgets('names the shop; Back changes nothing', (tester) async {
+      var connects = 0;
+      await tester.pumpWidget(_view(onConnect: () => connects++));
+      await tester.tap(find.text('🔗 Connect'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connect with Shop?'), findsOneWidget);
+      expect(
+        find.textContaining('cannot change your role or shop yourself'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('connect_confirm_back')));
+      await tester.pumpAndSettle();
+      expect(connects, 0);
+    });
+
+    testWidgets('confirm connects once', (tester) async {
+      var connects = 0;
+      await tester.pumpWidget(_view(onConnect: () => connects++));
+      await tester.tap(find.text('🔗 Connect'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('connect_confirm_ok')));
+      await tester.pumpAndSettle();
+      expect(connects, 1);
     });
   });
 }

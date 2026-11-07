@@ -392,7 +392,18 @@ class GlobalErrorHandler {
       // An owner whose role save never reached the server ('pending'):
       // pending -> owner is the same write the role page makes.
       var profile = serverData;
-      if (AppSession.role == 'owner' && serverRole == 'pending') {
+      final serverFinal = serverRole == 'owner' || serverRole == 'employee';
+      final localFinal =
+          AppSession.role == 'owner' || AppSession.role == 'employee';
+      if (!serverFinal &&
+          localFinal &&
+          !(AppSession.role == 'owner' && AppSession.businessId.isNotEmpty)) {
+        // Owner 2026-11-07: the role is final only after the shop / accept
+        // step; until then the server stays 'pending' by design. Keep the
+        // local choice (was: switched to 'pending' underneath its screen).
+        profile = {...serverData, 'role': AppSession.role};
+      } else if (AppSession.role == 'owner' && serverRole == 'pending') {
+        // A finished owner (shop exists) whose role write never landed.
         if (!await FirebaseService.restoreOwnerRole(userId)) {
           // Not repaired (offline / refused): change nothing now rather than
           // turn this owner session into 'pending' underneath its screens.

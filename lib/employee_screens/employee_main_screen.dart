@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../auth_screens/role_selection_page.dart';
 import '../services/firebase_service.dart';
 import 'drawer/employee_drawer.dart';
 import 'employee_connection/employee_connection_page.dart';
@@ -230,15 +231,15 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     }
     await AppSession.leaveRemovedBusiness();
     if (!mounted) return true;
-    // Still an employee: wait for a new invitation (was role selection).
+    // Owner 2026-11-07: a removed employee has no role: choose again now.
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (_) => EmployeeConnectionPage(
+        builder: (_) => RoleSelectionPage(
           language: _currentLanguage,
-          employeeName: AppSession.fullName.isNotEmpty
+          fullName: AppSession.fullName.isNotEmpty
               ? AppSession.fullName
               : widget.employeeName,
-          employeePhone: AppSession.phoneNumber.isNotEmpty
+          phoneNumber: AppSession.phoneNumber.isNotEmpty
               ? AppSession.phoneNumber
               : widget.employeePhone,
         ),

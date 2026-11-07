@@ -77,7 +77,12 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
     }
     setState(() => _saving = true);
     try {
-      final choice = await FirebaseService.chooseRole(user.uid, selectedRole!);
+      // Owner 2026-11-07: only a check here; the role becomes final when
+      // the shop is created / an invitation is accepted.
+      final choice = await FirebaseService.checkRoleChoice(
+        user.uid,
+        selectedRole!,
+      );
       if (!mounted) return;
       switch (choice.state) {
         case RoleChoiceState.saved:

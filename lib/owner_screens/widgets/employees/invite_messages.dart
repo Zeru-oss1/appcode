@@ -102,6 +102,16 @@ import '../../../services/firebase_service.dart';
         aboutPhone: true,
       );
     default:
+      // Only a real invitation id is "sent"; an unknown code never is.
+      if (RegExp(r'^[A-Z]+(_[A-Z]+)*$').hasMatch(result ?? '')) {
+        return (
+          text: t(
+            'ስህተት ተፈጥሯል፣ እባክዎ እንደገና ይሞክሩ',
+            'An error occurred, please try again',
+          ),
+          aboutPhone: false,
+        );
+      }
       return null;
   }
 }

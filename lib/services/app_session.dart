@@ -532,13 +532,12 @@ class AppSession {
 
   // ─── leaveRemovedBusiness ─────────────────────────────────────────────────
   /// O60: the owner removed this employee. Firebase session, PIN and local
-  /// rows stay; shop scope is dropped. The role stays 'employee' (see body).
+  /// rows stay; shop scope is dropped and the role becomes 'pending' so the
+  /// next screen (and next login) is role selection (owner 2026-11-07).
   static Future<void> leaveRemovedBusiness() async {
     scopeGeneration++;
     _stopPaymentListeners('leaveRemovedBusiness()');
-    // Owner 2026-11-07: stays an employee (one number = one role); the next
-    // screen is the invitation page, not role selection.
-    role = 'employee';
+    role = 'pending';
     businessId = '';
     businessName = '';
     try {

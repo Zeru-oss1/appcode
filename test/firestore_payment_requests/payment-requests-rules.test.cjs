@@ -320,11 +320,15 @@ async function seedR4({ employee3Owner = null, profile = true } = {}) {
   });
 }
 // Mirrors FirebaseService.acceptConnection: invitation + own profile + phone entry in one batch.
+// Owner 2026-11-07: an accept also claims an employee slot of the shop.
 function acceptBatch(db, invitation, ownerUid, { profile = true, profileOwner = ownerUid, status = 'accepted',
-  connId = invitation, role = 'employee', entry = true } = {}) {
+  connId = invitation, role = 'employee', entry = true, slot = 1,
+  business = ownerUid === 'otherOwner' ? 'other' : 'shop' } = {}) {
   const batch = writeBatch(db);
+  const claim = status === 'accepted' && slot > 0;
   batch.update(doc(db, `connections/${invitation}`), { employeeUid: 'employee3', employeeName: 'Abebe', status,
-    respondedAt: serverTimestamp() });
+    ...(claim ? { employeeSlot: slot } : {}), respondedAt: serverTimestamp() });
+  if (claim) batch.set(doc(db, `businesses/${business}/employeeSlots/${slot}`), { connectionId: invitation, createdAt: serverTimestamp() });
   if (profile) batch.update(doc(db, 'users/employee3'), { connectedOwnerUid: profileOwner,
     entitlementConnectionId: connId, role, updatedAt: serverTimestamp() });
   if (entry) batch.set(doc(db, `employeePhones/${phone3}`), { ownerUid, connectionId: invitation, updatedAt: serverTimestamp() });
@@ -706,18 +710,163 @@ test('R4 invite: an owner number is refused by the server even when counted', as
   await admin(d => deleteDoc(doc(d, `ownerPhones/${phone4}`)));
   await assertSucceeds(invite(db, 'owner', 'shop', 'i1', 1, phone4, { count: false }));
 });
-// Owner 2026-11-07: a removed employee stays an employee (one number = one role).
-const leaveAsEmployee = db => updateDoc(doc(db, 'users/employee3'), { connectedOwnerUid: deleteField(),
-  entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() });
-test('O60/R4: a removed employee leaves and stays an employee; then a new shop can be accepted', async () => {
+// ── R4 owner 2026-11-07: role final only after its step · employee limit at accept ──
+async function seedLimit({ premium = false } = {}) {
+  await admin(async db => {
+    await setDoc(doc(db, 'businesses/shop5'), { businessId: 'shop5', ownerId: 'owner5', businessName: 'Shop5',
+      ...(premium ? { subscriptionTier: 'premium' } : {}) });
+    for (const [n, p] of [[1, '+251961000001'], [2, '+251961000002'], [3, '+251961000003']]) {
+      await setDoc(doc(db, `users/emp${n}`), { role: 'pending', phoneNumber: p, fullName: 'E', createdAt: Timestamp.fromMillis(1) });
+      await setDoc(doc(db, `connections/inv${n}`), { status: 'pending', ownerUid: 'owner5', employeeUid: null,
+        employeePhoneNumber: p, ownerBusinessId: 'shop5', ownerPhoneNumber: '+251900000005' });
+    }
+  });
+}
+function acceptInto(n, slot) {
+  const p = `+25196100000${n}`;
+  const db = as(`emp${n}`, p);
+  const batch = writeBatch(db);
+  batch.update(doc(db, `connections/inv${n}`), { employeeUid: `emp${n}`, employeeName: 'E', status: 'accepted',
+    employeeSlot: slot, respondedAt: serverTimestamp() });
+  batch.update(doc(db, `users/emp${n}`), { connectedOwnerUid: 'owner5', entitlementConnectionId: `inv${n}`,
+    role: 'employee', updatedAt: serverTimestamp() });
+  batch.set(doc(db, `employeePhones/${p}`), { ownerUid: 'owner5', connectionId: `inv${n}`, updatedAt: serverTimestamp() });
+  batch.set(doc(db, `businesses/shop5/employeeSlots/${slot}`), { connectionId: `inv${n}`, createdAt: serverTimestamp() });
+  return batch.commit();
+}
+test('limit: a free shop accepts one employee; a second accept is refused on every slot', async () => {
+  await seedLimit();
+  await assertSucceeds(acceptInto(1, 1));
+  await assertFails(acceptInto(2, 1)); // slot held by a live employee
+  await assertFails(acceptInto(2, 2)); // beyond the free limit
+});
+test('limit: a premium shop accepts two; the third is refused', async () => {
+  await seedLimit({ premium: true });
+  await assertSucceeds(acceptInto(1, 1));
+  await assertSucceeds(acceptInto(2, 2));
+  await assertFails(acceptInto(3, 1));
+  await assertFails(acceptInto(3, 2));
+  await assertFails(acceptInto(3, 3));
+});
+test('limit: two employees accepting at the same time cannot both pass', async () => {
+  await seedLimit();
+  const results = await Promise.allSettled([acceptInto(1, 1), acceptInto(2, 1)]);
+  assert.strictEqual(results.filter(r => r.status === 'fulfilled').length, 1);
+});
+test('limit: an accept without a slot is refused; a removed employee frees the slot', async () => {
+  await seedLimit();
+  const p = '+251961000001';
+  const db = as('emp1', p);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'connections/inv1'), { employeeUid: 'emp1', employeeName: 'E', status: 'accepted', respondedAt: serverTimestamp() });
+  batch.update(doc(db, 'users/emp1'), { connectedOwnerUid: 'owner5', entitlementConnectionId: 'inv1', role: 'employee', updatedAt: serverTimestamp() });
+  batch.set(doc(db, `employeePhones/${p}`), { ownerUid: 'owner5', connectionId: 'inv1', updatedAt: serverTimestamp() });
+  await assertFails(batch.commit());
+  await assertSucceeds(acceptInto(1, 1));
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'removed' }));
+  await assertSucceeds(acceptInto(2, 1));
+});
+test('role: an owner without a shop may go back to role choice (mark removed in the same batch)', async () => {
+  const p = '+251962000001';
+  await admin(async d => {
+    await setDoc(doc(d, 'users/o9'), { role: 'owner', phoneNumber: p, fullName: 'O', createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, `ownerPhones/${p}`), { updatedAt: Timestamp.fromMillis(1) });
+  });
+  const db = as('o9', p);
+  await assertFails(deleteDoc(doc(db, `ownerPhones/${p}`))); // still an owner
+  await assertFails(updateDoc(doc(db, 'users/o9'), { role: 'pending', updatedAt: serverTimestamp() })); // mark left behind
+  const back = writeBatch(db);
+  back.update(doc(db, 'users/o9'), { role: 'pending', updatedAt: serverTimestamp() });
+  back.delete(doc(db, `ownerPhones/${p}`));
+  await assertSucceeds(back.commit());
+});
+test('role: an owner whose shop exists can never go back', async () => {
+  const p = '+251962000002';
+  await admin(async d => {
+    await setDoc(doc(d, 'users/o8'), { role: 'owner', phoneNumber: p, fullName: 'O', createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, `ownerPhones/${p}`), { updatedAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, 'owners/o8'), { businessId: 'shop8' });
+  });
+  const db = as('o8', p);
+  const back = writeBatch(db);
+  back.update(doc(db, 'users/o8'), { role: 'pending', updatedAt: serverTimestamp() });
+  back.delete(doc(db, `ownerPhones/${p}`));
+  await assertFails(back.commit());
+});
+test('role: an accepted employee cannot become owner, an owner cannot accept (one role, also when delayed)', async () => {
+  await seedLimit();
+  await assertSucceeds(acceptInto(1, 1));
+  const p = '+251961000001';
+  const emp = as('emp1', p);
+  const lock = writeBatch(emp);
+  lock.update(doc(emp, 'users/emp1'), { role: 'owner', updatedAt: serverTimestamp() });
+  lock.set(doc(emp, `ownerPhones/${p}`), { updatedAt: serverTimestamp() });
+  await assertFails(lock.commit());
+  // The other order: the owner step landed first, the delayed accept fails.
+  const p2 = '+251961000002';
+  const o = as('emp2', p2);
+  const ownerLock = writeBatch(o);
+  ownerLock.update(doc(o, 'users/emp2'), { role: 'owner', updatedAt: serverTimestamp() });
+  ownerLock.set(doc(o, `ownerPhones/${p2}`), { updatedAt: serverTimestamp() });
+  await assertSucceeds(ownerLock.commit());
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'removed' }));
+  await assertFails(acceptInto(2, 1));
+});
+test('R4: a removed employee leaves with no role (pending) and can choose again', async () => {
   await seedO106({ shopBStatus: 'removed' });
   const db = as('employee3', phone3);
-  await assertSucceeds(leaveAsEmployee(db));
+  await assertSucceeds(leave(db));
   const me = await assertSucceeds(getDoc(doc(db, 'users/employee3')));
-  assert.strictEqual(me.data().role, 'employee');
-  await assertSucceeds(acceptInvite3(db));
+  assert.strictEqual(me.data().role, 'pending');
 });
-test('O60/R4: an employee cannot clear a live shop pointer by staying an employee', async () => {
-  await seedO106();
-  await assertFails(leaveAsEmployee(as('employee3', phone3)));
+test('R4: the shop owner writes the phone entry of his own accepted employee only', async () => {
+  await seedLimit();
+  await assertSucceeds(acceptInto(1, 1));
+  await admin(d => deleteDoc(doc(d, 'employeePhones/+251961000001'))); // legacy: no entry
+  await admin(d => setDoc(doc(d, 'users/owner5'), { role: 'owner', phoneNumber: '+251900000005', createdAt: Timestamp.fromMillis(1) }));
+  const owner = as('owner5', null);
+  await assertFails(setDoc(doc(owner, 'employeePhones/+251961000002'), { ownerUid: 'owner5', connectionId: 'inv2', updatedAt: serverTimestamp() })); // pending
+  await assertFails(setDoc(doc(as('otherOwner', null), 'employeePhones/+251961000001'), { ownerUid: 'otherOwner', connectionId: 'inv1', updatedAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(owner, 'employeePhones/+251961000001'), { ownerUid: 'owner5', connectionId: 'inv1', updatedAt: serverTimestamp() }));
+});
+// ── Review 2026-11-07: shop + pointer atomic · legacy employees hold a slot ──
+function newShop(db, uid, shopId, { pointer = true, pointTo = shopId } = {}) {
+  const batch = writeBatch(db);
+  batch.set(doc(db, `businesses/${shopId}`), { businessId: shopId, ownerId: uid, businessName: 'New', isPremium: false,
+    todayEventCount: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (pointer) batch.set(doc(db, `owners/${uid}`), { businessId: pointTo, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  return batch.commit();
+}
+test('shop: created only by a final owner, together with its owner pointer', async () => {
+  const p = '+251963000001';
+  await admin(d => setDoc(doc(d, 'users/o7'), { role: 'pending', phoneNumber: p, fullName: 'O', createdAt: Timestamp.fromMillis(1) }));
+  const db = as('o7', p);
+  await assertFails(newShop(db, 'o7', 'shop7')); // role not final (released / delayed write)
+  await admin(d => updateDoc(doc(d, 'users/o7'), { role: 'owner' }));
+  await assertFails(newShop(db, 'o7', 'shop7', { pointer: false })); // shop without pointer
+  await assertFails(newShop(db, 'o7', 'shop7', { pointTo: 'elsewhere' }));
+  await assertSucceeds(newShop(db, 'o7', 'shop7'));
+  await assertFails(newShop(db, 'o7', 'shop7b')); // second shop: the pointer names a live shop
+});
+test('shop: an employee can never create a shop', async () => {
+  await seedLimit();
+  await assertSucceeds(acceptInto(1, 1));
+  await assertFails(newShop(as('emp1', '+251961000001'), 'emp1', 'shopE'));
+});
+test('limit: a legacy employee (no slot) is given one by his owner; then the free shop is full', async () => {
+  await seedLimit();
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'accepted', employeeUid: 'emp1' })); // legacy accept
+  const owner = as('owner5', null);
+  const claim = (db, slot, connectionId = 'inv1', business = 'shop5') => setDoc(doc(db, `businesses/${business}/employeeSlots/${slot}`),
+    { connectionId, createdAt: serverTimestamp() });
+  await assertFails(claim(owner, 1, 'inv2')); // pending invitation
+  await assertFails(claim(as('otherOwner', null), 1)); // not his employee
+  await assertFails(claim(owner, 2)); // beyond the free plan
+  await assertFails(claim(owner, 'x'));
+  await assertSucceeds(claim(owner, 1));
+  await assertFails(claim(owner, 1)); // held (repeat after reinstall)
+  await assertFails(acceptInto(2, 1)); // the shop is full now
+  await assertFails(acceptInto(2, 2));
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'removed' }));
+  await assertSucceeds(acceptInto(2, 1)); // removing him frees the slot
 });
