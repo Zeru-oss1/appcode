@@ -159,15 +159,24 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       AppSession.fullName = profile['fullName'] ?? '';
       AppSession.phoneNumber = widget.phoneNumber;
       AppSession.authUid = user.uid;
+      // Review 2026-11-07: shop values belong to one role; an employee
+      // never takes the profile's (old owner) shop name.
+      final keepLocalShop =
+          sameAccount && AppSession.role == (profile['role'] ?? '');
       AppSession.role = profile['role'] ?? '';
-      AppSession.businessId = ProfileFields.businessId(
-        profile,
-        fallback: sameAccount ? AppSession.businessId : '',
-      );
-      AppSession.businessName = ProfileFields.nonEmptyOr(
-        profile['businessName'],
-        sameAccount ? AppSession.businessName : '',
-      );
+      final isOwner = AppSession.role == 'owner';
+      AppSession.businessId = isOwner
+          ? ProfileFields.businessId(
+              profile,
+              fallback: keepLocalShop ? AppSession.businessId : '',
+            )
+          : (keepLocalShop ? AppSession.businessId : '');
+      AppSession.businessName = isOwner
+          ? ProfileFields.nonEmptyOr(
+              profile['businessName'],
+              keepLocalShop ? AppSession.businessName : '',
+            )
+          : (keepLocalShop ? AppSession.businessName : '');
       AppSession.employeeName = profile['employeeName'] ?? '';
 
       await AppSession.save();

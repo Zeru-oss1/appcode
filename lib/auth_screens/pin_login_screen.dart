@@ -10,7 +10,9 @@ import '../services/pin_security_service.dart';
 import '../services/global_error_handler.dart';
 import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
+import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_main_screen.dart';
+import '../employee_screens/employee_connection/employee_connection_page.dart';
 import 'role_selection_page.dart';
 import 'login/login_page.dart';
 
@@ -31,6 +33,14 @@ class PinLoginScreen extends StatefulWidget {
   final String fullName;
   final String phoneNumber;
 
+  /// Start-up found an employee with no shop (main.dart): after the PIN go
+  /// straight to the invitation page, not to an empty employee dashboard.
+  final bool openEmployeeConnection;
+
+  /// Start-up found an owner with no shop yet (main.dart): after the PIN go
+  /// to the shop setup page (no capture scope exists before the shop).
+  final bool openOwnerSetup;
+
   const PinLoginScreen({
     super.key,
     required this.language,
@@ -38,6 +48,8 @@ class PinLoginScreen extends StatefulWidget {
     this.onForgotPin,
     this.fullName = '',
     this.phoneNumber = '',
+    this.openEmployeeConnection = false,
+    this.openOwnerSetup = false,
   });
 
   @override
@@ -112,7 +124,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // G1 / RDP-30: owner capture resumes only with a uid-bound native scope.
       // After app-lock this is an idempotent local re-bind; after a full
       // sign-out + OTP it re-binds (recovering businessId once if needed).
-      if (AppSession.role == 'owner') {
+      if (AppSession.role == 'owner' && !widget.openOwnerSetup) {
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
         if (!bound) {
@@ -141,8 +153,9 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // If 403/deactivated → show dialog and redirect
       final currentUser = FirebaseAuth.instance.currentUser;
       if (currentUser != null) {
-        // Fire-and-forget (no await)
-        _performBackgroundValidation(currentUser.uid);
+        // Fire-and-forget (no await). The root navigator outlives this
+        // screen (removed by the navigation above).
+        _performBackgroundValidation(currentUser.uid, Navigator.of(context));
         // O14: a PIN change not proven on the server is settled now (no
         // cost unless one is pending; never throws).
         unawaited(PinSecurityService.reconcileWithLocalPin(pin));
@@ -224,7 +237,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
 
   /// Background validation (runs after navigation)
   /// NON-BLOCKING: Allows offline usage, only acts on critical errors
-  void _performBackgroundValidation(String uid) async {
+  void _performBackgroundValidation(String uid, NavigatorState navigator) async {
     try {
       debugPrint('🔄 [PIN] Background validation started (non-blocking)');
 
@@ -232,9 +245,18 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         uid,
       );
 
-      if (validation.requiresAction && mounted) {
+      // A role conflict is handled through the root navigator: this screen
+      // is already gone after navigation, so `mounted` never let it run.
+      // Other results keep their earlier gate (unchanged behaviour).
+      final roleConflict = validation.affectedUser == 'role';
+      if (validation.requiresAction &&
+          (roleConflict ? navigator.mounted : mounted) &&
+          FirebaseAuth.instance.currentUser?.uid == uid) {
         // User already on main screen - show dialog before redirecting
-        await GlobalErrorHandler.handleValidationResult(context, validation);
+        await GlobalErrorHandler.handleValidationResult(
+          roleConflict ? navigator.context : context,
+          validation,
+        );
       } else if (validation.hasChanges) {
         debugPrint('✅ [PIN] Local cache updated silently');
       }
@@ -252,7 +274,22 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     final role = AppSession.role;
     debugPrint('[PinLoginScreen._navigateAfterLogin] role="$role"');
 
-    if (role == 'owner') {
+    if (role == 'owner' && widget.openOwnerSetup) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => OwnerDashboardPage(
+            language: AppSession.language.isEmpty
+                ? 'English'
+                : AppSession.language,
+            ownerName: AppSession.fullName.isEmpty
+                ? 'Owner'
+                : AppSession.fullName,
+            businessName: AppSession.businessName,
+          ),
+        ),
+        (route) => false,
+      );
+    } else if (role == 'owner') {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
           builder: (_) => OwnerMainScreen(
@@ -263,6 +300,19 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
             ownerName: AppSession.fullName.isNotEmpty
                 ? AppSession.fullName
                 : 'ባለቤት',
+          ),
+        ),
+        (route) => false,
+      );
+    } else if (role == 'employee' && widget.openEmployeeConnection) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => EmployeeConnectionPage(
+            language: AppSession.language,
+            employeeName: AppSession.fullName.isNotEmpty
+                ? AppSession.fullName
+                : AppSession.employeeName,
+            employeePhone: AppSession.phoneNumber,
           ),
         ),
         (route) => false,

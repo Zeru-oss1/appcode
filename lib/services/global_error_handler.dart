@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'app_session.dart';
 import 'profile_fields.dart';
+import 'firebase_service.dart';
 import '../auth_screens/role_selection_page.dart';
 import '../auth_screens/login/login_page.dart';
 
@@ -368,11 +369,47 @@ class GlobalErrorHandler {
         );
       }
 
+      // Owner 2026-11-07: this phone runs one role, the server holds the
+      // other (e.g. an old role page ignored a refused write). Never switch
+      // silently: the session ends with an explanation (handled below).
+      final serverRole = serverData['role'] as String?;
+      final conflict = ProfileFields.roleConflict(AppSession.role, serverRole);
+      // Only a server answer may end the session; a cached copy changes
+      // nothing (no silent switch either).
+      if (conflict != null && userDoc.metadata.isFromCache) {
+        return ValidationResult(isValid: true, requiresAction: false);
+      }
+      if (conflict != null) {
+        debugPrint('❌ [MANDATORY] Role conflict: server=$conflict');
+        return ValidationResult(
+          isValid: false,
+          reason: 'ROLE_CONFLICT',
+          requiresAction: true,
+          affectedUser: 'role',
+          serverRole: conflict,
+        );
+      }
+      // An owner whose role save never reached the server ('pending'):
+      // pending -> owner is the same write the role page makes.
+      var profile = serverData;
+      if (AppSession.role == 'owner' && serverRole == 'pending') {
+        if (!await FirebaseService.restoreOwnerRole(userId)) {
+          // Not repaired (offline / refused): change nothing now rather than
+          // turn this owner session into 'pending' underneath its screens.
+          return ValidationResult(isValid: true, requiresAction: false);
+        }
+        profile = {...serverData, 'role': 'owner'};
+      }
+      if (generation != AppSession.scopeGeneration ||
+          FirebaseAuth.instance.currentUser?.uid != userId) {
+        return ValidationResult(isValid: true, requiresAction: false);
+      }
+
       // O13: owners hold `primaryBusinessId` (createOwnerBusiness); the old
       // `businessId` read was always empty and wiped the owner's shop. An
       // employee's shop lives on the accepted invitation, never here.
       final merged = ProfileFields.mergeServerProfile(
-        serverData,
+        profile,
         localRole: AppSession.role,
         localBusinessId: AppSession.businessId,
         localBusinessName: AppSession.businessName,
@@ -436,6 +473,36 @@ class GlobalErrorHandler {
     }
   }
 
+  /// Owner 2026-11-07: one phone number = one role, said in plain words.
+  static Future<void> showRoleTakenDialog(
+    BuildContext context,
+    String serverRole, {
+    bool signOutFailed = false,
+    bool justSignedIn = false,
+  }) {
+    final am = AppSession.language == 'አማርኛ';
+    final asOwner = serverRole == 'owner';
+    final body = am
+        ? (asOwner
+              ? 'ይህ ስልክ ቁጥር በባለቤትነት ተመዝግቧል። በህጉ መሰረት አንድ ስልክ ቁጥር አንድ ሚና ብቻ ነው፤ ስለዚህ በዚህ ቁጥር ሰራተኛ መሆን አይችሉም። በዚህ ቁጥር እንደ ባለቤት ይቀጥላሉ፤ ሰራተኛ ለመሆን ሌላ ስልክ ቁጥር ይጠቀሙ።'
+              : 'ይህ ስልክ ቁጥር በሰራተኛነት ተመዝግቧል። በህጉ መሰረት አንድ ስልክ ቁጥር አንድ ሚና ብቻ ነው፤ ስለዚህ በዚህ ቁጥር ባለቤት መሆን አይችሉም። በዚህ ቁጥር እንደ ሰራተኛ ይቀጥላሉ፤ ሱቅ ለመክፈት ሌላ ስልክ ቁጥር ይጠቀሙ።')
+        : (asOwner
+              ? 'This phone number is registered as an owner. One number has one role only, so it cannot be an employee. You continue as the owner; use another number to work as an employee.'
+              : 'This phone number is registered as an employee. One number has one role only, so it cannot be an owner. You continue as an employee; use another number to run a shop.');
+    final extra = justSignedIn
+        ? ''
+        : signOutFailed
+        ? (am
+              ? '\n\nመውጣት አልተቻለም፤ ኢንተርኔት አረጋግጠው አፑን እንደገና ይክፈቱ።'
+              : '\n\nSign-out failed; check the internet and open the app again.')
+        : (am ? '\n\nእባክዎ እንደገና ይግቡ።' : '\n\nPlease sign in again.');
+    return _showErrorDialog(
+      context,
+      am ? 'የመለያው ሚና አይዛመድም' : 'Account role does not match',
+      body + extra,
+    );
+  }
+
   /// Handle validation result after PIN login
   /// Shows clear UI explanation before redirecting (Rule 15: Explicit Error States)
   static Future<void> handleValidationResult(
@@ -496,8 +563,50 @@ class GlobalErrorHandler {
 
         if (!context.mounted) return;
         _navigateToRoleSelection(context, savedName, savedPhone);
+      } else if (validation.affectedUser == 'role') {
+        await _endRoleConflict(context, validation.serverRole ?? '');
       }
     }
+  }
+}
+
+bool _roleConflictRunning = false;
+
+/// Owner 2026-11-07: this phone ran a role the server does not hold. Sign
+/// out FIRST (stops owner capture, G1), then explain, then login. Only after
+/// a real sign-out is the server role kept locally for the next PIN login.
+Future<void> _endRoleConflict(BuildContext context, String serverRole) async {
+  if (_roleConflictRunning) return; // overlapping validations
+  _roleConflictRunning = true;
+  try {
+    final result = await AppSession.signOutFully();
+    if (!result.firebaseSignedOut) {
+      // Nothing changed; the next validation tries again.
+      if (!context.mounted) return;
+      await GlobalErrorHandler.showRoleTakenDialog(
+        context,
+        serverRole,
+        signOutFailed: true,
+      );
+      return;
+    }
+    // The other role's shop must not carry over (it showed the owner's own
+    // shop as "connected" on the employee screen).
+    AppSession.role = serverRole;
+    AppSession.businessId = '';
+    AppSession.businessName = '';
+    await AppSession.save();
+    if (!context.mounted) return;
+    await GlobalErrorHandler.showRoleTakenDialog(context, serverRole);
+    if (!context.mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (route) => false,
+    );
+  } catch (e) {
+    debugPrint('[VALIDATION] role conflict handling failed: ${e.runtimeType}');
+  } finally {
+    _roleConflictRunning = false;
   }
 }
 
@@ -507,7 +616,8 @@ class ValidationResult {
   final String? reason;
   final bool requiresAction;
   final bool hasChanges;
-  final String? affectedUser; // 'self', 'owner', 'unknown'
+  final String? affectedUser; // 'self', 'owner', 'role', 'unknown'
+  final String? serverRole; // with affectedUser 'role'
 
   ValidationResult({
     required this.isValid,
@@ -515,5 +625,6 @@ class ValidationResult {
     required this.requiresAction,
     this.hasChanges = false,
     this.affectedUser,
+    this.serverRole,
   });
 }

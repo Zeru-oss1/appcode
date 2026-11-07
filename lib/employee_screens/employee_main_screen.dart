@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../auth_screens/role_selection_page.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/firebase_service.dart';
@@ -43,6 +42,9 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
 
   // O60: from the accepted invitation; never placeholder names.
   late String _shopName;
+  // Phone test 2026-11-07: with no known shop the bar said "Connected with
+  // <placeholder>" until the check moved on — only say it once confirmed.
+  bool _shopConfirmed = AppSession.businessName.isNotEmpty;
   String _ownerName = '';
   String _ownerPhone = '';
   bool _leaving = false;
@@ -102,6 +104,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     switch (check.state) {
       case EmployeeConnectionState.connected:
         setState(() {
+          _shopConfirmed = true;
           if (check.ownerBusinessName.isNotEmpty) {
             _shopName = check.ownerBusinessName;
           }
@@ -227,14 +230,15 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     }
     await AppSession.leaveRemovedBusiness();
     if (!mounted) return true;
+    // Still an employee: wait for a new invitation (was role selection).
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (_) => RoleSelectionPage(
+        builder: (_) => EmployeeConnectionPage(
           language: _currentLanguage,
-          fullName: AppSession.fullName.isNotEmpty
+          employeeName: AppSession.fullName.isNotEmpty
               ? AppSession.fullName
               : widget.employeeName,
-          phoneNumber: AppSession.phoneNumber.isNotEmpty
+          employeePhone: AppSession.phoneNumber.isNotEmpty
               ? AppSession.phoneNumber
               : widget.employeePhone,
         ),
@@ -428,11 +432,13 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          _isOnline
-                              ? (isAmharic
+                          !_isOnline
+                              ? (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...')
+                              : !_shopConfirmed
+                              ? (isAmharic ? 'በማረጋገጥ ላይ...' : 'Checking...')
+                              : (isAmharic
                                     ? 'ከ$_shopName ጋር ተገናኝቷል'
-                                    : 'Connected with $_shopName')
-                              : (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...'),
+                                    : 'Connected with $_shopName'),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontSize: 12,

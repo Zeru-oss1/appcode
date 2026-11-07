@@ -678,3 +678,46 @@ test('R4 owner numbers: written only by that owner phone; read by another owner 
   await assertFails(deleteDoc(doc(mine, `ownerPhones/${ownerPhone}`)));
   await assertFails(getDoc(doc(as('employee', phone), `ownerPhones/${ownerPhone}`)));
 });
+
+// ── R4 phone test 2026-11-07: one number = one role; owner numbers are never invited ──
+test('R4 owner numbers: the role page marks a new owner in the same batch; not before', async () => {
+  const p = '+251966666666';
+  await admin(d => setDoc(doc(d, 'users/newOwner'), { role: 'pending', phoneNumber: p, fullName: 'Abebe', createdAt: Timestamp.fromMillis(1) }));
+  const db = as('newOwner', p);
+  await assertFails(setDoc(doc(db, `ownerPhones/${p}`), { updatedAt: serverTimestamp() })); // still pending
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users/newOwner'), { role: 'owner', updatedAt: serverTimestamp() });
+  batch.set(doc(db, `ownerPhones/${p}`), { updatedAt: serverTimestamp() });
+  await assertSucceeds(batch.commit());
+  // An employee profile cannot mark its number, alone or by switching role.
+  await admin(d => setDoc(doc(d, 'users/emp9'), { role: 'employee', phoneNumber: '+251988888881', fullName: 'Kebede', createdAt: Timestamp.fromMillis(1) }));
+  const emp = as('emp9', '+251988888881');
+  await assertFails(setDoc(doc(emp, 'ownerPhones/+251988888881'), { updatedAt: serverTimestamp() }));
+  const b2 = writeBatch(emp);
+  b2.update(doc(emp, 'users/emp9'), { role: 'owner', updatedAt: serverTimestamp() });
+  b2.set(doc(emp, 'ownerPhones/+251988888881'), { updatedAt: serverTimestamp() });
+  await assertFails(b2.commit());
+});
+test('R4 invite: an owner number is refused by the server even when counted', async () => {
+  await seedOwners();
+  await admin(d => setDoc(doc(d, `ownerPhones/${phone4}`), { updatedAt: Timestamp.fromMillis(1) }));
+  const db = as('owner', null);
+  await assertFails(invite(db, 'owner', 'shop', 'i1', 1));
+  await admin(d => deleteDoc(doc(d, `ownerPhones/${phone4}`)));
+  await assertSucceeds(invite(db, 'owner', 'shop', 'i1', 1, phone4, { count: false }));
+});
+// Owner 2026-11-07: a removed employee stays an employee (one number = one role).
+const leaveAsEmployee = db => updateDoc(doc(db, 'users/employee3'), { connectedOwnerUid: deleteField(),
+  entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() });
+test('O60/R4: a removed employee leaves and stays an employee; then a new shop can be accepted', async () => {
+  await seedO106({ shopBStatus: 'removed' });
+  const db = as('employee3', phone3);
+  await assertSucceeds(leaveAsEmployee(db));
+  const me = await assertSucceeds(getDoc(doc(db, 'users/employee3')));
+  assert.strictEqual(me.data().role, 'employee');
+  await assertSucceeds(acceptInvite3(db));
+});
+test('O60/R4: an employee cannot clear a live shop pointer by staying an employee', async () => {
+  await seedO106();
+  await assertFails(leaveAsEmployee(as('employee3', phone3)));
+});

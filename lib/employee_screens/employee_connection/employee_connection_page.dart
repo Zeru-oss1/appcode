@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../employee_main_screen.dart';
 import '../../services/app_session.dart';
 import '../../services/firebase_service.dart';
 import '../../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
+import '../../auth_screens/login/login_page.dart';
 import 'connection_top_bar.dart';
 import 'waiting_invitation_view.dart';
 import 'invitation_found_view.dart';
@@ -49,6 +49,8 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
   StreamSubscription<List<Map<String, dynamic>>>? _connectionSubscription;
   Map<String, dynamic>? _currentInvitation;
   bool _isProcessing = false;
+  // Decline shows its own spinner; it used to light up "Connecting…".
+  bool _declining = false;
   // O108: invitation whose accept was sent but not confirmed (weak network).
   String? _unconfirmedAcceptId;
   // R4: all open invitations (up to 3); one is shown at a time.
@@ -240,7 +242,10 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
   void _handleDeclineConfirmed() async {
     if (_isProcessing || _currentInvitation == null) return;
 
-    setState(() => _isProcessing = true);
+    setState(() {
+      _isProcessing = true;
+      _declining = true;
+    });
 
     final declinedId = _currentInvitation!['id'] as String;
     final answer = await FirebaseService.rejectConnection(declinedId);
@@ -251,11 +256,43 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
     // show the next open invitation, if any.
     if (answer == InviteAnswer.done || answer == InviteAnswer.invitationGone) {
       _isProcessing = false;
+      _declining = false;
       _showNextInvitation(skipId: declinedId);
       return;
     }
     _showError(_answerMessage(answer, accepting: false));
-    setState(() => _isProcessing = false);
+    setState(() {
+      _isProcessing = false;
+      _declining = false;
+    });
+  }
+
+  /// Phone test 2026-11-07: back here closed the app and the next start
+  /// came straight back — no way out. Back now offers a full sign-out.
+  Future<void> _offerSignOut(bool isAmharic) async {
+    final yes = await showExitConfirmDialog(
+      context: context,
+      title: isAmharic
+          ? 'ከአካውንቱ ወጥተው ወደ መግቢያ ገጽ መመለስ ይፈልጋሉ?'
+          : 'Sign out and go back to the login page?',
+      yesLabel: isAmharic ? 'አዎ፣ ውጣ' : 'Yes, sign out',
+      noLabel: isAmharic ? 'አይ' : 'No',
+    );
+    if (!yes || !mounted || _isProcessing) return;
+    final result = await AppSession.signOutFully();
+    if (!mounted) return;
+    if (!result.firebaseSignedOut) {
+      _showError(
+        isAmharic
+            ? 'መውጣት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Could not sign out. Please try again.',
+      );
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (route) => false,
+    );
   }
 
   void _handlePermissionContinue() {
@@ -358,13 +395,7 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
           return;
         }
 
-        final shouldExit = await showExitConfirmDialog(
-          context: context,
-          title: isAmharic ? 'መውጣት ይፈልጋሉ?' : 'Do you want to exit?',
-          yesLabel: isAmharic ? 'አዎ' : 'Yes',
-          noLabel: isAmharic ? 'አይ' : 'No',
-        );
-        if (shouldExit) SystemNavigator.pop();
+        await _offerSignOut(isAmharic);
       },
       child: _buildScaffold(isAmharic),
     );
@@ -447,8 +478,8 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
           ownerName: _currentInvitation!['ownerName'] ?? '',
           ownerPhone: _currentInvitation!['ownerPhoneNumber'] ?? '',
           invitationTime: _getInvitationTimeAgo(),
-          isConnecting:
-              _screenState == _ScreenState.connecting || _isProcessing,
+          isConnecting: _screenState == _ScreenState.connecting,
+          isDeclining: _declining,
           onConnect: _handleConnect,
           onDeclineConfirmed: _handleDeclineConfirmed,
         );

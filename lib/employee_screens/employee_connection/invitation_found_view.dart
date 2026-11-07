@@ -9,6 +9,7 @@ class InvitationFoundView extends StatefulWidget {
   final String ownerPhone;
   final String invitationTime;
   final bool isConnecting;
+  final bool isDeclining;
   final VoidCallback onConnect;
   final VoidCallback onDeclineConfirmed;
 
@@ -20,6 +21,7 @@ class InvitationFoundView extends StatefulWidget {
     required this.ownerPhone,
     required this.invitationTime,
     required this.isConnecting,
+    this.isDeclining = false,
     required this.onConnect,
     required this.onDeclineConfirmed,
   });
@@ -184,7 +186,9 @@ class _InvitationFoundViewState extends State<InvitationFoundView> {
               width: double.infinity,
               height: 52,
               child: ElevatedButton(
-                onPressed: widget.isConnecting ? null : widget.onConnect,
+                onPressed: widget.isConnecting || widget.isDeclining
+                    ? null
+                    : widget.onConnect,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: InvitationFoundView.primaryColor,
                   disabledBackgroundColor: InvitationFoundView.primaryColor
@@ -230,7 +234,9 @@ class _InvitationFoundViewState extends State<InvitationFoundView> {
               width: double.infinity,
               height: 52,
               child: OutlinedButton(
-                onPressed: widget.isConnecting ? null : _showDeclineSheet,
+                onPressed: widget.isConnecting || widget.isDeclining
+                    ? null
+                    : _showDeclineSheet,
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(
                     color: InvitationFoundView.borderColor,
@@ -239,13 +245,34 @@ class _InvitationFoundViewState extends State<InvitationFoundView> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                child: Text(
-                  widget.isAmharic ? '❌ የተሳሳተ ነው' : '❌ This isn\'t me',
-                  style: const TextStyle(
-                    color: InvitationFoundView.secondaryText,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                child: widget.isDeclining
+                    ? Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            widget.isAmharic
+                                ? 'ውድቅ በማድረግ ላይ...'
+                                : 'Declining...',
+                            style: const TextStyle(
+                              color: InvitationFoundView.secondaryText,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        widget.isAmharic ? '❌ የተሳሳተ ነው' : '❌ This isn\'t me',
+                        style: const TextStyle(
+                          color: InvitationFoundView.secondaryText,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
               ),
             ),
           ],

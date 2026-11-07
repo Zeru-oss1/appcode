@@ -29,7 +29,7 @@
 ## 📏 ID and row rules
 
 1. **An ID never changes, is never deleted, is never merged.**
-2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-11-05** the highest used is `O111` (in `SIDE_TASKS.md`), so the next free is **`O112`**, then `O113` …. An existing number is never reused.
+2. A new issue → **the next free number**, in one sequence **shared** by `SIDE_TASKS`/`QUICK_TASKS`. Find it by scanning the highest number used in **both** files — never trust a number written in this rule. As of **2026-11-05** the highest used is `O113` (in `SIDE_TASKS.md`), so the next free is **`O114`**, then `O115` …. An existing number is never reused.
 3. ☑ happens **only after the owner's phone test**, **with a commit hash**. A finished item moves to **✅ Completed** — it is not deleted.
 4. ⚠️ `S1`/`S2` are **not the same** as `S1-1`…`S2-10` (Stage 1/2) in [`AUDIT_FINDINGS.md`](../AUDIT_FINDINGS.md).
 

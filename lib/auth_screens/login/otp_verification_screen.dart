@@ -6,6 +6,8 @@ import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/app_session.dart';
+import '../../services/global_error_handler.dart';
+import '../../services/profile_fields.dart';
 import '../profile_setup_screen.dart';
 import '../pin_login_screen.dart';
 import 'existing_user_pin_screen.dart';
@@ -241,6 +243,26 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
           debugPrint(
             '✅ [OTP] Same trusted device - local PIN unlock (no recovery)',
           );
+
+          // Owner 2026-11-07: the server role decides, before the PIN
+          // screen routes by the local one (a stale local role opened the
+          // other role's screens). The other role's shop never carries over.
+          final serverRole = ProfileFields.roleConflict(
+            AppSession.role,
+            profile['role'] as String?,
+          );
+          if (serverRole != null) {
+            AppSession.role = serverRole;
+            AppSession.businessId = '';
+            AppSession.businessName = '';
+            await AppSession.save();
+            if (!mounted) return;
+            await GlobalErrorHandler.showRoleTakenDialog(
+              context,
+              serverRole,
+              justSignedIn: true,
+            );
+          }
 
           if (!mounted) return;
 

@@ -69,72 +69,148 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
       return;
     }
 
+    final am = widget.language == 'አማርኛ';
+    final user = FirebaseService.currentUser;
+    if (user == null) {
+      _showSnack(am ? 'እባክዎ እንደገና ይግቡ' : 'Please sign in again');
+      return;
+    }
     setState(() => _saving = true);
     try {
-      // Update role in Firestore
-      final user = FirebaseService.currentUser;
-      if (user != null) {
-        // Was unchecked: a failed save left the server profile 'pending'
-        // while this phone ran as an owner, so the rules refused owner-only
-        // writes later (e.g. the employee lookup). Stay here and retry.
-        final saved = await FirebaseService.updateUserProfile(
-          userId: user.uid,
-          updates: {'role': selectedRole!},
-        );
-        if (!saved) throw StateError('role not saved');
-      }
-
-      // Save to AppSession (local storage)
-      AppSession.role = selectedRole!;
-      AppSession.fullName = widget.fullName;
-      AppSession.phoneNumber = widget.phoneNumber;
-      AppSession.language = widget.language;
-      // ✅ authUid is already set in ProfileSetupScreen, preserve it here
-      await AppSession.save();
-
+      final choice = await FirebaseService.chooseRole(user.uid, selectedRole!);
       if (!mounted) return;
-
-      if (selectedRole == 'owner') {
-        // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => OwnerDashboardPage(
-              language: widget.language,
-              ownerName: widget.fullName,
-            ),
-          ),
-        );
-      } else if (selectedRole == 'employee') {
-        // FLOW A employee: EmployeeConnectionPage is MANDATORY.
-        // It is the only place businessName is discovered (via mock/Firestore invitation).
-        // Never skip this page in FLOW A.
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => EmployeeConnectionPage(
-              language: widget.language,
-              employeeName: widget.fullName,
-              employeePhone: widget.phoneNumber,
-            ),
-          ),
-        );
+      switch (choice.state) {
+        case RoleChoiceState.saved:
+          await _continueAs(selectedRole!);
+        case RoleChoiceState.otherRole:
+          // One number = one role (owner 2026-11-07): the server role stays.
+          final next = await _askRoleTaken(choice.serverRole, am);
+          if (!mounted) return;
+          if (next == 'continue') {
+            setState(() => selectedRole = choice.serverRole);
+            await _continueAs(choice.serverRole);
+          } else if (next == 'signOut') {
+            await _signOutToLogin(am);
+          }
+        case RoleChoiceState.network:
+          _showSnack(
+            am
+                ? 'ኢንተርኔት ደካማ ነው ወይም የለም። እባክዎ ኔትዎርክዎን አስተካክለው እንደገና ይሞክሩ።'
+                : 'Weak or no internet. Please check your network and try again.',
+          );
+        case RoleChoiceState.refused:
+          _showSnack(
+            am
+                ? 'ሚናውን ማስቀመጥ አልተቻለም (ኮድ ${choice.code})። እባክዎ ይህን ኮድ ለድጋፍ ይንገሩ።'
+                : 'The role could not be saved (code ${choice.code}). Please tell support this code.',
+          );
       }
     } catch (e) {
+      debugPrint('[RoleSelection] continue failed: ${e.runtimeType}');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.language == 'አማርኛ'
-                ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
-                : 'Error occurred, please try again!',
-          ),
-          backgroundColor: AppColors.error,
-        ),
+      _showSnack(
+        am
+            ? 'ስህተት አጋጥሟል፣ እባክዎ እንደገና ይሞክሩ!'
+            : 'Error occurred, please try again!',
       );
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _showSnack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), backgroundColor: AppColors.error),
+    );
+  }
+
+  /// The role is saved on the server; keep it locally and open its flow.
+  Future<void> _continueAs(String role) async {
+    AppSession.role = role;
+    AppSession.fullName = widget.fullName;
+    AppSession.phoneNumber = widget.phoneNumber;
+    AppSession.language = widget.language;
+    // ✅ authUid is already set in ProfileSetupScreen, preserve it here
+    await AppSession.save();
+    if (!mounted) return;
+    if (role == 'owner') {
+      // FLOW A owner: OwnerDashboardPage collects businessName then saves it.
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OwnerDashboardPage(
+            language: widget.language,
+            ownerName: widget.fullName,
+          ),
+        ),
+      );
+    } else if (role == 'employee') {
+      // FLOW A employee: EmployeeConnectionPage is MANDATORY.
+      // It is the only place businessName is discovered (via Firestore invitation).
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EmployeeConnectionPage(
+            language: widget.language,
+            employeeName: widget.fullName,
+            employeePhone: widget.phoneNumber,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// 'continue' (as the server role) · 'signOut' · null (stay here).
+  Future<String?> _askRoleTaken(String serverRole, bool am) {
+    final asOwner = serverRole == 'owner';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(am ? 'ይህ ቁጥር ሚና አለው' : 'This number already has a role'),
+        content: Text(
+          am
+              ? (asOwner
+                    ? 'ይህ ስልክ ቁጥር በባለቤትነት ተመዝግቧል። በህጉ መሰረት አንድ ስልክ ቁጥር አንድ ሚና ብቻ ነው፤ ሰራተኛ መሆን አይችሉም። ሰራተኛ ለመሆን ሌላ ስልክ ቁጥር ይጠቀሙ።'
+                    : 'ይህ ስልክ ቁጥር በሰራተኛነት ተመዝግቧል። በህጉ መሰረት አንድ ስልክ ቁጥር አንድ ሚና ብቻ ነው፤ ባለቤት መሆን አይችሉም። ሱቅ ለመክፈት ሌላ ስልክ ቁጥር ይጠቀሙ።')
+              : (asOwner
+                    ? 'This phone number is registered as an owner. One number has one role only, so it cannot be an employee. Use another number to work as an employee.'
+                    : 'This phone number is registered as an employee. One number has one role only, so it cannot be an owner. Use another number to run a shop.'),
+          style: const TextStyle(height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('signOut'),
+            child: Text(am ? 'ከአካውንቱ ውጣ' : 'Sign out'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop('continue'),
+            child: Text(
+              am
+                  ? (asOwner ? 'እንደ ባለቤት ቀጥል' : 'እንደ ሰራተኛ ቀጥል')
+                  : (asOwner ? 'Continue as owner' : 'Continue as employee'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _signOutToLogin(bool am) async {
+    final result = await AppSession.signOutFully();
+    if (!mounted) return;
+    if (!result.firebaseSignedOut) {
+      _showSnack(
+        am
+            ? 'መውጣት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Could not sign out. Please try again.',
+      );
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (route) => false,
+    );
   }
 
   Widget _buildRoleCard({

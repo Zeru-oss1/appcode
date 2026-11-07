@@ -34,6 +34,16 @@ class ProfileFields {
   /// - Missing server role keeps the local role.
   /// - Shop fields follow the server only for an owner. An employee's shop
   ///   lives on the accepted invitation; a pending user has no shop.
+  /// Owner 2026-11-07: one number = one role. Returns the server role when
+  /// this phone runs a final role (owner/employee) the server does not hold,
+  /// else null. Such a session must be ended, never switched silently.
+  static String? roleConflict(String localRole, String? serverRole) {
+    const finalRoles = {'owner', 'employee'};
+    if (!finalRoles.contains(localRole)) return null;
+    if (serverRole == null || !finalRoles.contains(serverRole)) return null;
+    return serverRole == localRole ? null : serverRole;
+  }
+
   static ServerProfileMerge mergeServerProfile(
     Map<String, dynamic> server, {
     required String localRole,

@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart'; // MethodChannel, PlatformException
 import '../../models/entitlements.dart';
-import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
 import '../owner_main_screen.dart';
+import '../../auth_screens/login/login_page.dart';
 import '../payment_premium_page.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
@@ -111,6 +112,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
     _initScopedEntitlements();
+    // Owner 2026-11-07: a new owner may invite from this page before ever
+    // reaching OwnerMainScreen; mark the number here too (no-op once done).
+    unawaited(FirebaseService.ensureOwnerPhoneEntry());
     _businessNameController = TextEditingController(text: widget.businessName);
     _employees.add({'controller': TextEditingController(), 'status': 'input'});
     _startListeningToConnections();
@@ -696,15 +700,32 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           return;
         }
 
-        final shouldExit = await showExitConfirmDialog(
+        // Review 2026-11-07: closing the app here was a trap (every start
+        // came back to this page). Offer a full sign-out to the login page.
+        final am = widget.language == 'አማርኛ';
+        final signOut = await showExitConfirmDialog(
           context: context,
-          title: _t('exit_title'),
-          yesLabel: _t('exit_confirm'),
+          title: am
+              ? 'ከአካውንቱ ወጥተው ወደ መግቢያ ገጽ መመለስ ይፈልጋሉ?'
+              : 'Sign out and go back to the login page?',
+          yesLabel: am ? 'አዎ፣ ውጣ' : 'Yes, sign out',
           noLabel: _t('exit_cancel'),
         );
-        if (shouldExit && context.mounted) {
-          SystemNavigator.pop();
+        if (!signOut || !context.mounted) return;
+        final result = await AppSession.signOutFully();
+        if (!context.mounted) return;
+        if (!result.firebaseSignedOut) {
+          _showSnack(
+            am
+                ? 'መውጣት አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                : 'Could not sign out. Please try again.',
+          );
+          return;
         }
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+          (route) => false,
+        );
       },
       child: Scaffold(
         backgroundColor: AppColors.greyBackground,

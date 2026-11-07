@@ -75,6 +75,9 @@ service cloud.firestore {
     function inviteOwnerPath(phone, ownerUid) {
       return /databases/$(database)/documents/inviteOwners/$(phone + '_' + ownerUid);
     }
+    function ownerPhonePath(phone) {
+      return /databases/$(database)/documents/ownerPhones/$(phone);
+    }
     function lookupCounterPath(uid) {
       return /databases/$(database)/documents/lookupCounters/$(uid);
     }
@@ -148,7 +151,9 @@ service cloud.firestore {
         let data = request.resource.data;
         let prevOwner = resource.data.get('connectedOwnerUid', null);
         let prevConn = resource.data.get('entitlementConnectionId', null);
-        return data.role == 'pending' &&
+        // 'employee' (owner 2026-11-07: a removed employee stays one);
+        // 'pending' only for APKs older than that.
+        return data.role in ['pending', 'employee'] &&
                !('connectedOwnerUid' in data) &&
                !('entitlementConnectionId' in data) &&
                ((prevConn is string && prevConn != '' && isStaleConnection(prevConn)) ||
@@ -289,6 +294,8 @@ service cloud.firestore {
         let mark = inviteOwnerPath(phone, request.auth.uid);
         return n in [1, 2, 3] &&
                lookupCovers(phone) &&
+               // Owner 2026-11-07: an owner's number is never invited.
+               !exists(ownerPhonePath(phone)) &&
                existsAfter(slot) &&
                getAfter(slot).data.connectionId == connectionId &&
                existsAfter(mark) &&
@@ -396,9 +403,11 @@ service cloud.firestore {
                     (request.auth.token.phone_number == phone ||
                      (hasRole('owner') && lookupCovers(phone)));
       allow list, delete: if false;
+      // getAfter: also in the same batch that sets role pending -> owner
+      // (role page), so a new owner is marked from the first moment.
       allow create, update: if isSignedIn() &&
                                request.auth.token.phone_number == phone &&
-                               hasRole('owner') &&
+                               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner' &&
                                // Existence is the answer; no uid is shared.
                                request.resource.data.keys().hasOnly(['updatedAt']) &&
                                request.resource.data.updatedAt == request.time;

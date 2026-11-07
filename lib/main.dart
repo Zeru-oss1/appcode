@@ -11,8 +11,6 @@ import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
 import 'screens/offline_gate_screen.dart'; // Offline gate
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
-import 'owner_screens/owner_dashboard/owner_dashboard_page.dart';
-import 'employee_screens/employee_connection/employee_connection_page.dart';
 
 // Global recovery state (Phase 3)
 RecoveryState? _recoveryState;
@@ -211,10 +209,14 @@ class PayBirrApp extends StatelessWidget {
           AppSession.authUid = currentUser.uid;
           AppSession.fullName = userProfile['fullName'] ?? AppSession.fullName;
           AppSession.role = userProfile['role'] ?? AppSession.role;
-          AppSession.businessName =
-              userProfile['businessName'] ?? AppSession.businessName;
-          AppSession.businessId =
-              userProfile['businessId'] ?? AppSession.businessId;
+          // An employee's shop comes from the accepted invitation, never
+          // from the profile (it can hold an old owner shop name).
+          if (AppSession.role == 'owner') {
+            AppSession.businessName =
+                userProfile['businessName'] ?? AppSession.businessName;
+            AppSession.businessId =
+                userProfile['businessId'] ?? AppSession.businessId;
+          }
           AppSession.phoneNumber =
               userProfile['phoneNumber'] ??
               AppSession.phoneNumber ??
@@ -297,15 +299,22 @@ class PayBirrApp extends StatelessWidget {
 
     if (AppSession.role == 'owner') {
       if (AppSession.businessId.isEmpty) {
-        debugPrint('[STARTUP] Owner without businessId → OwnerDashboardPage');
-        return OwnerDashboardPage(
+        // Review 2026-11-07: this page opened without the PIN, like the
+        // employee page did. PIN first; then shop setup.
+        debugPrint('[STARTUP] Owner without businessId → PIN → OwnerDashboardPage');
+        if (!await AppSession.hasSavedUser) return const LoginPage();
+        return PinLoginScreen(
           language: AppSession.language.isEmpty
               ? 'English'
               : AppSession.language,
-          ownerName: AppSession.fullName.isEmpty
+          fullName: AppSession.fullName.isEmpty
               ? 'Owner'
               : AppSession.fullName,
-          businessName: AppSession.businessName, // Can be empty initially
+          phoneNumber: AppSession.phoneNumber.isEmpty
+              ? (currentUser.phoneNumber ?? '')
+              : AppSession.phoneNumber,
+          openOwnerSetup: true,
+          onSuccess: () {},
         );
       }
 
@@ -351,19 +360,25 @@ class PayBirrApp extends StatelessWidget {
       if (AppSession.businessName.isEmpty &&
           !employeeCheckOffline &&
           !employeeRemoved) {
+        // Phone test 2026-11-07: this page used to open without the PIN
+        // (anyone holding the phone got in, and every start landed here).
+        // PIN first; then the invitation page.
         debugPrint(
-          '[STARTUP] Employee without business → EmployeeConnectionPage',
+          '[STARTUP] Employee without business → PIN → EmployeeConnectionPage',
         );
-        return EmployeeConnectionPage(
+        if (!await AppSession.hasSavedUser) return const LoginPage();
+        return PinLoginScreen(
           language: AppSession.language.isEmpty
               ? 'English'
               : AppSession.language,
-          employeeName: AppSession.fullName.isEmpty
+          fullName: AppSession.fullName.isEmpty
               ? 'Employee'
               : AppSession.fullName,
-          employeePhone: AppSession.phoneNumber.isEmpty
+          phoneNumber: AppSession.phoneNumber.isEmpty
               ? (currentUser?.phoneNumber ?? '')
               : AppSession.phoneNumber,
+          openEmployeeConnection: true,
+          onSuccess: () {},
         );
       }
     }

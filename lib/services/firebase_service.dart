@@ -929,6 +929,11 @@ class FirebaseService {
           print('   ❌ Count no longer covers this number');
           return inviteCheckFailed;
         }
+        // The number became an owner's after the check (rules refuse it).
+        if (await _isOwnerPhone(employeePhoneNumber)) {
+          print('   ❌ Number cannot be an employee');
+          return inviteNotEligible;
+        }
         print('   ❌ Employee has too many open invitations');
         return inviteTooMany;
       }
@@ -1164,6 +1169,91 @@ class FirebaseService {
     }
   }
 
+  /// Owner 2026-11-07: one phone number = one account = one role (owner or
+  /// employee); a change needs account deletion (V2). The role is written
+  /// only while the server profile is still 'pending'; an owner choice also
+  /// marks the number in the same batch so it cannot be invited. Before,
+  /// the role page wrote blindly and a refused write still let the phone
+  /// run as an owner while the server said employee (phone test 2026-11-07).
+  static Future<RoleChoice> chooseRole(String uid, String role) async {
+    final ref = _firestore.collection('users').doc(uid);
+    var legacyProfileSeen = false;
+    try {
+      final snap = await ref
+          .get(const GetOptions(source: Source.server))
+          .timeout(_connectionTimeout);
+      if (!snap.exists) {
+        return const RoleChoice(RoleChoiceState.refused, code: 'R2');
+      }
+      final serverRole = (snap.data()?['role'] as String?) ?? '';
+      // users rules require createdAt to stay unchanged: a profile without
+      // it (very old build) refuses every update — code R3, not R1.
+      legacyProfileSeen = snap.data()?['createdAt'] == null;
+      if (serverRole == 'owner' || serverRole == 'employee') {
+        return serverRole == role
+            ? const RoleChoice(RoleChoiceState.saved)
+            : RoleChoice(RoleChoiceState.otherRole, serverRole: serverRole);
+      }
+      final phone = currentUser?.phoneNumber ?? '';
+      final batch = _firestore.batch();
+      batch.update(ref, {
+        'role': role,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (role == 'owner' && phone.isNotEmpty) {
+        batch.set(_firestore.collection('ownerPhones').doc(phone), {
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      try {
+        await batch.commit().timeout(_connectionTimeout);
+        if (role == 'owner' && phone.isNotEmpty) {
+          await _rememberOwnerMark(uid, phone);
+        }
+      } on FirebaseException catch (e) {
+        if (e.code != 'permission-denied' || role != 'owner') rethrow;
+        // Rules older than this app refuse the marker: save the role alone;
+        // the owner screens add the marker later (ensureOwnerPhoneEntry).
+        await ref
+            .update({'role': role, 'updatedAt': FieldValue.serverTimestamp()})
+            .timeout(_connectionTimeout);
+      }
+      return const RoleChoice(RoleChoiceState.saved);
+    } on TimeoutException {
+      return const RoleChoice(RoleChoiceState.network);
+    } on FirebaseException catch (e) {
+      print('❌ [chooseRole] failed: ${e.code}');
+      if (_isNetworkError(e)) return const RoleChoice(RoleChoiceState.network);
+      return RoleChoice(
+        RoleChoiceState.refused,
+        code: legacyProfileSeen ? 'R3' : 'R1',
+      );
+    }
+  }
+
+  // v2: the marker no longer carries the owner's uid (rewritten once).
+  static String _ownerMarkKey(String uid, String phone) =>
+      'ownerPhoneMark_v2_${uid}_$phone';
+
+  static Future<void> _rememberOwnerMark(String uid, String phone) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_ownerMarkKey(uid, phone), true);
+    } catch (e) {
+      print('⚠️ [ownerMark] flag not saved: ${e.runtimeType}');
+    }
+  }
+
+  /// See [_restoreOwnerRole]; never throws (start-up repair, best effort).
+  static Future<bool> restoreOwnerRole(String uid) async {
+    try {
+      return await _restoreOwnerRole(uid);
+    } catch (e) {
+      print('⚠️ [restoreOwnerRole] failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
   /// Owner 2026-11-06: marks this owner's number so another owner who types
   /// it is told it cannot be invited. One write per install and account;
   /// best effort (acceptance is refused by the rules anyway).
@@ -1173,8 +1263,7 @@ class FirebaseService {
     if (user == null || phone.isEmpty || AppSession.role != 'owner') return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      // v2: the marker no longer carries the owner's uid (rewritten once).
-      final key = 'ownerPhoneMark_v2_${user.uid}_$phone';
+      final key = _ownerMarkKey(user.uid, phone);
       if (prefs.getBool(key) == true) return;
       await _firestore
           .collection('ownerPhones')
@@ -1285,7 +1374,8 @@ class FirebaseService {
           .collection('users')
           .doc(employeeUid)
           .update({
-            'role': 'pending',
+            // Owner 2026-11-07: one number = one role. A removed employee
+            // stays an employee (was 'pending', which let him pick owner).
             'connectedOwnerUid': FieldValue.delete(),
             'entitlementConnectionId': FieldValue.delete(),
             'updatedAt': FieldValue.serverTimestamp(),
@@ -1582,6 +1672,18 @@ enum EmployeeConnectionState { connected, removed, notConnected }
 enum _PhoneLookup { free, self, other, limit, notEligible, checkFailed }
 
 enum _Count { ok, limit, denied }
+
+enum RoleChoiceState { saved, otherRole, network, refused }
+
+/// [FirebaseService.chooseRole] result. [serverRole] is set with
+/// [RoleChoiceState.otherRole]; [code] with [RoleChoiceState.refused]
+/// (R1 = server refused the write · R2 = no server profile).
+class RoleChoice {
+  const RoleChoice(this.state, {this.serverRole = '', this.code = ''});
+  final RoleChoiceState state;
+  final String serverRole;
+  final String code;
+}
 
 /// R4/O108: how an employee's answer to an invitation ended.
 enum InviteAnswer {
