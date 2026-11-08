@@ -44,6 +44,10 @@
 
 ## 📋 List
 
+- [ ] **O118** 🟢 | Order: 5 | Found in: owner's `flutter analyze` after R4 §19 | Date: 2026-11-07
+      `test/owner_home_connection_badge_test.dart` (lines 7, 8, 12, 16) still calls `decideNetStatus(hasNetwork:, reachable:)`, but §7z (`5fff48c`) changed it to `probe: ProbeResult` (`connection_badge.dart:38-41`). The §7z doc says the test was updated, yet the commit does not contain it → 8 analyzer errors and `flutter test` cannot compile this file. Test only; the app build is not affected. Fix: rewrite the 4 calls with `ProbeResult.ok / noAnswer / noRoute` (+ one case: network on, `noRoute` → none). Not caused by R4.
+      **Status 2026-11-07 (owner: "fix it"):** test rewritten to the §7z API (4 cases + `noRoute` → none); app code untouched. Parse only; `flutter analyze` / `flutter test` to be run by the owner.
+
 
 > ℹ️ 2026-11-05: O42, O47, O55 and O80 moved to ✅ Completed below (rows unchanged except O80 status).
 

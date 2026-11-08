@@ -35,10 +35,8 @@ void main() {
     'exit_title',
     'exit_confirm',
     'exit_cancel',
-    'back_title',
-    'back_message',
-    'back_stay',
-    'back_leave',
+    'skip_waiting_title',
+    'skip_waiting_message',
     'back_cancel_first',
     'back_shop_approved',
   ];

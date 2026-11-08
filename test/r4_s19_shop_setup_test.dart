@@ -45,8 +45,30 @@ void main() {
     });
   });
 
-  test('restored invitation shows the number as typed (09…)', () {
-    expect(localPhoneOf('+251912345678'), '0912345678');
-    expect(localPhoneOf('0912345678'), '0912345678');
+  test('restored invitation: the field holds the 9 digits after +251', () {
+    expect(phoneDigitsOf('+251912345678'), '912345678');
+    expect(phoneDigitsOf('+251712345678'), '712345678');
+  });
+
+  group('Skip on the setup page (owner 2026-11-08)', () {
+    test('an employee joined: no warning', () {
+      expect(skipPrompt(anyConnected: true, anyPending: true), SkipPrompt.none);
+      expect(
+        skipPrompt(anyConnected: true, anyPending: false),
+        SkipPrompt.none,
+      );
+    });
+    test('only a waiting invitation: its own message, not "no employee"', () {
+      expect(
+        skipPrompt(anyConnected: false, anyPending: true),
+        SkipPrompt.invitesWaiting,
+      );
+    });
+    test('nobody invited: the old warning', () {
+      expect(
+        skipPrompt(anyConnected: false, anyPending: false),
+        SkipPrompt.noEmployee,
+      );
+    });
   });
 }

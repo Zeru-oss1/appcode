@@ -1696,22 +1696,52 @@ class FirebaseService {
     }
   }
 
-  /// Cancel connection request (Owner cancels invitation)
-  static Future<bool> cancelConnectionRequest(String requestId) async {
+  /// Cancel connection request (Owner cancels invitation).
+  /// Owner 2026-11-08: a server-only transaction — never queued on the
+  /// phone. Offline it changes nothing (a plain update was shown at once,
+  /// reported "failed" after 8 s, and still landed when the network came
+  /// back). true = cancelled on the server (also: was cancelled already);
+  /// false = not cancelled or not confirmed — the owner's listener then
+  /// shows whatever the server has. Safe to repeat.
+  static Future<bool> cancelConnectionRequest(String requestId) =>
+      _changeConnectionOnServer(
+        requestId,
+        from: 'pending',
+        to: 'cancelled',
+        // Declined by the employee meanwhile: it is no longer waiting either.
+        alsoDone: const {'rejected'},
+        extra: {'respondedAt': FieldValue.serverTimestamp()},
+      );
+
+  /// Shared by cancel / remove: [from] → [to] in one server transaction.
+  static Future<bool> _changeConnectionOnServer(
+    String connectionId,
+    {
+    required String from,
+    required String to,
+    required Map<String, Object> extra,
+    Set<String> alsoDone = const {},
+  }) async {
+    final id = connectionId.trim();
+    if (id.isEmpty) return false;
+    final ref = _firestore.collection('connections').doc(id);
     try {
-      // Bounded like removeEmployeeConnection: offline, an unbounded await
-      // never returns and the owner sees no result.
-      await _firestore
-          .collection('connections')
-          .doc(requestId)
-          .update({
-            'status': 'cancelled',
-            'respondedAt': FieldValue.serverTimestamp(),
-          })
-          .timeout(const Duration(seconds: 8));
-      return true;
+      return await _firestore
+          .runTransaction<bool>(
+            (tx) async {
+              final status = (await tx.get(ref)).data()?['status'];
+              // An earlier try landed (or the same end was reached otherwise).
+              if (status == to || alsoDone.contains(status)) return true;
+              if (status != from) return false; // accepted / answered meanwhile
+              tx.update(ref, {'status': to, ...extra});
+              return true;
+            },
+            timeout: _connectionTimeout,
+            maxAttempts: 1,
+          )
+          .timeout(_connectionTimeout + const Duration(seconds: 2));
     } catch (e) {
-      print('Error cancelling connection request: ${e.runtimeType}');
+      print('❌ [connection $to] failed: ${e.runtimeType}');
       return false;
     }
   }
@@ -1719,23 +1749,14 @@ class FirebaseService {
   /// O60: owner removes an accepted employee. The connection becomes
   /// 'removed' (kept for history, never revived); the employee loses access
   /// at once because every rule re-checks status == 'accepted'.
-  static Future<bool> removeEmployeeConnection(String connectionId) async {
-    if (connectionId.trim().isEmpty) return false;
-    try {
-      await _firestore
-          .collection('connections')
-          .doc(connectionId.trim())
-          .update({
-            'status': 'removed',
-            'removedAt': FieldValue.serverTimestamp(),
-          })
-          .timeout(const Duration(seconds: 8));
-      return true;
-    } catch (e) {
-      print('❌ [removeEmployeeConnection] failed: ${e.runtimeType}');
-      return false;
-    }
-  }
+  static Future<bool> removeEmployeeConnection(String connectionId) =>
+      // Owner 2026-11-08: server-only, like cancel (never queued offline).
+      _changeConnectionOnServer(
+        connectionId,
+        from: 'accepted',
+        to: 'removed',
+        extra: {'removedAt': FieldValue.serverTimestamp()},
+      );
 
   /// O60: is this employee still connected? Server-only reads.
   /// [EmployeeConnectionState.removed] = was connected (profile still points

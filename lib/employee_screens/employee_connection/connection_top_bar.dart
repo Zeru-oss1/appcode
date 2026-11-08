@@ -6,14 +6,10 @@ import 'package:flutter/material.dart';
 
 class ConnectionTopBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onBackPressed;
-  final String currentLanguage;
-  final ValueChanged<String> onLanguageChanged;
 
   const ConnectionTopBar({
     super.key,
     required this.onBackPressed,
-    required this.currentLanguage,
-    required this.onLanguageChanged,
   });
 
   static const Color primaryColor = Color(0xFF1565C0);
@@ -60,58 +56,11 @@ class ConnectionTopBar extends StatelessWidget implements PreferredSizeWidget {
                   ],
                 ),
               ),
-              const Spacer(),
-              _LanguageDropdown(
-                currentLanguage: currentLanguage,
-                onChanged: onLanguageChanged,
-              ),
-              const SizedBox(width: 8),
+              // Owner 2026-11-08: no language choice here; the page keeps the
+              // language chosen at login.
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _LanguageDropdown extends StatelessWidget {
-  final String currentLanguage;
-  final ValueChanged<String> onChanged;
-
-  const _LanguageDropdown({
-    required this.currentLanguage,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF8F9FA),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: ConnectionTopBar.borderColor),
-      ),
-      child: DropdownButton<String>(
-        value: currentLanguage,
-        underline: const SizedBox(),
-        icon: const Icon(
-          Icons.language,
-          color: ConnectionTopBar.primaryColor,
-          size: 18,
-        ),
-        style: const TextStyle(
-          color: ConnectionTopBar.primaryText,
-          fontWeight: FontWeight.bold,
-          fontSize: 13,
-        ),
-        items: [
-          'አማርኛ',
-          'English',
-        ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
-        onChanged: (v) {
-          if (v != null) onChanged(v);
-        },
       ),
     );
   }

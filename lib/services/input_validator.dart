@@ -16,8 +16,9 @@ class InputValidator {
     // Must be exactly 9 digits after cleaning
     if (cleaned.length != 9) return false;
 
-    // Must start with 9 (Ethiopian mobile prefix)
-    if (!cleaned.startsWith('9')) return false;
+    // Must start with 9 (Ethio telecom) or 7 (Safaricom, owner 2026-11-08;
+    // login already accepts 07…)
+    if (!cleaned.startsWith('9') && !cleaned.startsWith('7')) return false;
 
     // Must be all digits
     if (!RegExp(r'^\d{9}$').hasMatch(cleaned)) return false;

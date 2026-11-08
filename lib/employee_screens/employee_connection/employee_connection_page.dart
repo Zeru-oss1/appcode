@@ -423,8 +423,6 @@ class _EmployeeConnectionPageState extends State<EmployeeConnectionPage> {
           }
           Navigator.of(context).maybePop();
         },
-        currentLanguage: _currentLanguage,
-        onLanguageChanged: (v) => setState(() => _currentLanguage = v),
       ),
       body: SafeArea(
         child: AnimatedSwitcher(

@@ -78,6 +78,15 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     unawaited(_checkConnection());
   }
 
+  /// Owner 2026-11-08: a removed employee is told on pull-to-refresh or when
+  /// the server refuses a request too (was: only on open / return to the
+  /// app). At most one check per 10 s (1–2 server reads each).
+  void _checkConnectionOnUserAction() {
+    final last = _lastCheck;
+    if (last != null && DateTime.now().difference(last).inSeconds < 10) return;
+    unawaited(_checkConnection());
+  }
+
   /// O60: one server check on open. Removed by the owner → notice + role
   /// selection. Offline / failure → nothing changes (rules still deny any
   /// request without an accepted invitation).
@@ -343,6 +352,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
         onRequestShow: () {
           if (mounted) setState(() => _selectedIndex = 0);
         },
+        onConnectionCheck: _checkConnectionOnUserAction,
       ),
       EmployeeHistoryScreen(isAmharic: isAmharic, isActive: _selectedIndex == 1),
       EmployeeMorePage(

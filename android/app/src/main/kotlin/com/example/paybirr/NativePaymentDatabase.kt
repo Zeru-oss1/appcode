@@ -331,6 +331,10 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
 
     // ─── Deduplication ────────────────────────────────────────────────────────
 
+    /**
+     * O8: no longer used by capture — it commits the marker in its own transaction, so a failed
+     * insert afterwards left the payment blocked for good. Use [storeCapturedPayment].
+     */
     fun checkAndMarkDuplicate(transactionId: String, businessId: String?): Boolean {
         if (dedupCache.get(transactionId) != null) {
             return true
@@ -438,6 +442,161 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             null
         } finally {
             db.endTransaction()
+        }
+    }
+
+    /** O8: result of [storeCapturedPayment]. Only INSERTED and DUPLICATE are final. */
+    enum class StoreOutcome { INSERTED, DUPLICATE, LOCKED, FAILED }
+
+    /**
+     * O8: the dedup marker and the payment row are written in ONE transaction — both commit or
+     * neither does, and the in-memory cache is updated only after the commit. A failed save
+     * therefore leaves nothing (DB or cache) that would block a retry.
+     *
+     * DUPLICATE is returned only when the payment row is confirmed to exist. A marker with no
+     * payment row can only come from the old two-step code (events are never deleted), so the
+     * row is stored and the marker kept. Any other constraint, lock or error → LOCKED / FAILED.
+     */
+    fun storeCapturedPayment(
+        result: NativePaymentParser.ParseResult,
+        businessId: String,
+        authUid: String,
+        sourceEventTimeMs: Long
+    ): StoreOutcome {
+        val txnId = result.transactionId?.takeIf { it.isNotBlank() }
+        // The cache only ever holds references already committed to this database.
+        if (txnId != null && dedupCache.get(txnId) != null) return StoreOutcome.DUPLICATE
+
+        val suspectAtCapture = isSuspectAtCapture(result, authUid, sourceEventTimeMs)
+        val id = generateDeterministicId(
+            providerId = result.providerId,
+            transactionId = result.transactionId,
+            amountMinor = result.amountMinor,
+            senderName = result.senderName,
+            balanceMinor = result.balanceMinor,
+            sourceEventTimeMs = sourceEventTimeMs,
+            rawText = result.rawText
+        )
+
+        val db = try {
+            writableDatabase
+        } catch (e: SQLiteDatabaseLockedException) {
+            Log.w(TAG, "STORE_DB_LOCKED stage=OPEN")
+            return StoreOutcome.LOCKED
+        } catch (e: Exception) {
+            Log.e(TAG, "STORE_FAILED stage=OPEN error=${e.javaClass.simpleName}")
+            return StoreOutcome.FAILED
+        }
+        try {
+            db.beginTransaction()
+        } catch (e: SQLiteDatabaseLockedException) {
+            Log.w(TAG, "STORE_DB_LOCKED stage=BEGIN")
+            return StoreOutcome.LOCKED
+        } catch (e: Exception) {
+            Log.e(TAG, "STORE_FAILED stage=BEGIN error=${e.javaClass.simpleName}")
+            return StoreOutcome.FAILED
+        }
+
+        var outcome = StoreOutcome.FAILED
+        try {
+            var markerExisted = false
+            if (txnId != null) {
+                try {
+                    db.insertOrThrow(TABLE_DEDUP, null, ContentValues().apply {
+                        put(COL_DEDUP_TXN, txnId)
+                        put(COL_DEDUP_BUSINESS_ID, businessId)
+                        put(COL_DEDUP_TS, System.currentTimeMillis())
+                    })
+                } catch (e: SQLiteConstraintException) {
+                    markerExisted = true
+                }
+            }
+
+            if (markerExisted && txnId != null && rowExists(db, TABLE_EVENTS, COL_TXN_ID, txnId)) {
+                outcome = StoreOutcome.DUPLICATE
+            } else {
+                try {
+                    db.insertOrThrow(
+                        TABLE_EVENTS, null,
+                        eventValues(id, result, businessId, authUid, sourceEventTimeMs, suspectAtCapture)
+                    )
+                    db.setTransactionSuccessful()
+                    outcome = StoreOutcome.INSERTED
+                    if (markerExisted) Log.w(TAG, "STORE_STALE_DEDUP_MARKER_REPAIRED")
+                } catch (e: SQLiteConstraintException) {
+                    outcome = if (rowExists(db, TABLE_EVENTS, COL_ID, id)) {
+                        StoreOutcome.DUPLICATE
+                    } else {
+                        Log.e(TAG, "STORE_FAILED stage=INSERT reason=CONSTRAINT_NOT_DUPLICATE")
+                        StoreOutcome.FAILED
+                    }
+                }
+            }
+        } catch (e: SQLiteDatabaseLockedException) {
+            Log.w(TAG, "STORE_DB_LOCKED stage=WRITE")
+            outcome = StoreOutcome.LOCKED
+        } catch (e: Exception) {
+            Log.e(TAG, "STORE_FAILED stage=WRITE error=${e.javaClass.simpleName}")
+            outcome = StoreOutcome.FAILED
+        } finally {
+            // The commit happens here and can itself fail: then nothing was stored.
+            try {
+                db.endTransaction()
+            } catch (e: SQLiteDatabaseLockedException) {
+                Log.w(TAG, "STORE_DB_LOCKED stage=COMMIT")
+                if (outcome == StoreOutcome.INSERTED) outcome = StoreOutcome.LOCKED
+            } catch (e: Exception) {
+                Log.e(TAG, "STORE_FAILED stage=COMMIT error=${e.javaClass.simpleName}")
+                if (outcome == StoreOutcome.INSERTED) outcome = StoreOutcome.FAILED
+            }
+        }
+
+        if (txnId != null && (outcome == StoreOutcome.INSERTED || outcome == StoreOutcome.DUPLICATE)) {
+            dedupCache.put(txnId, true)
+        }
+        return outcome
+    }
+
+    private fun rowExists(db: SQLiteDatabase, table: String, column: String, value: String): Boolean =
+        db.rawQuery("SELECT 1 FROM $table WHERE $column = ? LIMIT 1", arrayOf(value)).use { it.moveToFirst() }
+
+    /** Same columns and values as [insertPaymentEventWithAuth] writes. */
+    private fun eventValues(
+        id: String,
+        result: NativePaymentParser.ParseResult,
+        businessId: String,
+        authUid: String,
+        sourceEventTimeMs: Long,
+        suspectAtCapture: Boolean
+    ): ContentValues {
+        val isPermanentFailure = result.status == NativePaymentParser.ParseStatus.PARSE_FAILED ||
+            result.status == NativePaymentParser.ParseStatus.AMOUNT_MISSING ||
+            result.status == NativePaymentParser.ParseStatus.SENDER_MISSING ||
+            result.status == NativePaymentParser.ParseStatus.MISSING_REFERENCE
+        val syncStatus = if (isPermanentFailure) STATUS_DEAD_LETTER else STATUS_LOCAL_ONLY
+
+        return ContentValues().apply {
+            put(COL_ID, id)
+            put(COL_BUSINESS_ID, businessId)
+            put(COL_AUTH_UID, authUid)
+            if (suspectAtCapture) put(COL_MATCH_STATUS, MATCH_SUSPECT)
+            put(COL_PROVIDER, result.providerId)
+            put(COL_STATUS, result.status.name)
+            put(COL_AMOUNT, result.amountMinor)
+            put(COL_SENDER, result.senderName)
+            put(COL_SENDER_ACCOUNT, result.senderAccount)
+            put(COL_TXN_ID, result.transactionId)
+            put(COL_BALANCE, result.balanceMinor)
+            put(COL_SOURCE_TIME, sourceEventTimeMs)
+            put(COL_BANK_TIME, result.bankTimeMs)
+            put(COL_CAPTURE_ELAPSED, android.os.SystemClock.elapsedRealtime())
+            put(COL_CAPTURE_BOOT, bootCount(context))
+            put(COL_CREATED_AT, System.currentTimeMillis())
+            put(COL_SYNC_STATUS, syncStatus)
+            put(COL_SYNC_ATTEMPTS, 0)
+            if (isPermanentFailure) {
+                put(COL_DEAD_REASON, "Permanent parse failure")
+            }
         }
     }
 

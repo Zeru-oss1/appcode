@@ -104,6 +104,7 @@ class EmployeeSection extends StatelessWidget {
                     ? t('connected_desc')
                     : t('pending_desc'),
                 cancelLabel: t('cancel_request'),
+                cancelling: employees[index]['cancelling'] == true,
                 onCancel: () => onCancelRequest(index),
               );
             }
@@ -362,6 +363,8 @@ class _EmployeeStatusCard extends StatefulWidget {
   final String description;
   final String cancelLabel;
   final VoidCallback onCancel;
+  // Owner 2026-11-08: cancel waits for the server, like send.
+  final bool cancelling;
 
   const _EmployeeStatusCard({
     required this.phone,
@@ -371,6 +374,7 @@ class _EmployeeStatusCard extends StatefulWidget {
     required this.description,
     required this.cancelLabel,
     required this.onCancel,
+    this.cancelling = false,
   });
 
   @override
@@ -559,7 +563,7 @@ class _EmployeeStatusCardState extends State<_EmployeeStatusCard>
               width: double.infinity,
               height: 42,
               child: OutlinedButton.icon(
-                onPressed: widget.onCancel,
+                onPressed: widget.cancelling ? null : widget.onCancel,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.error,
                   side: const BorderSide(color: AppColors.error, width: 1.5),
@@ -567,7 +571,16 @@ class _EmployeeStatusCardState extends State<_EmployeeStatusCard>
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
-                icon: const Icon(Icons.cancel_outlined, size: 18),
+                icon: widget.cancelling
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.error,
+                        ),
+                      )
+                    : const Icon(Icons.cancel_outlined, size: 18),
                 label: Text(
                   widget.cancelLabel,
                   style: const TextStyle(

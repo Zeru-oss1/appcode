@@ -251,7 +251,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         continue;
       }
       restored.add({
-        'controller': TextEditingController(text: localPhoneOf(phone)),
+        'controller': TextEditingController(text: phoneDigitsOf(phone)),
         'status': status == 'accepted' ? 'connected' : 'pending',
         'requestId': c['id'],
         'phoneNumber': phone,
@@ -420,33 +420,40 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
   }
 
+  // Owner 2026-11-08: like "send", cancel waits for the server (spinner on
+  // the card, row stays "pending"). The server change is all-or-nothing, so
+  // a failed answer never hides a cancel that lands later.
   void _cancelRequest(int index) async {
-    final requestId = _employees[index]['requestId'];
+    final row = _employees[index];
+    if (row['cancelling'] == true) return; // double tap: one request only
+    final requestId = row['requestId'];
     if (requestId == null) {
       setState(() {
-        _employees[index]['status'] = 'input';
+        row['status'] = 'input';
       });
       return;
     }
 
-    // ✅ FIREBASE: Cancel connection request in Firestore
+    setState(() => row['cancelling'] = true);
     final success = await FirebaseService.cancelConnectionRequest(requestId);
-
     if (!mounted) return;
+    setState(() => row['cancelling'] = false);
 
     if (success) {
       _showSnack(
         widget.language == 'አማርኛ' ? 'ጥያቄው ተሰርዟል' : 'Request cancelled',
+        color: AppColors.success,
       );
       setState(() {
-        _employees[index]['status'] = 'input';
-        _employees[index]['requestId'] = null;
+        row['status'] = 'input';
+        row['requestId'] = null;
       });
     } else {
+      // Not cancelled (or not confirmed): the row stays as the server has it.
       _showSnack(
         widget.language == 'አማርኛ'
-            ? 'መሰረዝ አልተሳካም፣ እባክዎ እንደገና ይሞክሩ'
-            : 'Failed to cancel, please try again',
+            ? 'ጥያቄው አልተሰረዘም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+            : 'The request was not cancelled. Check your internet and try again.',
       );
     }
   }
@@ -499,15 +506,24 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     final sanitizedName = _validatedBusinessName();
     if (sanitizedName == null) return;
 
-    final shouldSkipEmployeeSetup = await showSkipWarningDialog(
-      context: context,
-      title: _t('skip_title'),
-      message: _t('skip_message'),
-      backLabel: _t('skip_back'),
-      continueLabel: _t('skip_continue'),
+    // Owner 2026-11-08: a joined employee needs no warning; waiting
+    // invitations get their own words (they move on to the Employees page —
+    // the same server invitation, nothing is copied).
+    final prompt = skipPrompt(
+      anyConnected: _employees.any((e) => e['status'] == 'connected'),
+      anyPending: _employees.any((e) => e['status'] == 'pending'),
     );
-
-    if (!mounted || !shouldSkipEmployeeSetup) return;
+    if (prompt != SkipPrompt.none) {
+      final waiting = prompt == SkipPrompt.invitesWaiting;
+      final shouldSkipEmployeeSetup = await showSkipWarningDialog(
+        context: context,
+        title: _t(waiting ? 'skip_waiting_title' : 'skip_title'),
+        message: _t(waiting ? 'skip_waiting_message' : 'skip_message'),
+        backLabel: _t('skip_back'),
+        continueLabel: _t('skip_continue'),
+      );
+      if (!mounted || !shouldSkipEmployeeSetup) return;
+    }
 
     // Skip persists the business and goes straight to the main screen.
     await _persistBusinessAndOpenMainScreen(
@@ -718,12 +734,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
   //  · only a shop name typed → back at once (no warning);
   //  · an invitation is waiting → cancel it first;
   //  · an employee joined → the shop is approved, no way back;
-  //  · a shop record exists, nobody waiting/joined → confirm, then the
-  //    server leaves the setup and releases the role in one step.
-  // Not while a request, Skip or Continue is running.
+  //  · a shop record exists, nobody waiting/joined → the server leaves the
+  //    setup and releases the role in one step (no warning, owner
+  //    2026-11-08; the spinner shows on the back button).
+  // Not while a request, a cancel, Skip or Continue is running.
   // ════════════════════════════════════════════════════════════
   Future<void> _onBackPressed() async {
-    if (_isLocked || _employees.any((e) => e['sending'] == true)) return;
+    if (_isLocked ||
+        _employees.any(
+          (e) => e['sending'] == true || e['cancelling'] == true,
+        )) {
+      return;
+    }
     final am = widget.language == 'አማርኛ';
     final step = setupBackStep(
       shopCreated: AppSession.businessId.isNotEmpty,
@@ -732,6 +754,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     );
     switch (step) {
       case SetupBackStep.leaveNow:
+        // No shop yet: the phone forgets the unfinished owner choice too, so
+        // a restart opens role choice (was: this page again). The server
+        // role is checked on the role page.
+        _hasNavigated = true;
+        AppSession.role = '';
+        AppSession.shopSetupOpen = false;
+        try {
+          await AppSession.save();
+        } catch (e) {
+          print('⚠️ [OwnerDashboard] role reset save failed: ${e.runtimeType}');
+        }
+        if (!mounted) return;
         _openRoleChoice();
         return;
       case SetupBackStep.cancelInvitesFirst:
@@ -744,23 +778,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         break;
     }
 
-    // _leaving also during the dialog: a late resume (shop became active)
-    // must not replace this page under an open dialog.
-    setState(() => _leaving = true);
-    final leave = await showSkipWarningDialog(
-      context: context,
-      title: _t('back_title'),
-      message: _t('back_message'),
-      backLabel: _t('back_stay'),
-      continueLabel: _t('back_leave'),
-    );
-    if (!mounted) return;
     final uid = FirebaseService.currentUserId;
-    if (!leave || uid == null) {
-      setState(() => _leaving = false);
-      return;
-    }
+    if (uid == null) return;
     final generation = AppSession.scopeGeneration;
+    setState(() => _leaving = true);
 
     final answer = await FirebaseService.abandonOwnerSetup(uid);
     if (!mounted) return;
@@ -842,6 +863,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
                 skipLabel: _t('skip'),
                 // ✅ Skip owns this spinner — never the Continue button's.
                 isLoading: _isSkipSubmitting,
+                // Owner 2026-11-08: the same back button as the employee
+                // connection page; it runs the same Back as the phone key.
+                onBack: _onBackPressed,
+                isBackLoading: _leaving,
               ),
               Expanded(
                 child: SingleChildScrollView(

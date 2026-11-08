@@ -27,6 +27,9 @@ class OwnerDashboardTexts {
       'skip': 'ለጊዜው ዝለል',
       'skip_title': 'ሰራተኛ አልጨመሩም',
       'skip_message': 'የንግድ ስምዎ መመዝገብ ግዴታ ነው። ሰራተኛ መጨመር በኋላ ማድረግ ይችላሉ።',
+      'skip_waiting_title': 'ግብዣው በመጠባበቅ ላይ ነው',
+      'skip_waiting_message':
+          'ሰራተኛው ገና አልተቀበለም። መቀጠል ይችላሉ፤ ግብዣው በ«ሰራተኞች» ገጽ ላይ ይቆያል፤ ሰራተኛው ሲቀበል እዚያው ይገናኛል።',
       'skip_continue': 'ቀጥል',
       'skip_back': 'ተመለስ',
       'ok_continue': 'እሺ ቀጥል',
@@ -41,10 +44,6 @@ class OwnerDashboardTexts {
       'yes': 'አዎ',
       'no': 'አይ',
       // §19: Back from the shop setup.
-      'back_title': 'ወደ ሚና ምርጫ ይመለሱ?',
-      'back_message': 'የዚህ ሱቅ ዝግጅት ይተዋል። ከዚያ ሚናዎን እንደገና ይመርጣሉ።',
-      'back_stay': 'ይቆዩ',
-      'back_leave': 'ተመለስ',
       'back_cancel_first': 'ለመመለስ በመጠባበቅ ላይ ያሉትን ግብዣዎች መጀመሪያ ይሰርዙ።',
       'back_shop_approved': 'ሰራተኛ ስለተገናኘ ሱቅዎ ጸድቋል። ለመቀጠል «እሺ ቀጥል»ን ይጫኑ።',
     },
@@ -75,6 +74,9 @@ class OwnerDashboardTexts {
       'skip_title': "You haven't added an employee",
       'skip_message':
           'Registering your business name is required. You can add employees later.',
+      'skip_waiting_title': 'The invitation is still waiting',
+      'skip_waiting_message':
+          'The employee has not accepted yet. You can continue; the invitation stays on the Employees page and connects there when the employee accepts.',
       'skip_continue': 'Continue',
       'skip_back': 'Go Back',
       'ok_continue': 'OK, Continue',
@@ -91,11 +93,6 @@ class OwnerDashboardTexts {
       'exit_cancel': 'No',
       'yes': 'Yes',
       'no': 'No',
-      'back_title': 'Go back to role choice?',
-      'back_message':
-          'This shop setup will be left. Then you choose your role again.',
-      'back_stay': 'Stay',
-      'back_leave': 'Go back',
       'back_cancel_first':
           'To go back, first cancel the invitations that are still waiting.',
       'back_shop_approved':

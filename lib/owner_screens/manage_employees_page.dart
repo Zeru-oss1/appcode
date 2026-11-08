@@ -283,6 +283,17 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   /// the on-screen list and the employee stayed connected.
 
   Future<void> _removeOnServer(Map<String, dynamic> employee) async {
+    // Owner 2026-11-08: one server change at a time per row (double tap).
+    if (employee['removing'] == true) return;
+    employee['removing'] = true;
+    try {
+      await _removeOnServerOnce(employee);
+    } finally {
+      employee['removing'] = false;
+    }
+  }
+
+  Future<void> _removeOnServerOnce(Map<String, dynamic> employee) async {
     final connectionId = (employee['connectionId'] as String? ?? '').trim();
     final isPending = employee['isPending'] == true;
     // Progress until the server answers; success only after it confirmed.

@@ -11,18 +11,27 @@ class HeaderBar extends StatelessWidget {
   /// Continue button's spinner, so it renders (and blocks taps with) its own.
   final bool isLoading;
 
+  /// Owner 2026-11-08: the same back button as the employee connection page
+  /// (`connection_top_bar.dart`). Hidden when null.
+  final VoidCallback? onBack;
+
+  /// Back is asking the server: a small spinner instead of the arrow.
+  final bool isBackLoading;
+
   const HeaderBar({
     super.key,
     required this.title,
     required this.onSkip,
     required this.skipLabel,
     this.isLoading = false,
+    this.onBack,
+    this.isBackLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      padding: EdgeInsets.fromLTRB(onBack == null ? 16 : 4, 12, 16, 12),
       decoration: BoxDecoration(
         color: AppColors.white,
         boxShadow: [
@@ -35,6 +44,24 @@ class HeaderBar extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (onBack != null)
+            IconButton(
+              onPressed: isBackLoading ? null : onBack,
+              icon: isBackLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.blue,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      color: AppColors.black, // = connection bar 0xFF111827
+                      size: 20,
+                    ),
+            ),
           Image.asset(
             'assets/logo.png',
             width: 32,

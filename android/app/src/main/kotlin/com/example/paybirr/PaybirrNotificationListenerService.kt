@@ -8,12 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * NATIVE KOTLIN NOTIFICATION LISTENER - SECURE ARCHITECTURE
@@ -64,10 +66,71 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             "com.sonyericsson.conversations",
             "com.lge.message"
         )
+
+        // O8: capture work runs off the main thread on ONE process-wide worker — never one per
+        // service instance and never shut down — so work stays serial and in order across
+        // service recreation. offer() never blocks; 64 waiting notifications is far above any
+        // real SMS burst, and a full queue is logged and covered by a recovery scan.
+        private const val QUEUE_CAPACITY = 64
+        // Recovery re-reads SMS notifications still showing. Bounded in age and count; the
+        // atomic dedup store and replay protection stop any recount.
+        private const val RECOVERY_LOOKBACK_MS = 12L * 60L * 60L * 1000L
+        private const val RECOVERY_MAX_ITEMS = 20
+        // SQLite busy_timeout already waits up to 5 s per attempt; two short extra tries.
+        private val STORE_LOCK_RETRY_DELAYS_MS = longArrayOf(250L, 1_000L)
+
+        private const val DIAG_TAG = "PaybirrCaptureDiag"
+
+        @Volatile private var connectedListener: PaybirrNotificationListenerService? = null
+        private val recoveryPending = AtomicBoolean(false)
+        // Read and written only on the capture worker thread.
+        private var recoveryRunning = false
+        private var recoveryStoreFailed = false
+
+        private val captureQueue = CaptureQueue<CaptureWork>(
+            capacity = QUEUE_CAPACITY,
+            threadName = "paybirr-capture",
+            handler = { work -> handleWork(work) },
+            onIdle = { runRecoveryIfPending() },
+            onFailure = { code -> Log.w(DIAG_TAG, "$code callback=${CaptureCallbackId.current()}") },
+        )
+
+        private fun handleWork(work: CaptureWork) {
+            when (work) {
+                is CaptureWork.Live ->
+                    CaptureCallbackId.bind(work.callbackId) { work.service.processLive(work) }
+                CaptureWork.Recovery -> runRecoveryIfPending()
+            }
+        }
+
+        /** Never blocks. If the queue is full, the busy worker runs the scan when it drains. */
+        private fun requestRecovery() {
+            recoveryPending.set(true)
+            if (!captureQueue.offer(CaptureWork.Recovery)) {
+                Log.w(DIAG_TAG, "CAPTURE_RECOVERY_DEFERRED reason=QUEUE_FULL callback=${CaptureCallbackId.current()}")
+            }
+        }
+
+        /** Worker thread. At most one scan per request; a scan never re-arms itself. */
+        private fun runRecoveryIfPending() {
+            if (!recoveryPending.compareAndSet(true, false)) return
+            val listener = connectedListener
+            if (listener == null) {
+                // The next onListenerConnected asks again.
+                Log.w(DIAG_TAG, "CAPTURE_RECOVERY_SKIPPED reason=NOT_CONNECTED callback=0")
+                return
+            }
+            recoveryRunning = true
+            recoveryStoreFailed = false
+            try {
+                listener.recoverActiveNotifications()
+            } finally {
+                recoveryRunning = false
+            }
+        }
     }
 
     private var firebaseAuth: FirebaseAuth? = null
-    private var diagnosticSequence = 0L
 
     // Verbose capture diagnostics follow the build type: ON for debuggable builds
     // (owner `flutter run` device tests), OFF for release builds. Failure markers
@@ -81,15 +144,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    // Process-local callback sequence only; never a payment or user identifier.
+    // Process-local callback id only, never a payment or user identifier. O8: bound per thread
+    // (CaptureCallbackId), so main-thread and worker lines of one notification share one id.
     private fun diagnostic(code: String) {
         if (!verboseDiagnostics) return
-        Log.i("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+        Log.i(DIAG_TAG, "$code callback=${CaptureCallbackId.current()}")
     }
 
     // Always emitted: fixed failure code, status or exception class only.
     private fun diagnosticFailure(code: String) {
-        Log.w("PaybirrCaptureDiag", "$code callback=$diagnosticSequence")
+        Log.w(DIAG_TAG, "$code callback=${CaptureCallbackId.current()}")
     }
 
     /**
@@ -149,7 +213,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
      * Unrelated packages (VPN, system, other apps) return REJECTED without any log.
      */
     // "No default SMS app known" is reported once per transition, not per callback.
-    private var defaultSmsUnavailableReported = false
+    @Volatile private var defaultSmsUnavailableReported = false
 
     private fun classifySmsSource(sourcePackage: String): SmsSource {
         var lookupError: String? = null
@@ -186,11 +250,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         diagnosticFailure("LISTENER_DISCONNECTED")
+        if (connectedListener === this) connectedListener = null
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
         diagnostic("LISTENER_DESTROYED")
+        // O8: queued work is NOT cleared here; it keeps running on the process-wide worker.
+        val pending = captureQueue.depth()
+        if (pending > 0) diagnosticFailure("CAPTURE_QUEUE_PENDING_AT_DESTROY depth=$pending")
+        if (connectedListener === this) connectedListener = null
         MatchKick.stopNetworkWatch(applicationContext)
         super.onDestroy()
     }
@@ -226,11 +295,21 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         diagnostic("LISTENER_CONNECTED")
         NotificationProcessor.start(applicationContext)
+        // O8: a (re)connect follows a process kill, reboot, force-stop relaunch or rebind —
+        // pick up payment SMS still showing that were never stored (on the capture worker).
+        connectedListener = this
+        requestRecovery()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        diagnosticSequence++
+        CaptureCallbackId.bind(CaptureCallbackId.allocate()) { acceptOnMainThread(sbn) }
+    }
 
+    /**
+     * O8: the only capture step left on the main thread — cheap and content-free. Scope crypto,
+     * parsing, SQLite and signals run on the capture worker ([processLive]).
+     */
+    private fun acceptOnMainThread(sbn: StatusBarNotification?) {
         // ── 1. SMS source gate — runs FIRST ──
         // Unrelated notifications (VPN, system, other apps) stop here: no notification
         // text, sender check, parsing, database or sync work, and no diagnostic output.
@@ -243,21 +322,66 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         diagnostic("CAPTURE_CALLBACK_RECEIVED")
         diagnostic("CAPTURE_PACKAGE_GATE_PASSED source=${smsSource.name}")
 
-        // ── 1b. CAPTURE SCOPE GATE (G1, fail closed) ──
-        // Runs BEFORE any notification content is read. Logged out, no business,
-        // incomplete scope or another owner's scope -> drop: nothing read, stored,
-        // queued or synced.
-        val scope = resolveCaptureScope() ?: return
-        val authUid = scope.ownerUid
-        val businessId = scope.businessId
-
-        // Replay protection: a notification posted before this scope existed (e.g. an
-        // old grouped SMS re-posted after login) is never assigned to this owner.
-        val timestamp = sbn.postTime
-        if (timestamp < scope.establishedAtMs) {
-            diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=POST_TIME")
+        // Bound to the account signed in NOW (in-memory read, no notification content). The
+        // worker stores it only if this same uid still owns the current scope (G1).
+        val uidAtPost = try {
+            firebaseAuth?.currentUser?.uid?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+        if (uidAtPost == null) {
+            diagnosticFailure("CAPTURE_AUTH_MISSING")
             return
         }
+
+        val work = CaptureWork.Live(
+            service = this,
+            sbn = sbn,
+            callbackId = CaptureCallbackId.current(),
+            uidAtPost = uidAtPost,
+            enqueuedAtElapsed = SystemClock.elapsedRealtime(),
+        )
+        if (captureQueue.offer(work)) {
+            diagnostic("CAPTURE_QUEUED depth=${captureQueue.depth()}")
+        } else {
+            diagnosticFailure("CAPTURE_QUEUE_FULL action=RECOVER_AFTER_DRAIN")
+            requestRecovery()
+        }
+    }
+
+    /** O8, worker thread: the G1 scope gate for a waiting notification, then capture. */
+    private fun processLive(work: CaptureWork.Live) {
+        try {
+            diagnostic("CAPTURE_DEQUEUED waitMs=${SystemClock.elapsedRealtime() - work.enqueuedAtElapsed}")
+
+            // ── 1b. CAPTURE SCOPE GATE (G1, fail closed) ──
+            // Runs BEFORE any notification content is read. Logged out, no business,
+            // incomplete scope or another owner's scope -> drop: nothing read, stored,
+            // queued or synced.
+            val scope = resolveCaptureScope() ?: return
+            when (queuedScopeDecision(work.uidAtPost, work.sbn.postTime, scope.ownerUid, scope.establishedAtMs)) {
+                QueuedScopeDecision.STORE -> captureFromNotification(work.sbn, scope)
+                // Sign-out or account switch while it waited: never written to the new account.
+                QueuedScopeDecision.DROP_ACCOUNT_CHANGED ->
+                    diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_WHILE_QUEUED")
+                // Replay protection: a notification posted before this scope existed (e.g. an
+                // old grouped SMS re-posted after login) is never assigned to this owner.
+                QueuedScopeDecision.DROP_BEFORE_SCOPE ->
+                    diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=POST_TIME")
+                QueuedScopeDecision.DROP_SCOPE_MISSING -> diagnosticFailure("CAPTURE_SCOPE_MISSING")
+            }
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Worker thread. [scope] has passed the G1 gate for [sbn]. Shared by live and recovered
+     * notifications: reads content, parses, stores, then signals.
+     */
+    private fun captureFromNotification(sbn: StatusBarNotification, scope: EncryptedPrefsManager.BusinessScope) {
+        val timestamp = sbn.postTime
 
         val notification = sbn.notification
         val extras = notification.extras
@@ -337,33 +461,29 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val db = NativePaymentDatabase(applicationContext)
             try {
                 for (result in toStore) {
-                    // Strict Deduplication
-                    val txnId = result.transactionId
-                    if (txnId != null && db.checkAndMarkDuplicate(txnId, businessId)) {
-                        // The DB also returns true on lock failure: do not call this proof of a duplicate.
-                        diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE_OR_LOCK")
-                        continue
-                    }
-
-                    diagnostic("CAPTURE_DEDUP_GATE_PASSED")
                     diagnostic("CAPTURE_SQLITE_INSERT_STARTED")
-                    // FIX #3: Insert with DUAL-KEY (business_id + auth_uid)
-                    val insertedId = db.insertPaymentEventWithAuth(
-                        result,
-                        businessId,
-                        authUid,  // ← NEW: Store auth_uid for cross-account protection
-                        timestamp
-                    )
-
-                    // Method returns only after its transaction/finally has completed.
-                    if (insertedId == null) {
-                        diagnosticFailure("CAPTURE_SQLITE_NOT_INSERTED reason=CONSTRAINT_LOCK_OR_ERROR")
-                    } else {
-                        diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
+                    val storeStartedAt = SystemClock.elapsedRealtime()
+                    // O8: dedup marker + row (business_id + auth_uid) in ONE transaction.
+                    val outcome = storeWithRetry(db, result, scope, timestamp) ?: continue
+                    when (outcome) {
+                        NativePaymentDatabase.StoreOutcome.INSERTED ->
+                            diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
+                        NativePaymentDatabase.StoreOutcome.DUPLICATE ->
+                            diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE")
+                        NativePaymentDatabase.StoreOutcome.LOCKED,
+                        NativePaymentDatabase.StoreOutcome.FAILED -> {
+                            diagnosticFailure("CAPTURE_SQLITE_NOT_INSERTED reason=${outcome.name}")
+                            onStoreFailed()
+                        }
                     }
 
-                    // ── 5. DECOUPLED SYNC HANDOFF ──
-                    if (insertedId != null) {
+                    // ── 5. DECOUPLED SYNC HANDOFF ── only after the row is committed.
+                    if (outcome == NativePaymentDatabase.StoreOutcome.INSERTED) {
+                        val signalsStartedAt = SystemClock.elapsedRealtime()
+                        diagnostic(
+                            "CAPTURE_TIMING stage=STORED storeMs=${signalsStartedAt - storeStartedAt} " +
+                                "sincePostMs=${System.currentTimeMillis() - timestamp}"
+                        )
                         // Foreground UI refresh is independent of Firestore success.
                         // The broadcast carries no payment data or identity; MainActivity
                         // converts it to a MethodChannel tick only while Flutter is alive.
@@ -373,7 +493,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         // (sbn.packageName) and it SHADOWS Context.packageName — sending it
                         // there delivered the signal to the SMS app, where no PayBirr
                         // receiver exists, so the tick was silently dropped (open issue O2).
-                        sendBroadcast(
+                        applicationContext.sendBroadcast(
                             Intent(MainActivity.ACTION_LOCAL_LEDGER_CHANGED)
                                 .setPackage(applicationContext.packageName)
                         )
@@ -392,6 +512,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         }
                         // Task 6 part C (owner D1): no paymentEvents upload any more — the row
                         // stays local_only; matching above is the only network work.
+                        diagnostic("CAPTURE_TIMING stage=SIGNALS_SENT ms=${SystemClock.elapsedRealtime() - signalsStartedAt}")
                     }
                 }
             } finally {
@@ -399,6 +520,105 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             }
         } catch (e: Exception) {
             diagnosticFailure("CAPTURE_PERSISTENCE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * O8, worker thread. LOCKED is retried a bounded number of times (not during a recovery
+     * pass) and the G1 scope is rechecked before every retry. Null = the scope changed
+     * meanwhile; dropped and logged.
+     */
+    private fun storeWithRetry(
+        db: NativePaymentDatabase,
+        result: NativePaymentParser.ParseResult,
+        scope: EncryptedPrefsManager.BusinessScope,
+        postTimeMs: Long,
+    ): NativePaymentDatabase.StoreOutcome? {
+        val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
+        var attempt = 0
+        while (true) {
+            val outcome = db.storeCapturedPayment(result, scope.businessId, scope.ownerUid, postTimeMs)
+            if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {
+                return outcome
+            }
+            diagnosticFailure("CAPTURE_SQLITE_LOCKED action=RETRY attempt=${attempt + 1}")
+            try {
+                Thread.sleep(STORE_LOCK_RETRY_DELAYS_MS[attempt])
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return outcome
+            }
+            attempt++
+            if (!isScopeStillCurrent(scope)) {
+                diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_BEFORE_STORE")
+                return null
+            }
+        }
+    }
+
+    /**
+     * O8, worker thread: a failed live save gets one recovery pass after the queue drains.
+     * A failure inside a recovery pass ends that pass (a locked DB must not hold the worker).
+     */
+    private fun onStoreFailed() {
+        if (recoveryRunning) {
+            recoveryStoreFailed = true
+            return
+        }
+        recoveryPending.set(true)
+        diagnosticFailure("CAPTURE_STORE_RETRY action=RECOVER_AFTER_DRAIN")
+    }
+
+    /**
+     * O8, worker thread: re-reads SMS notifications still showing (after a reconnect, a full
+     * queue or a failed save) through the same gates as a live one. Duplicates are refused by
+     * the store, so nothing is counted twice. A dismissed notification cannot be recovered.
+     */
+    private fun recoverActiveNotifications() {
+        val active: Array<StatusBarNotification> = try {
+            activeNotifications ?: emptyArray<StatusBarNotification>()
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_RECOVERY_FAILED error=${e.javaClass.simpleName}")
+            return
+        }
+        val oldestPostTime = System.currentTimeMillis() - RECOVERY_LOOKBACK_MS
+        val allowedByPackage = HashMap<String, Boolean>()
+        val candidates = active
+            .filter { sbn ->
+                val pkg = sbn.packageName ?: return@filter false
+                val allowed = allowedByPackage.getOrPut(pkg) {
+                    classifySmsSource(pkg) != SmsSource.REJECTED
+                }
+                allowed && sbn.postTime >= oldestPostTime
+            }
+            .sortedBy { it.postTime }
+            .takeLast(RECOVERY_MAX_ITEMS)
+        diagnostic("CAPTURE_RECOVERY_SCAN active=${active.size} candidates=${candidates.size}")
+
+        for (sbn in candidates) {
+            if (recoveryStoreFailed) {
+                diagnosticFailure("CAPTURE_RECOVERY_STOPPED reason=STORE_FAILED")
+                break
+            }
+            CaptureCallbackId.bind(CaptureCallbackId.allocate()) {
+                try {
+                    diagnostic("CAPTURE_RECOVERY_ITEM")
+                    val scope = resolveCaptureScope()
+                    if (scope != null) {
+                        // No arrival-time uid exists here: replay protection decides (as before O8).
+                        when (queuedScopeDecision(null, sbn.postTime, scope.ownerUid, scope.establishedAtMs)) {
+                            QueuedScopeDecision.STORE -> captureFromNotification(sbn, scope)
+                            QueuedScopeDecision.DROP_BEFORE_SCOPE ->
+                                diagnostic("CAPTURE_REPLAY_BEFORE_SCOPE source=RECOVERY")
+                            QueuedScopeDecision.DROP_ACCOUNT_CHANGED,
+                            QueuedScopeDecision.DROP_SCOPE_MISSING ->
+                                diagnosticFailure("CAPTURE_SCOPE_MISSING")
+                        }
+                    }
+                } catch (e: Exception) {
+                    diagnosticFailure("CAPTURE_RECOVERY_FAILED error=${e.javaClass.simpleName}")
+                }
+            }
         }
     }
 
@@ -681,4 +901,17 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
         return sb.toString().trim()
     }
+}
+
+/** O8: what the capture worker runs. A live item holds no content read on the main thread. */
+private sealed class CaptureWork {
+    class Live(
+        val service: PaybirrNotificationListenerService,
+        val sbn: StatusBarNotification,
+        val callbackId: Long,
+        val uidAtPost: String,
+        val enqueuedAtElapsed: Long,
+    ) : CaptureWork()
+
+    object Recovery : CaptureWork()
 }

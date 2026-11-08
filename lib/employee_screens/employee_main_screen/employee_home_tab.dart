@@ -48,6 +48,10 @@ class EmployeeHomeTab extends StatefulWidget {
   /// [ክፈት] on the "payment waiting" message: show this tab.
   final VoidCallback? onRequestShow;
 
+  /// Owner 2026-11-08: pull-to-refresh or a request the server refused
+  /// asks the main screen to check the connection (removed → notice).
+  final VoidCallback? onConnectionCheck;
+
   const EmployeeHomeTab({
     super.key,
     required this.employeeName,
@@ -57,6 +61,7 @@ class EmployeeHomeTab extends StatefulWidget {
     this.isActive = true,
     this.onAttentionChanged,
     this.onRequestShow,
+    this.onConnectionCheck,
   });
 
   @override
@@ -1941,6 +1946,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   Future<void> _onRefresh() async {
+    widget.onConnectionCheck?.call();
     await _restorePendingRequests();
     if (mounted) setState(() {});
   }
@@ -2361,6 +2367,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         } else {
           // Refused or failed: the invitation is read again next time (removed?).
           _forgetContact();
+          widget.onConnectionCheck?.call();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               behavior: SnackBarBehavior.floating,

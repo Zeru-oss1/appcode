@@ -453,7 +453,14 @@ class AppSession {
     final generation = scopeGeneration;
     final shop = await fb.FirebaseService.findOwnerShopOnServer(uid);
     if (!_isScopeBindCurrent(generation, uid) || shop.failed) return null;
-    if (shop.exists && shop.state == fb.ShopSetupState.active) return false;
+    if (shop.exists && shop.state == fb.ShopSetupState.active) {
+      // Kept, so the capture bind that follows needs no second read.
+      businessId = shop.businessId;
+      if (businessName.isEmpty) businessName = shop.businessName;
+      shopSetupOpen = false;
+      await save();
+      return false;
+    }
     if (shop.exists && shop.state == fb.ShopSetupState.setup) {
       businessId = shop.businessId;
       if (businessName.isEmpty) businessName = shop.businessName;

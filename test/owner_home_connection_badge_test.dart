@@ -3,17 +3,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/owner_screens/widgets/home/status_indicators/connection_badge.dart';
 
 void main() {
+  // O118: §7z changed `reachable: bool` to `probe: ProbeResult`.
   test('no network at all -> none (even if a probe said yes)', () {
-    expect(decideNetStatus(hasNetwork: false, reachable: false), NetStatus.none);
-    expect(decideNetStatus(hasNetwork: false, reachable: true), NetStatus.none);
+    for (final probe in ProbeResult.values) {
+      expect(decideNetStatus(hasNetwork: false, probe: probe), NetStatus.none);
+    }
+  });
+
+  test('network listed but the request fails at once (data off) -> none', () {
+    expect(
+      decideNetStatus(hasNetwork: true, probe: ProbeResult.noRoute),
+      NetStatus.none,
+    );
   });
 
   test('network but the internet does not answer -> connecting', () {
-    expect(decideNetStatus(hasNetwork: true, reachable: false), NetStatus.connecting);
+    expect(
+      decideNetStatus(hasNetwork: true, probe: ProbeResult.noAnswer),
+      NetStatus.connecting,
+    );
   });
 
   test('network and the internet answers -> connected', () {
-    expect(decideNetStatus(hasNetwork: true, reachable: true), NetStatus.connected);
+    expect(
+      decideNetStatus(hasNetwork: true, probe: ProbeResult.ok),
+      NetStatus.connected,
+    );
   });
 
   test('labels: both languages; unknown shows nothing', () {

@@ -45,8 +45,26 @@ SetupBackStep setupBackStep({
 /// Answer of the server when the owner leaves an unfinished setup.
 enum SetupLeave { done, pendingInvites, active, network, refused }
 
-/// `+2519xxxxxxxx` → `09xxxxxxxx` (how the setup page shows a number).
-String localPhoneOf(String international) =>
+/// What Skip on the setup page asks first (owner 2026-11-08).
+enum SkipPrompt {
+  /// An employee joined: no warning, Skip finishes like Continue.
+  none,
+
+  /// Only waiting invitations: they move on to the Employees page.
+  invitesWaiting,
+
+  /// Nobody invited: the old "you have not added an employee" warning.
+  noEmployee,
+}
+
+SkipPrompt skipPrompt({required bool anyConnected, required bool anyPending}) {
+  if (anyConnected) return SkipPrompt.none;
+  return anyPending ? SkipPrompt.invitesWaiting : SkipPrompt.noEmployee;
+}
+
+/// `+2519xxxxxxxx` → `9xxxxxxxx`: the setup page field shows the 9 digits
+/// after its fixed "+251".
+String phoneDigitsOf(String international) =>
     international.startsWith('+251') && international.length == 13
-    ? '0${international.substring(4)}'
+    ? international.substring(4)
     : international;

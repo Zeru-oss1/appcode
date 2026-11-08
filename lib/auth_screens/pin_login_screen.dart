@@ -121,6 +121,28 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
 
+      // Owner phone test 2026-11-08: an owner without a local shop id (role
+      // just taken from the server, or after sign-out) was sent to capture
+      // and stuck on "capture could not be started" when the shop was still
+      // in setup / did not exist. Ask the server once (only when the id is
+      // missing): setup or no shop → setup page; active → main screen.
+      var serverUnasked = false;
+      if (AppSession.role == 'owner' &&
+          !_opensOwnerSetup &&
+          AppSession.businessId.isEmpty) {
+        bool? needsSetup;
+        try {
+          needsSetup = await AppSession.ownerNeedsSetup();
+        } catch (e) {
+          debugPrint('⚠️ [PIN] shop state check failed: ${e.runtimeType}');
+        }
+        if (!mounted) return;
+        // Offline: the capture bind below still tries this phone's own
+        // saved shop (an active owner keeps working offline).
+        serverUnasked = needsSetup == null;
+        _forceOwnerSetup = needsSetup == true;
+      }
+
       // G1 / RDP-30: owner capture resumes only with a uid-bound native scope.
       // After app-lock this is an idempotent local re-bind; after a full
       // sign-out + OTP it re-binds (recovering businessId once if needed).
@@ -130,9 +152,13 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         if (!bound) {
           // Fail closed: no owner navigation without a valid capture scope.
           _showError(
-            isAmharicMsg
-                ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
-                : 'Payment capture could not be started. Please try again.',
+            serverUnasked
+                ? (isAmharicMsg
+                      ? 'ኢንተርኔት ደካማ ነው ወይም የለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+                      : 'Weak or no internet. Check your internet and try again.')
+                : (isAmharicMsg
+                      ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+                      : 'Payment capture could not be started. Please try again.'),
           );
           return;
         }
@@ -271,7 +297,11 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
   /// (also when this screen was opened by the app lock / login page).
   bool get _opensOwnerSetup =>
       widget.openOwnerSetup ||
+      _forceOwnerSetup ||
       (AppSession.role == 'owner' && AppSession.shopSetupOpen);
+
+  /// Set when the server said: shop in setup, or no shop yet.
+  bool _forceOwnerSetup = false;
 
   /// FLOW B routing — reads AppSession.role and navigates with pushAndRemoveUntil
   /// so the PIN screen (and everything behind it) is fully removed from the stack.
