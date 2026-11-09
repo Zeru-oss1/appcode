@@ -456,12 +456,16 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
      * DUPLICATE is returned only when the payment row is confirmed to exist. A marker with no
      * payment row can only come from the old two-step code (events are never deleted), so the
      * row is stored and the marker kept. Any other constraint, lock or error → LOCKED / FAILED.
+     *
+     * [recovered] = written by the O8 recovery scan, possibly hours after the SMS arrived; see
+     * [eventValues] for how its arrival time is kept.
      */
     fun storeCapturedPayment(
         result: NativePaymentParser.ParseResult,
         businessId: String,
         authUid: String,
-        sourceEventTimeMs: Long
+        sourceEventTimeMs: Long,
+        recovered: Boolean = false
     ): StoreOutcome {
         val txnId = result.transactionId?.takeIf { it.isNotBlank() }
         // The cache only ever holds references already committed to this database.
@@ -518,7 +522,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
                 try {
                     db.insertOrThrow(
                         TABLE_EVENTS, null,
-                        eventValues(id, result, businessId, authUid, sourceEventTimeMs, suspectAtCapture)
+                        eventValues(id, result, businessId, authUid, sourceEventTimeMs, suspectAtCapture, recovered)
                     )
                     db.setTransactionSuccessful()
                     outcome = StoreOutcome.INSERTED
@@ -560,14 +564,23 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
     private fun rowExists(db: SQLiteDatabase, table: String, column: String, value: String): Boolean =
         db.rawQuery("SELECT 1 FROM $table WHERE $column = ? LIMIT 1", arrayOf(value)).use { it.moveToFirst() }
 
-    /** Same columns and values as [insertPaymentEventWithAuth] writes. */
+    /**
+     * Same columns and values as [insertPaymentEventWithAuth] writes, except for a [recovered]
+     * row: written late, so "now" is not when the SMS arrived. Its arrival stays the
+     * notification's postTime ([sourceEventTimeMs]): created_at = postTime (the day's income and
+     * the "young" flag see the real arrival) and no capture clock is stored, so the matcher
+     * takes source_time — its existing fallback for rows without one (PaymentMatchRunner
+     * .arrivalServerMs). Otherwise a payment recovered more than 2 h after its bank time would
+     * be judged against the recovery moment, become suspect and leave the day's income.
+     */
     private fun eventValues(
         id: String,
         result: NativePaymentParser.ParseResult,
         businessId: String,
         authUid: String,
         sourceEventTimeMs: Long,
-        suspectAtCapture: Boolean
+        suspectAtCapture: Boolean,
+        recovered: Boolean
     ): ContentValues {
         val isPermanentFailure = result.status == NativePaymentParser.ParseStatus.PARSE_FAILED ||
             result.status == NativePaymentParser.ParseStatus.AMOUNT_MISSING ||
@@ -589,9 +602,15 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             put(COL_BALANCE, result.balanceMinor)
             put(COL_SOURCE_TIME, sourceEventTimeMs)
             put(COL_BANK_TIME, result.bankTimeMs)
-            put(COL_CAPTURE_ELAPSED, android.os.SystemClock.elapsedRealtime())
-            put(COL_CAPTURE_BOOT, bootCount(context))
-            put(COL_CREATED_AT, System.currentTimeMillis())
+            if (!recovered) {
+                put(COL_CAPTURE_ELAPSED, android.os.SystemClock.elapsedRealtime())
+                put(COL_CAPTURE_BOOT, bootCount(context))
+            }
+            // minOf: a phone clock moved back after the post must not file the row in the future.
+            put(
+                COL_CREATED_AT,
+                if (recovered) minOf(sourceEventTimeMs, System.currentTimeMillis()) else System.currentTimeMillis()
+            )
             put(COL_SYNC_STATUS, syncStatus)
             put(COL_SYNC_ATTEMPTS, 0)
             if (isPermanentFailure) {

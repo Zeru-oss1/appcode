@@ -47,6 +47,8 @@
 - [ ] **O118** 🟢 | Order: 5 | Found in: owner's `flutter analyze` after R4 §19 | Date: 2026-11-07
       `test/owner_home_connection_badge_test.dart` (lines 7, 8, 12, 16) still calls `decideNetStatus(hasNetwork:, reachable:)`, but §7z (`5fff48c`) changed it to `probe: ProbeResult` (`connection_badge.dart:38-41`). The §7z doc says the test was updated, yet the commit does not contain it → 8 analyzer errors and `flutter test` cannot compile this file. Test only; the app build is not affected. Fix: rewrite the 4 calls with `ProbeResult.ok / noAnswer / noRoute` (+ one case: network on, `noRoute` → none). Not caused by R4.
       **Status 2026-11-07 (owner: "fix it"):** test rewritten to the §7z API (4 cases + `noRoute` → none); app code untouched. Parse only; `flutter analyze` / `flutter test` to be run by the owner.
+- [ ] **O119** 🟢 | Order: 6 | Found in: SIDE_TASKS `O8` (capture off the main thread) | Date: 2026-11-08
+      Kotlin unit tests (`android/app/src/test`) cannot run through Gradle: `android/app/build.gradle.kts` has no `testImplementation` at all (not even JUnit); `NotificationQueueHelperTest.kt` tests a class `NotificationQueueHelper` that exists nowhere in `android/`; it and `NotificationFilterTest.kt` use Robolectric/Mockito, which are not dependencies. The app build is not affected. The pure-JVM `CaptureQueueTest` was run outside Gradle instead (kotlinc 2.3.20 + JUnit 4.13.2: 15/15). Note: fix = add `testImplementation("junit:junit:4.13.2")` and repair or remove the two stale tests → **owner's decision** (new dependency, Rule 2; removing files, Rule 4) · `O8`
 
 
 > ℹ️ 2026-11-05: O42, O47, O55 and O80 moved to ✅ Completed below (rows unchanged except O80 status).

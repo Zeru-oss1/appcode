@@ -467,7 +467,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     val outcome = storeWithRetry(db, result, scope, timestamp) ?: continue
                     when (outcome) {
                         NativePaymentDatabase.StoreOutcome.INSERTED ->
-                            diagnostic("CAPTURE_SQLITE_INSERTED status=${result.status.name}")
+                            diagnostic(
+                                "CAPTURE_SQLITE_INSERTED status=${result.status.name} " +
+                                    "source=${if (recoveryRunning) "RECOVERY" else "LIVE"}"
+                            )
                         NativePaymentDatabase.StoreOutcome.DUPLICATE ->
                             diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE")
                         NativePaymentDatabase.StoreOutcome.LOCKED,
@@ -537,7 +540,9 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
         var attempt = 0
         while (true) {
-            val outcome = db.storeCapturedPayment(result, scope.businessId, scope.ownerUid, postTimeMs)
+            val outcome = db.storeCapturedPayment(
+                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recoveryRunning
+            )
             if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {
                 return outcome
             }

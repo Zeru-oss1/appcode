@@ -21,6 +21,8 @@
 
 Only after reading these, start work.
 
+> 📌 **Owner's standing guidance (v3 short), 2026-11-08 — applies to every task, idea and review:** the full text is in [`CLAUDE.md` → «የባለቤቱ ቋሚ መመሪያ (v3 አጭር)»](CLAUDE.md), kept verbatim. Where it is stricter than this file, it wins. Key points: answer in plain Amharic with `file:line` evidence · `git fetch` (read-only) and state the `main` commit + branch · 360° table `situation → risk → guard → test` · plan + approval before code · do **not** run `kotlinc`, an emulator, `flutter test/analyze/build` or Gradle (only `dart format -o none`, `node --check`, `git diff --check`) · money/fraud/rules/security changes get one review round by `opus 5.5` · no push/PR/merge/deploy — deliver **one** `.diff` checked with `git apply --check` on a clean base. PayBirr reads **notifications** only (NotificationListenerService); it never reads the SMS inbox.
+
 ⚠️ `.kiro/archive/COMPLETE_PROJECT_STATUS.md` and `.kiro/archive/WHERE_WE_ARE.md` are stale (archived 2026-10-14). Do not trust them.
 
 > 🗂️ **The owner's own wording, kept verbatim** (same requirement as item 2 above — not a second list):
