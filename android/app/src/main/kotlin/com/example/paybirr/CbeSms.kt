@@ -57,6 +57,9 @@ object CbeSms {
         )
     }
 
+    /** How many CBE incoming SMS one text holds (a BigText notification can join several). */
+    fun incomingCount(text: String, received: Regex = Regex(RECEIVED)): Int = received.findAll(text).count()
+
     /** A real payer name has at least two letters. */
     private fun cleanName(raw: String?): String? {
         val cleaned = raw?.trim() ?: return null

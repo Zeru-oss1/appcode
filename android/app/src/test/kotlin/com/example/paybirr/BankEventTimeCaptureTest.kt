@@ -123,4 +123,50 @@ class BankEventTimeCaptureTest {
         assertEquals("LT1H", BankEventTime.ageBucket(30 * min))
         assertEquals("GE1H", BankEventTime.ageBucket(60 * min))
     }
+
+    // ── O120/D4 final (owner 2026-11-10): a no-time bank (CBE) is timed only by trusted SMS-app time ──
+
+    private val scopeAt = t0 - 24 * 60 * min // shop bound to this phone yesterday
+
+    private fun noTime(
+        segment: Long? = null, reference: Long? = null, whenMs: Long = 0L, sms: Int = 1,
+        post: Long = t0, clockOk: Boolean = true,
+    ) = BankEventTime.noBankTimeArrival(segment, reference, whenMs, sms, post, scopeAt, clockOk)
+
+    @Test fun onlyTelebirrPrintsItsOwnTime() {
+        assertEquals(true, BankEventTime.bankPrintsTime("telebirr"))
+        assertEquals(false, BankEventTime.bankPrintsTime("cbe"))
+    }
+
+    @Test fun theMessageTimeIsTheArrivalEvenWhenReadLate() {
+        // Re-shown after a restart at t0: the SMS really came 2 h earlier → 2 h earlier it stays.
+        val a = noTime(segment = t0 - 120 * min)
+        assertEquals(t0 - 120 * min, a.arrivalMs)
+        assertEquals(BankEventTime.ArrivalTrust.MESSAGE_TIME, a.trust)
+    }
+
+    @Test fun aMirrorCopyUsesItsMessageTimeFoundByReference() {
+        assertEquals(t0 - 7 * min, noTime(reference = t0 - 7 * min, whenMs = t0, sms = 3).arrivalMs)
+    }
+
+    @Test fun whenCountsForOneSmsOnly() {
+        assertEquals(BankEventTime.ArrivalTrust.NOTIFICATION_WHEN, noTime(whenMs = t0 - 3 * min).trust)
+        assertEquals(BankEventTime.ArrivalTrust.NO_EVIDENCE, noTime(whenMs = t0 - 3 * min, sms = 2).trust)
+    }
+
+    @Test fun noTrustedTimeMeansKeptButNeverMatched() {
+        assertEquals(null, noTime().arrivalMs) // no message time, no `when`
+        assertEquals(BankEventTime.ArrivalTrust.NO_EVIDENCE, noTime().trust)
+        assertEquals(BankEventTime.ArrivalTrust.CLOCK_NOT_AUTO, noTime(segment = t0 - min, clockOk = false).trust)
+        assertEquals(BankEventTime.ArrivalTrust.AFTER_POST, noTime(segment = t0 + min).trust)
+        assertEquals(BankEventTime.ArrivalTrust.BEFORE_SCOPE, noTime(whenMs = scopeAt - min).trust)
+        assertEquals(null, noTime(segment = t0 + min).arrivalMs)
+    }
+
+    @Test fun aFreshSmsIsTrusted() {
+        val a = noTime(segment = t0 - 2_000L)
+        assertEquals(t0 - 2_000L, a.arrivalMs)
+        // CBE's arrival is its payment time and is never suspect by itself.
+        assertEquals(false, BankEventTime.suspectAtCapture(a.arrivalMs!!, 0L, null, "cbe"))
+    }
 }

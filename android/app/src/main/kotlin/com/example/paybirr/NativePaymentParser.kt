@@ -260,6 +260,21 @@ object NativePaymentParser {
     // ─── CBE (O94) ────────────────────────────────────────────────────────────
 
     /**
+     * O120/D4: incoming SMS of [providerHint] in one text, for the "one SMS" check on `when`.
+     * Only CBE needs it (Telebirr prints its own time) → 0. Failure → Int.MAX_VALUE (fail closed).
+     */
+    fun incomingCount(providerHint: String, text: String): Int {
+        if (!providerHint.startsWith("cbe")) return 0
+        return try {
+            val normalized = INVISIBLE_MARKS.replace(text.replace("\r\n", "\n").replace("\r", "\n"), "")
+            CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+        } catch (e: Exception) {
+            Log.w(TAG, "CBE_COUNT_FAILED error=${e.javaClass.simpleName}")
+            Int.MAX_VALUE
+        }
+    }
+
+    /**
      * Same contract as Telebirr: amount, payer name and reference are mandatory (a CBE text
      * without its receipt link is never a payment — owner D2, 2026-11-10); payer account and
      * balance are optional. No bank time: CBE prints none.

@@ -93,6 +93,13 @@ class CbeSmsTest {
         assertEquals(300_012L, f.balanceMinor)
     }
 
+    @Test fun incomingCountSeesEverySmsInAJoinedTextAndNoneInALabel() {
+        // O120/D4: `when` is trusted only for ONE SMS; a BigText body can join several.
+        assertEquals(1, CbeSms.incomingCount(sample2))
+        assertEquals(2, CbeSms.incomingCount(sample1 + "\n" + sample3))
+        assertEquals(0, CbeSms.incomingCount("SIM1"))
+    }
+
     @Test fun aOneLetterNameIsNotAPayer() {
         val f = CbeSms.read(sample2.replace("(Wasihun H/mariam W/tinsae)", "(A)"), max)!!
         assertNull(f.payerName)
