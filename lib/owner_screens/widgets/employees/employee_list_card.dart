@@ -1,5 +1,36 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/app_session.dart';
+
+enum EmployeeConnectionKind { accepted, pending, unknown }
+
+/// O103: only the server connection `status` is known; nobody measures
+/// whether the employee is online, so the owner is never told so.
+({EmployeeConnectionKind kind, String label}) employeeConnectionStatus(
+  Map<String, dynamic> employee,
+  bool isAmharic,
+) {
+  final status = employee['status'];
+  if (employee['isPending'] == true || status == 'pending') {
+    return (
+      kind: EmployeeConnectionKind.pending,
+      label: isAmharic ? 'ግንኙነት በመጠባበቅ ላይ' : 'Pending',
+    );
+  }
+  if (status == 'accepted') {
+    final shop = AppSession.businessName.trim();
+    return (
+      kind: EmployeeConnectionKind.accepted,
+      label: isAmharic
+          ? (shop.isEmpty ? 'ከሱቁ ጋር ተገናኝቷል' : 'ከ$shop ሱቁ ጋር ተገናኝቷል')
+          : (shop.isEmpty ? 'Connected to the shop' : 'Connected to $shop'),
+    );
+  }
+  return (
+    kind: EmployeeConnectionKind.unknown,
+    label: isAmharic ? 'ሁኔታው አልታወቀም' : 'Status unknown',
+  );
+}
 
 class EmployeeListCard extends StatelessWidget {
   final bool isAmharic;
@@ -24,8 +55,10 @@ class EmployeeListCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isPending = employee['isPending'] == true;
-    final bool isOnline = employee['isOnline'] == true;
     final bool isPaused = employee['isPaused'] == true;
+    final connection = employeeConnectionStatus(employee, isAmharic);
+    final bool isConnected =
+        connection.kind == EmployeeConnectionKind.accepted;
 
     final String name =
         employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
@@ -37,18 +70,18 @@ class EmployeeListCard extends StatelessWidget {
     // status chip values
     final Color statusColor;
     final String statusLabel;
-    if (isPending) {
+    if (connection.kind == EmployeeConnectionKind.pending) {
       statusColor = AppColors.pending;
-      statusLabel = isAmharic ? 'ግንኙነት በመጠባበቅ ላይ' : 'Pending';
+      statusLabel = connection.label;
     } else if (isPaused) {
       statusColor = AppColors.greyMedium;
       statusLabel = isAmharic ? 'ለጊዜው ቆሟል' : 'Paused';
-    } else if (isOnline) {
+    } else if (isConnected) {
       statusColor = AppColors.success;
-      statusLabel = isAmharic ? 'በስራ ላይ' : 'Active';
+      statusLabel = connection.label;
     } else {
       statusColor = AppColors.greyMedium;
-      statusLabel = isAmharic ? 'ኦፍላይን' : 'Offline';
+      statusLabel = connection.label;
     }
 
     return Container(
@@ -100,7 +133,7 @@ class EmployeeListCard extends StatelessWidget {
                           width: 11,
                           height: 11,
                           decoration: BoxDecoration(
-                            color: isOnline
+                            color: isConnected
                                 ? AppColors.success
                                 : AppColors.greyMedium,
                             shape: BoxShape.circle,
@@ -263,6 +296,8 @@ class EmployeeListCard extends StatelessWidget {
                         ),
                         child: Text(
                           statusLabel,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.bold,

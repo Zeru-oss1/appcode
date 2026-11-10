@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/employee_settings_extras.dart';
 
 class EmployeeSettingsPage extends StatefulWidget {
@@ -577,7 +578,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   // ─── Build ────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    final bool isOnline = widget.employee['isOnline'] == true;
+    final connection = employeeConnectionStatus(widget.employee, isAmharic);
     final String name =
         widget.employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
     final int todayCount = widget.employee['todayMessageCount'] ?? 0;
@@ -609,16 +610,25 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
                   width: 8,
                   height: 8,
                   decoration: BoxDecoration(
-                    color: isOnline ? successColor : Colors.grey.shade300,
+                    color: switch (connection.kind) {
+                      EmployeeConnectionKind.accepted => successColor,
+                      EmployeeConnectionKind.pending => const Color(0xFFF59E0B),
+                      EmployeeConnectionKind.unknown => Colors.grey.shade300,
+                    },
                     shape: BoxShape.circle,
                   ),
                 ),
                 const SizedBox(width: 5),
-                Text(
-                  isOnline
-                      ? (isAmharic ? 'ንቁ' : 'Online')
-                      : (isAmharic ? 'ኦፍላይን' : 'Offline'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                Flexible(
+                  child: Text(
+                    connection.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 11.5,
+                    ),
+                  ),
                 ),
               ],
             ),
