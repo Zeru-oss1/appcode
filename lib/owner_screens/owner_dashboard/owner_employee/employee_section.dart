@@ -94,7 +94,9 @@ class EmployeeSection extends StatelessWidget {
               final bool isConnected = status == 'connected';
               final String? employeeName = employees[index]['employeeName'];
               entryWidget = _EmployeeStatusCard(
-                phone: cleanPhoneNumber(controller.text.trim()),
+                // The card shows "+251" + 9 digits, so a typed 0 is hidden.
+                phone: cleanPhoneNumber(controller.text.trim())
+                    .replaceFirst(RegExp(r'^0'), ''),
                 employeeName: employeeName,
                 isConnected: isConnected,
                 statusLabel: isConnected

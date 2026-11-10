@@ -6,11 +6,14 @@ import 'package:paybirr/owner_screens/widgets/employees/invite_flow.dart';
 
 /// §20 (owner phone test 2026-11-08).
 void main() {
-  group('setup page phone field shows the 9 digits after its "+251"', () {
-    test('a leading 0 is not shown (09… → 9…, 07… → 7…)', () {
-      expect(displayPhoneDigits('0912345678'), '912345678');
-      expect(displayPhoneDigits('0712345678'), '712345678');
-      expect(displayPhoneDigits('09'), '9');
+  group('setup page phone field (owner 2026-11-09: a typed 0 is shown)', () {
+    test('a typed leading 0 stays visible, one 0 only', () {
+      expect(displayPhoneDigits('0'), '0');
+      expect(displayPhoneDigits('09'), '09');
+      expect(displayPhoneDigits('0912345678'), '0912345678');
+      expect(displayPhoneDigits('0712345678'), '0712345678');
+      expect(displayPhoneDigits('00912345678'), '0912345678');
+      expect(displayPhoneDigits('09123456789'), '0912345678');
     });
     test('a pasted or fully typed country code is dropped', () {
       expect(displayPhoneDigits('+251912345678'), '912345678');
@@ -20,6 +23,16 @@ void main() {
       expect(displayPhoneDigits('912345678'), '912345678');
       expect(displayPhoneDigits('7123'), '7123');
       expect(displayPhoneDigits('9123456789'), '912345678');
+    });
+    test('what the field shows is sent as the same +251 number', () {
+      expect(
+        normalizeInvitePhone(displayPhoneDigits('0912345678')),
+        '+251912345678',
+      );
+      expect(
+        normalizeInvitePhone(displayPhoneDigits('0712345678')),
+        '+251712345678',
+      );
     });
   });
 
