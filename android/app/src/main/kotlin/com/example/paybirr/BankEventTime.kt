@@ -70,6 +70,39 @@ object BankEventTime {
     fun phoneClockUsable(autoTimeOn: Boolean, phoneNowMs: Long): Boolean =
         autoTimeOn && phoneNowMs >= MIN_PLAUSIBLE_PHONE_MS
 
+    /**
+     * O120: arrival (phone ms) for one SMS of a MessagingStyle notification, or null = use the
+     * normal arrival. The post time and the live capture clock belong to the NEWEST message;
+     * an older message re-shown by a notification update keeps its own time, so a no-time
+     * bank (CBE) payment is never dated to a later SMS. Never later than [postTimeMs].
+     */
+    fun ownMessageArrivalMs(messageTimeMs: Long?, newestMessageTimeMs: Long?, postTimeMs: Long): Long? {
+        if (messageTimeMs == null || messageTimeMs <= 0L) return null
+        if (newestMessageTimeMs == null || messageTimeMs >= newestMessageTimeMs) return null
+        return minOf(messageTimeMs, postTimeMs)
+    }
+
+    /**
+     * O120, per stored payment: its own message time when older than the newest; else the
+     * time of an older MessagingStyle message with the same reference (the payment was read
+     * from a timeless mirror, e.g. BIG_TEXT, of that message). Null = normal arrival.
+     * [olderMessages] = (message time, reference parsed from that message's own text).
+     */
+    fun ownArrivalForPayment(
+        segmentTimeMs: Long?,
+        reference: String?,
+        olderMessages: List<Pair<Long, String?>>,
+        newestMessageTimeMs: Long?,
+        postTimeMs: Long,
+    ): Long? {
+        ownMessageArrivalMs(segmentTimeMs, newestMessageTimeMs, postTimeMs)?.let { return it }
+        if (reference.isNullOrBlank()) return null
+        return olderMessages
+            .filter { it.second == reference }
+            .mapNotNull { ownMessageArrivalMs(it.first, newestMessageTimeMs, postTimeMs) }
+            .minOrNull()
+    }
+
     /** Telebirr SMS time (English or Amharic) in server ms, or null when absent/invalid. */
     fun telebirrMs(text: String): Long? = parse(TELEBIRR_EN, text) ?: parse(TELEBIRR_AM, text)
 

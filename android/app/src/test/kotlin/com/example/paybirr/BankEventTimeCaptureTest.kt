@@ -42,4 +42,60 @@ class BankEventTimeCaptureTest {
         assertEquals(false, BankEventTime.suspectAtCapture(t0, null, t0 - 3 * 60 * min, "telebirr"))
         assertEquals(false, BankEventTime.suspectAtCapture(t0, null, null, "telebirr"))
     }
+
+    // ── O120: an older SMS in an updated notification keeps its own time ──
+
+    @Test fun theNewestMessageUsesTheNormalArrival() {
+        assertEquals(null, BankEventTime.ownMessageArrivalMs(t0, t0, t0))
+        assertEquals(null, BankEventTime.ownMessageArrivalMs(t0, null, t0))
+    }
+
+    @Test fun anOlderMessageKeepsItsOwnTime() {
+        // 8:04 payment re-shown by a 9:00 SMS: arrival stays 8:04, not 9:00.
+        assertEquals(t0 - 56 * min, BankEventTime.ownMessageArrivalMs(t0 - 56 * min, t0, t0))
+    }
+
+    @Test fun noMessageTimeUsesTheNormalArrival() {
+        assertEquals(null, BankEventTime.ownMessageArrivalMs(null, t0, t0))
+        assertEquals(null, BankEventTime.ownMessageArrivalMs(0L, t0, t0))
+    }
+
+    @Test fun ownTimeIsNeverLaterThanThePost() {
+        assertEquals(t0, BankEventTime.ownMessageArrivalMs(t0 + 1 * min, t0 + 2 * min, t0))
+    }
+
+    @Test fun cbeArrivalIsThePaymentTimeAndIsNotSuspect() {
+        val own = BankEventTime.ownMessageArrivalMs(t0 - 56 * min, t0, t0)!!
+        assertEquals(false, BankEventTime.suspectAtCapture(own, 0L, null, "cbe"))
+        val time = BankEventTime.paymentTime(own, null, "cbe") as BankEventTime.PaymentTime.Known
+        assertEquals(own, time.ms)
+    }
+
+    // ── O120 per stored payment (review finding 3) ──
+
+    private val older = listOf((t0 - 56 * min) to "REFOLD", (t0 - 30 * min) to "REFMID")
+
+    @Test fun aPaymentFromAnOlderMessageKeepsItsTime() {
+        assertEquals(t0 - 56 * min, BankEventTime.ownArrivalForPayment(t0 - 56 * min, "REFOLD", older, t0, t0))
+    }
+
+    @Test fun aPaymentReadFromATimelessMirrorFindsItsMessageByReference() {
+        assertEquals(t0 - 30 * min, BankEventTime.ownArrivalForPayment(null, "REFMID", older, t0, t0))
+    }
+
+    @Test fun theNewestOrAnUnknownPaymentUsesTheNormalArrival() {
+        assertEquals(null, BankEventTime.ownArrivalForPayment(t0, "REFNEW", older, t0, t0))
+        assertEquals(null, BankEventTime.ownArrivalForPayment(null, "REFNEW", older, t0, t0))
+        assertEquals(null, BankEventTime.ownArrivalForPayment(null, null, older, t0, t0))
+        assertEquals(null, BankEventTime.ownArrivalForPayment(null, "", older, t0, t0))
+    }
+
+    @Test fun noMessagingStyleTimesMeansNormalArrival() {
+        assertEquals(null, BankEventTime.ownArrivalForPayment(null, "REFOLD", older, null, t0))
+    }
+
+    @Test fun theSameReferenceTwiceTakesTheEarliestTime() {
+        val twice = older + ((t0 - 10 * min) to "REFOLD")
+        assertEquals(t0 - 56 * min, BankEventTime.ownArrivalForPayment(null, "REFOLD", twice, t0, t0))
+    }
 }

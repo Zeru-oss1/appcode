@@ -139,6 +139,18 @@ void main() {
       expect(PaymentRequest.fromFirestoreMap('req_bank', old)?.bank, '');
     });
 
+    test('O94: the owner phone captures Telebirr and CBE; request chips = allowed ∩ capturable', () {
+      expect(PaymentRequest.capturableBanks, const ['telebirr', 'cbe']);
+      // Free plan banks (from entitlements) both get a chip now.
+      expect(
+        Entitlements.freeBanks.where(PaymentRequest.capturableBanks.contains).toList(),
+        const ['telebirr', 'cbe'],
+      );
+      // Premium-only banks stay hidden until their parsers exist.
+      expect(PaymentRequest.capturableBanks.contains('awash'), isFalse);
+      expect(PaymentRequest.capturableBanks.contains('boa'), isFalse);
+    });
+
     test('Task 6 §3m: life comes from server extensions only (cap 15 min)', () {
       final data = <String, dynamic>{
         'requestId': 'req_ext',

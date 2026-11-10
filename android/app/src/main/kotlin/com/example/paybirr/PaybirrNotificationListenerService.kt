@@ -49,6 +49,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         // SMS sample (Rule 2 - never guessed), plus its parser in NativePaymentParser.
         private val PROVIDER_BY_SENDER_ID = mapOf(
             "127" to "telebirr",
+            // O94 (owner 2026-11-10): the CBE SMS notification title is exactly "CBE"; 3 real samples.
+            "cbe" to "cbe",
         )
 
         // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS
@@ -405,7 +407,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
         // ── 3. Deep Extraction ──
         // One notification can carry SEVERAL SMS bodies, so each is kept separate.
-        val segments = extractSegments(notification, scope.establishedAtMs)
+        val extracted = extractSegments(notification, scope.establishedAtMs)
+        val segments = extracted.segments
         if (segments.isEmpty()) {
             diagnostic("CAPTURE_SEGMENTS_EMPTY")
             return
@@ -413,7 +416,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
         diagnostic("CAPTURE_SEGMENTS_EXTRACTED count=${segments.size}")
         if (verboseDiagnostics) {
-            segments.forEachIndexed { index, segment -> logSegmentShape(index, segment) }
+            segments.forEachIndexed { index, segment -> logSegmentShape(index, segment.text) }
         }
 
         // ── 4. PARSE + STORE under the scope resolved in 1b (Rule 2: Fail-Closed) ──
@@ -425,7 +428,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // Each segment is judged on its own. Judging the whole notification as one
             // blob meant a single "you have transferred" line rejected an incoming
             // payment that arrived in the same grouped notification (Rule 6).
-            val results = segments.map { NativePaymentParser.parse(providerHint, it) }
+            val parsedSegments = segments.map { it to NativePaymentParser.parse(providerHint, it.text) }
+            val results = parsedSegments.map { it.second }
             results.forEach { result ->
                 diagnostic("CAPTURE_PARSE_RESULT status=${result.status.name}")
                 if (result.status != NativePaymentParser.ParseStatus.PARSED) {
@@ -433,7 +437,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 }
                 diagnostic("CAPTURE_REFERENCE_CHECK present=${!result.transactionId.isNullOrBlank()}")
             }
-            val parsed = results.filter { it.status == NativePaymentParser.ParseStatus.PARSED }
+            val parsed = parsedSegments.filter { it.second.status == NativePaymentParser.ParseStatus.PARSED }
             val isOutgoingNotification =
                 results.any { it.status == NativePaymentParser.ParseStatus.OUTGOING_REJECTED }
 
@@ -443,14 +447,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             val toStore = when {
                 parsed.isNotEmpty() -> parsed
                 isOutgoingNotification -> emptyList()
-                else -> results
-                    .filterNot { it.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED }
+                else -> parsedSegments
+                    .filterNot { it.second.status == NativePaymentParser.ParseStatus.PROVIDER_UNSUPPORTED }
                     .take(1)
             }
             if (toStore.isEmpty()) {
                 diagnostic("CAPTURE_NOTHING_ELIGIBLE_TO_STORE")
                 return
             }
+
+            // O120: an older SMS re-shown by a notification update keeps its own time. The
+            // newest time counts every MessagingStyle message (also blank/duplicate ones); a
+            // payment read from a timeless mirror is matched to its message by reference.
+            val newestMessageTime = extracted.newestMessageTimeMs
+            val olderMessages = extracted.timedMessages
+                .filter { newestMessageTime != null && (it.messageTimeMs ?: newestMessageTime) < newestMessageTime }
+                .map { (it.messageTimeMs ?: 0L) to NativePaymentParser.parse(providerHint, it.text).transactionId }
 
             // Stale protection: sign-out / account change while this callback ran.
             if (!isScopeStillCurrent(scope)) {
@@ -460,16 +472,24 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
             val db = NativePaymentDatabase(applicationContext)
             try {
-                for (result in toStore) {
+                for ((segment, result) in toStore) {
                     diagnostic("CAPTURE_SQLITE_INSERT_STARTED")
                     val storeStartedAt = SystemClock.elapsedRealtime()
+                    // O120: own time → stored like an O8 recovered row (own arrival, no live
+                    // capture clock, which belongs to the newest message).
+                    val ownTime = BankEventTime.ownArrivalForPayment(
+                        segment.messageTimeMs, result.transactionId, olderMessages, newestMessageTime, timestamp
+                    )
+                    if (ownTime != null) diagnostic("CAPTURE_OWN_MESSAGE_TIME")
                     // O8: dedup marker + row (business_id + auth_uid) in ONE transaction.
-                    val outcome = storeWithRetry(db, result, scope, timestamp) ?: continue
+                    val outcome = storeWithRetry(
+                        db, result, scope, ownTime ?: timestamp, recovered = recoveryRunning || ownTime != null
+                    ) ?: continue
                     when (outcome) {
                         NativePaymentDatabase.StoreOutcome.INSERTED ->
                             diagnostic(
                                 "CAPTURE_SQLITE_INSERTED status=${result.status.name} " +
-                                    "source=${if (recoveryRunning) "RECOVERY" else "LIVE"}"
+                                    "source=${if (recoveryRunning) "RECOVERY" else if (ownTime != null) "OWN_TIME" else "LIVE"}"
                             )
                         NativePaymentDatabase.StoreOutcome.DUPLICATE ->
                             diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE")
@@ -536,12 +556,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         result: NativePaymentParser.ParseResult,
         scope: EncryptedPrefsManager.BusinessScope,
         postTimeMs: Long,
+        recovered: Boolean,
     ): NativePaymentDatabase.StoreOutcome? {
         val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
         var attempt = 0
         while (true) {
             val outcome = db.storeCapturedPayment(
-                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recoveryRunning
+                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recovered
             )
             if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {
                 return outcome
@@ -720,7 +741,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     private fun providerRoute(providerHint: String): String = when {
         providerHint.startsWith("telebirr") -> "TELEBIRR"
-        providerHint.startsWith("cbe") -> "DISABLED_PROVIDER"
+        providerHint.startsWith("cbe") -> "CBE"
         else -> "OTHER"
     }
 
@@ -785,6 +806,19 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         return digits.ifEmpty { null }
     }
 
+    /** One SMS body; [messageTimeMs] = its own MessagingStyle time, null when the layout has none (O120). */
+    private data class Segment(val text: String, val messageTimeMs: Long?)
+
+    /**
+     * O120: [timedMessages] = every MessagingStyle body with its own time (before the preview
+     * dedup); [newestMessageTimeMs] = the newest MessagingStyle time, blank bodies included.
+     */
+    private class Extracted(
+        val segments: List<Segment>,
+        val timedMessages: List<Segment>,
+        val newestMessageTimeMs: Long?,
+    )
+
     /**
      * Returns every SMS body carried by one notification as its own segment, most
      * complete first.
@@ -804,10 +838,11 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
      * skipped, the mirror fields (TEXT_LINES, BIG_TEXT, TEXT, SUB_TEXT, INFO_TEXT and
      * the deep-text fallback) are NOT read, because they may repeat the old message.
      */
-    private fun extractSegments(notification: Notification, notBeforeMs: Long): List<String> {
+    private fun extractSegments(notification: Notification, notBeforeMs: Long): Extracted {
         val extras = notification.extras
-        val raw = ArrayList<String>()
+        val raw = ArrayList<Segment>()
         var droppedBeforeScope = 0
+        var newestMessageTime: Long? = null
 
         // MessagingStyle (Google Messages and newer OEM SMS apps): one full, untruncated
         // body per message. Read straight from the extras bundle — the framework's own
@@ -816,11 +851,12 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.forEach { entry ->
                 val bundle = entry as? Bundle
                 val messageTime = bundle?.getLong("time", 0L) ?: 0L
+                if (messageTime > 0L) newestMessageTime = maxOf(messageTime, newestMessageTime ?: messageTime)
                 if (messageTime > 0L && messageTime < notBeforeMs) {
                     droppedBeforeScope++
                 } else {
                     val body = bundle?.getCharSequence("text")?.toString()
-                    if (!body.isNullOrBlank()) raw.add(body)
+                    if (!body.isNullOrBlank()) raw.add(Segment(body, messageTime.takeIf { it > 0L }))
                 }
             }
         } catch (e: Exception) {
@@ -833,36 +869,39 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         } else {
             // InboxStyle: one entry per message in the group.
             extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
-                line?.toString()?.let { raw.add(it) }
+                line?.toString()?.let { raw.add(Segment(it, null)) }
             }
 
             // Full single body first, then the collapsed (possibly truncated) one.
-            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(it) }
-            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(it) }
-            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(it) }
-            extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(it) }
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.let { raw.add(Segment(it, null)) }
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.let { raw.add(Segment(it, null)) }
+            extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.let { raw.add(Segment(it, null)) }
+            extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()?.let { raw.add(Segment(it, null)) }
         }
 
-        // Longest first, so a preview is always compared against the full body.
-        val ordered = raw.map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedByDescending { it.length }
+        // Longest first, so a preview is always compared against the full body. distinctBy
+        // keeps the first copy: a MessagingStyle body (with its time) wins over a mirror.
+        val ordered = raw.map { it.copy(text = it.text.trim()) }
+            .filter { it.text.isNotBlank() }
+            .distinctBy { it.text }
+            .sortedByDescending { it.text.length }
 
-        val kept = ArrayList<String>(ordered.size)
+        val kept = ArrayList<Segment>(ordered.size)
         for (candidate in ordered) {
-            val needle = compareForm(candidate)
+            val needle = compareForm(candidate.text)
             if (needle.isBlank()) continue
-            val isShortenedCopy = kept.any { compareForm(it).contains(needle) }
+            val isShortenedCopy = kept.any { compareForm(it.text).contains(needle) }
             if (!isShortenedCopy) kept.add(candidate)
         }
+
+        val timedMessages = raw.filter { it.messageTimeMs != null }
 
         // Fail-safe: if nothing could be separated, fall back to the old combined read.
         if (kept.isEmpty() && !skipMirrorFields) {
             val combined = extractDeepText(notification)
-            if (combined.isNotBlank()) return listOf(combined)
+            if (combined.isNotBlank()) return Extracted(listOf(Segment(combined, null)), timedMessages, newestMessageTime)
         }
-        return kept
+        return Extracted(kept, timedMessages, newestMessageTime)
     }
 
     /**

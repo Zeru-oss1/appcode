@@ -48,9 +48,9 @@ class PaymentRequest {
   static const Duration ttlDuration = Duration(minutes: 5);
 
   /// Banks the owner's phone can capture today (§3k R4). Request chips are
-  /// allowed ∩ capturable. Add 'cbe' only after the owner confirms the CBE
-  /// SMS sender name and samples (CBE is blocked until then).
-  static const List<String> capturableBanks = <String>['telebirr'];
+  /// allowed ∩ capturable. CBE added 2026-11-10 (O94): the owner confirmed the
+  /// sender "CBE" and gave 3 real credit SMS samples.
+  static const List<String> capturableBanks = <String>['telebirr', 'cbe'];
   static const Duration extensionStep = Duration(minutes: 5);
   static const int maxExtensions = 2;
   // firestore.rules: +5 is still accepted this long after expiry; the slot frees after it.

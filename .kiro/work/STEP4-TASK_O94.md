@@ -1,0 +1,88 @@
+# [STEP 4 / TASK O94 + O120] — CBE ክፍያን ማንበብ + የመልዕክቱ የራሱ ሰዓት
+
+> Base: `main` `2c4681b` · Branch: `hoplite/ialysos-2f63f7ec` · ቀን: 2026-11-10 · ባለቤቱ D1–D3ን ፈቅዷል (2026-11-10)
+> Registry: [SIDE_TASKS `O94`](SIDE_TASKS.md) · [`O120`](SIDE_TASKS.md) · አዲስ የተገኘ: `O121`
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+- **CBE ተከፈተ፦** «CBE» የሚል ርዕስ ያለው SMS notification አሁን እንደ ቴሌብር ይነበባል፣ SQLite ላይ ይጻፋል፣ ከሰራተኛው ጥያቄ ጋር ይገጥማል።
+- **ሰራተኛው CBE መምረጥ ይችላል፦** የክፍያ ጥያቄ ሲፈጥር «ንግድ ባንክ (CBE)» chip ይታያል።
+- **O120፦** በአንድ notification ውስጥ የቆየ SMS ከአዲሱ SMS ጋር ቢታይ፣ የቆየው በራሱ ሰዓት ይመዘገባል።
+
+## 2. ለምን አስፈለገ
+
+CBE በFree ፕላን ውስጥ አለ (`entitlements.dart` `freeBanks`) ግን ኮዱ ዘግቶት ነበር (`NativePaymentParser.kt` «disabled», ላኪው ዝርዝር ውስጥ አልነበረም)። CBE SMS ሰዓት ስለሌለው የደረሰበት ሰዓት ብቻ ነው የክፍያ ሰዓቱ — ስለዚህ O120 ከCBE በፊት/ጋር መስተካከል ነበረበት።
+
+## 3. 📁 የተነኩ ፋይሎች
+
+### 🆕 አዲስ ተፈጠረ
+- `android/app/src/main/kotlin/com/example/paybirr/CbeSms.kt` — የCBE SMS ንባብ (pure JVM፣ ሊፈተን የሚችል)
+- `android/app/src/test/kotlin/com/example/paybirr/CbeSmsTest.kt` — 3ቱ እውነተኛ ናሙናዎች + አደጋ ጉዳዮች
+
+### ✏️ ተቀየረ
+- `NativePaymentParser.kt` — `parseCbe` (የተዘጋው ቅርንጫፍ ተተካ)
+- `PaybirrNotificationListenerService.kt` — ላኪ `"cbe" to "cbe"` · route label · `Segment` (ጽሑፍ + የራሱ ሰዓት) · O120 በማከማቻ ጊዜ
+- `BankEventTime.kt` — `ownMessageArrivalMs` + `ownArrivalForPayment` (pure)
+- `BankEventTimeCaptureTest.kt` — 10 የO120 ፈተናዎች
+- `lib/models/payment_request.dart` — `capturableBanks` = telebirr + cbe
+- `test/task2_models_and_entitlements_test.dart` — የchip ፈተና
+- `.kiro/work/SIDE_TASKS.md` (O94/O120 status + O121) · `.kiro/PROGRESS.md` · `.kiro/GLOSSARY.md`
+
+### 🗑️ ተሰረዘ
+- የለም
+
+### 📋 ለውጭ ግምገማ የሚያስፈልጉ
+1. `CbeSms.kt` 2. `NativePaymentParser.kt` (parseCbe) 3. `PaybirrNotificationListenerService.kt` (capture + extractSegments) 4. `BankEventTime.kt`
+
+## 4. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
+
+| | |
+|---|---|
+| ✅ | `git diff --check` · `dart format -o none` (parse ብቻ) · 1 ዙር ግምገማ በ`opus 5.5`፦ blocker የለም፤ 9 ነጥቦች — 2/3/4/7 ተስተካክለዋል (newest ከሁሉም መልዕክቶች፣ mirror በreference፣ pure function + ፈተና፣ ደረሰኝ ID ከኋላው ክፍተት ግዴታ፣ log `OWN_TIME`)፤ 1 እና 6 የባለቤቱ ውሳኔ (D4/D5፣ §11)፤ 5/8/9 ተመዝግበዋል |
+| 📋 | Kotlin አልተሰራም (compile አልተደረገም — kotlinc/Gradle በህግ ተከልክሏል፤ Gradle unit tests O119 ምክንያት አይሮጡም) · Dart tests አልተሮጡም · የስልክ ፈተና የለም |
+
+**ከCBE ጋር ያለው የጊዜ ህግ (አልተቀየረም):** CBE በ`BANKS_WITH_TIME` ውስጥ የለም → የደረሰበት ሰዓት = የክፍያ ሰዓት (`BankEventTime.kt:55`)።
+
+## 5. 💎 Premium ማረጋገጫ
+
+ምንም ቁጥር አልተጻፈም። የባንክ ዝርዝሩ ከ`entitlements` (`allowedBanks`) ∩ `capturableBanks` ነው። የመጠን ጣሪያ ያለው `MAX_AMOUNT_ETB` (አልተቀየረም) ነው።
+
+## 6. 🔴 ክራሽ እና ደህንነት ማረጋገጫ
+
+- `parseCbe` በነበረው `parse()` try/catch ውስጥ ነው (ስህተት → `PARSE_FAILED`)፤ `CbeSms` I/O የለውም።
+- Fail-closed: ደረሰኝ ሊንክ የሌለው / ስም የሌለው / መጠኑ የተቆረጠ → ክፍያ አይሆንም (unread row ብቻ)።
+- Logs: ይዘት፣ ስም፣ ቁጥር፣ መለያ አይጻፍም (status/መኖር ብቻ)።
+- ⚠️ D1 (ባለቤቱ ተቀብሏል): በስልክ ውስጥ «CBE» ተብሎ የተቀመጠ contact ሐሰተኛ መልዕክት ሊያሳልፍ ይችላል — ልክ እንደ O41 «127»።
+
+## 7. ⚠️ ያልተሰራ / የቀረ
+
+- የስልክ ፈተና (§9)። የCBE ወጪ (debit) SMS ናሙና የለም — ወጪ መልዕክት «you have received … from account» ስለሌለው ክፍያ አይሆንም፤ በስልክ ይረጋገጥ።
+- InboxStyle/BigText የሚጠቀሙ SMS appዎች (ለአንድ መልዕክት ሰዓት የለም) ላይ O120 አይሰራም — የቀደመው ባህሪ ይቀጥላል።
+
+## 8. 🐛 የተገኘ ግን ያልተነካ
+
+- `O121` 🔴 — የቴሌብር እንግሊዝኛ መጠን በ`Double` ይለወጣል፤ ለአንዳንድ ሳንቲሞች 1 ሳንቲም ሊጠፋ ይችላል።
+- `O40` ረድፍ ያረጀ ነው፦ ኮዱ አሁን ትክክለኛ ስም ብቻ ይቀበላል (`PaybirrNotificationListenerService.kt:46-54`)፤ «contains» የሚለው `senderCategory` diagnostic ብቻ ነው።
+- UX፦ ሁለት ባንክ ሲኖር chip በራሱ አይመረጥም (`employee_home_tab.dart:173`) — ሰራተኛው በእያንዳንዱ ጥያቄ ባንክ ይመርጣል።
+
+## 9. ➡️ ቀጣዩ ስራ — 🧪 የባለቤቱ የስልክ ፈተና (owner APK + employee APK፤ rules አልተቀየሩም)
+
+1. ሰራተኛው CBE chip መርጦ 10+ ብር ጥያቄ ይፍጠር → ደንበኛው በCBE ይክፈል → ክፍያው በሰራተኛው ስልክ ይታይ፣ ይገጥም።
+2. የተቀበለው ሰው ስም (በቅንፍ ያለው) እና የሂሳብ መጨረሻ 4 ቁጥር ትክክል ይሁኑ፤ ያንተ ስም/ሂሳብ አይሁን።
+3. መጠኑ በሳንቲም ትክክል ይሁን (ለምሳሌ 10.50)።
+4. ተመሳሳይ SMS ሁለት ጊዜ → አንድ ክፍያ ብቻ።
+5. ከCBE ገንዘብ ስታወጣ (debit SMS) → ክፍያ አይሆንም።
+6. O120፦ PayBirrን Force stop → CBE ክፍያ ይድረስ → ከ5+ ደቂቃ በኋላ ሌላ CBE SMS ይድረስ → አፑን ክፈት → የመጀመሪያው ክፍያ በራሱ ሰዓት ይታይ።
+7. ቴሌብር እንደበፊቱ ይስራ (አንድ ክፍያ)።
+
+## 10. 📚 ትምህርት (ለባለቤቱ)
+
+- **Exact match (ትክክለኛ ስም)፦** «CBE» ብቻ ነው የሚቀበለው፤ «CBE Bank» ወይም «MyCBE» አይቀበልም። ምሳሌ፦ `"cbe" to "cbe"`።
+- **Minor units (ሳንቲም)፦** 3,000.12 ብር = 300012 ሳንቲም፤ በ`Double` ቢሰላ 1 ሳንቲም ሊጠፋ ይችላል (O121)።
+- **Fail-closed፦** ጥርጣሬ ካለ ክፍያ አይቆጠርም፤ ደረሰኝ ሊንክ የሌለው CBE መልዕክት «ያልታወቀ» ሆኖ ይቀመጣል።
+
+## 11. ❓ የባለቤቱ ውሳኔ የሚጠብቁ (ከopus ግምገማ)
+
+- **D4 (O120 ቀሪ)፦** notification አዲስ SMS ሳይኖረው እንደገና ቢለጠፍ (ስልክ ሲነሳ፣ restore)፣ ገና ያልተያዘው *አዲሱ* መልዕክት የተያዘበትን ሰዓት ይወስዳል። መፍትሄ፦ `postTime − የመልዕክቱ ሰዓት` > X ደቂቃ ከሆነ የራሱን ሰዓት መጠቀም — X ያንተ ውሳኔ ነው (ሀሳብ፦ 2 ደቂቃ)።
+- **D5፦** የ50,000 ብር ጣሪያ (`MAX_AMOUNT_ETB`) ለCBEም ይሠራል — ከዚያ በላይ የሆነ CBE ክፍያ አይቆጠርም።
+- ሌሎች (ያልተነኩ)፦ የCBE OTP/ማስታወቂያ SMS እያንዳንዱ አንድ «ያልታወቀ» local row ይፈጥራል (ገቢ አይሆንም)፤ `logRealSenderShape` diagnostic ለCBE ሁልጊዜ false ያሳያል።

@@ -111,17 +111,7 @@ object NativePaymentParser {
         return try {
             when {
                 providerHint.startsWith("telebirr") -> parseTelebirr(text)
-                // CBE: disabled/experimental
-                providerHint.startsWith("cbe") -> ParseResult(
-                    status = ParseStatus.PROVIDER_UNSUPPORTED,
-                    providerId = "cbe",
-                    amountMinor = null,
-                    senderName = null,
-                    senderAccount = null,
-                    transactionId = null,
-                    balanceMinor = null,
-                    rawText = text,
-                )
+                providerHint.startsWith("cbe") -> parseCbe(text)
                 else -> ParseResult(
                     status = ParseStatus.PROVIDER_UNSUPPORTED,
                     providerId = providerHint,
@@ -263,6 +253,48 @@ object NativePaymentParser {
             balanceMinor = balanceMinor,
             rawText = text,
             bankTimeMs = BankEventTime.telebirrMs(normalized),
+        )
+    }
+
+    // ─── CBE (O94) ────────────────────────────────────────────────────────────
+
+    /**
+     * Same contract as Telebirr: amount, payer name and reference are mandatory (a CBE text
+     * without its receipt link is never a payment — owner D2, 2026-11-10); payer account and
+     * balance are optional. No bank time: CBE prints none.
+     */
+    private fun parseCbe(text: String): ParseResult {
+        val normalized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+
+        val fields = CbeSms.read(
+            normalized,
+            MAX_AMOUNT_ETB.toLong(),
+            received = getRegex("regex_cbe_received", CbeSms.RECEIVED),
+            receipt = getRegex("regex_cbe_receipt", CbeSms.RECEIPT),
+            balance = getRegex("regex_cbe_balance", CbeSms.BALANCE),
+        )
+        val status = when {
+            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+            fields?.payerName == null -> ParseStatus.SENDER_MISSING
+            fields?.receiptId == null -> ParseStatus.MISSING_REFERENCE
+            else -> ParseStatus.PARSED
+        }
+        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ CBE not parsed status=${status.name}")
+        else Log.d(TAG, "PARSE_CBE_PARSED balancePresent=${fields?.balanceMinor != null} accountPresent=${fields?.payerAccount != null}")
+
+        val parsed = status == ParseStatus.PARSED
+        return ParseResult(
+            status = status,
+            providerId = "cbe",
+            amountMinor = fields?.amountMinor,
+            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            senderAccount = fields?.payerAccount.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            transactionId = fields?.receiptId.takeIf { parsed },
+            balanceMinor = fields?.balanceMinor.takeIf { parsed },
+            rawText = text,
         )
     }
 
