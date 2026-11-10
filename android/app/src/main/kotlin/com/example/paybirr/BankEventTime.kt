@@ -106,6 +106,34 @@ object BankEventTime {
     /** Telebirr SMS time (English or Amharic) in server ms, or null when absent/invalid. */
     fun telebirrMs(text: String): Long? = parse(TELEBIRR_EN, text) ?: parse(TELEBIRR_AM, text)
 
+    // ── D4 step A0 (owner 2026-11-10): evidence of when an SMS reached the phone ──
+
+    enum class TimeSource { MESSAGE, WHEN, NONE }
+
+    class TimeEvidence(val source: TimeSource, val ms: Long?)
+
+    /**
+     * Strongest first: the MessagingStyle message time ("time at which the message arrived",
+     * Android docs); else `Notification.when` ("usually the time the event occurred"; AOSP
+     * Messaging sets it to the SMS received time) — only when the notification carries ONE SMS
+     * and 0 < when ≤ post time. A0 only LOGS this; capture is unchanged until the owner picks X.
+     */
+    fun timeEvidence(messageTimeMs: Long?, smsCount: Int, whenMs: Long, postTimeMs: Long): TimeEvidence {
+        if (messageTimeMs != null && messageTimeMs > 0L) return TimeEvidence(TimeSource.MESSAGE, messageTimeMs)
+        if (smsCount == 1 && whenMs > 0L && whenMs <= postTimeMs) return TimeEvidence(TimeSource.WHEN, whenMs)
+        return TimeEvidence(TimeSource.NONE, null)
+    }
+
+    /** Coarse age bucket for diagnostics (no exact times in logs). */
+    fun ageBucket(ageMs: Long): String = when {
+        ageMs < 0L -> "NEGATIVE"
+        ageMs < 10_000L -> "LT10S"
+        ageMs < 2L * 60_000L -> "LT2M"
+        ageMs < 10L * 60_000L -> "LT10M"
+        ageMs < 60L * 60_000L -> "LT1H"
+        else -> "GE1H"
+    }
+
     private fun parse(regex: Regex, text: String): Long? {
         return try {
             val m = regex.find(text) ?: return null

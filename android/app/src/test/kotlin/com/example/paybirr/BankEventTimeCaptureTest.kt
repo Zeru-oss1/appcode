@@ -98,4 +98,29 @@ class BankEventTimeCaptureTest {
         val twice = older + ((t0 - 10 * min) to "REFOLD")
         assertEquals(t0 - 56 * min, BankEventTime.ownArrivalForPayment(null, "REFOLD", twice, t0, t0))
     }
+
+    // ── D4 step A0: time evidence (diagnostic only) ──
+
+    @Test fun messageTimeIsTheStrongestEvidence() {
+        val e = BankEventTime.timeEvidence(t0 - 5 * min, 3, t0 - 1 * min, t0)
+        assertEquals(BankEventTime.TimeSource.MESSAGE, e.source)
+        assertEquals(t0 - 5 * min, e.ms)
+    }
+
+    @Test fun whenCountsOnlyForOneSmsAndNotAfterThePost() {
+        assertEquals(BankEventTime.TimeSource.WHEN, BankEventTime.timeEvidence(null, 1, t0 - 30 * min, t0).source)
+        assertEquals(BankEventTime.TimeSource.NONE, BankEventTime.timeEvidence(null, 2, t0 - 30 * min, t0).source)
+        assertEquals(BankEventTime.TimeSource.NONE, BankEventTime.timeEvidence(null, 1, t0 + 1, t0).source)
+        assertEquals(BankEventTime.TimeSource.NONE, BankEventTime.timeEvidence(null, 1, 0L, t0).source)
+        assertEquals(BankEventTime.TimeSource.NONE, BankEventTime.timeEvidence(0L, 1, 0L, t0).source)
+    }
+
+    @Test fun ageBuckets() {
+        assertEquals("NEGATIVE", BankEventTime.ageBucket(-1L))
+        assertEquals("LT10S", BankEventTime.ageBucket(9_999L))
+        assertEquals("LT2M", BankEventTime.ageBucket(min))
+        assertEquals("LT10M", BankEventTime.ageBucket(5 * min))
+        assertEquals("LT1H", BankEventTime.ageBucket(30 * min))
+        assertEquals("GE1H", BankEventTime.ageBucket(60 * min))
+    }
 }

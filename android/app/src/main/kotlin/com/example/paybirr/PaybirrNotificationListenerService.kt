@@ -481,6 +481,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         segment.messageTimeMs, result.transactionId, olderMessages, newestMessageTime, timestamp
                     )
                     if (ownTime != null) diagnostic("CAPTURE_OWN_MESSAGE_TIME")
+                    if (verboseDiagnostics) logTimeEvidence(segment, segments.size, notification, timestamp)
                     // O8: dedup marker + row (business_id + auth_uid) in ONE transaction.
                     val outcome = storeWithRetry(
                         db, result, scope, ownTime ?: timestamp, recovered = recoveryRunning || ownTime != null
@@ -808,6 +809,34 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     /** One SMS body; [messageTimeMs] = its own MessagingStyle time, null when the layout has none (O120). */
     private data class Segment(val text: String, val messageTimeMs: Long?)
+
+    /**
+     * D4 step A0 (owner 2026-11-10): which time evidence this phone's SMS app gives and how old
+     * the SMS was when PayBirr read it — source + coarse buckets only, never a time or content.
+     * The owner picks X from these lines; capture itself is unchanged.
+     */
+    private fun logTimeEvidence(segment: Segment, keptCount: Int, notification: Notification, postTimeMs: Long) {
+        try {
+            val whenMs = notification.`when`
+            // SMS in the notification BEFORE preview dedup (review: kept segments undercount).
+            val extras = notification.extras
+            val smsCount = maxOf(
+                keptCount,
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0,
+                extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0,
+            )
+            val evidence = BankEventTime.timeEvidence(segment.messageTimeMs, smsCount, whenMs, postTimeMs)
+            val whenAge = if (whenMs > 0L) BankEventTime.ageBucket(postTimeMs - whenMs) else "ABSENT"
+            diagnostic(
+                "CAPTURE_TIME_EVIDENCE source=${evidence.source.name}" +
+                    " age=${evidence.ms?.let { BankEventTime.ageBucket(postTimeMs - it) } ?: "NONE"}" +
+                    " readDelay=${BankEventTime.ageBucket(System.currentTimeMillis() - postTimeMs)}" +
+                    " whenAge=$whenAge sms=$smsCount recovery=$recoveryRunning"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_TIME_EVIDENCE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
 
     /**
      * O120: [timedMessages] = every MessagingStyle body with its own time (before the preview

@@ -86,3 +86,13 @@ CBE በFree ፕላን ውስጥ አለ (`entitlements.dart` `freeBanks`) ግን 
 - **D4 (O120 ቀሪ)፦** notification አዲስ SMS ሳይኖረው እንደገና ቢለጠፍ (ስልክ ሲነሳ፣ restore)፣ ገና ያልተያዘው *አዲሱ* መልዕክት የተያዘበትን ሰዓት ይወስዳል። መፍትሄ፦ `postTime − የመልዕክቱ ሰዓት` > X ደቂቃ ከሆነ የራሱን ሰዓት መጠቀም — X ያንተ ውሳኔ ነው (ሀሳብ፦ 2 ደቂቃ)።
 - **D5፦** የ50,000 ብር ጣሪያ (`MAX_AMOUNT_ETB`) ለCBEም ይሠራል — ከዚያ በላይ የሆነ CBE ክፍያ አይቆጠርም።
 - ሌሎች (ያልተነኩ)፦ የCBE OTP/ማስታወቂያ SMS እያንዳንዱ አንድ «ያልታወቀ» local row ይፈጥራል (ገቢ አይሆንም)፤ `logRealSenderShape` diagnostic ለCBE ሁልጊዜ false ያሳያል።
+
+## 12. ክፍል 2 (2026-11-10፣ ባለቤቱ አጽድቋል) — C · B (D5) · A0 · O105
+
+- **C (O121) — ለሁሉም ባንኮች አንድ የሳንቲም helper፦** 🆕 `MoneyText.kt` (pure)። ቴሌብር እንግሊዝኛ (መጠን + ቀሪ ሂሳብ)፣ ቴሌብር አማርኛ፣ CBE እና ወደፊት የሚጨመሩ ባንኮች ይጠቀሙበታል፤ `Double` ተወግዷል (4.35 → 435)። `CbeSms` የራሱን ቅጂ ትቶ ይህንኑ ይጠቀማል። matcher፦ መጠኑ ትክክል ከመሆኑ በቀር አልተቀየረም።
+- **B (D5) — ከ50,000 በላይ የተቀበለ ክፍያ አይጠፋም፦** `NativePaymentParser.MAX_AMOUNT_ETB` = 300,000 (ለሙከራ ጊዜ)። ባለቤቱ «መመዝገቡ ችግር የለውም፣ ወደ ማቺንግ እንዳይገባ» ስላለ፦ `PaymentMatcher.matchableAmount` (10–50,000) ከዚያ ውጭ ያለውን ከኔትወርክ በፊት `INELIGIBLE` ያደርጋል (`PaymentMatchRunner.kt:326`፣ `PaymentMatcher` decide)። ባለቤቱ በገቢ ዝርዝሩ «ጥያቄ የሌለው» ሆኖ ያየዋል (`owner_local_ledger_service.dart:145-148`)፤ ሰራተኛ አያየውም፤ offer የለም።
+- **A0 (D4) — ማስረጃ ብቻ፦** `CAPTURE_TIME_EVIDENCE source=MESSAGE|WHEN|NONE age=… readDelay=… whenAge=… sms=… recovery=…` (debug build ብቻ፣ ይዘት ወይም ትክክለኛ ሰዓት የለም)። ቀረጻው አልተቀየረም። ባለቤቱ ከዚህ X ይመርጣል → A1።
+- **O105፦** በባለቤቱ ቃል ተከፍቷል (ሁለተኛ ሰራተኛ አልተፈተነም)።
+- **D (O119)፦** በሌላኛው AI ይሠራል — እዚህ አልተነካም።
+- ✅ `git diff --check` · 1 ዙር ግምገማ በ`opus 5.5`፦ blocker የለም፤ ተስተካከሉ፦ የCBE ፈተና ጣሪያ 300,000 · `MoneyText` መጨረሻ ላይ ያለ ኮማ (`1250,`) ይታገሣል (የድሮው እንግሊዝኛ መንገድ ይቀበለው ነበር) · A0 log የSMS ቁጥርን ከdedup በፊት ይቆጥራል። ተመዝግበዋል (አልተስተካከሉም)፦ `O122` (በ"..." የተቆረጠ የቴሌብር መጠን፣ ቀድሞ የነበረ)፣ `O123` (ከ50,000 በላይ ክፍያ ምክንያቱ ሳይገለጽ «በመፈተሽ ላይ» ይታያል)። · 📋 Kotlin አልተሰራም፤ `MoneyTextTest`፣ `PaymentMatcherTest` (አዲስ 1)፣ `BankEventTimeCaptureTest` (አዲስ 3)፣ `CbeSmsTest` (ተስተካከለ) ተጽፈዋል፣ አልተሮጡም (O119)።
+- 🧪 የስልክ ፈተና (debug APK)፦ (1) ቴሌብር/CBE በሳንቲም (ለምሳሌ 10.15) → መጠኑ ትክክል · (2) ከ50,000 በላይ ገቢ (ካለ) → በገቢ ዝርዝር ይታያል፣ ከጥያቄ ጋር አይገናኝም · (3) A0፦ መደበኛ SMS፣ ከዚያ Force stop → SMS → ስልኩን አስነሳ → `CAPTURE_TIME_EVIDENCE` መስመሮችን ለAI ስጥ።
