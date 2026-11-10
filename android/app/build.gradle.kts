@@ -60,4 +60,7 @@ dependencies {
 
     // Security & EncryptedSharedPreferences for persistent Business ID
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+
+    // O119: plain-JVM unit tests in src/test (test classpath only, not in the APK)
+    testImplementation("junit:junit:4.13.2")
 }
