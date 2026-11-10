@@ -15,4 +15,10 @@ CBE(commercial Bank of Ethiopia)
 sample 1
 Dear Kebede Abebe Mengesha You have received ETB 600.00 from account 1********6737 (Zerihun Walelgn Mengesha) to your account 1********5758. Your current balance is ETB611.49. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-hfHCxHzTMpzP2KVUJZYQ  for feedback: https://forms.gle/kGNGQpG3mQCCk3iD6
 
+sample 2 (owner 2026-11-10)
+Dear Abebaw Kebede Mekonnen You have received ETB 3,000.00 from account 1**6547 (Wasihun H/mariam W/tinsae) to your account 1**5758. Your current balance is ETB3,000.12. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-hfHCxNI2vwCZFzjYNnaM  for feedback: https://forms.gle/kGNGQpG3mQCCk3iD6
+
+sample 3 (owner 2026-11-10)
+Dear Abebaw Kebede Mekonnen You have received ETB 1,500.00 from account 1**5004 (Walelgn Zerihun Endalew) to your account 1**5758. Your current balance is ETB1,503.49. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-hfHCxHA0yqVvdKVzovoP  for feedback: https://forms.gle/kGNGQpG3mQCCk3iD6.
+
 
