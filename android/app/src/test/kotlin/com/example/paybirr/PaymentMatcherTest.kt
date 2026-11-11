@@ -80,6 +80,15 @@ class PaymentMatcherTest {
         assertEquals(Outcome.ONE_TAP, one(pay(amount = 1000), listOf(req("r1", amount = 1000))).outcome)
     }
 
+    @Test fun aboveFiftyThousandIsKeptButNeverMatched() {
+        // Even an equal request (impossible in rules) must not take it (owner D5, 2026-11-10).
+        assertEquals(Outcome.INELIGIBLE, one(pay(amount = 5_000_001), listOf(req("r1", amount = 5_000_001))).outcome)
+        assertEquals(false, PaymentMatcher.matchableAmount(30_000_000L))
+        assertEquals(true, PaymentMatcher.matchableAmount(5_000_000L))
+        assertEquals(true, PaymentMatcher.matchableAmount(1_000L))
+        assertEquals(false, PaymentMatcher.matchableAmount(999L))
+    }
+
     // ── ONE_TAP only when every condition holds; otherwise LAST_FOUR ──
 
     @Test fun oneTapNeedsExactlyOneAcceptedEmployee() {

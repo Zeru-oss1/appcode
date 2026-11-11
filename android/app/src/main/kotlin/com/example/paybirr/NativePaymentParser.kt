@@ -20,9 +20,10 @@ import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 object NativePaymentParser {
 
     private const val TAG = "PaybirrParser"
-    private const val MAX_AMOUNT_ETB = 50_000.0 // 50,000 ETB max for retail
-    private val AMHARIC_MONEY_TEXT =
-        Regex("""(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?""")
+    // Owner 2026-11-10 (D5, test phase): a RECEIVED payment up to 300,000 ETB is kept, so a big
+    // transfer is never lost. Requests stay ≤ 50,000 (PaymentRequest.maxAmountMinor, rules); a
+    // payment above that never enters matching (PaymentMatcher.MAX_MATCH_AMOUNT_MINOR).
+    private const val MAX_AMOUNT_ETB = 300_000L
 
     // Invisible Unicode format marks (bidi/zero-width) that Samsung and other OEMs
     // wrap notification strings in. They are not part of the bank text.
@@ -259,6 +260,21 @@ object NativePaymentParser {
     // ─── CBE (O94) ────────────────────────────────────────────────────────────
 
     /**
+     * O120/D4: incoming SMS of [providerHint] in one text, for the "one SMS" check on `when`.
+     * Only CBE needs it (Telebirr prints its own time) → 0. Failure → Int.MAX_VALUE (fail closed).
+     */
+    fun incomingCount(providerHint: String, text: String): Int {
+        if (!providerHint.startsWith("cbe")) return 0
+        return try {
+            val normalized = INVISIBLE_MARKS.replace(text.replace("\r\n", "\n").replace("\r", "\n"), "")
+            CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+        } catch (e: Exception) {
+            Log.w(TAG, "CBE_COUNT_FAILED error=${e.javaClass.simpleName}")
+            Int.MAX_VALUE
+        }
+    }
+
+    /**
      * Same contract as Telebirr: amount, payer name and reference are mandatory (a CBE text
      * without its receipt link is never a payment — owner D2, 2026-11-10); payer account and
      * balance are optional. No bank time: CBE prints none.
@@ -271,7 +287,7 @@ object NativePaymentParser {
 
         val fields = CbeSms.read(
             normalized,
-            MAX_AMOUNT_ETB.toLong(),
+            MAX_AMOUNT_ETB,
             received = getRegex("regex_cbe_received", CbeSms.RECEIVED),
             receipt = getRegex("regex_cbe_receipt", CbeSms.RECEIPT),
             balance = getRegex("regex_cbe_balance", CbeSms.BALANCE),
@@ -420,24 +436,8 @@ object NativePaymentParser {
         return if (hasFullMatch) kept else text
     }
 
-    // Amharic-only conversion; keep the existing English conversion unchanged.
-    private fun parseAmharicAmountToMinor(raw: String): Long? {
-        val cleaned = raw.trim()
-        if (!AMHARIC_MONEY_TEXT.matches(cleaned)) return null
-        val parts = cleaned.replace(",", "").split('.')
-        val whole = parts[0].toLongOrNull() ?: return null
-        val maxWhole = MAX_AMOUNT_ETB.toLong()
-        // Bound before multiplication: invalid/oversized input cannot overflow.
-        if (whole > maxWhole) return null
-        val fraction = parts.getOrNull(1)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
-        val minor = whole * 100L + fraction
-        return minor.takeIf { it > 0L && it <= maxWhole * 100L }
-    }
+    // O121: both languages use the one exact conversion shared by every bank (MoneyText).
+    private fun parseAmharicAmountToMinor(raw: String): Long? = MoneyText.toMinor(raw, MAX_AMOUNT_ETB)
 
-    private fun parseAmountToMinor(raw: String): Long? {
-        val cleaned = raw.replace(",", "").trim()
-        val value = cleaned.toDoubleOrNull() ?: return null
-        if (value <= 0 || value > MAX_AMOUNT_ETB) return null
-        return (value * 100).toLong()
-    }
+    private fun parseAmountToMinor(raw: String): Long? = MoneyText.toMinor(raw, MAX_AMOUNT_ETB)
 }

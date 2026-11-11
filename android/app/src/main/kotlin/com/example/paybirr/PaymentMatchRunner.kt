@@ -323,7 +323,7 @@ object PaymentMatchRunner {
             val bank = PaymentMatcher.bankForProvider(row[NativePaymentDatabase.COL_PROVIDER] as? String)
             val reference = (row[NativePaymentDatabase.COL_TXN_ID] as? String)?.takeIf { it.isNotBlank() }
             val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
-            if (amount == null || amount < PaymentMatcher.MIN_MATCH_AMOUNT_MINOR ||
+            if (amount == null || !PaymentMatcher.matchableAmount(amount) ||
                 bank == null || reference == null || arrival == null
             ) {
                 if (sqliteDb.saveMatchDecision(id, NativePaymentDatabase.MATCH_INELIGIBLE, null, null, attempts + 1, null)) {

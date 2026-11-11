@@ -460,9 +460,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // newest time counts every MessagingStyle message (also blank/duplicate ones); a
             // payment read from a timeless mirror is matched to its message by reference.
             val newestMessageTime = extracted.newestMessageTimeMs
-            val olderMessages = extracted.timedMessages
-                .filter { newestMessageTime != null && (it.messageTimeMs ?: newestMessageTime) < newestMessageTime }
+            // Every MessagingStyle message with its own time and the reference parsed from it.
+            val timedRefs = extracted.timedMessages
                 .map { (it.messageTimeMs ?: 0L) to NativePaymentParser.parse(providerHint, it.text).transactionId }
+            val olderMessages = timedRefs.filter { newestMessageTime != null && it.first < newestMessageTime }
+            // O120/D4 (owner 2026-11-10): inputs for banks that print no time (CBE).
+            val smsCount = smsCountOf(notification, segments, providerHint)
+            val clockUsable = phoneClockUsableNow()
 
             // Stale protection: sign-out / account change while this callback ran.
             if (!isScopeStillCurrent(scope)) {
@@ -481,15 +485,48 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         segment.messageTimeMs, result.transactionId, olderMessages, newestMessageTime, timestamp
                     )
                     if (ownTime != null) diagnostic("CAPTURE_OWN_MESSAGE_TIME")
+                    if (verboseDiagnostics) logTimeEvidence(segment, smsCount, notification, sbn.key, timestamp)
+                    // O120/D4 (owner 2026-11-10): a bank that prints no time is timed only by trusted
+                    // SMS-app evidence; without it the payment is kept but never matched (review).
+                    val bank = PaymentMatcher.bankForProvider(result.providerId)
+                    val noBankTime = if (
+                        result.status == NativePaymentParser.ParseStatus.PARSED &&
+                        bank != null && !BankEventTime.bankPrintsTime(bank)
+                    ) {
+                        val reference = result.transactionId?.takeIf { it.isNotBlank() }
+                        BankEventTime.noBankTimeArrival(
+                            segment.messageTimeMs,
+                            reference?.let { ref -> timedRefs.filter { it.second == ref }.minOfOrNull { it.first } },
+                            notification.`when`, smsCount, timestamp, scope.establishedAtMs, clockUsable,
+                        )
+                    } else null
+                    if (noBankTime != null) diagnostic("CAPTURE_NO_BANK_TIME trust=${noBankTime.trust.name}")
+                    // Owner rule (1) + G1: an SMS from before the shop was bound to this phone is never
+                    // this owner's — dropped like a MessagingStyle message before the scope.
+                    if (noBankTime?.trust == BankEventTime.ArrivalTrust.BEFORE_SCOPE) {
+                        diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=WHEN")
+                        continue
+                    }
+                    val trustedArrival = noBankTime?.arrivalMs
+                    val untrustedTime = noBankTime != null && trustedArrival == null
+                    val sourceLabel = when {
+                        recoveryRunning -> "RECOVERY"
+                        trustedArrival != null -> "SMS_TIME"
+                        untrustedTime -> "UNTRUSTED_TIME"
+                        ownTime != null -> "OWN_TIME"
+                        else -> "LIVE"
+                    }
                     // O8: dedup marker + row (business_id + auth_uid) in ONE transaction.
                     val outcome = storeWithRetry(
-                        db, result, scope, ownTime ?: timestamp, recovered = recoveryRunning || ownTime != null
+                        db, result, scope, trustedArrival ?: ownTime ?: timestamp,
+                        recovered = recoveryRunning || ownTime != null || trustedArrival != null,
+                        forceSuspect = untrustedTime,
                     ) ?: continue
                     when (outcome) {
                         NativePaymentDatabase.StoreOutcome.INSERTED ->
                             diagnostic(
                                 "CAPTURE_SQLITE_INSERTED status=${result.status.name} " +
-                                    "source=${if (recoveryRunning) "RECOVERY" else if (ownTime != null) "OWN_TIME" else "LIVE"}"
+                                    "source=$sourceLabel"
                             )
                         NativePaymentDatabase.StoreOutcome.DUPLICATE ->
                             diagnosticFailure("CAPTURE_DEDUP_REJECTED reason=DUPLICATE")
@@ -557,12 +594,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         scope: EncryptedPrefsManager.BusinessScope,
         postTimeMs: Long,
         recovered: Boolean,
+        forceSuspect: Boolean = false,
     ): NativePaymentDatabase.StoreOutcome? {
         val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
         var attempt = 0
         while (true) {
             val outcome = db.storeCapturedPayment(
-                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recovered
+                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recovered, forceSuspect = forceSuspect
             )
             if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {
                 return outcome
@@ -808,6 +846,83 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     /** One SMS body; [messageTimeMs] = its own MessagingStyle time, null when the layout has none (O120). */
     private data class Segment(val text: String, val messageTimeMs: Long?)
+
+    /**
+     * D4 diagnostics (owner 2026-11-10): which time evidence this phone's SMS app gives, how old
+     * the SMS was when PayBirr read it, and whether this post sounded/vibrated (a fresh SMS does;
+     * a silent re-show usually does not) — source + coarse buckets only, never a time or content.
+     * Lets the owner check on the phone that the SMS app keeps a message's real time on re-show.
+     */
+    private fun logTimeEvidence(segment: Segment, smsCount: Int, notification: Notification, key: String, postTimeMs: Long) {
+        try {
+            val whenMs = notification.`when`
+            val evidence = BankEventTime.timeEvidence(segment.messageTimeMs, smsCount, whenMs, postTimeMs)
+            val whenAge = if (whenMs > 0L) BankEventTime.ageBucket(postTimeMs - whenMs) else "ABSENT"
+            diagnostic(
+                "CAPTURE_TIME_EVIDENCE source=${evidence.source.name}" +
+                    " age=${evidence.ms?.let { BankEventTime.ageBucket(postTimeMs - it) } ?: "NONE"}" +
+                    " readDelay=${BankEventTime.ageBucket(System.currentTimeMillis() - postTimeMs)}" +
+                    " whenAge=$whenAge alerted=${alertBucket(key, postTimeMs)} sms=$smsCount recovery=$recoveryRunning"
+            )
+        } catch (e: Exception) {
+            diagnostic("CAPTURE_TIME_EVIDENCE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /** When this notification last sounded/vibrated, relative to its post (Android 10+). Diagnostics only. */
+    private fun alertBucket(key: String, postTimeMs: Long): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "UNSUPPORTED"
+        return try {
+            val ranking = NotificationListenerService.Ranking()
+            if (currentRanking?.getRanking(key, ranking) != true) return "UNKNOWN"
+            val alertedAt = ranking.lastAudiblyAlertedMillis
+            // A fresh SMS alerts at (just after) its post; an older alert means a silent re-show.
+            when {
+                alertedAt <= 0L -> "NEVER"
+                alertedAt >= postTimeMs -> "AT_POST"
+                else -> "BEFORE_POST_" + BankEventTime.ageBucket(postTimeMs - alertedAt)
+            }
+        } catch (e: Exception) {
+            "FAILED_${e.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * SMS in the notification: grouped layouts (MessagingStyle / InboxStyle) count their entries;
+     * a BigText body can join several SMS, so incoming sentences are counted too. SUB_TEXT /
+     * INFO_TEXT (e.g. a "SIM1" label) are not SMS and never count (review O120/D4 finding 1).
+     */
+    private fun smsCountOf(notification: Notification, segments: List<Segment>, providerHint: String): Int {
+        return try {
+            val extras = notification.extras
+            maxOf(
+                1,
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 0,
+                extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.size ?: 0,
+                segments.sumOf { NativePaymentParser.incomingCount(providerHint, it.text).coerceAtMost(1_000) },
+            )
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_SMS_COUNT_FAILED error=${e.javaClass.simpleName}")
+            // Unknown → never "one SMS", so `when` is not trusted (fail closed).
+            Int.MAX_VALUE
+        }
+    }
+
+    /**
+     * §8a rule reused (BankEventTime.phoneClockUsable): automatic network time on and a plausible
+     * clock. Any failure → false, so a no-time bank payment goes to owner review (fail closed).
+     */
+    private fun phoneClockUsableNow(): Boolean {
+        return try {
+            val autoTime = android.provider.Settings.Global.getInt(
+                contentResolver, android.provider.Settings.Global.AUTO_TIME, 0
+            ) == 1
+            BankEventTime.phoneClockUsable(autoTime, System.currentTimeMillis())
+        } catch (e: Exception) {
+            diagnosticFailure("CAPTURE_CLOCK_CHECK_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
 
     /**
      * O120: [timedMessages] = every MessagingStyle body with its own time (before the preview

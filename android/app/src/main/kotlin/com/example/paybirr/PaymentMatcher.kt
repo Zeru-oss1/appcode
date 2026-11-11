@@ -42,6 +42,15 @@ object PaymentMatcher {
     // O68 / D7: payments under 10 birr stay on the owner's phone and are never matched.
     const val MIN_MATCH_AMOUNT_MINOR = 1000L
 
+    // Owner 2026-11-10 (D5): a received payment above the request cap (50,000 ETB —
+    // PaymentRequest.maxAmountMinor, firestore.rules requests/offers) is kept on the owner's
+    // phone but never enters matching: no request can equal it, so no offer, no network.
+    const val MAX_MATCH_AMOUNT_MINOR = 5_000_000L
+
+    /** Only 10 – 50,000 ETB payments are ever matched (O68 / D5). */
+    fun matchableAmount(amountMinor: Long): Boolean =
+        amountMinor in MIN_MATCH_AMOUNT_MINOR..MAX_MATCH_AMOUNT_MINOR
+
     // Owner rule (§3j; lowered 500 → 300 birr on 2026-11-01, §7l): 1-tap only BELOW 300 birr,
     // 300 itself needs the code. A security threshold, not an entitlement. Same value in Dart
     // (Offer.oneTapBelowAmountMinor) and firestore.rules (isValidNewOffer).
@@ -161,7 +170,7 @@ object PaymentMatcher {
         serverNowMs: Long,
     ): List<Decision> {
         val candidates = payments.map { p ->
-            if (p.amountMinor < MIN_MATCH_AMOUNT_MINOR) emptyList() else candidatesFor(p, pendingRequests, serverNowMs)
+            if (!matchableAmount(p.amountMinor)) emptyList() else candidatesFor(p, pendingRequests, serverNowMs)
         }
         // How many payments of this batch fit each request (1 request ↔ 1 payment check).
         val fits = HashMap<String, Int>()
@@ -170,7 +179,7 @@ object PaymentMatcher {
         return payments.mapIndexed { i, p ->
             val cands = candidates[i]
             when {
-                p.amountMinor < MIN_MATCH_AMOUNT_MINOR -> Decision(Outcome.INELIGIBLE)
+                !matchableAmount(p.amountMinor) -> Decision(Outcome.INELIGIBLE)
                 cands.isEmpty() -> {
                     val openUntil = extensionDecisionOpenUntil(p, pendingRequests, serverNowMs)
                     when {
