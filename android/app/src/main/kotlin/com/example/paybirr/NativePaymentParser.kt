@@ -332,8 +332,7 @@ object NativePaymentParser {
     private fun firstUntruncatedAmount(regex: Regex, text: String, group: Int = 1): String? {
         for (match in regex.findAll(text)) {
             val matched = match.groups[group] ?: continue
-            val after = text.substring(matched.range.last + 1)
-            if (after.startsWith("…") || after.startsWith("...")) continue
+            if (MoneyText.isCutAfter(text, matched.range.last + 1)) continue
             return match.groupValues[group]
         }
         return null

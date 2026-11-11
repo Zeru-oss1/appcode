@@ -47,4 +47,26 @@ class MoneyTextTest {
         assertEquals(6_000_000L, MoneyText.toMinor("60,000.00", cap))
         assertEquals(false, PaymentMatcher.matchableAmount(6_000_000L))
     }
+
+    // O122: same amount group as the Telebirr English pattern (NativePaymentParser FALLBACK_RECEIVED).
+    private val telebirrAmount = Regex("""received\s+ETB\s+([\d,]+\.?\d*)""")
+    private fun cut(text: String): Boolean {
+        val g = telebirrAmount.find(text)!!.groups[1]!!
+        return MoneyText.isCutAfter(text, g.range.last + 1)
+    }
+
+    @Test fun aPreviewCutRightAfterTheAmountIsSeen() {
+        assertEquals(true, cut("You have received ETB 1250..."))   // the O122 hole: "1250." + ".."
+        assertEquals(true, cut("You have received ETB 1,250..."))
+        assertEquals(true, cut("You have received ETB 1250.5..."))
+        assertEquals(true, cut("You have received ETB 1250…"))
+        assertEquals(true, cut("You have received ETB 1250.…"))
+    }
+
+    @Test fun aFullAmountIsNotCut() {
+        assertEquals(false, cut("You have received ETB 1,250.50 from Abebe (2519****1234) on 10/11/2026"))
+        assertEquals(false, cut("You have received ETB 1250. Thank you"))
+        assertEquals(false, cut("You have received ETB 1250.50 from Abebe…"))  // only the name is cut
+        assertEquals(false, MoneyText.isCutAfter("ETB 5", 99))
+    }
 }

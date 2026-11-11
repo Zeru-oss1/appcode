@@ -25,4 +25,16 @@ object MoneyText {
         val minor = whole * 100L + fraction
         return minor.takeIf { it > 0L && it <= maxWholeEtb * 100L }
     }
+
+    /**
+     * O122: the amount that ends at [end] in [text] was cut by a short notification preview.
+     * "…"/"..." right after it, or its own last "." is the first dot of "..." ("ETB 1250..."
+     * must not become 1250 when the real amount may be 1250.50).
+     */
+    fun isCutAfter(text: String, end: Int): Boolean {
+        if (end < 0 || end > text.length) return false
+        val after = text.substring(end)
+        if (after.startsWith("…") || after.startsWith("...")) return true
+        return end > 0 && text[end - 1] == '.' && after.startsWith("..")
+    }
 }
