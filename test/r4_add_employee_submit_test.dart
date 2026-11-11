@@ -20,7 +20,7 @@ Future<void> _openPage(
         builder: (context) => Scaffold(
           body: ElevatedButton(
             onPressed: () async {
-              await Navigator.push<bool>(
+              await Navigator.push<InviteOutcome>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => AddEmployeePage(
