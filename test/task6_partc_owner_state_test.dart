@@ -224,7 +224,7 @@ void main() {
         row('sent', true, const Duration(seconds: 100)),
         row('checking', false, const Duration(minutes: 5)),
       ], now),
-      const Duration(seconds: 30),
+      const Duration(seconds: 90),
     );
     expect(
       OwnerLocalLedgerService.nextCheckingFlip([row('noRequest', false, const Duration(minutes: 3))], now),

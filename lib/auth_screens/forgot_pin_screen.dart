@@ -379,7 +379,14 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: LayoutBuilder(
-            builder: (context, constraints) => Column(
+            builder: (context, constraints) {
+              // Keep the error and button above the keyboard on short screens.
+              final errorMaxHeight = constraints.maxHeight * 0.4;
+              final footerGap = _hasError && _errorMessage != null
+                  ? ((constraints.maxHeight - errorMaxHeight - 50) / 3)
+                      .clamp(0.0, 16.0)
+                  : 16.0;
+              return Column(
               children: [
                 // Only the form scrolls; error + button stay pinned above the
                 // keyboard so they are always reachable.
@@ -442,12 +449,12 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: footerGap),
                 // Error Message
                 if (_hasError && _errorMessage != null) ...[
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: constraints.maxHeight * 0.3,
+                      maxHeight: errorMaxHeight,
                     ),
                     child: SingleChildScrollView(
                       child: Container(
@@ -478,7 +485,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  SizedBox(height: footerGap),
                 ],
 
                 // Reset Button
@@ -515,9 +522,10 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                           ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: footerGap),
               ],
-            ),
+              );
+            },
           ),
         ),
       ),
