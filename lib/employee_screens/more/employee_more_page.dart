@@ -42,8 +42,6 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
   // TODO: Replace with Firebase Auth / Firestore.
   late String _shopName;
 
-  final String _lastSyncLabel = 'ከ30 ሰከንድ በፊት';
-
   @override
   void initState() {
     super.initState();
@@ -87,7 +85,6 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
             fullName: _fullName,
             phoneNumber: _phoneNumber,
             internetMonitor: widget.internetMonitor,
-            lastSyncLabel: _lastSyncLabel,
             isAmharic: widget.isAmharic,
           ),
           const SizedBox(height: 20),

@@ -6,7 +6,6 @@ class EmployeeMoreProfileCard extends StatelessWidget {
   final String fullName;
   final String phoneNumber;
   final InternetConnectionMonitor internetMonitor;
-  final String lastSyncLabel;
   final String? avatarUrl;
   final bool isAmharic;
 
@@ -15,7 +14,6 @@ class EmployeeMoreProfileCard extends StatelessWidget {
     required this.fullName,
     required this.phoneNumber,
     required this.internetMonitor,
-    required this.lastSyncLabel,
     this.avatarUrl,
     this.isAmharic = false,
   });
@@ -138,13 +136,6 @@ class EmployeeMoreProfileCard extends StatelessWidget {
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                    Text(
-                      '· $lastSyncLabel',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.greyDark,
                       ),
                     ),
                   ],

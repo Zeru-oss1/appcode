@@ -19,7 +19,6 @@ Widget _screen(InternetConnectionMonitor monitor, {bool isAmharic = false}) =>
         body: EmployeeMoreProfileCard(
           fullName: 'Abebe',
           phoneNumber: '+251900000000',
-          lastSyncLabel: isAmharic ? 'ከ30 ሰከንድ በፊት' : '30 seconds ago',
           internetMonitor: monitor,
           isAmharic: isAmharic,
         ),
@@ -49,6 +48,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Online'), findsNothing);
+    expect(find.textContaining('ሰከንድ'), findsNothing);
+    expect(find.textContaining('seconds ago'), findsNothing);
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 250));
     expect(find.text('Connected'), findsNothing);
