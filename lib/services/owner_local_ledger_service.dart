@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/payment_event.dart';
 import 'ethiopian_date_formatter.dart';
 
 /// Per-day totals of INCOMING payments captured on this phone (local SQLite).
@@ -591,11 +592,18 @@ class OwnerLocalLedgerService {
                 .difference(DateTime.fromMillisecondsSinceEpoch(capturedMs))
                 .compareTo(checkingWindow) <
             0;
-    final OwnerPaymentState state = ownerStateOf(
+    final OwnerPaymentState matchState = ownerStateOf(
       matchStatus: row['match_status'] as String?,
       offerState: row['offer_state'] as String?,
       young: young,
     );
+    // Above the request cap, keep the income without employee-flow hints.
+    // Review warnings (especially suspect time) must remain visible.
+    final bool personalIncome = minor > PaymentEvent.maxAmountMinor;
+    final OwnerPaymentState state =
+        personalIncome && matchState != OwnerPaymentState.review
+            ? OwnerPaymentState.noRequest
+            : matchState;
     final String uiStatus =
         ignoredIds.contains(id) ? 'ignored' : uiStatusOf(state);
 
@@ -608,22 +616,28 @@ class OwnerLocalLedgerService {
     final String? confirmedBy = claimedUid == null
         ? null
         : employeeName(claimedUid);
-    String label(bool am) => stateLabel(
-      state,
-      isAmharic: am,
-      confirmedBy: confirmedBy,
-      offeredTo: offeredNames,
-      employeeCount: _connectedCount,
-      hasEmployee: _hasEmployee,
-      skipped: row['match_status'] == 'skipped',
-    );
+    String label(bool am) => personalIncome && state != OwnerPaymentState.review
+        ? ''
+        : stateLabel(
+            state,
+            isAmharic: am,
+            confirmedBy: confirmedBy,
+            offeredTo: offeredNames,
+            employeeCount: _connectedCount,
+            hasEmployee: _hasEmployee,
+            skipped: row['match_status'] == 'skipped',
+          );
     String reviewDetail(bool am) => state == OwnerPaymentState.review
-        ? reviewDetailLabel(offerState: row['offer_state'] as String?, isAmharic: am)
+        ? (personalIncome
+            ? stateLabel(state, isAmharic: am)
+            : reviewDetailLabel(
+                offerState: row['offer_state'] as String?, isAmharic: am))
         : '';
-    final String employeeShown = state == OwnerPaymentState.confirmed
+    final String employeeShown = !personalIncome && state == OwnerPaymentState.confirmed
         ? (confirmedBy ?? '')
         : '';
     final bool canSkip =
+        !personalIncome &&
         !ignoredIds.contains(id) &&
         canSkipRow(
           matchStatus: row['match_status'] as String?,
@@ -644,6 +658,7 @@ class OwnerLocalLedgerService {
           : (provider.contains('cbe') ? 'CBE' : provider),
       'status': uiStatus,
       'ownerState': state.name,
+      'personalIncome': personalIncome,
       'stateLabelAm': label(true),
       'stateLabelEn': label(false),
       'reviewDetailAm': reviewDetail(true),

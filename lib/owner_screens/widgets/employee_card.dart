@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'messages/message_card.dart' show formatAmountEtb;
 
 class EmployeeCard extends StatelessWidget {
   final String? employeeName;
@@ -29,9 +30,12 @@ class EmployeeCard extends StatelessWidget {
       case 'manual':
         return isAmharic ? 'በራሴ ልፍቀድ' : 'Manual Approval';
       case 'threshold':
+        final formattedAmount = thresholdAmount == null
+            ? null
+            : formatAmountEtb(thresholdAmount!);
         return isAmharic
-            ? 'ከ ${thresholdAmount?.toStringAsFixed(0)} ብር በታች'
-            : 'Under ${thresholdAmount?.toStringAsFixed(0)} ETB';
+            ? 'ከ $formattedAmount ብር በታች'
+            : 'Under $formattedAmount ETB';
       default:
         return '';
     }

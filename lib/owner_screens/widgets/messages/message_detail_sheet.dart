@@ -65,10 +65,11 @@ class MessageDetailSheet extends StatelessWidget {
                 _nonEmpty(message['customerPhone']) ??
                 (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
           ),
-          _row(
-            isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
-            _nonEmpty(message['employeeName']) ?? _employeeFallback(),
-          ),
+          if (message['personalIncome'] != true)
+            _row(
+              isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
+              _nonEmpty(message['employeeName']) ?? _employeeFallback(),
+            ),
           _row(isAmharic ? 'ሁኔታ' : 'Status', _statusText()),
           _row(
             isAmharic ? 'ሰዓት' : 'Time',

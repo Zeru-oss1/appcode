@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'messages/message_card.dart' show formatAmountEtb;
 
 class NotificationLogTile extends StatelessWidget {
   final String customerName;
@@ -98,8 +99,8 @@ class NotificationLogTile extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 isAmharic
-                    ? 'መጠን: ${amount.toStringAsFixed(0)} ብር'
-                    : 'Amount: ${amount.toStringAsFixed(0)} ETB',
+                    ? 'መጠን: ${formatAmountEtb(amount)} ብር'
+                    : 'Amount: ${formatAmountEtb(amount)} ETB',
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
                   fontSize: 12,

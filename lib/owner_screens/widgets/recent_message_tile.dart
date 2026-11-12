@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'messages/message_card.dart' show formatAmountEtb;
 
 class RecentMessageTile extends StatelessWidget {
   final String bank;
@@ -68,7 +69,7 @@ class RecentMessageTile extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      '+${amount.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                      '+${formatAmountEtb(amount)} ${isAmharic ? 'ብር' : 'ETB'}',
                       style: const TextStyle(
                         color: Color(0xFF16A34A),
                         fontWeight: FontWeight.bold,

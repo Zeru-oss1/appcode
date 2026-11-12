@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
+import 'message_card.dart' show formatAmountEtb;
 
 class MessagesStatsStrip extends StatelessWidget {
   final bool isAmharic;
@@ -60,7 +61,7 @@ class MessagesStatsStrip extends StatelessWidget {
                       Text(
                         isAmountHidden
                             ? '•••••'
-                            : '${totalIncome.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                            : '${formatAmountEtb(totalIncome)} ${isAmharic ? 'ብር' : 'ETB'}',
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
