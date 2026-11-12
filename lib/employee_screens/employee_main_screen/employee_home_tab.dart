@@ -1193,7 +1193,36 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         barrierDismissible: false,
         builder: (ctx) {
           _waitDecisionCtx = ctx;
-          return PopScope(
+          var busy = false;
+          var failed = false;
+          return StatefulBuilder(
+            builder: (dctx, setDialog) {
+              // Owner 2026-11-12: +5 runs inside the dialog; on failure the dialog
+              // stays with its buttons so the employee can try again.
+              Future<void> extend() async {
+                setDialog(() {
+                  busy = true;
+                  failed = false;
+                });
+                final r = await _tryExtend(payment);
+                if (!dctx.mounted) return;
+                switch (r) {
+                  case _ExtendResult.extended:
+                    Navigator.pop(dctx, 'extended');
+                  case _ExtendResult.confirmed:
+                    Navigator.pop(dctx, 'confirmed');
+                  case _ExtendResult.over:
+                    Navigator.pop(dctx, 'over');
+                  case _ExtendResult.failed:
+                  case _ExtendResult.busy:
+                    setDialog(() {
+                      busy = false;
+                      failed = r == _ExtendResult.failed;
+                    });
+                }
+              }
+
+              return PopScope(
             canPop: false,
             child: AlertDialog(
               backgroundColor: AppColors.white,
@@ -1207,34 +1236,64 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
               ),
-              content: Text(
-                am
-                    ? (canExtend
-                          ? '⏱️ ክፍያው ገና አልተረጋገጠም። ደንበኛው እየከፈለ ከሆነ [+5 ደቂቃ] ይጫኑ። ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞'
-                          : '⏱️ ክፍያው ገና አልተረጋገጠም፤ ጊዜ መጨመር አይቻልም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 — እቃ አይስጡ።')
-                    : (canExtend
-                          ? '⏱️ The payment is not verified yet. If the customer is still paying, tap [+5 min]. If he paid, call the owner 📞'
-                          : '⏱️ The payment is not verified yet; no more time can be added. If the customer paid, call the owner 📞 — do not hand over goods.'),
-                style: const TextStyle(fontSize: 14.5, height: 1.4),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    am
+                        ? (canExtend
+                              ? '⏱️ ክፍያው ገና አልተረጋገጠም። ደንበኛው እየከፈለ ከሆነ [+5 ደቂቃ] ይጫኑ። ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞'
+                              : '⏱️ ክፍያው ገና አልተረጋገጠም፤ ጊዜ መጨመር አይቻልም። ደንበኛው ከፍሎ ከሆነ ለባለቤቱ ይደውሉ 📞 — እቃ አይስጡ።')
+                        : (canExtend
+                              ? '⏱️ The payment is not verified yet. If the customer is still paying, tap [+5 min]. If he paid, call the owner 📞'
+                              : '⏱️ The payment is not verified yet; no more time can be added. If the customer paid, call the owner 📞 — do not hand over goods.'),
+                    style: const TextStyle(fontSize: 14.5, height: 1.4),
+                  ),
+                  if (failed) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _extendFailedText,
+                      key: const ValueKey('wait_decision_extend_failed'),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.error,
+                      ),
+                    ),
+                  ],
+                ],
               ),
               actions: canExtend
                   ? [
                       TextButton(
                         key: const ValueKey('wait_decision_cancel'),
-                        onPressed: () => Navigator.pop(ctx, 'cancel'),
+                        onPressed: busy ? null : () => Navigator.pop(dctx, 'cancel'),
                         child: Text(
                           am ? 'ጥያቄውን ሰርዝ' : 'Cancel request',
-                          style: const TextStyle(color: AppColors.error),
+                          style: TextStyle(color: busy ? AppColors.greyMedium : AppColors.error),
                         ),
                       ),
                       ElevatedButton(
                         key: const ValueKey('wait_decision_extend'),
-                        onPressed: () => Navigator.pop(ctx, 'extend'),
+                        onPressed: busy ? null : extend,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.blue,
                           foregroundColor: AppColors.white,
+                          disabledBackgroundColor: AppColors.blue.withValues(alpha: 0.6),
+                          disabledForegroundColor: AppColors.white,
                         ),
-                        child: Text(am ? '+5 ደቂቃ' : '+5 min'),
+                        child: busy
+                            ? const SizedBox(
+                                key: ValueKey('wait_decision_extend_busy'),
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.white,
+                                ),
+                              )
+                            : Text(am ? '+5 ደቂቃ' : '+5 min'),
                       ),
                     ]
                   : [
@@ -1245,7 +1304,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                       ),
                       ElevatedButton(
                         key: const ValueKey('wait_decision_close'),
-                        onPressed: () => Navigator.pop(ctx, 'close'),
+                        onPressed: () => Navigator.pop(dctx, 'close'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.blue,
                           foregroundColor: AppColors.white,
@@ -1254,6 +1313,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                       ),
                     ],
             ),
+          );
+            },
           );
         },
       );
@@ -1274,16 +1335,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _scheduleAutoOpen();
       return;
     }
-    // The +5 grace ended while the dialog was open: say so, never stay silent.
-    if (payment.status == PendingPaymentStatus.expired && choice == 'extend') {
+    // +5 already ran inside the dialog; the grace ending is never silent.
+    if (choice == 'over') {
       _showTimeOver();
       return;
     }
+    if (choice == 'extended' || choice == 'confirmed') return;
     if (payment.status != PendingPaymentStatus.awaitingDecision) return;
 
     switch (choice) {
-      case 'extend':
-        await _extendWait(payment);
       case 'cancel':
         _cancelPendingPermanently(payment);
       case 'close':
@@ -1833,52 +1893,78 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// +5 is never silent. Time over → card closes; network failure while
   /// time is left → card stays so +5 on the card can be tried again.
   final Set<String> _extending = {};
+
+  String get _extendFailedText => widget.isAmharic
+      ? 'ደቂቃ መጨመር አልተሳካም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።'
+      : 'Could not add time. Please check your internet.';
+
+  /// Card [+5]: on failure the request and its [+5] stay as they were.
   Future<void> _extendWait(PendingPayment payment) async {
-    if (payment.businessId.isEmpty) return;
-    if (!payment.canExtend) {
-      _expireWithNotice(payment);
-      return;
+    switch (await _tryExtend(payment)) {
+      case _ExtendResult.failed:
+        _showSnack(_extendFailedText);
+      case _ExtendResult.over:
+        _showTimeOver();
+      case _ExtendResult.extended:
+      case _ExtendResult.confirmed:
+      case _ExtendResult.busy:
+        break;
     }
-    if (!_extending.add(payment.id)) return;
+  }
+
+  /// One server-counted +5 (card and reminder dialog). Owner 2026-11-12: check the
+  /// network first, then ask the server; a failure changes nothing, so the employee
+  /// can tap again. The server rule (life + 2 min, at most 2) still decides.
+  Future<_ExtendResult> _tryExtend(PendingPayment payment) async {
+    if (payment.businessId.isEmpty) return _ExtendResult.failed;
+    if (!payment.canExtend) {
+      _markExpired(payment);
+      return _ExtendResult.over;
+    }
+    if (!_extending.add(payment.id)) return _ExtendResult.busy;
+    if (mounted) setState(() {});
     try {
+      try {
+        final net = await Connectivity().checkConnectivity();
+        if (net.every((r) => r == ConnectivityResult.none)) return _ExtendResult.failed;
+      } catch (e) {
+        // Unknown network state: the server call below decides.
+        debugPrint('⚠️ [EmployeeHomeTab] +5 network check failed: ${e.runtimeType}');
+      }
       final result = await _requestService.extend(
         businessId: payment.businessId,
         requestId: payment.id,
       );
-      if (!mounted) return;
+      if (!mounted) return _ExtendResult.failed;
       final next = result.extensions;
       if (next != null) {
         setState(() => payment.applyServerExtensions(next));
-        return;
+        return _ExtendResult.extended;
       }
       if (result.closed) {
         // Not pending any more: maybe CONFIRMED meanwhile — read it, never guess.
         await _reconcileRequest(payment, quiet: true);
-        if (mounted && payment.status != PendingPaymentStatus.confirmed) {
-          _expireWithNotice(payment);
-        }
-        return;
+        if (payment.status == PendingPaymentStatus.confirmed) return _ExtendResult.confirmed;
+        _markExpired(payment);
+        return _ExtendResult.over;
       }
       if (payment.isExpiredAt(_clock.now())) {
-        _expireWithNotice(payment);
-        return;
+        _markExpired(payment);
+        return _ExtendResult.over;
       }
-      _showSnack(
-        widget.isAmharic
-            ? 'ጊዜ መጨመር አልተቻለም። ኢንተርኔት አረጋግጠው በካርዱ ላይ +5 እንደገና ይጫኑ፣ ወይም ለባለቤቱ ይደውሉ 📞'
-            : 'Could not add time. Check the internet and tap +5 on the card again, or call the owner 📞',
-      );
+      return _ExtendResult.failed;
     } finally {
       _extending.remove(payment.id);
+      if (mounted) setState(() {});
     }
   }
 
-  void _expireWithNotice(PendingPayment payment) {
+  void _markExpired(PendingPayment payment) {
+    if (!mounted) return;
     if (payment.status == PendingPaymentStatus.waiting ||
         payment.status == PendingPaymentStatus.awaitingDecision) {
       setState(() => payment.status = PendingPaymentStatus.expired);
     }
-    _showTimeOver();
   }
 
   void _showTimeOver() {
@@ -2533,6 +2619,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         }
       },
       onExtendWait: () => _extendWait(payment),
+      extending: _extending.contains(payment.id),
       offerHint: hint,
       verifyLeft: hint == OfferCardHint.open ? _verifyLeft(payment, now) : null,
       canExtendNow: !payment.isExpiredAt(now) && !payment.isPast,
@@ -2935,6 +3022,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
   }
 }
+
+/// Outcome of one [+5]: busy = another +5 for the same request is still running.
+enum _ExtendResult { extended, confirmed, over, failed, busy }
 
 /// A server cancel still to send (owner 2026-10-29). Ids only — no payment data.
 class _PendingServerCancel {

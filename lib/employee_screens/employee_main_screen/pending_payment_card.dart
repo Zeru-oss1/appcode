@@ -26,6 +26,9 @@ class PendingPaymentCard extends StatelessWidget {
   /// +5 is still accepted by the server (before expiry + grace).
   final bool canExtendNow;
 
+  /// A +5 is being sent: the button shows a spinner and cannot be tapped again.
+  final bool extending;
+
   const PendingPaymentCard({
     super.key,
     required this.payment,
@@ -37,6 +40,7 @@ class PendingPaymentCard extends StatelessWidget {
     this.onOffer,
     this.verifyLeft,
     this.canExtendNow = false,
+    this.extending = false,
   });
 
   String _formatTimer(Duration d) {
@@ -151,7 +155,7 @@ class PendingPaymentCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            '${payment.amount.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}'
+            '${formatBirr(payment.amountMinor)} ${isAmharic ? "ብር" : "ETB"}'
             '${payment.bank.isEmpty ? '' : ' · ${PaymentInputSection.bankLabel(payment.bank, isAmharic)}'}',
             style: const TextStyle(
               fontSize: 18,
@@ -376,7 +380,7 @@ class PendingPaymentCard extends StatelessWidget {
     final color = enabled ? accentColor : AppColors.greyMedium;
     return GestureDetector(
       key: ValueKey('extend_wait_${payment.id}'),
-      onTap: enabled ? onExtendWait : null,
+      onTap: enabled && !extending ? onExtendWait : null,
       child: Opacity(
         opacity: enabled ? 1.0 : 0.4,
         child: Container(
@@ -389,7 +393,18 @@ class PendingPaymentCard extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.add_rounded, size: 13, color: color),
+              if (extending)
+                Padding(
+                  padding: const EdgeInsets.only(right: 3),
+                  child: SizedBox(
+                    key: ValueKey('extend_wait_busy_${payment.id}'),
+                    width: 11,
+                    height: 11,
+                    child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
+                  ),
+                )
+              else
+                Icon(Icons.add_rounded, size: 13, color: color),
               Text(
                 isAmharic ? '5 ደቂቃ' : '5 min',
                 style: TextStyle(
