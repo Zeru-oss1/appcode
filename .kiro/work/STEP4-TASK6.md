@@ -799,6 +799,15 @@ Base: main `5fff48c` + §8a (one diff). Owner tested §8a on the phone and asked
 - **Checks:** `git diff --check` clean; `git apply --check` on a clean `2c4681b`. `dart format` could not apply the project style here (flutter_lints not resolved; the untouched base files fail the same way). No test, analyze or build run.
 - **Owner tests:** (1) Home: an accepted employee shows "ከ<shop name> ሱቁ ጋር ተገናኝቷል", green dot. (2) Send a new invite: the card shows "ግንኙነት በመጠባበቅ ላይ" and cannot be opened. (3) Employees page → open the employee: the header shows the same connected text, no "ኦፍላይን". (4) Very long shop name: no overflow stripe.
 
+### 8e. Owner phone test 2026-11-12 — [+5] offline + birr shown rounded (2026-11-12, not run, not phone-tested)
+
+- **Owner findings:** (1) a 10.50 request showed "11" on the employee card; (2) [+5] tapped while the internet dropped: no busy sign, the dialog closed, nothing obvious to tap again.
+- **Owner's design (2026-11-12):** no auto-send when the internet returns; on tap → check the network → spinner until an answer → on failure "ደቂቃ መጨመር አልተሳካም። እባክዎ ኢንተርኔትዎን ያረጋግጡ።" and everything stays as it was (card [+5] and the dialog stay, try again); no "time left" text; 2-minute grace and every other rule unchanged.
+- **Now:** one `_tryExtend` (card + dialog): network check (`Connectivity`) → server `extend` (unchanged transaction + rules) → result. Dialog keeps open on failure (red line + same buttons), spinner on [+5 ደቂቃ], [ሰርዝ] disabled while sending; closes on success / confirmed / time over. Card [+5] shows a spinner while sending. The server still decides (life + 2 min, at most 2 extensions); +5 is applied only from the server's answer.
+- **Birr display:** `toStringAsFixed(0)` → `formatBirr` (10.50 stays "10.50", 10 stays "10") on the employee request card, completed card and history (list, detail, totals, search). Owner screens = second AI (O123 prompt).
+- **Checks:** `dart format -o none` parse OK on the 7 files; `git diff --check` clean. Not analyzed, not tested, not phone-tested (rule 14).
+- **Owner tests:** (1) request 10.50 → card shows 10.50. (2) let it reach the reminder, turn data off, tap [+5 ደቂቃ] → spinner, then the red line, dialog stays. (3) data on, tap again → closes, timer +5. (4) same on the card's [+5]. (5) wait past life + 2 min, tap → "ጊዜው አልፏል".
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.

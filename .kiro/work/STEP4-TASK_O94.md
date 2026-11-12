@@ -86,3 +86,30 @@ CBE በFree ፕላን ውስጥ አለ (`entitlements.dart` `freeBanks`) ግን 
 - **D4 (O120 ቀሪ)፦** notification አዲስ SMS ሳይኖረው እንደገና ቢለጠፍ (ስልክ ሲነሳ፣ restore)፣ ገና ያልተያዘው *አዲሱ* መልዕክት የተያዘበትን ሰዓት ይወስዳል። መፍትሄ፦ `postTime − የመልዕክቱ ሰዓት` > X ደቂቃ ከሆነ የራሱን ሰዓት መጠቀም — X ያንተ ውሳኔ ነው (ሀሳብ፦ 2 ደቂቃ)።
 - **D5፦** የ50,000 ብር ጣሪያ (`MAX_AMOUNT_ETB`) ለCBEም ይሠራል — ከዚያ በላይ የሆነ CBE ክፍያ አይቆጠርም።
 - ሌሎች (ያልተነኩ)፦ የCBE OTP/ማስታወቂያ SMS እያንዳንዱ አንድ «ያልታወቀ» local row ይፈጥራል (ገቢ አይሆንም)፤ `logRealSenderShape` diagnostic ለCBE ሁልጊዜ false ያሳያል።
+
+## 12. ክፍል 2 (2026-11-10፣ ባለቤቱ አጽድቋል) — C · B (D5) · A0 · O105
+
+- **C (O121) — ለሁሉም ባንኮች አንድ የሳንቲም helper፦** 🆕 `MoneyText.kt` (pure)። ቴሌብር እንግሊዝኛ (መጠን + ቀሪ ሂሳብ)፣ ቴሌብር አማርኛ፣ CBE እና ወደፊት የሚጨመሩ ባንኮች ይጠቀሙበታል፤ `Double` ተወግዷል (4.35 → 435)። `CbeSms` የራሱን ቅጂ ትቶ ይህንኑ ይጠቀማል። matcher፦ መጠኑ ትክክል ከመሆኑ በቀር አልተቀየረም።
+- **B (D5) — ከ50,000 በላይ የተቀበለ ክፍያ አይጠፋም፦** `NativePaymentParser.MAX_AMOUNT_ETB` = 300,000 (ለሙከራ ጊዜ)። ባለቤቱ «መመዝገቡ ችግር የለውም፣ ወደ ማቺንግ እንዳይገባ» ስላለ፦ `PaymentMatcher.matchableAmount` (10–50,000) ከዚያ ውጭ ያለውን ከኔትወርክ በፊት `INELIGIBLE` ያደርጋል (`PaymentMatchRunner.kt:326`፣ `PaymentMatcher` decide)። ባለቤቱ በገቢ ዝርዝሩ «ጥያቄ የሌለው» ሆኖ ያየዋል (`owner_local_ledger_service.dart:145-148`)፤ ሰራተኛ አያየውም፤ offer የለም።
+- **A0 (D4) — ማስረጃ ብቻ፦** `CAPTURE_TIME_EVIDENCE source=MESSAGE|WHEN|NONE age=… readDelay=… whenAge=… sms=… recovery=…` (debug build ብቻ፣ ይዘት ወይም ትክክለኛ ሰዓት የለም)። ቀረጻው አልተቀየረም። ባለቤቱ ከዚህ X ይመርጣል → A1።
+- **O105፦** በባለቤቱ ቃል ተከፍቷል (ሁለተኛ ሰራተኛ አልተፈተነም)።
+- **D (O119)፦** በሌላኛው AI ይሠራል — እዚህ አልተነካም።
+- ✅ `git diff --check` · 1 ዙር ግምገማ በ`opus 5.5`፦ blocker የለም፤ ተስተካከሉ፦ የCBE ፈተና ጣሪያ 300,000 · `MoneyText` መጨረሻ ላይ ያለ ኮማ (`1250,`) ይታገሣል (የድሮው እንግሊዝኛ መንገድ ይቀበለው ነበር) · A0 log የSMS ቁጥርን ከdedup በፊት ይቆጥራል። ተመዝግበዋል (አልተስተካከሉም)፦ `O122` (በ"..." የተቆረጠ የቴሌብር መጠን፣ ቀድሞ የነበረ)፣ `O123` (ከ50,000 በላይ ክፍያ ምክንያቱ ሳይገለጽ «በመፈተሽ ላይ» ይታያል)። · 📋 Kotlin አልተሰራም፤ `MoneyTextTest`፣ `PaymentMatcherTest` (አዲስ 1)፣ `BankEventTimeCaptureTest` (አዲስ 3)፣ `CbeSmsTest` (ተስተካከለ) ተጽፈዋል፣ አልተሮጡም (O119)።
+- 🧪 የስልክ ፈተና (debug APK)፦ (1) ቴሌብር/CBE በሳንቲም (ለምሳሌ 10.15) → መጠኑ ትክክል · (2) ከ50,000 በላይ ገቢ (ካለ) → በገቢ ዝርዝር ይታያል፣ ከጥያቄ ጋር አይገናኝም · (3) A0፦ መደበኛ SMS፣ ከዚያ Force stop → SMS → ስልኩን አስነሳ → `CAPTURE_TIME_EVIDENCE` መስመሮችን ለAI ስጥ።
+
+## 13. ክፍል 3 (2026-11-10፣ የባለቤቱ ህግ፣ ጸድቋል) — የራሱ ሰዓት የሌለው ባንክ (CBE) በSMS app ሰዓት
+
+- **ህጉ (ባለቤቱ)፦** CBE SMS ሰዓት ስለሌለው የSMS app-ው ለመልዕክቱ የሚሰጠው ሰዓት ይጠቀማል። (1) PayBirr ሱቁን ከተያያዘ በኋላ የመጣ ብቻ (ያለው G1 ድንበር)፤ ለጊዜው ቆሞ ሲመለስ በመሃል የመጣ (በnotification ላይ ካለ) አይጠፋም (O8 recovery)። (2) እውነተኛ ሰዓት ካልተሰጠ → ይመዘገባል፣ matching አይገባም።
+- **የተሠራው፦** `BankEventTime.noBankTimeArrival` (pure)፦ ማስረጃ = የMessagingStyle ሰዓት (mirror ከሆነ በreference) → ለ1 SMS `when`። የሚታመነው፦ አውቶማቲክ ሰዓት (`phoneClockUsable`) + ≤ postTime + ≥ ሱቁ የተያያዘበት ሰዓት። ታማኝ → በዚያ ሰዓት (O8 recovered row) → matching። ያልታመነ → `storeCapturedPayment(forceSuspect)` → `suspect`፦ matcher አይመርጠውም (`NativePaymentDatabase.kt:784-785`)፣ ገቢ አይደለም፣ ግምገማ ውስጥ ይታያል።
+- ቴሌብር አልተቀየረም (የባንክ ሰዓት)። X አያስፈልግም። CBE አንድ-ንክኪ እንዳለ (ባለቤቱ)።
+- **ዲያግኖስቲክ፦** `CAPTURE_NO_BANK_TIME trust=MESSAGE_TIME|NOTIFICATION_WHEN|NO_EVIDENCE|CLOCK_NOT_AUTO|BEFORE_SCOPE|AFTER_POST` · `CAPTURE_SQLITE_INSERTED source=SMS_TIME|UNTRUSTED_TIME|…` · `CAPTURE_TIME_EVIDENCE … alerted=NEVER|LT10S|…` (Android 10+፤ ድምፅ/ንዝረት)።
+- **የማይፈታ ገደብ፦** የቆየ SMS-ን እንደገና ሲያሳይ *አዲስ* ሰዓት የሚሰጥ SMS app ከሰዓቱ ብቻ አይታወቅም — ስልክ ማስነሳት ፈተና + `alerted=` ይነግረናል። Notification ከተጠረገ (swipe/ተነቦ) PayBirr ሊያነበው አይችልም (SMS inbox አይነበብም — Play policy)።
+- ✅ `git diff --check` · 1 ዙር ግምገማ በ`opus 5.5`፦ blocker የለም። ተስተካከሉ፦ (1) የSMS ቁጥር «SIM1» የመሰለ መለያን አይቆጥርም (MessagingStyle/InboxStyle ብዛት + በBigText ውስጥ ያሉ የCBE ገቢ ዓረፍተ ነገሮች — `CbeSms.incomingCount`)፤ (3) ሱቁ ከተያያዘበት በፊት `when` ያለው SMS **ይጣላል** (ባለቤቱ ህግ (1) + G1፣ `CAPTURE_REPLAY_BEFORE_SCOPE source=WHEN`)፤ (6) `alerted=AT_POST|BEFORE_POST_…|NEVER`። ለባለቤቱ የቀሩ፦ (2) የመልዕክት ሰዓት ከnotification በኋላ ቢሆን (ጥቂት ሰከንድም) → ግምገማ (ጥብቅ ተትቷል፤ log `age=NEGATIVE` ካሳየ እንወስናለን)፤ (4) suspect የሆነ ክፍያ በኋላ በተሻለ ማስረጃ ቢመጣ አይቀየርም (DUPLICATE)። 📋 Kotlin አልተሰራም፤ `BankEventTimeCaptureTest` (አዲስ 6) + `CbeSmsTest` (አዲስ 1) ተጽፈዋል፣ አልተሮጡም (O119)።
+- 🧪 የስልክ ፈተና (debug APK)፦ (1) ተራ CBE ክፍያ → `trust=MESSAGE_TIME` ወይም `NOTIFICATION_WHEN` → ይገናኛል · (2) Force stop → CBE SMS → PayBirr ክፈት → ክፍያው ይታያል፣ ሰዓቱ የSMS ሰዓት · (3) Force stop → CBE SMS → ስልኩን አስነሳ → `source=` እና `alerted=` መስመሮችን ላክ · (4) የስልክ ሰዓት «automatic» አጥፍተህ CBE → `CLOCK_NOT_AUTO` → በግምገማ ዝርዝር ብቻ፣ ሰራተኛው አያየውም · (5) ቴሌብር እንደበፊቱ።
+
+## 14. O122 (2026-11-11፣ ባለቤቱ አጽድቋል፤ ግምገማ፦ በራሴ ብቻ — የባለቤቱ ምርጫ) — በ«...» የተቆረጠ የቴሌብር መጠን
+- **ችግሩ፦** «ETB 1250...» → የመጀመሪያው ነጥብ እንደ መጠኑ አካል ስለሚወሰድ «..» ብቻ ይቀራል → መቆረጡ አይታወቅም → 1250 ብር (እውነቱ ለምሳሌ 1250.50)።
+- **ለውጥ፦** `MoneyText.isCutAfter` (pure) — «…»/«...» ከመጠኑ በኋላ፣ ወይም መጠኑ በ«.» አልቆ «..» ቢከተለው → ተቆርጧል። `NativePaymentParser.firstUntruncatedAmount` ይህን ይጠቀማል።
+- **ውጤት፦** ሙሉው መልዕክት (BigText/MessagingStyle) ካለ እንደበፊቱ ከእሱ ይነበባል (`preferUntruncated`)። የተቆረጠው ብቻ ካለ → `AMOUNT_MISSING` (በስልኩ ይቀመጣል፣ ገቢ አይቆጠርም፣ አይገናኝም) — ያነሰ መጠን በፍጹም አይመዘገብም።
+- **ያልተቀየረ፦** CBE · የአማርኛ መልዕክት (መጠኑ ከ«ብር» በፊት ስለሚፈለግ የተቆረጠ አይገባም) · matching · rules · ገጾች።
+- ✅ `git diff --check` · 📋 Kotlin አልተሰራም፣ `MoneyTextTest` (2 አዲስ ፈተና) አልተሮጠም · ስልክ ላይ አልተፈተነም (የተቆረጠ-ብቻ notification መፍጠር ከባድ ነው፤ ፈተናዎቹ ይሸፍኑታል)።

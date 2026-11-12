@@ -30,8 +30,6 @@ object CbeSms {
     const val BALANCE =
         """(?i)current\s+balance\s+is\s+ETB\s*([\d,]+(?:\.\d{1,2})?)"""
 
-    private val MONEY_TEXT = Regex("""(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?""")
-
     class Fields(
         val amountMinor: Long?,
         val payerAccount: String?,
@@ -50,27 +48,17 @@ object CbeSms {
     ): Fields? {
         val match = received.find(text) ?: return null
         return Fields(
-            amountMinor = toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
+            amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
             payerAccount = match.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
             payerName = cleanName(match.groupValues.getOrNull(3)),
             receiptId = receipt.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() },
             // Optional; a balance above the cap is simply not kept.
-            balanceMinor = toMinor(balance.find(text)?.groupValues?.getOrNull(1), maxWholeEtb),
+            balanceMinor = MoneyText.toMinor(balance.find(text)?.groupValues?.getOrNull(1), maxWholeEtb),
         )
     }
 
-    /** Exact text → minor units (no Double). "3,000.12" → 300012; invalid or > cap → null. */
-    fun toMinor(raw: String?, maxWholeEtb: Long): Long? {
-        val cleaned = raw?.trim() ?: return null
-        if (!MONEY_TEXT.matches(cleaned)) return null
-        val parts = cleaned.replace(",", "").split('.')
-        val whole = parts[0].toLongOrNull() ?: return null
-        // Bound before multiplication: oversized input cannot overflow.
-        if (whole > maxWholeEtb) return null
-        val fraction = parts.getOrNull(1)?.padEnd(2, '0')?.toLongOrNull() ?: 0L
-        val minor = whole * 100L + fraction
-        return minor.takeIf { it > 0L && it <= maxWholeEtb * 100L }
-    }
+    /** How many CBE incoming SMS one text holds (a BigText notification can join several). */
+    fun incomingCount(text: String, received: Regex = Regex(RECEIVED)): Int = received.findAll(text).count()
 
     /** A real payer name has at least two letters. */
     private fun cleanName(raw: String?): String? {

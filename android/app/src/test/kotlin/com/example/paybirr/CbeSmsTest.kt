@@ -7,7 +7,7 @@ import org.junit.Test
 
 /** O94: CBE credit SMS fields. Plain JVM; samples from .kiro/bank_message_sample.md (CBE). */
 class CbeSmsTest {
-    private val max = 50_000L
+    private val max = 300_000L // owner D5 (2026-11-10): same cap NativePaymentParser passes
 
     private val sample1 = "Dear Kebede Abebe Mengesha You have received ETB 600.00 from account 1********6737 " +
         "(Zerihun Walelgn Mengesha) to your account 1********5758. Your current balance is ETB611.49. " +
@@ -80,22 +80,24 @@ class CbeSmsTest {
         assertNull(CbeSms.read("Your current balance is ETB3,000.12. Thanks for Banking with CBE.", max))
     }
 
-    @Test fun anAmountAboveTheCapIsNotTaken() {
-        val f = CbeSms.read(sample2.replace("ETB 3,000.00", "ETB 60,000.00"), max)!!
-        assertNull(f.amountMinor)
+    @Test fun aBigReceivedPaymentIsKeptOnlyAboveTheCapIsNot() {
+        // D5: 60,000 ETB is recorded (PaymentMatcher keeps it out of matching); above 300,000 is not.
+        assertEquals(6_000_000L, CbeSms.read(sample2.replace("ETB 3,000.00", "ETB 60,000.00"), max)!!.amountMinor)
+        assertNull(CbeSms.read(sample2.replace("ETB 3,000.00", "ETB 300,000.01"), max)!!.amountMinor)
     }
 
-    @Test fun moneyIsExactMinorUnits() {
-        assertEquals(29L, CbeSms.toMinor("0.29", max))
-        assertEquals(435L, CbeSms.toMinor("4.35", max))
-        assertEquals(300_012L, CbeSms.toMinor("3,000.12", max))
-        assertEquals(150L, CbeSms.toMinor("1.5", max))
-        assertEquals(5_000_000L, CbeSms.toMinor("50,000.00", max))
-        assertNull(CbeSms.toMinor("50,000.01", max))
-        assertNull(CbeSms.toMinor("0.00", max))
-        assertNull(CbeSms.toMinor("1,2", max))
-        assertNull(CbeSms.toMinor("12.345", max))
-        assertNull(CbeSms.toMinor(null, max))
+    @Test fun moneyUsesTheSharedExactConversion() {
+        // Details are in MoneyTextTest (O121); here: CBE's own amount/balance shapes.
+        val f = CbeSms.read(sample2.replace("ETB 3,000.00", "ETB 4.35"), max)!!
+        assertEquals(435L, f.amountMinor)
+        assertEquals(300_012L, f.balanceMinor)
+    }
+
+    @Test fun incomingCountSeesEverySmsInAJoinedTextAndNoneInALabel() {
+        // O120/D4: `when` is trusted only for ONE SMS; a BigText body can join several.
+        assertEquals(1, CbeSms.incomingCount(sample2))
+        assertEquals(2, CbeSms.incomingCount(sample1 + "\n" + sample3))
+        assertEquals(0, CbeSms.incomingCount("SIM1"))
     }
 
     @Test fun aOneLetterNameIsNotAPayer() {

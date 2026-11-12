@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import 'offer_dialog.dart' show formatBirr;
 
 /// PayBirr - Completed Transaction Card
 class EmployeePaymentCard extends StatelessWidget {
@@ -131,7 +132,7 @@ class EmployeePaymentCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${amount.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}',
+                      '${formatBirr((amount * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

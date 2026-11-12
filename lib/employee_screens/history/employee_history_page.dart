@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
 import '../shared_transaction_service.dart';
+import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 import 'transaction_model.dart';
 import 'transaction_detail_sheet.dart';
 
@@ -131,7 +132,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
         final q = _searchQuery.toLowerCase();
         return t.senderName.toLowerCase().contains(q) ||
             t.senderPhone.contains(q) ||
-            t.amount.toStringAsFixed(0).contains(q) ||
+            formatBirr((t.amount * 100).round()).contains(q) ||
             t.refNumber.toLowerCase().contains(q);
       }
       return true;
@@ -458,7 +459,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
                   },
                   child: _amountVisible
                       ? Text(
-                          '${total.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}',
+                          '${formatBirr((total * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
                           key: const ValueKey('visible'),
                           style: const TextStyle(
                             fontSize: 32,
@@ -838,7 +839,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${t.amount.toStringAsFixed(0)} ${isAmharic ? "ብር" : "ETB"}',
+                      '${formatBirr((t.amount * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

@@ -106,6 +106,68 @@ object BankEventTime {
     /** Telebirr SMS time (English or Amharic) in server ms, or null when absent/invalid. */
     fun telebirrMs(text: String): Long? = parse(TELEBIRR_EN, text) ?: parse(TELEBIRR_AM, text)
 
+    // ── D4 step A0 (owner 2026-11-10): evidence of when an SMS reached the phone ──
+
+    enum class TimeSource { MESSAGE, WHEN, NONE }
+
+    class TimeEvidence(val source: TimeSource, val ms: Long?)
+
+    /**
+     * Strongest first: the MessagingStyle message time ("time at which the message arrived",
+     * Android docs); else `Notification.when` ("usually the time the event occurred"; AOSP
+     * Messaging sets it to the SMS received time) — only when the notification carries ONE SMS
+     * and 0 < when ≤ post time. A0 only LOGS this; capture is unchanged until the owner picks X.
+     */
+    fun timeEvidence(messageTimeMs: Long?, smsCount: Int, whenMs: Long, postTimeMs: Long): TimeEvidence {
+        if (messageTimeMs != null && messageTimeMs > 0L) return TimeEvidence(TimeSource.MESSAGE, messageTimeMs)
+        if (smsCount == 1 && whenMs > 0L && whenMs <= postTimeMs) return TimeEvidence(TimeSource.WHEN, whenMs)
+        return TimeEvidence(TimeSource.NONE, null)
+    }
+
+    /** Coarse age bucket for diagnostics (no exact times in logs). */
+    fun ageBucket(ageMs: Long): String = when {
+        ageMs < 0L -> "NEGATIVE"
+        ageMs < 10_000L -> "LT10S"
+        ageMs < 2L * 60_000L -> "LT2M"
+        ageMs < 10L * 60_000L -> "LT10M"
+        ageMs < 60L * 60_000L -> "LT1H"
+        else -> "GE1H"
+    }
+
+    /** True when this bank prints its own date/time in the SMS (Telebirr). */
+    fun bankPrintsTime(bank: String): Boolean = bank in BANKS_WITH_TIME
+
+    /** Why a no-time bank's arrival was or was not trusted (logs and tests only). */
+    enum class ArrivalTrust { MESSAGE_TIME, NOTIFICATION_WHEN, NO_EVIDENCE, CLOCK_NOT_AUTO, BEFORE_SCOPE, AFTER_POST }
+
+    class NoBankTimeArrival(val arrivalMs: Long?, val trust: ArrivalTrust)
+
+    /**
+     * Owner 2026-11-10 (O120/D4, final): a bank whose SMS prints no time (CBE) is timed only by the
+     * SMS app's own time for that message — its MessagingStyle time ([referenceTimeMs] = the same
+     * message when the payment was read from a timeless mirror), else `when` of a one-SMS
+     * notification. Trusted only with an automatic phone clock, not after the post and not before
+     * the shop was bound to this phone ([scopeEstablishedAtMs]). Untrusted → [NoBankTimeArrival.arrivalMs]
+     * null: the payment is kept but never matched (owner review). Pure.
+     */
+    fun noBankTimeArrival(
+        segmentTimeMs: Long?,
+        referenceTimeMs: Long?,
+        whenMs: Long,
+        smsCount: Int,
+        postTimeMs: Long,
+        scopeEstablishedAtMs: Long,
+        phoneClockUsable: Boolean,
+    ): NoBankTimeArrival {
+        val evidence = timeEvidence(segmentTimeMs ?: referenceTimeMs, smsCount, whenMs, postTimeMs)
+        val ms = evidence.ms ?: return NoBankTimeArrival(null, ArrivalTrust.NO_EVIDENCE)
+        if (!phoneClockUsable) return NoBankTimeArrival(null, ArrivalTrust.CLOCK_NOT_AUTO)
+        if (ms > postTimeMs) return NoBankTimeArrival(null, ArrivalTrust.AFTER_POST)
+        if (ms < scopeEstablishedAtMs) return NoBankTimeArrival(null, ArrivalTrust.BEFORE_SCOPE)
+        val trust = if (evidence.source == TimeSource.MESSAGE) ArrivalTrust.MESSAGE_TIME else ArrivalTrust.NOTIFICATION_WHEN
+        return NoBankTimeArrival(ms, trust)
+    }
+
     private fun parse(regex: Regex, text: String): Long? {
         return try {
             val m = regex.find(text) ?: return null

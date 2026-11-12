@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
+import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 import 'transaction_model.dart';
 
 class TransactionListCard extends StatelessWidget {
@@ -136,7 +137,7 @@ class TransactionListCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '+${t.amount.toStringAsFixed(0)}',
+                      '+${formatBirr((t.amount * 100).round())}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

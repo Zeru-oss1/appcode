@@ -2,6 +2,7 @@
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
+import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 import 'transaction_model.dart';
 
 class TransactionDetailSheet extends StatelessWidget {
@@ -77,7 +78,7 @@ class TransactionDetailSheet extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                '${transaction.amount.toStringAsFixed(0)} ${isAmharic ? 'ብር' : 'ETB'}',
+                '${formatBirr((transaction.amount * 100).round())} ${isAmharic ? 'ብር' : 'ETB'}',
                 style: const TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w700,

@@ -465,13 +465,17 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         businessId: String,
         authUid: String,
         sourceEventTimeMs: Long,
-        recovered: Boolean = false
+        recovered: Boolean = false,
+        // O120/D4 (owner 2026-11-10): a no-time bank payment without a trusted SMS time is kept
+        // but never matched — saved as suspect, the same state an old/edited copy gets (O104).
+        forceSuspect: Boolean = false,
     ): StoreOutcome {
         val txnId = result.transactionId?.takeIf { it.isNotBlank() }
         // The cache only ever holds references already committed to this database.
         if (txnId != null && dedupCache.get(txnId) != null) return StoreOutcome.DUPLICATE
 
-        val suspectAtCapture = isSuspectAtCapture(result, authUid, sourceEventTimeMs)
+        val suspectAtCapture = (forceSuspect && result.status == NativePaymentParser.ParseStatus.PARSED) ||
+            isSuspectAtCapture(result, authUid, sourceEventTimeMs)
         val id = generateDeterministicId(
             providerId = result.providerId,
             transactionId = result.transactionId,

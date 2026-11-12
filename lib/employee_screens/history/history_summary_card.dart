@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 import 'transaction_model.dart';
 
 class HistorySummaryCard extends StatefulWidget {
@@ -93,7 +94,7 @@ class _HistorySummaryCardState extends State<HistorySummaryCard> {
                   duration: const Duration(milliseconds: 220),
                   child: _visible
                       ? Text(
-                          '${total.toStringAsFixed(0)} ${widget.isAmharic ? "ብር" : "ETB"}',
+                          '${formatBirr((total * 100).round())} ${widget.isAmharic ? "ብር" : "ETB"}',
                           key: const ValueKey('show'),
                           style: const TextStyle(
                             fontSize: 28,
