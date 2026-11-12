@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
+import '../../owner_screens/widgets/home/status_indicators/connection_badge.dart';
 
 class EmployeeMoreProfileCard extends StatelessWidget {
   final String fullName;
   final String phoneNumber;
-  final bool isOnline;
-  final String lastSyncLabel;
+  final InternetConnectionMonitor internetMonitor;
   final String? avatarUrl;
   final bool isAmharic;
 
@@ -13,11 +13,16 @@ class EmployeeMoreProfileCard extends StatelessWidget {
     super.key,
     required this.fullName,
     required this.phoneNumber,
-    required this.isOnline,
-    required this.lastSyncLabel,
+    required this.internetMonitor,
     this.avatarUrl,
     this.isAmharic = false,
   });
+
+  Color _statusColor(NetStatus status) => switch (status) {
+    NetStatus.connected => AppColors.success,
+    NetStatus.none => AppColors.error,
+    NetStatus.connecting || NetStatus.unknown => AppColors.greyDark,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -59,13 +64,20 @@ class EmployeeMoreProfileCard extends StatelessWidget {
               Positioned(
                 right: 0,
                 bottom: 0,
-                child: Container(
-                  width: 14,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: isOnline ? AppColors.success : AppColors.error,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
+                child: ListenableBuilder(
+                  listenable: internetMonitor,
+                  builder: (context, _) => Visibility(
+                    visible: internetMonitor.visible,
+                    child: Container(
+                      key: const ValueKey('employee-avatar-connection'),
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: _statusColor(internetMonitor.status),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -93,33 +105,37 @@ class EmployeeMoreProfileCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: isOnline ? AppColors.success : AppColors.error,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      isOnline
-                          ? (isAmharic ? 'መስመር ላይ' : 'Online')
-                          : (isAmharic ? 'ከመስመር ውጪ' : 'Offline'),
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: isOnline ? AppColors.success : AppColors.error,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '· $lastSyncLabel',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        color: AppColors.greyDark,
+                    ConnectionBadge(
+                      monitor: internetMonitor,
+                      isAmharic: isAmharic,
+                      builder: (context, status, label) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: _statusColor(status),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: _statusColor(status),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],

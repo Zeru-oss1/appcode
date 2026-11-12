@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
+import '../../services/internet_connection_monitor.dart';
 import '../../shared/more/help/shared_help_support_card.dart';
 import '../../shared/more/about/shared_about_legal_card.dart';
 import '../../shared/more/security/shared_security_settings_card.dart';
@@ -15,12 +16,14 @@ import 'employee_more_sheets.dart';
 class EmployeeMorePage extends StatefulWidget {
   // ከላይኛው ኮድ የመጡት የቋንቋ መቀበያዎች
   final bool isAmharic;
+  final InternetConnectionMonitor internetMonitor;
   final String currentLanguage;
   final ValueChanged<String> onLanguageChanged;
 
   const EmployeeMorePage({
     super.key,
     required this.isAmharic,
+    required this.internetMonitor,
     required this.currentLanguage,
     required this.onLanguageChanged,
   });
@@ -38,9 +41,6 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
   // Shop name: will come from AppSession.businessName once employee is connected.
   // TODO: Replace with Firebase Auth / Firestore.
   late String _shopName;
-
-  final bool _isOnline = true;
-  final String _lastSyncLabel = 'ከ30 ሰከንድ በፊት';
 
   @override
   void initState() {
@@ -84,8 +84,7 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
           EmployeeMoreProfileCard(
             fullName: _fullName,
             phoneNumber: _phoneNumber,
-            isOnline: _isOnline,
-            lastSyncLabel: _lastSyncLabel,
+            internetMonitor: widget.internetMonitor,
             isAmharic: widget.isAmharic,
           ),
           const SizedBox(height: 20),

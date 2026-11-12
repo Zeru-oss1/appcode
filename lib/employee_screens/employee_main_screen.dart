@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/internet_connection_monitor.dart';
+import 'widgets/employee_internet_pill.dart';
 import '../auth_screens/role_selection_page.dart';
 import '../services/firebase_service.dart';
 import 'drawer/employee_drawer.dart';
@@ -38,8 +40,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
   int _selectedIndex = 0;
   bool _homeAttention = false;
 
-  // TODO(Firebase): ይህን ከ Firestore/Connectivity listener ጋር አገናኝ
-  final bool _isOnline = true;
+  final _internetMonitor = InternetConnectionMonitor();
 
   // O60: from the accepted invitation; never placeholder names.
   late String _shopName;
@@ -56,6 +57,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
   @override
   void initState() {
     super.initState();
+    _internetMonitor.start();
     _currentLanguage = widget.language;
     _shopName = widget.businessName;
     WidgetsBinding.instance.addObserver(this);
@@ -64,6 +66,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
 
   @override
   void dispose() {
+    _internetMonitor.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -299,42 +302,6 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     showReportProblemSheet(context, isAmharic: isAmharic);
   }
 
-  /// Online/Connecting pill - ሰማያዊው AppBar right corner ላይ
-  Widget _buildOnlinePill(bool isAmharic) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.circle,
-              size: 8,
-              color: _isOnline ? Colors.greenAccent.shade400 : Colors.white54,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              _isOnline
-                  ? (isAmharic ? 'መስመር ላይ' : 'Online')
-                  : (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...'),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     bool isAmharic = _currentLanguage == 'አማርኛ';
@@ -356,6 +323,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
       ),
       EmployeeHistoryScreen(isAmharic: isAmharic, isActive: _selectedIndex == 1),
       EmployeeMorePage(
+        internetMonitor: _internetMonitor,
         isAmharic: isAmharic,
         currentLanguage: _currentLanguage,
         onLanguageChanged: (lang) => setState(() => _currentLanguage = lang),
@@ -425,7 +393,12 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
                     fontSize: 18,
                   ),
                 ),
-                actions: [_buildOnlinePill(isAmharic)],
+                actions: [
+                  EmployeeInternetPill(
+                    monitor: _internetMonitor,
+                    isAmharic: isAmharic,
+                  ),
+                ],
                 bottom: PreferredSize(
                   preferredSize: const Size.fromHeight(30),
                   child: Container(
@@ -437,15 +410,13 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Icon(
-                          _isOnline ? Icons.check_circle : Icons.refresh,
+                          Icons.check_circle,
                           color: AppColors.blue,
                           size: 14,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          !_isOnline
-                              ? (isAmharic ? 'በመገናኘት ላይ...' : 'Connecting...')
-                              : !_shopConfirmed
+                          !_shopConfirmed
                               ? (isAmharic ? 'በማረጋገጥ ላይ...' : 'Checking...')
                               : (isAmharic
                                     ? 'ከ$_shopName ጋር ተገናኝቷል'
