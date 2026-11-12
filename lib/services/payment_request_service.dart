@@ -372,9 +372,11 @@ class PaymentRequestService {
   /// when it was already at the cap — the phone's count was stale);
   /// `closed` = request no longer pending; `failed` = offline/denied (e.g.
   /// > 2 min past expiry). Offline fails instead of queueing.
+  /// [expectedExtensions] = the count this phone shows (O124).
   Future<PaymentRequestExtendResult> extend({
     required String businessId,
     required String requestId,
+    required int expectedExtensions,
   }) async {
     if (_auth.currentUser == null ||
         businessId.trim().isEmpty ||
@@ -391,14 +393,15 @@ class PaymentRequestService {
           }
           final raw = data?['extensions'];
           final current = raw is int ? raw : 0;
-          if (current >= PaymentRequest.maxExtensions) {
+          final next = nextExtensions(current, expectedExtensions);
+          if (next == null) {
             return PaymentRequestExtendResult.extended(current);
           }
           tx.update(ref, <String, dynamic>{
-            'extensions': current + 1,
+            'extensions': next,
             'updatedAt': FieldValue.serverTimestamp(),
           });
-          return PaymentRequestExtendResult.extended(current + 1);
+          return PaymentRequestExtendResult.extended(next);
         },
         timeout: _timeout,
         maxAttempts: 1,
@@ -408,6 +411,13 @@ class PaymentRequestService {
       return const PaymentRequestExtendResult.failed();
     }
   }
+
+  /// O124 (owner 2026-11-12): the count after one [+5], or null = add nothing and
+  /// keep the server's count. The server already being ahead of the phone means an
+  /// earlier +5 landed but its answer was lost; a retry must not add a second one.
+  @visibleForTesting
+  static int? nextExtensions(int current, int expected) =>
+      current > expected || current >= PaymentRequest.maxExtensions ? null : current + 1;
 
   /// O59: server clock minus phone clock, or null (offline / failure).
   /// A forced ID-token refresh returns the server's mint time (`iat`, whole

@@ -1934,6 +1934,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final result = await _requestService.extend(
         businessId: payment.businessId,
         requestId: payment.id,
+        expectedExtensions: payment.extensions,
       );
       if (!mounted) return _ExtendResult.failed;
       final next = result.extensions;

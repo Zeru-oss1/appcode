@@ -808,6 +808,12 @@ Base: main `5fff48c` + §8a (one diff). Owner tested §8a on the phone and asked
 - **Checks:** `dart format -o none` parse OK on the 7 files; `git diff --check` clean. Not analyzed, not tested, not phone-tested (rule 14).
 - **Owner tests:** (1) request 10.50 → card shows 10.50. (2) let it reach the reminder, turn data off, tap [+5 ደቂቃ] → spinner, then the red line, dialog stays. (3) data on, tap again → closes, timer +5. (4) same on the card's [+5]. (5) wait past life + 2 min, tap → "ጊዜው አልፏል".
 
+### 8f. O124 — a [+5] is never added twice (2026-11-12, owner-approved, not run, not phone-tested)
+
+- **Before:** server accepted +5, answer lost → phone "failed" → second tap → +10 min.
+- **Now:** `extend(expectedExtensions:)` sends the phone's count; the transaction adds one only when the server count equals it (`PaymentRequestService.nextExtensions`); server ahead → returns its count, adds nothing. Cap (2) and firestore.rules unchanged.
+- **Checks:** `dart format -o none` parse; `git diff --check`. Test `test/o124_extend_once_test.dart` written, not run (rule 14).
+
 ## 4. Facts checked in code (2026-10-21, read only)
 
 - `PaymentRequest` has `amountMinor`, `senderName` (optional customer name), `note`, `status`, `createdAt`, `expiresAt`, `matchedEventId`, `matchedAt`; TTL 30 min; **no bank field**.
