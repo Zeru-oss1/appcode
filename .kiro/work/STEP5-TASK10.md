@@ -49,3 +49,9 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 
 - The list still loads at most the latest 200 rows; an older picked day can be partial → the page says so ("የዚህ ቀን አንዳንድ መልዕክቶች አልተጫኑም").
 - The picked day's income uses `created_at` while the list uses the bank time (unchanged, owner decision) — a payment near midnight may sit under one day in the list and the other day in the total.
+
+## 7. Review (other model: GPT-6.1 Sol, 2026-11-13, read-only, on `5917d00`)
+
+1. Blocker — while the picked day's totals were still loading the card showed «0 ብር» → **fixed**: picked day with no read result yet = «— አልታወቀም».
+2. Should-fix — native `getOwnerTotals` returns `[]` when owner scope is missing, which reads as a real empty day → **not changed** (same behaviour as the existing `todayTotals`; fixing needs a scope check the owner has not approved). Told the owner; registry row proposed, not written.
+3. Should-fix — the "not all loaded" note could hide wrongly (rows capped by capture time, grouped by bank time) → **fixed**: note shows whenever a day is picked and the loaded window is full; wording says «ላይጫኑ ይችላሉ» (may).

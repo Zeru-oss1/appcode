@@ -229,7 +229,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   /// Task 10 Step 2: totals of the picked day (same rules as today's).
   /// null while no day is picked or while it could not be read.
   OwnerLedgerTotals? _dayTotals;
-  bool _dayTotalsFailed = false;
   int _dayTotalsSeq = 0;
 
   Future<void> _loadDayTotals() async {
@@ -239,7 +238,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       if (mounted) {
         setState(() {
           _dayTotals = null;
-          _dayTotalsFailed = false;
         });
       }
       return;
@@ -252,7 +250,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }
     setState(() {
       _dayTotals = t;
-      _dayTotalsFailed = t == null;
     });
   }
 
@@ -483,19 +480,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   OwnerLedgerTotals get _stripTotals =>
       _selectedDate == null ? _today : (_dayTotals ?? OwnerLedgerTotals.empty);
 
-  /// Task 10 Step 2: the picked day may be older than the loaded rows reach
-  /// (list full at [_limit] and its oldest row is not before that day).
-  bool get _dayMayBeIncomplete {
-    final DateTime? d = _selectedDate;
-    if (d == null || _localMessages.length < _limit) return false;
-    DateTime? oldest;
-    for (final m in _localMessages) {
-      final DateTime? t = m['dateTime'] as DateTime?;
-      if (t != null && (oldest == null || t.isBefore(oldest))) oldest = t;
-    }
-    if (oldest == null) return false;
-    return !oldest.isBefore(DateTime(d.year, d.month, d.day));
-  }
+  /// Task 10 Step 2: a day is picked and the loaded window is full, so some of
+  /// that day's rows MAY be outside it (review: rows are capped by capture time
+  /// while the list groups by bank time, so no row-date check is safe here).
+  bool get _dayMayBeIncomplete =>
+      _selectedDate != null && _localMessages.length >= _limit;
 
   // Strip (today): from the native day totals (all of today, not only the
   // loaded page); SUM stays integer minor units until display (Rule 5).
@@ -519,7 +508,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     setState(() {
       _selectedDate = picked;
       _dayTotals = null;
-      _dayTotalsFailed = false;
       _recompute();
       _syncLimitToFilters();
     });
@@ -784,7 +772,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 onToggleHidden: () =>
                     setState(() => _isAmountHidden = !_isAmountHidden),
                 incomeTitle: _stripTitle(isAmharic),
-                incomeUnknown: _selectedDate != null && _dayTotalsFailed,
+                // Review fix: still loading or failed → unknown, never a fake 0.
+                incomeUnknown: _selectedDate != null && _dayTotals == null,
               ),
             ),
           ),
@@ -795,8 +784,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: Text(
                   isAmharic
-                      ? 'ℹ️ የዚህ ቀን አንዳንድ መልዕክቶች አልተጫኑም (የመጨረሻዎቹ $_limit ብቻ ተጭነዋል)'
-                      : 'ℹ️ Some messages of this day are not loaded (only the latest $_limit)',
+                      ? 'ℹ️ የዚህ ቀን አንዳንድ መልዕክቶች ላይጫኑ ይችላሉ (የመጨረሻዎቹ $_limit ብቻ ተጭነዋል)'
+                      : 'ℹ️ Some messages of this day may not be loaded (only the latest $_limit)',
                   style: const TextStyle(
                     fontSize: 12,
                     color: AppColors.greyDark,
