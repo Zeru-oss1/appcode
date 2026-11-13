@@ -10,6 +10,14 @@ class MessagesStatsStrip extends StatelessWidget {
   final bool isAmountHidden;
   final VoidCallback onToggleHidden;
 
+  /// Task 10 Step 2 (opt-in): title for a picked day ("የጥቅምት 28 ጠቅላላ ገቢ").
+  /// null (default) = the old "የዛሬ ጠቅላላ ገቢ", unchanged.
+  final String? incomeTitle;
+
+  /// Task 10 Step 2 (opt-in): the day's totals could not be read → "—" and
+  /// "አልታወቀም", never a fake 0. false (default) = unchanged.
+  final bool incomeUnknown;
+
   const MessagesStatsStrip({
     super.key,
     required this.isAmharic,
@@ -18,6 +26,8 @@ class MessagesStatsStrip extends StatelessWidget {
     required this.pendingCount,
     required this.isAmountHidden,
     required this.onToggleHidden,
+    this.incomeTitle,
+    this.incomeUnknown = false,
   });
 
   @override
@@ -50,7 +60,8 @@ class MessagesStatsStrip extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isAmharic ? 'የዛሬ ጠቅላላ ገቢ' : "Today's Total Income",
+                        incomeTitle ??
+                            (isAmharic ? 'የዛሬ ጠቅላላ ገቢ' : "Today's Total Income"),
                         style: const TextStyle(
                           fontSize: 11,
                           color: AppColors.greyDark,
@@ -61,6 +72,8 @@ class MessagesStatsStrip extends StatelessWidget {
                       Text(
                         isAmountHidden
                             ? '•••••'
+                            : incomeUnknown
+                            ? (isAmharic ? '— አልታወቀም' : '— Unknown')
                             : '${formatAmountEtb(totalIncome)} ${isAmharic ? 'ብር' : 'ETB'}',
                         style: const TextStyle(
                           fontSize: 20,
@@ -125,7 +138,7 @@ class MessagesStatsStrip extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '$forwardedCount',
+                        incomeUnknown ? '—' : '$forwardedCount',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,
@@ -167,7 +180,7 @@ class MessagesStatsStrip extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '$pendingCount',
+                        incomeUnknown ? '—' : '$pendingCount',
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.bold,

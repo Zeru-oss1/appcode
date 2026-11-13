@@ -612,7 +612,7 @@ Notification settings፣ language persistence፣ functional contact support፣ F
 
 - [ ] **OTP በአፍሪካ SMS-OTP አቅራቢ** (ከ Firebase phone auth ይልቅ — አቅራቢና ዋጋ ውሳኔ ይፈልጋል) → [SIDE_TASKS `O96`](work/SIDE_TASKS.md)
 
-- [ ] Payment History 7/14-day entitlement UI and status-separated totals — [future specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) (Task 10 per PREMIUM_SPEC §4.7; implementation deferred, Step 2 unchanged).
+- [ ] Payment History 7/14-day entitlement UI and status-separated totals — [future specification](work/STEP2-TASK_OWNER_LOCAL_TOTALS.md#payment-history-ui-architecture-and-impact-specification) (Task 10 per PREMIUM_SPEC §4.7; implementation deferred, Step 2 unchanged). · **2026-11-13:** Step 2 (Ethiopian day list, owner-state chips, picked-day income) 📋 → [STEP5-TASK10](work/STEP5-TASK10.md)
 
 #### 5.6.3 Load testing (Rule 25)
 100+ ንግዶች፣ simultaneous claims፣ 100-sync race test፣ network failure + retry።

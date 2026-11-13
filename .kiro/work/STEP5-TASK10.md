@@ -1,0 +1,51 @@
+# STEP 5 / TASK 10 — Payment History (owner Messages page)
+
+| | |
+|---|---|
+| **Step / Task** | Step 5 / Task 10 — Step 2 of 4 (owner-approved plan, 2026-11-13) |
+| **ቀን** | 2026-11-13 |
+| **ሁኔታ** | 🔄 Step 2 code written (not run, not phone-tested) · Steps 3–4 not started |
+| **የሰራው** | Reason (AI) |
+| **Base** | `main` `5f79561` (contains PR #11 / Task 4 B) |
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+በ«መልዕክቶች» ገጽ ላይ ያለው የፈረንጅ calendar በኢትዮጵያ ቀኖች ዝርዝር ተተክቷል (ዛሬ፣ ትናንት፣ ጥቅምት 28፣ 2019 ዓ.ም. …)። ዝርዝሩ ስንት ቀን እንደሚያሳይ ከ `Entitlements.retentionDays` ይነበባል፤ የPremium ተጨማሪ ቀኖች ለFree ተቆልፈው ይታያሉ። ማጣሪያ ቁልፎቹ የዋና ገፁን ቃላት ይጠቀማሉ፦ «ሁሉም · ተረጋግጧል · ግምገማ የሚፈልግ · ያልተጋሩ»። ቀን ሲመረጥ የገቢ ካርዱ የዚያን ቀን ገቢ ያሳያል።
+
+## 2. ለምን አስፈለገ
+
+የቀድሞው calendar የፈረንጅ ነበር፣ ከ2024 ጀምሮ ሁሉንም ቀኖች ይከፍት ነበር (`notifications_log_page.dart` `_pickDate`)፣ ማጣሪያዎቹ አሮጌ ቃላት ነበሩ («የተላለፉ / ያልተላለፉ»)፣ ቀን ሲመረጥም ካርዱ የዛሬን ገቢ ብቻ ያሳይ ነበር።
+
+## 3. Owner decisions applied (2026-11-13)
+
+- Time basis unchanged («እንደ ባንክ፤ ያለው አይሰበር»): list grouped by `source_event_time` (fallback `created_at`); totals by `created_at` via the existing native `getOwnerTotals`.
+- «በመፈተሽ ላይ» (`checking`/`sent`) stays as-is; no chip of its own; shown only under «ሁሉም».
+- Ethiopian calendar always; English uses the existing `EthiopianDateFormatter` month names unchanged (`Miazia`, `Pagumen` kept on purpose — other pages use the formatter).
+- Shared widgets: new behaviour is opt-in (`ownerStateChips`, `incomeTitle`, `incomeUnknown`); defaults keep the old output for every other user.
+- Old Task 10 plan items dropped/moved: «ለመጋራት እየጠበቀ / በሂደት / አልተሳካም / በስልኩ ብቻ» dropped (not in code); 7/14 toggle → replaced by the day list; deletion warning → retention work (nothing is deleted today); «ያልተጠናቀቁ» + «ስለ Premium» → Step 4; native range/cursor read → Step 3.
+
+## 4. 📁 የተነኩ ፋይሎች
+
+| | ፋይል | ምን |
+|---|---|---|
+| 🆕 | `lib/owner_screens/widgets/messages/messages_day_picker.dart` | Ethiopian day list (bottom sheet), labels |
+| 🆕 | `test/task10_step2_history_days_test.dart` | day list / labels / totals rules / shared-widget defaults |
+| ✏️ | `lib/owner_screens/notifications_log_page.dart` | day list, owner-state chips, picked-day totals, "not all loaded" note |
+| ✏️ | `lib/owner_screens/widgets/messages/messages_search_filter_section.dart` | opt-in owner-state chips (default unchanged) |
+| ✏️ | `lib/owner_screens/widgets/messages/messages_stats_strip.dart` | opt-in title + "— አልታወቀም" (default unchanged) |
+| ✏️ | `lib/services/owner_local_ledger_service.dart` | `dayTotals(day)` + pure `totalsFromGroups` (same rules as `todayTotals`; `todayTotals` itself unchanged) |
+
+Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, `MessageCard`, detail sheet, Home page.
+
+## 5. ✅ / 📋 / 🧪
+
+| | |
+|---|---|
+| ✅ Verified | `dart format -o none` (parse) · `git diff --check` |
+| 📋 Claimed | all code + test written; `flutter analyze` / `flutter test` / phone not run (AGENTS rule 14) |
+| 🧪 Owner tests | see PR description: day list (Free 7 open + locked Premium days), Amharic/English labels, chips, picked-day income, offline "— አልታወቀም" |
+
+## 6. Known limits (Step 3)
+
+- The list still loads at most the latest 200 rows; an older picked day can be partial → the page says so ("የዚህ ቀን አንዳንድ መልዕክቶች አልተጫኑም").
+- The picked day's income uses `created_at` while the list uses the bank time (unchanged, owner decision) — a payment near midnight may sit under one day in the list and the other day in the total.

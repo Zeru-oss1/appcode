@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../models/entitlements.dart';
 
 import '../core/core/app_colors.dart';
@@ -10,6 +12,7 @@ import 'widgets/messages/messages_stats_strip.dart';
 import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
+import 'widgets/messages/messages_day_picker.dart';
 
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
@@ -50,7 +53,8 @@ class _LogPageCache {
     return (c != null && c.key == currentKey) ? c : null;
   }
 
-  static _LogPageCache obtain() => current ?? (_last = _LogPageCache(currentKey));
+  static _LogPageCache obtain() =>
+      current ?? (_last = _LogPageCache(currentKey));
 }
 
 class _NotificationsLogPageState extends State<NotificationsLogPage>
@@ -86,7 +90,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           ? _entitlementsService.currentForBusiness(AppSession.businessId)
           : Entitlements.free;
     } catch (e) {
-      debugPrint('[NotificationsLogPage] entitlement read failed: ${e.runtimeType}');
+      debugPrint(
+        '[NotificationsLogPage] entitlement read failed: ${e.runtimeType}',
+      );
       return Entitlements.free;
     }
   }
@@ -99,7 +105,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         _entitlementsService.init(businessId);
       }
     } catch (e) {
-      debugPrint('[NotificationsLogPage] entitlement init failed: ${e.runtimeType}');
+      debugPrint(
+        '[NotificationsLogPage] entitlement init failed: ${e.runtimeType}',
+      );
     }
   }
 
@@ -108,19 +116,25 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   bool _entitlementStreamFailed = false;
   bool _lastNotifiedPremium = false;
 
-  Entitlements get _entitlements => _entitlementStreamFailed
-      ? Entitlements.free
-      : _scopedEntitlements;
+  Entitlements get _entitlements =>
+      _entitlementStreamFailed ? Entitlements.free : _scopedEntitlements;
 
   void _refreshEntitlements({bool failed = false}) {
     if (!mounted) return;
     setState(() {
       _entitlementStreamFailed = failed;
-      if (_selectedFilter != 'all' &&
-          _selectedFilter != 'pending' &&
-          _selectedFilter != 'forwarded' &&
+      if (!_isStateFilter(_selectedFilter) &&
           !_entitlements.isBankAllowed(_selectedFilter)) {
         _selectedFilter = 'all';
+        _recompute();
+        _syncLimitToFilters();
+      }
+      // Task 10 Step 2: a day outside the plan's history days (e.g. Premium
+      // ended) is no longer pickable → back to all days.
+      final d = _selectedDate;
+      if (d != null && !_isDayAllowed(d)) {
+        _selectedDate = null;
+        _dayTotals = null;
         _recompute();
         _syncLimitToFilters();
       }
@@ -153,19 +167,25 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         // Ignore queued payloads; render the current session-scoped value.
         (_) => _refreshEntitlements(),
         onError: (Object e) {
-          debugPrint('[NotificationsLogPage] entitlement stream failed: ${e.runtimeType}');
+          debugPrint(
+            '[NotificationsLogPage] entitlement stream failed: ${e.runtimeType}',
+          );
           _refreshEntitlements(failed: true);
         },
       );
       _premiumAuthSub = FirebaseAuth.instance.authStateChanges().listen(
         (_) => _refreshEntitlements(),
         onError: (Object e) {
-          debugPrint('[NotificationsLogPage] auth stream failed: ${e.runtimeType}');
+          debugPrint(
+            '[NotificationsLogPage] auth stream failed: ${e.runtimeType}',
+          );
           _refreshEntitlements(failed: true);
         },
       );
     } catch (e) {
-      debugPrint('[NotificationsLogPage] entitlement setup failed: ${e.runtimeType}');
+      debugPrint(
+        '[NotificationsLogPage] entitlement setup failed: ${e.runtimeType}',
+      );
       _entitlementStreamFailed = true;
     }
   }
@@ -176,8 +196,64 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     try {
       await subscription?.cancel();
     } catch (e) {
-      debugPrint('[NotificationsLogPage] entitlement cancel failed: ${e.runtimeType}');
+      debugPrint(
+        '[NotificationsLogPage] entitlement cancel failed: ${e.runtimeType}',
+      );
     }
+  }
+
+  /// Status chips (not banks). Task 10 Step 2 owner-state values + the old ones.
+  static bool _isStateFilter(String f) =>
+      f == 'all' ||
+      f == 'confirmed' ||
+      f == 'review' ||
+      f == 'noRequest' ||
+      f == 'pending' ||
+      f == 'forwarded';
+
+  /// Task 10 Step 2: days the plan allows = `Entitlements.retentionDays`
+  /// (Rule 13 — read, never hardcoded). Today is day 1.
+  bool _isDayAllowed(DateTime d) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(d.year, d.month, d.day);
+    // Calendar days in UTC so a clock change never shifts the count.
+    final int back = DateTime.utc(
+      today.year,
+      today.month,
+      today.day,
+    ).difference(DateTime.utc(day.year, day.month, day.day)).inDays;
+    return back >= 0 && back < _entitlements.retentionDays;
+  }
+
+  /// Task 10 Step 2: totals of the picked day (same rules as today's).
+  /// null while no day is picked or while it could not be read.
+  OwnerLedgerTotals? _dayTotals;
+  bool _dayTotalsFailed = false;
+  int _dayTotalsSeq = 0;
+
+  Future<void> _loadDayTotals() async {
+    final DateTime? day = _selectedDate;
+    final int seq = ++_dayTotalsSeq;
+    if (day == null) {
+      if (mounted) {
+        setState(() {
+          _dayTotals = null;
+          _dayTotalsFailed = false;
+        });
+      }
+      return;
+    }
+    final String key = _LogPageCache.currentKey;
+    final OwnerLedgerTotals? t = await _ledger.dayTotals(day);
+    // A newer pick, a closed page or another account wins.
+    if (!mounted || seq != _dayTotalsSeq || key != _LogPageCache.currentKey) {
+      return;
+    }
+    setState(() {
+      _dayTotals = t;
+      _dayTotalsFailed = t == null;
+    });
   }
 
   // Owner income = LOCAL ledger (phone SQLite). Zero Firestore reads.
@@ -214,6 +290,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       _recompute();
     }
     _reloadLedger();
+    if (_selectedDate != null) unawaited(_loadDayTotals());
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -314,6 +391,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         c.today = today;
         c.limit = _limit;
         _scheduleTimers();
+        if (_selectedDate != null) unawaited(_loadDayTotals());
       } while (_reloadAgain && mounted);
     } catch (e) {
       // ignore: avoid_print
@@ -326,7 +404,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   void _syncLimitToFilters() {
     final bool active =
-        _selectedFilter != 'all' || _searchQuery.isNotEmpty || _selectedDate != null;
+        _selectedFilter != 'all' ||
+        _searchQuery.isNotEmpty ||
+        _selectedDate != null;
     final int want = active ? _maxRows : _pageSize;
     if (_limit == want) return;
     if (!active && _limit <= _pageSize) return;
@@ -363,15 +443,20 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           m['employeeName'].toString().contains(_searchQuery) ||
           m['amount'].toString().contains(_searchQuery);
 
+      // Task 10 Step 2: owner-state chips. "checking"/"sent" have no chip of
+      // their own; they show under "all" only (owner decision 2026-11-13).
       final matchesFilter =
           _selectedFilter == 'all' ||
+          (_selectedFilter == 'confirmed' &&
+              m['ownerState'] == OwnerPaymentState.confirmed.name) ||
+          (_selectedFilter == 'review' &&
+              m['ownerState'] == OwnerPaymentState.review.name) ||
+          (_selectedFilter == 'noRequest' &&
+              m['ownerState'] == OwnerPaymentState.noRequest.name) ||
           (_selectedFilter == 'pending' &&
               (m['status'] == 'pending' || m['status'] == 'notforwarded')) ||
           (_selectedFilter == 'forwarded' && m['status'] == 'forwarded') ||
-          (_selectedFilter != 'all' &&
-              _selectedFilter != 'pending' &&
-              _selectedFilter != 'forwarded' &&
-              m['bank'] == _selectedFilter);
+          (!_isStateFilter(_selectedFilter) && m['bank'] == _selectedFilter);
 
       final DateTime? msgDate = m['dateTime'] as DateTime?;
       final matchesDate =
@@ -386,38 +471,72 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   // Chip badge: everything not yet forwarded (all loaded days).
-  int get _pendingCount =>
-      _messages
-          .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
-          .length;
+  int get _pendingCount => _messages
+      .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
+      .length;
+  // Task 10 Step 2: "needs review" chip badge (all loaded days).
+  int get _reviewCount => _messages
+      .where((m) => m['ownerState'] == OwnerPaymentState.review.name)
+      .length;
+
+  /// Totals the strip shows: the picked day's, or today's (unchanged).
+  OwnerLedgerTotals get _stripTotals =>
+      _selectedDate == null ? _today : (_dayTotals ?? OwnerLedgerTotals.empty);
+
+  /// Task 10 Step 2: the picked day may be older than the loaded rows reach
+  /// (list full at [_limit] and its oldest row is not before that day).
+  bool get _dayMayBeIncomplete {
+    final DateTime? d = _selectedDate;
+    if (d == null || _localMessages.length < _limit) return false;
+    DateTime? oldest;
+    for (final m in _localMessages) {
+      final DateTime? t = m['dateTime'] as DateTime?;
+      if (t != null && (oldest == null || t.isBefore(oldest))) oldest = t;
+    }
+    if (oldest == null) return false;
+    return !oldest.isBefore(DateTime(d.year, d.month, d.day));
+  }
+
   // Strip (today): from the native day totals (all of today, not only the
   // loaded page); SUM stays integer minor units until display (Rule 5).
-  int get _todayPendingCount => _today.waitingCount + _today.reviewCount;
-  int get _forwardedCount => _today.confirmedCount;
-  double get _totalIncome => _today.totalMinor / 100.0;
+  int get _todayPendingCount =>
+      _stripTotals.waitingCount + _stripTotals.reviewCount;
+  int get _forwardedCount => _stripTotals.confirmedCount;
+  double get _totalIncome => _stripTotals.totalMinor / 100.0;
 
+  /// Task 10 Step 2: Ethiopian-calendar day list (was a Gregorian
+  /// showDatePicker from 2024). Allowed days = `Entitlements.retentionDays`;
+  /// the extra Premium days are listed locked.
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime(2024),
-      lastDate: DateTime.now(),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(primary: AppColors.blue),
-          ),
-          child: child!,
-        );
-      },
+    final DateTime? picked = await showHistoryDayPicker(
+      context,
+      isAmharic: widget.isAmharic,
+      allowedDays: _entitlements.retentionDays,
+      premiumDays: Entitlements.premium().retentionDays,
+      selected: _selectedDate,
     );
-    if (picked != null) {
-      setState(() {
-        _selectedDate = picked;
-        _recompute();
-        _syncLimitToFilters();
-      });
+    if (!mounted || picked == null || !_isDayAllowed(picked)) return;
+    setState(() {
+      _selectedDate = picked;
+      _dayTotals = null;
+      _dayTotalsFailed = false;
+      _recompute();
+      _syncLimitToFilters();
+    });
+    unawaited(_loadDayTotals());
+  }
+
+  /// null = the strip's old "today" title (no day picked, or today picked).
+  String? _stripTitle(bool isAmharic) {
+    final DateTime? d = _selectedDate;
+    if (d == null) return null;
+    final now = DateTime.now();
+    if (DateTime(d.year, d.month, d.day) ==
+        DateTime(now.year, now.month, now.day)) {
+      return null;
     }
+    final String day = historyDayShortLabel(d, now, isAmharic: isAmharic);
+    return isAmharic ? 'የ$day ጠቅላላ ገቢ' : '$day Total Income';
   }
 
   void _onBankFilterTap(String bankKey, bool isFree) {
@@ -515,74 +634,81 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         slivers: [
           SliverToBoxAdapter(
             child:
-            // ── Compact header ──────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      isAmharic
-                          ? 'የደረሱ የክፍያ መልዕክቶችን ይከታተሉ'
-                          : 'Track your received payment messages',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.greyDark,
-                      ),
-                    ),
-                  ),
-                  // Date chip (if selected)
-                  if (_selectedDate != null)
-                    GestureDetector(
-                      onTap: () => setState(() {
-                        _selectedDate = null;
-                        _recompute();
-                        _syncLimitToFilters();
-                      }),
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 4),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.blue.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${_selectedDate!.day}/${_selectedDate!.month}/${_selectedDate!.year}',
-                              style: const TextStyle(
-                                color: AppColors.blue,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Icon(
-                              Icons.close_rounded,
-                              size: 13,
-                              color: AppColors.blue,
-                            ),
-                          ],
+                // ── Compact header ──────────────────────────────────────────────
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          isAmharic
+                              ? 'የደረሱ የክፍያ መልዕክቶችን ይከታተሉ'
+                              : 'Track your received payment messages',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.greyDark,
+                          ),
                         ),
                       ),
-                    ),
-                  // Calendar icon button
-                  IconButton(
-                    onPressed: _pickDate,
-                    icon: const Icon(
-                      Icons.calendar_month_rounded,
-                      color: AppColors.blue,
-                      size: 22,
-                    ),
-                    tooltip: isAmharic ? 'ቀን ምረጥ' : 'Pick date',
+                      // Date chip (if selected)
+                      if (_selectedDate != null)
+                        GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _selectedDate = null;
+                              _recompute();
+                              _syncLimitToFilters();
+                            });
+                            unawaited(_loadDayTotals());
+                          },
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.blue.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  historyDayShortLabel(
+                                    _selectedDate!,
+                                    DateTime.now(),
+                                    isAmharic: isAmharic,
+                                  ),
+                                  style: const TextStyle(
+                                    color: AppColors.blue,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                const Icon(
+                                  Icons.close_rounded,
+                                  size: 13,
+                                  color: AppColors.blue,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      // Calendar icon button
+                      IconButton(
+                        onPressed: _pickDate,
+                        icon: const Icon(
+                          Icons.calendar_month_rounded,
+                          color: AppColors.blue,
+                          size: 22,
+                        ),
+                        tooltip: isAmharic ? 'ቀን ምረጥ' : 'Pick date',
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            )
+                ),
           ),
           if (showConnectHint)
             SliverToBoxAdapter(
@@ -601,9 +727,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                         vertical: 10,
                       ),
                       child: Text(
-                        isAmharic
-                            ? '💡 ክፍያዎች ለሰራተኛዎ እንዲደርሱ ሰራተኛዎን ያገናኙ →'
-                            : '💡 Connect your employee so payments reach them →',
+                        isAmharic ? '💡 ክፍያዎች ለሰራተኛዎ እንዲደርሱ ሰራተኛዎን ያገናኙ →' : '💡 Connect your employee so payments reach them →',
                         style: const TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -641,6 +765,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                   }),
                   onBankFilterTap: _onBankFilterTap,
                   isPremium: _entitlements.isPremium,
+                  ownerStateChips: true,
+                  reviewCount: _reviewCount,
                 );
               },
             ),
@@ -657,9 +783,27 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 isAmountHidden: _isAmountHidden,
                 onToggleHidden: () =>
                     setState(() => _isAmountHidden = !_isAmountHidden),
+                incomeTitle: _stripTitle(isAmharic),
+                incomeUnknown: _selectedDate != null && _dayTotalsFailed,
               ),
             ),
           ),
+          if (_dayMayBeIncomplete)
+            SliverToBoxAdapter(
+              child: Padding(
+                key: const ValueKey('messages_day_incomplete_note'),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(
+                  isAmharic
+                      ? 'ℹ️ የዚህ ቀን አንዳንድ መልዕክቶች አልተጫኑም (የመጨረሻዎቹ $_limit ብቻ ተጭነዋል)'
+                      : 'ℹ️ Some messages of this day are not loaded (only the latest $_limit)',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.greyDark,
+                  ),
+                ),
+              ),
+            ),
           // ── Payment list ────────────────────────────────────────────────
           if (_items.isEmpty)
             SliverToBoxAdapter(
@@ -694,7 +838,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                       onIgnore: () => _onMessageAction(m['id'], 'ignored'),
                       // §7u: one tap; the change signal re-reads the list (§7v feedback).
                       onSkip: () => unawaited(
-                        skipPaymentWithFeedback(context, (m['id'] as String?) ?? '', isAmharic),
+                        skipPaymentWithFeedback(
+                          context,
+                          (m['id'] as String?) ?? '',
+                          isAmharic,
+                        ),
                       ),
                     ),
                   );

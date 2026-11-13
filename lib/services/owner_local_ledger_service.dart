@@ -545,6 +545,76 @@ class OwnerLocalLedgerService {
     }
   }
 
+  /// Task 10 Step 2: totals for ONE device-local calendar day (the day the owner
+  /// picked on the Messages page). Same native query and the same rules as
+  /// [todayTotals] (created_at day, suspect not income). null = could not be
+  /// read — the caller shows "unknown", never a fake 0. [todayTotals] is unchanged.
+  Future<OwnerLedgerTotals?> dayTotals(DateTime day) async {
+    try {
+      final start = DateTime(day.year, day.month, day.day);
+      final end = DateTime(day.year, day.month, day.day + 1);
+      final dynamic raw = await _channel.invokeMethod('getOwnerTotals', {
+        'fromMs': start.millisecondsSinceEpoch,
+        'toMs': end.millisecondsSinceEpoch,
+      });
+      if (raw is! List) {
+        // ignore: avoid_print
+        print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=dayTotals');
+        return null;
+      }
+      return totalsFromGroups(raw);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=dayTotals error=${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// The [todayTotals] counting rules as a pure function over the native
+  /// `getOwnerTotals` groups. Throws on a malformed group (the caller fails closed).
+  static OwnerLedgerTotals totalsFromGroups(List<dynamic> raw) {
+    int confirmed = 0, waiting = 0, review = 0, noRequest = 0, minor = 0;
+    int notIncome = 0;
+    for (final item in raw) {
+      final row = Map<String, dynamic>.from(item as Map);
+      final int count = (row['item_count'] as num?)?.toInt() ?? 0;
+      final int sum = (row['sum_minor'] as num?)?.toInt() ?? 0;
+      if (countsAsIncome(row['match_status'] as String?)) {
+        minor += sum;
+      } else {
+        notIncome += count;
+      }
+      final state = ownerStateOf(
+        matchStatus: row['match_status'] as String?,
+        offerState: row['offer_state'] as String?,
+        young: ((row['young'] as num?)?.toInt() ?? 0) == 1,
+      );
+      switch (state) {
+        case OwnerPaymentState.confirmed:
+          confirmed += count;
+          break;
+        case OwnerPaymentState.sent:
+        case OwnerPaymentState.checking:
+          waiting += count;
+          break;
+        case OwnerPaymentState.review:
+          review += count;
+          break;
+        case OwnerPaymentState.noRequest:
+          noRequest += count;
+          break;
+      }
+    }
+    return OwnerLedgerTotals(
+      totalCount: confirmed + waiting + review + noRequest - notIncome,
+      confirmedCount: confirmed,
+      waitingCount: waiting,
+      reviewCount: review,
+      noRequestCount: noRequest,
+      totalMinor: minor,
+    );
+  }
+
   // ── helpers ────────────────────────────────────────────────────────────
 
   Map<String, dynamic> _mapRow(Map<String, dynamic> row) {
