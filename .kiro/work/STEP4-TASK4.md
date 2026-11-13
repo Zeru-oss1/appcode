@@ -152,3 +152,28 @@
 4. `premiumExpiresAt` ያለፈ ቀን → ገደቡ 1 (አዲስ መጨመር አይቻልም)። 2ኛው ሰራተኛ **ዛሬ ገና ይቆያል** — ባለቤቱ 2026-10-16 "2ኛው መውጣት አለበት" ብሎ ወሰነ፤ ያ `O54` ውስጥ ይሰራል (በዚህ PR አይደለም)
 5. አዲስ ባለቤት በምዝገባው Dashboard ላይ 2ኛ ቦታ ለመጨመር ሲሞክር የፕሪሚየም ሳጥን ይውጣ
 
+<a id="task4b"></a>
+## Task 4 B — የባለቤቱ የዛሬ ቆጣሪ «N / ገደብ» (2026-11-12)
+
+**ምን ተሰራ (📋 ኮድ ብቻ — አልተሞከረም፣ compile አልተደረገም)፦** በባለቤቱ ዋና ገጽ (Home፣ `today_payments_page.dart`) ላይ፣ ከስርዓት ማስጠንቀቂያው በታች እና ከ«የዛሬ የክፍያ መልዕክቶች» ካርድ በላይ፣ አንድ ነጭ መስመር ተጨመረ፦ «ዛሬ ለሰራተኛ የተላኩ ክፍያዎች   N / ገደብ»።
+- **N** = `businesses/{id}/dailyCounters/offers` (አንድ ሰነድ፣ `Source.server`፣ query የለም)። ቀኑ የዛሬ UTC ቀን ካልሆነ ወይም ሰነዱ ከሌለ = 0። ሰነዱ የተበላሸ ከሆነ ወይም ማንበብ ካልተሳካ = «— / ገደብ  አልታወቀም» (በፍጹም የውሸት 0 አይደለም)።
+- **ገደብ** = `Entitlements.dailyPaymentLimit` (Free 20 · Premium 50)፤ ቋሚ ቁጥር አልተጻፈም።
+- N ≥ ገደብ → ቁጥሩ እና ድንበሩ ቀይ፣ «ሞልቷል»።
+- የሚነበብበት ጊዜ፦ ገጹ ሲከፈት፣ ከሌላ app ሲመለስ፣ ወደ ታች ሲጎተት (refresh)፣ እና አዲስ ክፍያ/ሁኔታ ሲቀየር (የነበረው `OwnerLocalLedgerService.changes` ምልክት)።
+
+**ሰራተኛው፦** አልተነካም → `O125` (ባለቤቱ «ሀ» መረጠ፤ rules አይላሉም)።
+
+**ፋይሎች፦** ✏️ `lib/owner_screens/today_payments_page.dart` · 🆕 `test/task4b_shared_today_counter_test.dart`
+
+**💎/🔴፦** ገደቡ ከ Entitlements ብቻ። catch ባዶ አይደለም (`debugPrint` + null = «አልታወቀም»)። Firestore rules፣ Kotlin፣ SQLite፣ sync፣ ገንዘብ አልተነኩም። የንባብ ወጪ፦ በአንድ ጊዜ 1 ሰነድ።
+
+**✅ የተሮጠ፦** `dart format -o none` (ለሁለቱም ፋይሎች፣ ምንም አልቀየረም) · `git diff --check`። **📋 ያልተሮጠ፦** `flutter analyze`፣ `flutter test`፣ build፣ የስልክ ፈተና።
+
+**🧪 የባለቤቱ ፈተና፦**
+1. `flutter analyze` → 0 issues፤ `flutter test test/task4b_shared_today_counter_test.dart` → 4/4።
+2. ነፃ ሱቅ፣ ዛሬ ምንም አልተላከም → Home → «0 / 20»።
+3. ሰራተኛ ጥያቄ ይላክ፣ ደንበኛ ይክፈል፣ ክፍያው ለሰራተኛው ይድረስ → Home ወደ ታች ይጎትቱ → «1 / 20»።
+4. ኢንተርኔት ያጥፉ → ወደ ታች ይጎትቱ → «— / 20  አልታወቀም»።
+5. Premium ሱቅ → «N / 50»።
+6. (አማራጭ) በ Firebase console `dailyCounters/offers` `count` = ገደቡ → «20 / 20  ሞልቷል» በቀይ።
+
