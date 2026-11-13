@@ -63,7 +63,7 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 3. **Server fallback for history: rejected for now (owner).** Reason: the server holds only shared payments, the phone holds all → mixing gives duplicates and wrong totals and touches sync/rules. **Idea for Step 3 review only — not built, not registered as a task.**
 4. Market risks: midnight while the page is open (timer re-reads at the next local midnight; picked day that is no longer allowed falls back to all days) · clock/timezone changed (re-check on app resume; list always starts at the phone's today) · Pagume 5/6 + Ethiopian new year (tests) · Free→Premium on the page (entitlement stream already re-renders; 7→14 from `Entitlements`) · English locale (existing `EthiopianDateFormatter` spellings) · busy shop >200 (totals from native COUNT/SUM groups, not from loaded rows). All in `test/task10_step2_history_days_test.dart` — written, not run.
 5. «በመፈተሽ ላይ»: existing card label `owner_local_ledger_service.dart` `stateLabel` → «ጥያቄ በመፈተሽ ላይ…» shown by `message_card.dart` `_stateLabel`; only under «ሁሉም», never counted as ተረጋግጧል. Nothing added.
-- Review finding 2 (missing native scope returns [] = looks like an empty day): unchanged, same as today's existing total; proposed `O126`, waiting for owner.
+- Review finding 2 (missing native scope returns [] = looks like an empty day): unchanged, same as today's existing total; registered as `O126` (⏸️ V2, owner 2026-11-13: never show "shop account not found"; no code now).
 
 ## 9. Review 2 (other model family: Gemini 4, 2026-11-13, read-only, on `70bcc87`)
 
