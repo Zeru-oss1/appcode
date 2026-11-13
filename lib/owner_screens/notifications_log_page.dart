@@ -229,7 +229,40 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   /// Task 10 Step 2: totals of the picked day (same rules as today's).
   /// null while no day is picked or while it could not be read.
   OwnerLedgerTotals? _dayTotals;
+  bool _dayTotalsFailed = false; // owner 2026-11-13: only a real failed read
   int _dayTotalsSeq = 0;
+
+  /// Owner 2026-11-13: the local list read itself failed (not "empty").
+  bool _listLoadFailed = false;
+
+  /// Owner 2026-11-13 (market risk): the day changes at midnight while the
+  /// page is open → re-read so "ዛሬ/ትናንት" and the allowed days move on.
+  Timer? _midnightTimer;
+
+  void _scheduleMidnight() {
+    _midnightTimer?.cancel();
+    _midnightTimer = Timer(
+      untilNextLocalMidnight(DateTime.now()) + const Duration(seconds: 2),
+      () {
+        if (!mounted) return;
+        _dropDayIfNotAllowed();
+        _reloadLedger();
+      },
+    );
+  }
+
+  /// A picked day the plan no longer allows (day passed, Premium ended) → all days.
+  void _dropDayIfNotAllowed() {
+    final d = _selectedDate;
+    if (d == null || _isDayAllowed(d)) return;
+    setState(() {
+      _selectedDate = null;
+      _dayTotals = null;
+      _dayTotalsFailed = false;
+      _recompute();
+    });
+    _syncLimitToFilters();
+  }
 
   Future<void> _loadDayTotals() async {
     final DateTime? day = _selectedDate;
@@ -238,6 +271,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       if (mounted) {
         setState(() {
           _dayTotals = null;
+          _dayTotalsFailed = false;
         });
       }
       return;
@@ -250,6 +284,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }
     setState(() {
       _dayTotals = t;
+      _dayTotalsFailed = t == null;
     });
   }
 
@@ -354,6 +389,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     if (state == AppLifecycleState.resumed) {
       _initScopedEntitlements();
       _refreshEntitlements();
+      _dropDayIfNotAllowed(); // clock / timezone / date changed while away
       _reloadLedger();
     }
   }
@@ -370,14 +406,27 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       do {
         _reloadAgain = false;
         final results = await Future.wait<Object>([
-          _ledger.recentIncoming(limit: _limit),
+          _ledger
+              .recentIncomingOrNull(limit: _limit)
+              .then<Object>((v) => v ?? const _ReadFailed()),
           _ledger.todayTotals(),
         ]);
         // Rule 4.5: the page or the account may have changed while we waited.
         if (!mounted || key != _LogPageCache.currentKey) return;
+        _scheduleMidnight();
+        if (results[0] is _ReadFailed) {
+          // Owner 2026-11-13: a failed local read says so; old rows are not
+          // shown as if they were current, and nothing shows a fake 0.
+          setState(() {
+            _listLoadFailed = true;
+            _isLoading = false;
+          });
+          continue;
+        }
         final list = results[0] as List<Map<String, dynamic>>;
         final today = results[1] as OwnerLedgerTotals;
         setState(() {
+          _listLoadFailed = false;
           _localMessages = list;
           _today = today;
           _isLoading = false;
@@ -393,7 +442,12 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     } catch (e) {
       // ignore: avoid_print
       print('[NotificationsLogPage] reload error: ${e.runtimeType}');
-      if (mounted && _isLoading) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _listLoadFailed = true;
+        });
+      }
     } finally {
       _reloading = false;
     }
@@ -426,6 +480,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     _ledgerChangeSub?.cancel();
     _flipTimer?.cancel();
     _agoTicker?.cancel();
+    _midnightTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -480,12 +535,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   OwnerLedgerTotals get _stripTotals =>
       _selectedDate == null ? _today : (_dayTotals ?? OwnerLedgerTotals.empty);
 
-  /// Task 10 Step 2: a day is picked and the loaded window is full, so some of
-  /// that day's rows MAY be outside it (review: rows are capped by capture time
-  /// while the list groups by bank time, so no row-date check is safe here).
-  bool get _dayMayBeIncomplete =>
-      _selectedDate != null && _localMessages.length >= _limit;
-
   // Strip (today): from the native day totals (all of today, not only the
   // loaded page); SUM stays integer minor units until display (Rule 5).
   int get _todayPendingCount =>
@@ -508,6 +557,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     setState(() {
       _selectedDate = picked;
       _dayTotals = null;
+      _dayTotalsFailed = false;
       _recompute();
       _syncLimitToFilters();
     });
@@ -772,29 +822,25 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 onToggleHidden: () =>
                     setState(() => _isAmountHidden = !_isAmountHidden),
                 incomeTitle: _stripTitle(isAmharic),
-                // Review fix: still loading or failed → unknown, never a fake 0.
-                incomeUnknown: _selectedDate != null && _dayTotals == null,
+                // Owner 2026-11-13: loading → "…", failed read → "ማግኘት
+                // አልተቻለም"; an empty day is a real 0. Never a fake 0.
+                incomeLoading:
+                    _selectedDate != null &&
+                    _dayTotals == null &&
+                    !_dayTotalsFailed,
+                incomeUnknown: _selectedDate != null && _dayTotalsFailed,
               ),
             ),
           ),
-          if (_dayMayBeIncomplete)
+          // ── Payment list ────────────────────────────────────────────────
+          if (_listLoadFailed)
             SliverToBoxAdapter(
               child: Padding(
-                key: const ValueKey('messages_day_incomplete_note'),
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                child: Text(
-                  isAmharic
-                      ? 'ℹ️ የዚህ ቀን አንዳንድ መልዕክቶች ላይጫኑ ይችላሉ (የመጨረሻዎቹ $_limit ብቻ ተጭነዋል)'
-                      : 'ℹ️ Some messages of this day may not be loaded (only the latest $_limit)',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.greyDark,
-                  ),
-                ),
+                padding: const EdgeInsets.only(top: 40),
+                child: _LoadFailed(isAmharic: isAmharic, onRetry: _onRefresh),
               ),
-            ),
-          // ── Payment list ────────────────────────────────────────────────
-          if (_items.isEmpty)
+            )
+          else if (_items.isEmpty)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.only(top: 50),
@@ -838,7 +884,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 }, childCount: _items.length),
               ),
             ),
-          if (canShowMore)
+          if (canShowMore && !_listLoadFailed)
             SliverToBoxAdapter(
               child: Center(
                 child: TextButton(
@@ -879,6 +925,39 @@ class _DateDivider extends StatelessWidget {
         ),
         const Expanded(
           child: Divider(color: AppColors.greyLight, thickness: 1),
+        ),
+      ],
+    );
+  }
+}
+
+/// Marker: the local list read failed (distinct from an empty list).
+class _ReadFailed {
+  const _ReadFailed();
+}
+
+/// Owner 2026-11-13: shown ONLY when the local read really failed.
+class _LoadFailed extends StatelessWidget {
+  final bool isAmharic;
+  final Future<void> Function() onRetry;
+  const _LoadFailed({required this.isAmharic, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('messages_load_failed'),
+      children: [
+        Text(
+          isAmharic ? 'ማግኘት አልተቻለም' : 'Could not load',
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: AppColors.greyDark,
+          ),
+        ),
+        TextButton(
+          onPressed: onRetry,
+          child: Text(isAmharic ? 'እንደገና ይሞክሩ' : 'Try again'),
         ),
       ],
     );

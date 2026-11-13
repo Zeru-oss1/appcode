@@ -1,6 +1,7 @@
 // Task 10 Step 2 (owner 2026-11-13): Messages page — Ethiopian-calendar day list
 // limited by Entitlements.retentionDays, owner-state chips, picked-day totals.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/models/entitlements.dart';
 import 'package:paybirr/owner_screens/widgets/messages/messages_day_picker.dart';
@@ -27,13 +28,21 @@ void main() {
 
     test('Premium: every listed day open', () {
       final premium = Entitlements.premium().retentionDays;
-      final o = historyDayOptions(now, allowedDays: premium, premiumDays: premium);
+      final o = historyDayOptions(
+        now,
+        allowedDays: premium,
+        premiumDays: premium,
+      );
       expect(o.length, premium);
       expect(o.any((x) => x.locked), isFalse);
     });
 
     test('days cross a month boundary correctly', () {
-      final o = historyDayOptions(DateTime(2026, 3, 2), allowedDays: 3, premiumDays: 3);
+      final o = historyDayOptions(
+        DateTime(2026, 3, 2),
+        allowedDays: 3,
+        premiumDays: 3,
+      );
       expect(o.map((x) => x.day).toList(), [
         DateTime(2026, 3, 2),
         DateTime(2026, 3, 1),
@@ -44,16 +53,30 @@ void main() {
 
   group('historyDayLabel — Ethiopian calendar in both languages', () {
     test('today / yesterday', () {
-      expect(historyDayLabel(DateTime(2026, 11, 12), now, isAmharic: true), 'ዛሬ');
-      expect(historyDayLabel(DateTime(2026, 11, 12), now, isAmharic: false), 'Today');
-      expect(historyDayLabel(DateTime(2026, 11, 11), now, isAmharic: true), 'ትናንት');
-      expect(historyDayLabel(DateTime(2026, 11, 11), now, isAmharic: false), 'Yesterday');
+      expect(
+        historyDayLabel(DateTime(2026, 11, 12), now, isAmharic: true),
+        'ዛሬ',
+      );
+      expect(
+        historyDayLabel(DateTime(2026, 11, 12), now, isAmharic: false),
+        'Today',
+      );
+      expect(
+        historyDayLabel(DateTime(2026, 11, 11), now, isAmharic: true),
+        'ትናንት',
+      );
+      expect(
+        historyDayLabel(DateTime(2026, 11, 11), now, isAmharic: false),
+        'Yesterday',
+      );
     });
 
     test('older days use EthiopianDateFormatter (never Gregorian names)', () {
       final d = DateTime(2026, 11, 9);
-      expect(historyDayLabel(d, now, isAmharic: true),
-          EthiopianDateFormatter.full(d, isAmharic: true));
+      expect(
+        historyDayLabel(d, now, isAmharic: true),
+        EthiopianDateFormatter.full(d, isAmharic: true),
+      );
       final en = historyDayLabel(d, now, isAmharic: false);
       expect(en, EthiopianDateFormatter.full(d, isAmharic: false));
       expect(en.contains('November'), isFalse);
@@ -64,10 +87,34 @@ void main() {
   group('totalsFromGroups = todayTotals rules', () {
     test('suspect is review but not income; checking counts as waiting', () {
       final t = OwnerLocalLedgerService.totalsFromGroups([
-        {'match_status': 'one_tap', 'offer_state': 'claimed', 'young': 0, 'item_count': 2, 'sum_minor': 1050},
-        {'match_status': 'suspect', 'offer_state': null, 'young': 0, 'item_count': 1, 'sum_minor': 99900},
-        {'match_status': null, 'offer_state': null, 'young': 1, 'item_count': 1, 'sum_minor': 500},
-        {'match_status': 'none', 'offer_state': null, 'young': 0, 'item_count': 3, 'sum_minor': 300},
+        {
+          'match_status': 'one_tap',
+          'offer_state': 'claimed',
+          'young': 0,
+          'item_count': 2,
+          'sum_minor': 1050,
+        },
+        {
+          'match_status': 'suspect',
+          'offer_state': null,
+          'young': 0,
+          'item_count': 1,
+          'sum_minor': 99900,
+        },
+        {
+          'match_status': null,
+          'offer_state': null,
+          'young': 1,
+          'item_count': 1,
+          'sum_minor': 500,
+        },
+        {
+          'match_status': 'none',
+          'offer_state': null,
+          'young': 0,
+          'item_count': 3,
+          'sum_minor': 300,
+        },
       ]);
       expect(t.confirmedCount, 2);
       expect(t.reviewCount, 1);
@@ -78,7 +125,10 @@ void main() {
     });
 
     test('malformed group throws (caller shows unknown, not 0)', () {
-      expect(() => OwnerLocalLedgerService.totalsFromGroups(['bad']), throwsA(anything));
+      expect(
+        () => OwnerLocalLedgerService.totalsFromGroups(['bad']),
+        throwsA(anything),
+      );
     });
   });
 
@@ -135,11 +185,174 @@ void main() {
       expect(find.text('10.50 ብር'), findsOneWidget);
     });
 
-    testWidgets('stats strip picked day + unknown never shows a fake 0', (tester) async {
-      await tester.pumpWidget(host(strip(title: 'የጥቅምት 28 ጠቅላላ ገቢ', unknown: true)));
+    testWidgets('stats strip picked day + unknown never shows a fake 0', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        host(strip(title: 'የጥቅምት 28 ጠቅላላ ገቢ', unknown: true)),
+      );
       expect(find.text('የጥቅምት 28 ጠቅላላ ገቢ'), findsOneWidget);
-      expect(find.text('— አልታወቀም'), findsOneWidget);
+      expect(find.text('ማግኘት አልተቻለም'), findsOneWidget);
       expect(find.text('0 ብር'), findsNothing);
     });
+  });
+
+  group('owner 2026-11-13 market risks', () {
+    test('Pagume 5/6 and the Ethiopian new year are labelled correctly', () {
+      final ref = DateTime(2027, 1, 1);
+      expect(
+        historyDayLabel(DateTime(2026, 9, 10), ref, isAmharic: true),
+        'ጳጉሜን 5፣ 2018 ዓ.ም.',
+      );
+      expect(
+        historyDayLabel(DateTime(2026, 9, 11), ref, isAmharic: true),
+        'መስከረም 1፣ 2019 ዓ.ም.',
+      );
+      expect(
+        historyDayLabel(DateTime(2023, 9, 11), ref, isAmharic: false),
+        'Pagumen 6, 2015 E.C.',
+      );
+      expect(
+        historyDayLabel(DateTime(2023, 9, 12), ref, isAmharic: false),
+        'Meskerem 1, 2016 E.C.',
+      );
+    });
+
+    test(
+      'day list across the Ethiopian year boundary has no gap or repeat',
+      () {
+        final o = historyDayOptions(
+          DateTime(2026, 9, 12),
+          allowedDays: Entitlements.free.retentionDays,
+          premiumDays: Entitlements.premium().retentionDays,
+        );
+        final labels = o
+            .map(
+              (x) => historyDayLabel(
+                x.day,
+                DateTime(2026, 9, 12),
+                isAmharic: true,
+              ),
+            )
+            .toList();
+        expect(labels.toSet().length, labels.length);
+        expect(labels, contains('ጳጉሜን 5፣ 2018 ዓ.ም.'));
+      },
+    );
+
+    test(
+      'midnight while the page is open: timer fires at the next local midnight',
+      () {
+        expect(
+          untilNextLocalMidnight(DateTime(2026, 11, 12, 23, 59, 30)),
+          const Duration(seconds: 30),
+        );
+        expect(
+          untilNextLocalMidnight(DateTime(2026, 11, 12, 0, 0)),
+          const Duration(hours: 24),
+        );
+        // After midnight the same day is "yesterday" (labels follow the clock).
+        final day = DateTime(2026, 11, 12);
+        expect(
+          historyDayLabel(day, DateTime(2026, 11, 12, 23, 59), isAmharic: true),
+          'ዛሬ',
+        );
+        expect(
+          historyDayLabel(
+            day,
+            DateTime(2026, 11, 13, 0, 0, 1),
+            isAmharic: true,
+          ),
+          'ትናንት',
+        );
+      },
+    );
+
+    test(
+      'clock moved back/forward: list always starts at the phone\'s today',
+      () {
+        for (final now in [
+          DateTime(2025, 1, 1, 8),
+          DateTime(2030, 6, 30, 22),
+        ]) {
+          final o = historyDayOptions(now, allowedDays: 7, premiumDays: 14);
+          expect(o.first.day, DateTime(now.year, now.month, now.day));
+        }
+      },
+    );
+
+    test(
+      'Free → Premium on the page: 7 open → 14 open (from Entitlements)',
+      () {
+        final free = historyDayOptions(
+          now,
+          allowedDays: Entitlements.free.retentionDays,
+          premiumDays: Entitlements.premium().retentionDays,
+        );
+        final premium = historyDayOptions(
+          now,
+          allowedDays: Entitlements.premium().retentionDays,
+          premiumDays: Entitlements.premium().retentionDays,
+        );
+        expect(
+          free.where((x) => !x.locked).length,
+          Entitlements.free.retentionDays,
+        );
+        expect(
+          premium.where((x) => !x.locked).length,
+          Entitlements.premium().retentionDays,
+        );
+      },
+    );
+
+    test('busy shop: totals come from native groups, not from loaded rows', () {
+      // 350 payments in one day arrive as ONE native group (COUNT/SUM), so the
+      // 200-row list cap never limits the total.
+      final t = OwnerLocalLedgerService.totalsFromGroups([
+        {
+          'match_status': 'one_tap',
+          'offer_state': 'claimed',
+          'young': 0,
+          'item_count': 350,
+          'sum_minor': 35000000,
+        },
+      ]);
+      expect(t.confirmedCount, 350);
+      expect(t.totalMinor, 35000000);
+    });
+  });
+
+  group('local read only: failed read vs empty day', () {
+    const channel = MethodChannel('com.example.paybirr/notification_listener');
+    TestWidgetsFlutterBinding.ensureInitialized();
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    void mock(Object? Function(MethodCall c) f) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (c) async => f(c));
+    }
+
+    test('empty day = [] and zero totals (normal empty state)', () async {
+      mock((c) => <Object>[]);
+      final svc = OwnerLocalLedgerService();
+      expect(await svc.recentIncomingOrNull(limit: 15), isEmpty);
+      final t = await svc.dayTotals(DateTime(2026, 11, 12));
+      expect(t, isNotNull);
+      expect(t!.totalMinor, 0);
+    });
+
+    test(
+      'failed read = null (page shows ማግኘት አልተቻለም), never a fake 0',
+      () async {
+        mock((c) => throw PlatformException(code: 'DB'));
+        final svc = OwnerLocalLedgerService();
+        expect(await svc.recentIncomingOrNull(limit: 15), isNull);
+        expect(await svc.dayTotals(DateTime(2026, 11, 12)), isNull);
+        // The old method keeps its old contract for other pages.
+        expect(await svc.recentIncoming(limit: 15), isEmpty);
+      },
+    );
   });
 }

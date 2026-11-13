@@ -57,6 +57,15 @@ String historyDayShortLabel(
   return EthiopianDateFormatter.compact(d, isAmharic: isAmharic);
 }
 
+/// Time left until the next device-local midnight (owner 2026-11-13: the page
+/// re-reads then so "ዛሬ/ትናንት" move on). Calendar math, so a 23/25-hour day or
+/// a changed timezone is handled; never less than one second.
+Duration untilNextLocalMidnight(DateTime now) {
+  final next = DateTime(now.year, now.month, now.day + 1);
+  final d = next.difference(now);
+  return d < const Duration(seconds: 1) ? const Duration(seconds: 1) : d;
+}
+
 /// Bottom sheet listing the days. Returns the picked day, or null.
 Future<DateTime?> showHistoryDayPicker(
   BuildContext context, {
@@ -112,9 +121,13 @@ Future<DateTime?> showHistoryDayPicker(
                     historyDayLabel(o.day, now, isAmharic: isAmharic),
                     style: TextStyle(
                       fontSize: 14,
-                      fontWeight: selected != null &&
-                              DateTime(selected.year, selected.month,
-                                      selected.day) ==
+                      fontWeight:
+                          selected != null &&
+                              DateTime(
+                                    selected.year,
+                                    selected.month,
+                                    selected.day,
+                                  ) ==
                                   o.day
                           ? FontWeight.bold
                           : FontWeight.w500,

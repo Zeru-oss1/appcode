@@ -415,7 +415,15 @@ class OwnerLocalLedgerService {
   }
 
   /// Latest incoming payments (newest first), mapped to the Owner UI shape.
-  Future<List<Map<String, dynamic>>> recentIncoming({int limit = 20}) async {
+  Future<List<Map<String, dynamic>>> recentIncoming({int limit = 20}) async =>
+      await recentIncomingOrNull(limit: limit) ?? const [];
+
+  /// Task 10 Step 2: same local read as [recentIncoming], but a failed read is
+  /// null (the Messages page shows "ማግኘት አልተቻለም"), while an empty day stays [].
+  /// Local SQLite only — no network.
+  Future<List<Map<String, dynamic>>?> recentIncomingOrNull({
+    int limit = 20,
+  }) async {
     // No row, identity, reference, amount or notification payload is logged.
     // ignore: avoid_print
     print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_STARTED method=recentIncoming');
@@ -425,8 +433,10 @@ class OwnerLocalLedgerService {
       });
       if (raw is! List) {
         // ignore: avoid_print
-        print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=recentIncoming');
-        return const [];
+        print(
+          '[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=recentIncoming',
+        );
+        return null;
       }
       // ignore: avoid_print
       print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_RESULT method=recentIncoming count=${raw.length}');
@@ -445,8 +455,10 @@ class OwnerLocalLedgerService {
       return out;
     } catch (e) {
       // ignore: avoid_print
-      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=recentIncoming error=${e.runtimeType}');
-      return const [];
+      print(
+        '[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=recentIncoming error=${e.runtimeType}',
+      );
+      return null;
     }
   }
 
@@ -559,13 +571,17 @@ class OwnerLocalLedgerService {
       });
       if (raw is! List) {
         // ignore: avoid_print
-        print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=dayTotals');
+        print(
+          '[PaybirrLedgerDiag] UI_LEDGER_QUERY_INVALID_RESULT method=dayTotals',
+        );
         return null;
       }
       return totalsFromGroups(raw);
     } catch (e) {
       // ignore: avoid_print
-      print('[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=dayTotals error=${e.runtimeType}');
+      print(
+        '[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=dayTotals error=${e.runtimeType}',
+      );
       return null;
     }
   }

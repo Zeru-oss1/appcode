@@ -55,3 +55,12 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 1. Blocker — while the picked day's totals were still loading the card showed «0 ብር» → **fixed**: picked day with no read result yet = «— አልታወቀም».
 2. Should-fix — native `getOwnerTotals` returns `[]` when owner scope is missing, which reads as a real empty day → **not changed** (same behaviour as the existing `todayTotals`; fixing needs a scope check the owner has not approved). Told the owner; registry row proposed, not written.
 3. Should-fix — the "not all loaded" note could hide wrongly (rows capped by capture time, grouped by bank time) → **fixed**: note shows whenever a day is picked and the loaded window is full; wording says «ላይጫኑ ይችላሉ» (may).
+
+## 8. Owner corrections (2026-11-13, after review)
+
+1. The "some messages not loaded" note is **removed**. «ማግኘት አልተቻለም» / "Could not load" shows ONLY when a local read really fails (list: with «እንደገና ይሞክሩ» = existing refresh; income card: same text). Empty day = the existing empty state. A picked day still loading shows «…», never a fake 0.
+2. Offline-first: Step 2 reads only the phone's own SQLite (`getOwnerIncoming`, `getOwnerTotals`). No network, no connectivity check, no spinner waiting on the network — works in airplane mode.
+3. **Server fallback for history: rejected for now (owner).** Reason: the server holds only shared payments, the phone holds all → mixing gives duplicates and wrong totals and touches sync/rules. **Idea for Step 3 review only — not built, not registered as a task.**
+4. Market risks: midnight while the page is open (timer re-reads at the next local midnight; picked day that is no longer allowed falls back to all days) · clock/timezone changed (re-check on app resume; list always starts at the phone's today) · Pagume 5/6 + Ethiopian new year (tests) · Free→Premium on the page (entitlement stream already re-renders; 7→14 from `Entitlements`) · English locale (existing `EthiopianDateFormatter` spellings) · busy shop >200 (totals from native COUNT/SUM groups, not from loaded rows). All in `test/task10_step2_history_days_test.dart` — written, not run.
+5. «በመፈተሽ ላይ»: existing card label `owner_local_ledger_service.dart` `stateLabel` → «ጥያቄ በመፈተሽ ላይ…» shown by `message_card.dart` `_stateLabel`; only under «ሁሉም», never counted as ተረጋግጧል. Nothing added.
+- Review finding 2 (missing native scope returns [] = looks like an empty day): unchanged, same as today's existing total; proposed `O126`, waiting for owner.
