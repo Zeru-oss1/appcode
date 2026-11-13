@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/entitlements.dart';
@@ -245,6 +246,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
       _initScopedEntitlements();
       _refreshEntitlements();
       _reloadLedger();
+      unawaited(_loadSharedToday());
       unawaited(_checkSystemHealth()); // back from Settings
     }
   }
@@ -269,6 +271,59 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     });
   }
 
+  // ── Task 4 B: today's shared-payment counter (owner only) ──
+  // Reads ONE document, businesses/{id}/dailyCounters/offers, which the
+  // native publisher writes and firestore.rules guard (offerDailyLimit). The
+  // limit shown comes from Entitlements.dailyPaymentLimit, never a literal.
+  // null = not known (no internet, read refused, bad data): never a fake 0.
+  int? _sharedToday;
+  bool _sharedTodayLoading = false;
+  bool _sharedTodayAgain = false;
+
+  Future<void> _loadSharedToday() async {
+    if (_sharedTodayLoading) {
+      _sharedTodayAgain = true;
+      return;
+    }
+    _sharedTodayLoading = true;
+    try {
+      do {
+        _sharedTodayAgain = false;
+        final int? value = await _readSharedToday();
+        if (!mounted) return;
+        setState(() => _sharedToday = value);
+      } while (_sharedTodayAgain && mounted);
+    } finally {
+      _sharedTodayLoading = false;
+    }
+  }
+
+  Future<int?> _readSharedToday() async {
+    final String businessId = AppSession.businessId.trim();
+    if (!_hasCurrentPremiumSession || businessId.isEmpty) return null;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('businesses')
+          .doc(businessId)
+          .collection('dailyCounters')
+          .doc('offers')
+          .get(const GetOptions(source: Source.server));
+      // Same UTC day number as firestore.rules utcDay().
+      final int today =
+          DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
+      return sharedTodayFromCounter(
+        exists: snap.exists,
+        data: snap.data(),
+        utcDay: today,
+      );
+    } catch (e) {
+      debugPrint(
+        '[TodayPaymentsPage] daily counter read failed: ${e.runtimeType}',
+      );
+      return null; // fail closed: shown as "unknown", never 0
+    }
+  }
+
   // 1,234.50 style; integer math only (Rule 5).
   String _formatMinor(int minor) {
     final int whole = minor ~/ 100;
@@ -291,8 +346,12 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // timer for the 2-minute "checking" window. Part C: no paymentEvents listener.
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
+    unawaited(_loadSharedToday());
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
-      (_) => _reloadLedger(),
+      (_) {
+        _reloadLedger();
+        unawaited(_loadSharedToday());
+      },
       onError: (Object e) {
         // ignore: avoid_print
         print('[TodayPaymentsPage] ledger signal error: ${e.runtimeType}');
@@ -350,7 +409,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }
 
   Future<void> _onRefresh() async {
-    await _reloadLedger();
+    await Future.wait<void>([_reloadLedger(), _loadSharedToday()]);
   }
 
   Future<void> _openHealthSettings(String method) async {
@@ -417,6 +476,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       ),
                       onFixBackground: () =>
                           _openHealthSettings('openBatterySettings'),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // ***** 1b. Today's shared payments: N / limit (Task 4 B) *****
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: _buildSharedTodayLine(isAmharic: isAmharic),
                     ),
                     const SizedBox(height: 12),
 
@@ -960,6 +1026,66 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     );
   }
 
+  // ── Helper: "Shared with employees today: N / limit" (Task 4 B) ──
+  Widget _buildSharedTodayLine({required bool isAmharic}) {
+    final int limit = _entitlements.dailyPaymentLimit;
+    final int? used = _sharedToday;
+    final bool full = used != null && used >= limit;
+    final Color tone = full ? AppColors.error : AppColors.greyDark;
+    final String value = used == null ? '— / $limit' : '$used / $limit';
+    final String? note = used == null
+        ? (isAmharic ? 'አልታወቀም' : 'Unknown')
+        : full
+        ? (isAmharic ? 'ሞልቷል' : 'Full')
+        : null;
+    return Container(
+      key: const ValueKey('home_shared_today'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: full ? AppColors.error : AppColors.greyLight),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.send_rounded, size: 16, color: tone),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              isAmharic
+                  ? 'ዛሬ ለሰራተኛ የተላኩ ክፍያዎች'
+                  : 'Payments sent to employees today',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: AppColors.greyDark,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: full ? AppColors.error : AppColors.black,
+            ),
+          ),
+          if (note != null) ...[
+            const SizedBox(width: 6),
+            Text(
+              note,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: tone,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   // ── Helper: Build the Insight card (today's payment messages vs yesterday, §7w) ──
   Widget _buildInsightCard({
     required bool isAmharic,
@@ -1301,4 +1427,20 @@ class _SparklinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SparklinePainter old) => old.color != color;
+}
+
+/// Task 4 B: today's count from the dailyCounters/offers document.
+/// Missing document or an older day = 0 (nothing shared yet today).
+/// Malformed fields = null ("unknown"), never a guessed number.
+int? sharedTodayFromCounter({
+  required bool exists,
+  required Map<String, dynamic>? data,
+  required int utcDay,
+}) {
+  if (!exists) return 0;
+  final Object? day = data?['day'];
+  final Object? count = data?['count'];
+  if (day is! int || count is! int || count < 0) return null;
+  if (day < utcDay) return 0;
+  return count;
 }
