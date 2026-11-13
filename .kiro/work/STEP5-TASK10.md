@@ -30,10 +30,10 @@
 |---|---|---|
 | 🆕 | `lib/owner_screens/widgets/messages/messages_day_picker.dart` | Ethiopian day list (bottom sheet), labels |
 | 🆕 | `test/task10_step2_history_days_test.dart` | day list / labels / totals rules / shared-widget defaults |
-| ✏️ | `lib/owner_screens/notifications_log_page.dart` | day list, owner-state chips, picked-day totals, "not all loaded" note |
+| ✏️ | `lib/owner_screens/notifications_log_page.dart` | day list, owner-state chips, picked-day totals, failed-read state (no "not all loaded" note) |
 | ✏️ | `lib/owner_screens/widgets/messages/messages_search_filter_section.dart` | opt-in owner-state chips (default unchanged) |
-| ✏️ | `lib/owner_screens/widgets/messages/messages_stats_strip.dart` | opt-in title + "— አልታወቀም" (default unchanged) |
-| ✏️ | `lib/services/owner_local_ledger_service.dart` | `dayTotals(day)` + pure `totalsFromGroups` (same rules as `todayTotals`; `todayTotals` itself unchanged) |
+| ✏️ | `lib/owner_screens/widgets/messages/messages_stats_strip.dart` | opt-in title + "…" loading / "ማግኘት አልተቻለም" failed read (default unchanged) |
+| ✏️ | `lib/services/owner_local_ledger_service.dart` | `dayTotals(day)` + `todayTotalsOrNull()` + pure `totalsFromGroups` (same rules as `todayTotals`; `todayTotals` itself unchanged) |
 
 Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, `MessageCard`, detail sheet, Home page.
 
@@ -43,11 +43,11 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 |---|---|
 | ✅ Verified | `dart format -o none` (parse) · `git diff --check` |
 | 📋 Claimed | all code + test written; `flutter analyze` / `flutter test` / phone not run (AGENTS rule 14) |
-| 🧪 Owner tests | see PR description: day list (Free 7 open + locked Premium days), Amharic/English labels, chips, picked-day income, offline "— አልታወቀም" |
+| 🧪 Owner tests | see PR description: day list (Free 7 open + locked Premium days), Amharic/English labels, chips, picked-day income, airplane mode works, failed read → "ማግኘት አልተቻለም" |
 
 ## 6. Known limits (Step 3)
 
-- The list still loads at most the latest 200 rows; an older picked day can be partial → the page says so ("የዚህ ቀን አንዳንድ መልዕክቶች አልተጫኑም").
+- The list still loads at most the latest 200 rows; an older picked day can be partial (owner 2026-11-13: no note; the full fix is Step 3). The day's income is always the full native total.
 - The picked day's income uses `created_at` while the list uses the bank time (unchanged, owner decision) — a payment near midnight may sit under one day in the list and the other day in the total.
 
 ## 7. Review (other model: GPT-6.1 Sol, 2026-11-13, read-only, on `5917d00`)
@@ -64,3 +64,13 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 4. Market risks: midnight while the page is open (timer re-reads at the next local midnight; picked day that is no longer allowed falls back to all days) · clock/timezone changed (re-check on app resume; list always starts at the phone's today) · Pagume 5/6 + Ethiopian new year (tests) · Free→Premium on the page (entitlement stream already re-renders; 7→14 from `Entitlements`) · English locale (existing `EthiopianDateFormatter` spellings) · busy shop >200 (totals from native COUNT/SUM groups, not from loaded rows). All in `test/task10_step2_history_days_test.dart` — written, not run.
 5. «በመፈተሽ ላይ»: existing card label `owner_local_ledger_service.dart` `stateLabel` → «ጥያቄ በመፈተሽ ላይ…» shown by `message_card.dart` `_stateLabel`; only under «ሁሉም», never counted as ተረጋግጧል. Nothing added.
 - Review finding 2 (missing native scope returns [] = looks like an empty day): unchanged, same as today's existing total; proposed `O126`, waiting for owner.
+
+## 9. Review 2 (other model family: Gemini 4, 2026-11-13, read-only, on `70bcc87`)
+
+1. Blocker — no day picked: a failed today read showed «0 ብር» → **fixed**: new `todayTotalsOrNull()` (Messages page only; `todayTotals()` unchanged for Home); strip shows «ማግኘት አልተቻለም».
+2. Should-fix — failed list read skipped the picked day's totals (stuck on «…») → **fixed**: day totals re-read on every reload; stale rows/timers cleared on a failed read.
+3. Should-fix — Premium ended: dropped day kept `_dayTotalsFailed` / late read; `_syncLimitToFilters` inside `setState` → **fixed** (seq bump, reset, called after `setState`).
+4. Should-fix — locked-day message hidden behind the sheet → **fixed**: sheet closes first.
+5. Should-fix — sheet open across midnight, tap silently ignored → **fixed**: short message + labels re-read.
+6. Nit — stale docs → **fixed** (this file, PROGRESS).
+7. Nit — tests → **added** loading «…», English «Could not load», `todayTotalsOrNull` failed/empty; controller disposed; Entitlements getters. Page-level widget test with a mocked failing channel **not added** (page needs Firebase; out of this step).

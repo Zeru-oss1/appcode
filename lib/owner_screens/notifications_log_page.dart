@@ -121,6 +121,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   void _refreshEntitlements({bool failed = false}) {
     if (!mounted) return;
+    bool dropped = false;
     setState(() {
       _entitlementStreamFailed = failed;
       if (!_isStateFilter(_selectedFilter) &&
@@ -135,10 +136,13 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       if (d != null && !_isDayAllowed(d)) {
         _selectedDate = null;
         _dayTotals = null;
+        _dayTotalsFailed = false;
+        _dayTotalsSeq++; // a late read of the dropped day is ignored
         _recompute();
-        _syncLimitToFilters();
+        dropped = true;
       }
     });
+    if (dropped) _syncLimitToFilters();
     final premium = _entitlements.isPremium;
     final upgraded = !_lastNotifiedPremium && premium;
     _lastNotifiedPremium = premium;
@@ -235,6 +239,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   /// Owner 2026-11-13: the local list read itself failed (not "empty").
   bool _listLoadFailed = false;
 
+  /// Review 2026-11-13: today's totals read failed → the strip says
+  /// "Could not load", never a fake 0 (no day picked).
+  bool _todayTotalsFailed = false;
+
   /// Owner 2026-11-13 (market risk): the day changes at midnight while the
   /// page is open → re-read so "ዛሬ/ትናንት" and the allowed days move on.
   Timer? _midnightTimer;
@@ -259,6 +267,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       _selectedDate = null;
       _dayTotals = null;
       _dayTotalsFailed = false;
+      _dayTotalsSeq++; // a late read of the dropped day is ignored
       _recompute();
     });
     _syncLimitToFilters();
@@ -409,35 +418,51 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           _ledger
               .recentIncomingOrNull(limit: _limit)
               .then<Object>((v) => v ?? const _ReadFailed()),
-          _ledger.todayTotals(),
+          _ledger.todayTotalsOrNull().then<Object>(
+            (v) => v ?? const _ReadFailed(),
+          ),
         ]);
         // Rule 4.5: the page or the account may have changed while we waited.
         if (!mounted || key != _LogPageCache.currentKey) return;
         _scheduleMidnight();
+        // Review 2026-11-13: today's totals are judged on their own read; a
+        // failed read is "Could not load", never a fake 0.
+        final Object todayResult = results[1];
+        final bool todayFailed = todayResult is _ReadFailed;
+        // A picked day re-reads its totals on every reload (also on retry
+        // after a failed list read), so it never stays on "…".
+        if (_selectedDate != null) unawaited(_loadDayTotals());
         if (results[0] is _ReadFailed) {
           // Owner 2026-11-13: a failed local read says so; old rows are not
           // shown as if they were current, and nothing shows a fake 0.
+          _flipTimer?.cancel();
+          _flipTimer = null;
+          _agoTicker?.cancel();
+          _agoTicker = null;
           setState(() {
             _listLoadFailed = true;
             _isLoading = false;
+            _localMessages = const [];
+            _todayTotalsFailed = todayFailed;
+            if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
+            _recompute();
           });
           continue;
         }
         final list = results[0] as List<Map<String, dynamic>>;
-        final today = results[1] as OwnerLedgerTotals;
         setState(() {
           _listLoadFailed = false;
           _localMessages = list;
-          _today = today;
+          _todayTotalsFailed = todayFailed;
+          if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
           _isLoading = false;
           _recompute();
         });
         final c = _LogPageCache.obtain();
         c.rows = list;
-        c.today = today;
+        if (!todayFailed) c.today = todayResult as OwnerLedgerTotals;
         c.limit = _limit;
         _scheduleTimers();
-        if (_selectedDate != null) unawaited(_loadDayTotals());
       } while (_reloadAgain && mounted);
     } catch (e) {
       // ignore: avoid_print
@@ -553,14 +578,30 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       premiumDays: Entitlements.premium().retentionDays,
       selected: _selectedDate,
     );
-    if (!mounted || picked == null || !_isDayAllowed(picked)) return;
+    if (!mounted || picked == null) return;
+    if (!_isDayAllowed(picked)) {
+      // Review 2026-11-13: midnight passed or Premium ended while the list was
+      // open → say so instead of ignoring the tap, and refresh the labels.
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.isAmharic
+                ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
+                : 'This day is no longer available; please pick again',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      unawaited(_reloadLedger());
+      return;
+    }
     setState(() {
       _selectedDate = picked;
       _dayTotals = null;
       _dayTotalsFailed = false;
       _recompute();
-      _syncLimitToFilters();
     });
+    _syncLimitToFilters();
     unawaited(_loadDayTotals());
   }
 
@@ -695,8 +736,8 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                             setState(() {
                               _selectedDate = null;
                               _recompute();
-                              _syncLimitToFilters();
                             });
+                            _syncLimitToFilters();
                             unawaited(_loadDayTotals());
                           },
                           child: Container(
@@ -828,7 +869,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                     _selectedDate != null &&
                     _dayTotals == null &&
                     !_dayTotalsFailed,
-                incomeUnknown: _selectedDate != null && _dayTotalsFailed,
+                incomeUnknown: _selectedDate == null
+                    ? _todayTotalsFailed
+                    : _dayTotalsFailed,
               ),
             ),
           ),

@@ -557,6 +557,12 @@ class OwnerLocalLedgerService {
     }
   }
 
+  /// Task 10 Step 2 (review 2026-11-13): today's totals for the Messages page,
+  /// where a failed local read must show "Could not load", never a fake 0.
+  /// Same native query and rules as [todayTotals]; null = could not be read.
+  /// [todayTotals] keeps its old contract (empty on error) for Home.
+  Future<OwnerLedgerTotals?> todayTotalsOrNull() => dayTotals(DateTime.now());
+
   /// Task 10 Step 2: totals for ONE device-local calendar day (the day the owner
   /// picked on the Messages page). Same native query and the same rules as
   /// [todayTotals] (created_at day, suspect not income). null = could not be

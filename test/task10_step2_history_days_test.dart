@@ -135,10 +135,13 @@ void main() {
   group('shared widgets: old behaviour by default, new only when opted in', () {
     Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
+    final controller = TextEditingController();
+    tearDownAll(controller.dispose);
+
     MessagesSearchFilterSection section({required bool ownerStateChips}) =>
         MessagesSearchFilterSection(
           isAmharic: true,
-          searchController: TextEditingController(),
+          searchController: controller,
           onSearchChanged: (_) {},
           selectedFilter: 'all',
           pendingCount: 0,
@@ -167,9 +170,13 @@ void main() {
       expect(find.text('በመፈተሽ ላይ'), findsNothing);
     });
 
-    MessagesStatsStrip strip({String? title, bool unknown = false}) =>
-        MessagesStatsStrip(
-          isAmharic: true,
+    MessagesStatsStrip strip({
+      String? title,
+      bool unknown = false,
+      bool loading = false,
+      bool isAmharic = true,
+    }) => MessagesStatsStrip(
+          isAmharic: isAmharic,
           totalIncome: 10.5,
           forwardedCount: 1,
           pendingCount: 2,
@@ -177,6 +184,7 @@ void main() {
           onToggleHidden: () {},
           incomeTitle: title,
           incomeUnknown: unknown,
+          incomeLoading: loading,
         );
 
     testWidgets('stats strip default keeps today title', (tester) async {
@@ -194,6 +202,24 @@ void main() {
       expect(find.text('የጥቅምት 28 ጠቅላላ ገቢ'), findsOneWidget);
       expect(find.text('ማግኘት አልተቻለም'), findsOneWidget);
       expect(find.text('0 ብር'), findsNothing);
+    });
+
+    testWidgets('stats strip loading shows … and —, never 0 ብር', (
+      tester,
+    ) async {
+      await tester.pumpWidget(host(strip(loading: true)));
+      expect(find.text('…'), findsOneWidget);
+      expect(find.text('—'), findsWidgets);
+      expect(find.text('0 ብር'), findsNothing);
+      expect(find.text('10.50 ብር'), findsNothing);
+    });
+
+    testWidgets('stats strip English failed read says Could not load', (
+      tester,
+    ) async {
+      await tester.pumpWidget(host(strip(unknown: true, isAmharic: false)));
+      expect(find.text('Could not load'), findsOneWidget);
+      expect(find.textContaining('0 ETB'), findsNothing);
     });
   });
 
@@ -275,7 +301,11 @@ void main() {
           DateTime(2025, 1, 1, 8),
           DateTime(2030, 6, 30, 22),
         ]) {
-          final o = historyDayOptions(now, allowedDays: 7, premiumDays: 14);
+          final o = historyDayOptions(
+            now,
+            allowedDays: Entitlements.free.retentionDays,
+            premiumDays: Entitlements.premium().retentionDays,
+          );
           expect(o.first.day, DateTime(now.year, now.month, now.day));
         }
       },
@@ -341,6 +371,9 @@ void main() {
       final t = await svc.dayTotals(DateTime(2026, 11, 12));
       expect(t, isNotNull);
       expect(t!.totalMinor, 0);
+      final today = await svc.todayTotalsOrNull();
+      expect(today, isNotNull);
+      expect(today!.totalMinor, 0);
     });
 
     test(
@@ -350,8 +383,11 @@ void main() {
         final svc = OwnerLocalLedgerService();
         expect(await svc.recentIncomingOrNull(limit: 15), isNull);
         expect(await svc.dayTotals(DateTime(2026, 11, 12)), isNull);
+        // Messages page "today" (no day picked): failed read = null too.
+        expect(await svc.todayTotalsOrNull(), isNull);
         // The old method keeps its old contract for other pages.
         expect(await svc.recentIncoming(limit: 15), isEmpty);
+        expect((await svc.todayTotals()).totalMinor, 0); // Home: unchanged
       },
     );
   });

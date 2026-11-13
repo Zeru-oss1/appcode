@@ -146,6 +146,10 @@ Future<DateTime?> showHistoryDayPicker(
                       : null,
                   onTap: () {
                     if (o.locked) {
+                      // Review 2026-11-13: close the sheet first so the
+                      // message is not hidden behind it.
+                      Navigator.of(sheetContext).pop();
+                      if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
