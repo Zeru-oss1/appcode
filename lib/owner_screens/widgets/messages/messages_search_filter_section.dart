@@ -12,6 +12,14 @@ class MessagesSearchFilterSection extends StatelessWidget {
   final void Function(String bankKey, bool isFree) onBankFilterTap;
   final bool isPremium;
 
+  /// Task 10 Step 2 (opt-in): the owner-state chips "ሁሉም · ተረጋግጧል · ግምገማ
+  /// የሚፈልግ · ያልተጋሩ" (values all / confirmed / review / noRequest) instead of the
+  /// old "ሁሉም · የተላለፉ · ያልተላለፉ". false (default) = old chips, unchanged.
+  final bool ownerStateChips;
+
+  /// Badge on "ግምገማ የሚፈልግ" when [ownerStateChips] is true.
+  final int reviewCount;
+
   const MessagesSearchFilterSection({
     super.key,
     required this.isAmharic,
@@ -23,6 +31,8 @@ class MessagesSearchFilterSection extends StatelessWidget {
     required this.onFilterSelected,
     required this.onBankFilterTap,
     this.isPremium = false,
+    this.ownerStateChips = false,
+    this.reviewCount = 0,
   });
 
   @override
@@ -94,15 +104,31 @@ class MessagesSearchFilterSection extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
               _chip(label: isAmharic ? 'ሁሉም' : 'All', value: 'all'),
-              _chip(
-                label: isAmharic ? 'የተላለፉ' : 'Forwarded',
-                value: 'forwarded',
-              ),
-              _chip(
-                label: isAmharic ? 'ያልተላለፉ' : 'Pending',
-                value: 'pending',
-                badgeCount: pendingCount,
-              ),
+              if (ownerStateChips) ...[
+                _chip(
+                  label: isAmharic ? 'ተረጋግጧል' : 'Confirmed',
+                  value: 'confirmed',
+                ),
+                _chip(
+                  label: isAmharic ? 'ግምገማ የሚፈልግ' : 'Needs review',
+                  value: 'review',
+                  badgeCount: reviewCount,
+                ),
+                _chip(
+                  label: isAmharic ? 'ያልተጋሩ' : 'Not shared',
+                  value: 'noRequest',
+                ),
+              ] else ...[
+                _chip(
+                  label: isAmharic ? 'የተላለፉ' : 'Forwarded',
+                  value: 'forwarded',
+                ),
+                _chip(
+                  label: isAmharic ? 'ያልተላለፉ' : 'Pending',
+                  value: 'pending',
+                  badgeCount: pendingCount,
+                ),
+              ],
               ...bankFilters.map((bank) {
                 final key = bank['key'] as String;
                 final isFree = bank['free'] == true || bank['isFree'] == true;

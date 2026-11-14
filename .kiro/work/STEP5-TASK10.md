@@ -1,0 +1,76 @@
+# STEP 5 / TASK 10 — Payment History (owner Messages page)
+
+| | |
+|---|---|
+| **Step / Task** | Step 5 / Task 10 — Step 2 of 4 (owner-approved plan, 2026-11-13) |
+| **ቀን** | 2026-11-13 |
+| **ሁኔታ** | 🔄 Step 2 code written (not run, not phone-tested) · Steps 3–4 not started |
+| **የሰራው** | Reason (AI) |
+| **Base** | `main` `5f79561` (contains PR #11 / Task 4 B) |
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+በ«መልዕክቶች» ገጽ ላይ ያለው የፈረንጅ calendar በኢትዮጵያ ቀኖች ዝርዝር ተተክቷል (ዛሬ፣ ትናንት፣ ጥቅምት 28፣ 2019 ዓ.ም. …)። ዝርዝሩ ስንት ቀን እንደሚያሳይ ከ `Entitlements.retentionDays` ይነበባል፤ የPremium ተጨማሪ ቀኖች ለFree ተቆልፈው ይታያሉ። ማጣሪያ ቁልፎቹ የዋና ገፁን ቃላት ይጠቀማሉ፦ «ሁሉም · ተረጋግጧል · ግምገማ የሚፈልግ · ያልተጋሩ»። ቀን ሲመረጥ የገቢ ካርዱ የዚያን ቀን ገቢ ያሳያል።
+
+## 2. ለምን አስፈለገ
+
+የቀድሞው calendar የፈረንጅ ነበር፣ ከ2024 ጀምሮ ሁሉንም ቀኖች ይከፍት ነበር (`notifications_log_page.dart` `_pickDate`)፣ ማጣሪያዎቹ አሮጌ ቃላት ነበሩ («የተላለፉ / ያልተላለፉ»)፣ ቀን ሲመረጥም ካርዱ የዛሬን ገቢ ብቻ ያሳይ ነበር።
+
+## 3. Owner decisions applied (2026-11-13)
+
+- Time basis unchanged («እንደ ባንክ፤ ያለው አይሰበር»): list grouped by `source_event_time` (fallback `created_at`); totals by `created_at` via the existing native `getOwnerTotals`.
+- «በመፈተሽ ላይ» (`checking`/`sent`) stays as-is; no chip of its own; shown only under «ሁሉም».
+- Ethiopian calendar always; English uses the existing `EthiopianDateFormatter` month names unchanged (`Miazia`, `Pagumen` kept on purpose — other pages use the formatter).
+- Shared widgets: new behaviour is opt-in (`ownerStateChips`, `incomeTitle`, `incomeUnknown`); defaults keep the old output for every other user.
+- Old Task 10 plan items dropped/moved: «ለመጋራት እየጠበቀ / በሂደት / አልተሳካም / በስልኩ ብቻ» dropped (not in code); 7/14 toggle → replaced by the day list; deletion warning → retention work (nothing is deleted today); «ያልተጠናቀቁ» + «ስለ Premium» → Step 4; native range/cursor read → Step 3.
+
+## 4. 📁 የተነኩ ፋይሎች
+
+| | ፋይል | ምን |
+|---|---|---|
+| 🆕 | `lib/owner_screens/widgets/messages/messages_day_picker.dart` | Ethiopian day list (bottom sheet), labels |
+| 🆕 | `test/task10_step2_history_days_test.dart` | day list / labels / totals rules / shared-widget defaults |
+| ✏️ | `lib/owner_screens/notifications_log_page.dart` | day list, owner-state chips, picked-day totals, failed-read state (no "not all loaded" note) |
+| ✏️ | `lib/owner_screens/widgets/messages/messages_search_filter_section.dart` | opt-in owner-state chips (default unchanged) |
+| ✏️ | `lib/owner_screens/widgets/messages/messages_stats_strip.dart` | opt-in title + "…" loading / "ማግኘት አልተቻለም" failed read (default unchanged) |
+| ✏️ | `lib/services/owner_local_ledger_service.dart` | `dayTotals(day)` + `todayTotalsOrNull()` + pure `totalsFromGroups` (same rules as `todayTotals`; `todayTotals` itself unchanged) |
+
+Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, `MessageCard`, detail sheet, Home page.
+
+## 5. ✅ / 📋 / 🧪
+
+| | |
+|---|---|
+| ✅ Verified | `dart format -o none` (parse) · `git diff --check` |
+| 📋 Claimed | all code + test written; `flutter analyze` / `flutter test` / phone not run (AGENTS rule 14) |
+| 🧪 Owner tests | see PR description: day list (Free 7 open + locked Premium days), Amharic/English labels, chips, picked-day income, airplane mode works, failed read → "ማግኘት አልተቻለም" |
+
+## 6. Known limits (Step 3)
+
+- The list still loads at most the latest 200 rows; an older picked day can be partial (owner 2026-11-13: no note; the full fix is Step 3). The day's income is always the full native total.
+- The picked day's income uses `created_at` while the list uses the bank time (unchanged, owner decision) — a payment near midnight may sit under one day in the list and the other day in the total.
+
+## 7. Review (other model: GPT-6.1 Sol, 2026-11-13, read-only, on `5917d00`)
+
+1. Blocker — while the picked day's totals were still loading the card showed «0 ብር» → **fixed**: picked day with no read result yet = «— አልታወቀም».
+2. Should-fix — native `getOwnerTotals` returns `[]` when owner scope is missing, which reads as a real empty day → **not changed** (same behaviour as the existing `todayTotals`; fixing needs a scope check the owner has not approved). Told the owner; registry row proposed, not written.
+3. Should-fix — the "not all loaded" note could hide wrongly (rows capped by capture time, grouped by bank time) → **fixed**: note shows whenever a day is picked and the loaded window is full; wording says «ላይጫኑ ይችላሉ» (may).
+
+## 8. Owner corrections (2026-11-13, after review)
+
+1. The "some messages not loaded" note is **removed**. «ማግኘት አልተቻለም» / "Could not load" shows ONLY when a local read really fails (list: with «እንደገና ይሞክሩ» = existing refresh; income card: same text). Empty day = the existing empty state. A picked day still loading shows «…», never a fake 0.
+2. Offline-first: Step 2 reads only the phone's own SQLite (`getOwnerIncoming`, `getOwnerTotals`). No network, no connectivity check, no spinner waiting on the network — works in airplane mode.
+3. **Server fallback for history: rejected for now (owner).** Reason: the server holds only shared payments, the phone holds all → mixing gives duplicates and wrong totals and touches sync/rules. **Not built.** Owner clarification 2026-11-13: a once-only, UI-only restore of shared payments (`offers`) on a new/cleared phone, saved as already finished, never re-synced → registered as `O127` (⏸️ owner; Option A pending his decision; no code now).
+4. Market risks: midnight while the page is open (timer re-reads at the next local midnight; picked day that is no longer allowed falls back to all days) · clock/timezone changed (re-check on app resume; list always starts at the phone's today) · Pagume 5/6 + Ethiopian new year (tests) · Free→Premium on the page (entitlement stream already re-renders; 7→14 from `Entitlements`) · English locale (existing `EthiopianDateFormatter` spellings) · busy shop >200 (totals from native COUNT/SUM groups, not from loaded rows). All in `test/task10_step2_history_days_test.dart` — written, not run.
+5. «በመፈተሽ ላይ»: existing card label `owner_local_ledger_service.dart` `stateLabel` → «ጥያቄ በመፈተሽ ላይ…» shown by `message_card.dart` `_stateLabel`; only under «ሁሉም», never counted as ተረጋግጧል. Nothing added.
+- Review finding 2 (missing native scope returns [] = looks like an empty day): unchanged, same as today's existing total; registered as `O126` (⏸️ V2, owner 2026-11-13: never show "shop account not found"; no code now).
+
+## 9. Review 2 (other model family: Gemini 4, 2026-11-13, read-only, on `70bcc87`)
+
+1. Blocker — no day picked: a failed today read showed «0 ብር» → **fixed**: new `todayTotalsOrNull()` (Messages page only; `todayTotals()` unchanged for Home); strip shows «ማግኘት አልተቻለም».
+2. Should-fix — failed list read skipped the picked day's totals (stuck on «…») → **fixed**: day totals re-read on every reload; stale rows/timers cleared on a failed read.
+3. Should-fix — Premium ended: dropped day kept `_dayTotalsFailed` / late read; `_syncLimitToFilters` inside `setState` → **fixed** (seq bump, reset, called after `setState`).
+4. Should-fix — locked-day message hidden behind the sheet → **fixed**: sheet closes first.
+5. Should-fix — sheet open across midnight, tap silently ignored → **fixed**: short message + labels re-read.
+6. Nit — stale docs → **fixed** (this file, PROGRESS).
+7. Nit — tests → **added** loading «…», English «Could not load», `todayTotalsOrNull` failed/empty; controller disposed; Entitlements getters. Page-level widget test with a mocked failing channel **not added** (page needs Firebase; out of this step).
