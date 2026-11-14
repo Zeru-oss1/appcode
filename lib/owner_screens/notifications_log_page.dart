@@ -336,7 +336,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }
     _reloadLedger();
     if (_selectedDate != null) unawaited(_loadDayTotals());
-    unawaited(_loadReviewSeen());
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -419,9 +418,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     try {
       do {
         _reloadAgain = false;
+        // Review 2026-11-14 (Gemini #1): one snapshot of _limit per read, so a
+        // chip tap during the read cannot mix 15-row and 200-row results.
+        final int limit = _limit;
+        // Review 2026-11-14 (Gemini #3): on the first open the seen list is
+        // read together with the rows, so the badge never flashes 7 → 2.
+        final String businessId = AppSession.businessId;
+        final Future<void>? seenLoad =
+            ReviewSeenService.isLoadedFor(businessId)
+            ? null
+            : ReviewSeenService.load(businessId);
         final results = await Future.wait<Object>([
           _ledger
-              .recentIncomingOrNull(limit: _limit)
+              .recentIncomingOrNull(limit: limit)
               .then<Object>((v) => v ?? const _ReadFailed()),
           _ledger.todayTotalsOrNull().then<Object>(
             (v) => v ?? const _ReadFailed(),
@@ -429,11 +438,12 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           // Owner phone test 2026-11-14 (#2): the badge must not depend on how
           // many rows the list loaded (15 on «ሁሉም», 200 with a chip), so it
           // always reads the same newest _maxRows rows. Local SQLite only.
-          if (_limit < _maxRows)
+          if (limit < _maxRows)
             _ledger
                 .recentIncomingOrNull(limit: _maxRows)
                 .then<Object>((v) => v ?? const _ReadFailed()),
         ]);
+        if (seenLoad != null) await seenLoad;
         // Rule 4.5: the page or the account may have changed while we waited.
         if (!mounted || key != _LogPageCache.currentKey) return;
         _scheduleMidnight();
@@ -455,6 +465,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
             _listLoadFailed = true;
             _isLoading = false;
             _localMessages = const [];
+            _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
             _todayTotalsFailed = todayFailed;
             if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
             _recompute();
@@ -465,14 +476,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         // Badge rows: the full read when the list already has _maxRows, else
         // the separate read; a failed badge read keeps the last good rows.
         final Object badgeResult = results.length > 2 ? results[2] : list;
-        final List<Map<String, dynamic>>? badgeRows =
-            badgeResult is List<Map<String, dynamic>>
-            ? badgeResult.where(ReviewSeenService.isReview).toList()
-            : null;
+        final List<Map<String, dynamic>> badgeRows =
+            ReviewSeenService.badgeRowsAfterReload(
+              badgeRead: badgeResult is List<Map<String, dynamic>>
+                  ? badgeResult
+                  : null,
+              listRows: list,
+              previous: _reviewRows,
+            );
         setState(() {
           _listLoadFailed = false;
           _localMessages = list;
-          if (badgeRows != null) _reviewRows = badgeRows;
+          _reviewRows = badgeRows;
+          _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
           _todayTotalsFailed = todayFailed;
           if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
           _isLoading = false;
@@ -480,9 +496,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         });
         final c = _LogPageCache.obtain();
         c.rows = list;
-        if (badgeRows != null) c.reviewRows = badgeRows;
+        c.reviewRows = badgeRows;
         if (!todayFailed) c.today = todayResult as OwnerLedgerTotals;
-        c.limit = _limit;
+        c.limit = limit;
         _scheduleTimers();
       } while (_reloadAgain && mounted);
     } catch (e) {
@@ -583,14 +599,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   // Starts from the in-memory copy so a tab switch does not flash the old count.
   Set<String> _reviewSeenIds =
       ReviewSeenService.seenIdsFor(AppSession.businessId);
-
-  Future<void> _loadReviewSeen() async {
-    final String key = _LogPageCache.currentKey;
-    final String businessId = AppSession.businessId;
-    await ReviewSeenService.load(businessId);
-    if (!mounted || key != _LogPageCache.currentKey) return;
-    setState(() => _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId));
-  }
 
   /// Totals the strip shows: the picked day's, or today's (unchanged).
   OwnerLedgerTotals get _stripTotals =>

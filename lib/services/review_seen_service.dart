@@ -35,6 +35,12 @@ class ReviewSeenService {
     return Set<String>.unmodifiable(_seen);
   }
 
+  /// True when [businessId]'s seen list is already in memory.
+  static bool isLoadedFor(String businessId) {
+    final b = businessId.trim();
+    return b.isNotEmpty && _loadedFor == b;
+  }
+
   static Future<T> _serial<T>(Future<T> Function() op) {
     final Future<T> result = _queue.then<T>((_) => op());
     _queue = result.then<void>((_) {}, onError: (Object _) {});
@@ -123,6 +129,21 @@ class ReviewSeenService {
   /// True when [row] is a «ግምገማ የሚፈልግ» payment.
   static bool isReview(Map<String, dynamic> row) =>
       row['ownerState'] == OwnerPaymentState.review.name;
+
+  /// Review rows the badge counts after one reload of the Messages page.
+  /// [badgeRead] is the newest-200 read (null when it failed); it never
+  /// depends on how many rows the list page loaded. A failed read keeps
+  /// [previous]; only when nothing was loaded yet, the list page's review
+  /// rows are used so the badge never shows 0 next to visible review cards.
+  static List<Map<String, dynamic>> badgeRowsAfterReload({
+    required List<Map<String, dynamic>>? badgeRead,
+    required List<Map<String, dynamic>> listRows,
+    required List<Map<String, dynamic>> previous,
+  }) {
+    if (badgeRead != null) return badgeRead.where(isReview).toList();
+    if (previous.isNotEmpty) return previous;
+    return listRows.where(isReview).toList();
+  }
 
   /// Badge number: review rows whose id is not in [seen]. A row without an id
   /// can never be marked seen, so it is always counted.

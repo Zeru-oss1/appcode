@@ -176,4 +176,59 @@ void main() {
     await ReviewSeenService.load('shopA');
     expect(ReviewSeenService.seenIdsFor('shopA').toList(), ['r1', 'r2']);
   });
+
+  group('badge does not depend on the list page (owner phone test #2)', () {
+    // Newest 200 rows: review rows at 3, 20, 150 (two of them past row 15).
+    final all = <Map<String, dynamic>>[
+      for (var i = 0; i < 200; i++)
+        row('p$i', {3, 20, 150}.contains(i)
+            ? OwnerPaymentState.review
+            : OwnerPaymentState.confirmed),
+    ];
+
+    test('«ሁሉም» (15-row page) and a chip (200 rows) give the same count',
+        () {
+      final onAll = ReviewSeenService.badgeRowsAfterReload(
+        badgeRead: all,
+        listRows: all.take(15).toList(),
+        previous: const [],
+      );
+      final onChip = ReviewSeenService.badgeRowsAfterReload(
+        badgeRead: all,
+        listRows: all,
+        previous: const [],
+      );
+      expect(ReviewSeenService.unseenReviewCount(onAll, {'p20'}), 2);
+      expect(ReviewSeenService.unseenReviewCount(onChip, {'p20'}), 2);
+    });
+
+    test('failed badge read keeps the last good rows', () {
+      final previous = [row('old', OwnerPaymentState.review)];
+      expect(
+        ReviewSeenService.badgeRowsAfterReload(
+          badgeRead: null,
+          listRows: all.take(15).toList(),
+          previous: previous,
+        ),
+        same(previous),
+      );
+    });
+
+    test('failed badge read on first load uses the visible review rows', () {
+      final rows = ReviewSeenService.badgeRowsAfterReload(
+        badgeRead: null,
+        listRows: all.take(15).toList(),
+        previous: const [],
+      );
+      expect(rows.map((m) => m['id']), ['p3']);
+    });
+
+    test('isLoadedFor is true only for the loaded shop', () async {
+      expect(ReviewSeenService.isLoadedFor('shopA'), isFalse);
+      await ReviewSeenService.load('shopA');
+      expect(ReviewSeenService.isLoadedFor('shopA'), isTrue);
+      expect(ReviewSeenService.isLoadedFor('shopB'), isFalse);
+      expect(ReviewSeenService.isLoadedFor(''), isFalse);
+    });
+  });
 }

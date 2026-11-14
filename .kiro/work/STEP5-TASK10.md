@@ -95,3 +95,8 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 - **#1 «7 አይጠፋም»:** (a) by the approved design a seen payment **stays** in the «ግምገማ የሚፈልግ» list; only the red number goes down. (b) leaving/returning to «ሁሉም» changed the number because of #2. Sign-out does **not** delete the seen list (only memory; prefs key kept), and row ids are stable SQLite primary keys. Diagnostic count-only logs added: `[ReviewSeen] LOADED seen=N`, `MARKED seen=N`, `MARK_SKIPPED reason=…` (no id/shop/payment data).
 - **#3 unseen marker on the card:** new UI → plan only, waits for owner «አዎ» (AGENTS rule: plan + approval before code).
 - Hot restart re-reads Dart files from disk, so for this Dart-only change it is not the cause; the phone must be on the latest commit (owner was last seen on `4b9ae50`).
+- **Gemini 4 Carbon re-review of `af4f593` (`google/gemini-4-carbon`) — 1 should-fix + 3 nits, all fixed:**
+  1. `_reloadLedger` snapshots `_limit` once per read (`final int limit`), so a chip tap during a read cannot mix 15-row/200-row results or save a wrong `c.limit`.
+  2. First load with a failed 200-row read falls back to the visible page's review rows (never 0 next to visible review cards); later failures keep the last good rows (`ReviewSeenService.badgeRowsAfterReload`).
+  3. On first open the seen list is loaded together with the rows (same `setState`), so the badge never flashes 7 → 2; separate `_loadReviewSeen` removed.
+  4. +4 tests: same count on «ሁሉም» (15-row page) and with a chip (200 rows, review rows past row 15), failed-read keeps previous, first-load fallback, `isLoadedFor`.
