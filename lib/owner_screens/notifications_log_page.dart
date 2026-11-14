@@ -557,12 +557,16 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   // Review-badge fix (owner 2026-11-14): only review rows not opened yet.
   int get _reviewCount =>
       ReviewSeenService.unseenReviewCount(_messages, _reviewSeenIds);
-  Set<String> _reviewSeenIds = const <String>{};
+  // Starts from the in-memory copy so a tab switch does not flash the old count.
+  Set<String> _reviewSeenIds =
+      ReviewSeenService.seenIdsFor(AppSession.businessId);
 
   Future<void> _loadReviewSeen() async {
-    await ReviewSeenService.load(AppSession.businessId);
-    if (!mounted) return;
-    setState(() => _reviewSeenIds = ReviewSeenService.seenIds);
+    final String key = _LogPageCache.currentKey;
+    final String businessId = AppSession.businessId;
+    await ReviewSeenService.load(businessId);
+    if (!mounted || key != _LogPageCache.currentKey) return;
+    setState(() => _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId));
   }
 
   /// Totals the strip shows: the picked day's, or today's (unchanged).
@@ -685,11 +689,16 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   void _openDetailSheet(Map<String, dynamic> message) {
     if (ReviewSeenService.isReview(message)) {
-      final id = (message['id'] as String?) ?? '';
+      final Object? rawId = message['id'];
+      final String id = rawId is String ? rawId : '';
+      final String key = _LogPageCache.currentKey;
+      final String businessId = AppSession.businessId;
       unawaited(
-        ReviewSeenService.markSeen(AppSession.businessId, id).then((added) {
-          if (added && mounted) {
-            setState(() => _reviewSeenIds = ReviewSeenService.seenIds);
+        ReviewSeenService.markSeen(businessId, id).then((added) {
+          if (added && mounted && key == _LogPageCache.currentKey) {
+            setState(
+              () => _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId),
+            );
           }
         }),
       );

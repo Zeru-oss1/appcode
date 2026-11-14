@@ -82,3 +82,9 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 - **Files:** 🆕 `lib/services/review_seen_service.dart` · ✏️ `lib/owner_screens/notifications_log_page.dart` (`_reviewCount`, `_openDetailSheet`, load on open) · 🆕 `test/review_badge_seen_test.dart`.
 - **Not touched:** Kotlin, SQLite, `firestore.rules`, sync, Home, shared widgets, card/detail sheet, payment states.
 - ✅ `git diff --check` · 📋 tests written, not run (AGENTS rule 14; `dart` not on the AI machine, so `dart format` not run either) · 🧪 owner: open one review card → badge 7 → 6; restart app → stays 6.
+- **Gemini 4 Carbon review (`google/gemini-4-carbon`) — all 5 findings fixed:**
+  1. Another shop's seen ids can never be used: `seenIdsFor(businessId)` returns empty unless that exact shop is loaded; `load('')` (sign-out) clears memory; page checks `_LogPageCache.currentKey` after every await.
+  2. A failed/corrupt read no longer counts as loaded, so `markSeen` returns false and never overwrites the stored list; `load`/`markSeen` run one at a time (a tap during page open is kept); badge starts from the in-memory copy (no 6 → 7 → 6 flash on tab switch).
+  3. Ids trimmed the same way in `markSeen` and `unseenReviewCount`; a non-String id is treated as id-less.
+  4. Stored list deduplicated, blanks dropped and capped on load (insertion-ordered `Set`).
+  5. +5 tests: sign-out/shop isolation, corrupt value, concurrent load+taps, whitespace/blank ids + noRequest/sent ignored, duplicate cleanup.

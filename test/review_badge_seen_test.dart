@@ -28,7 +28,7 @@ void main() {
       () async {
     expect(await ReviewSeenService.markSeen('shopA', 'r1'), isTrue);
     expect(
-      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIdsFor('shopA')),
       6,
     );
     expect(rows.first['ownerState'], OwnerPaymentState.review.name);
@@ -39,7 +39,7 @@ void main() {
     await ReviewSeenService.markSeen('shopA', 'r1');
     expect(await ReviewSeenService.markSeen('shopA', 'r1'), isFalse);
     expect(
-      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIdsFor('shopA')),
       6,
     );
   });
@@ -51,7 +51,7 @@ void main() {
     ReviewSeenService.resetForTest();
     await ReviewSeenService.load('shopA');
     expect(
-      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIdsFor('shopA')),
       5,
     );
   });
@@ -61,7 +61,8 @@ void main() {
     await ReviewSeenService.markSeen('shopA', 'r1');
     await ReviewSeenService.load('shopB');
     expect(
-      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(
+          rows, ReviewSeenService.seenIdsFor('shopB')),
       7,
     );
   });
@@ -72,12 +73,12 @@ void main() {
       await ReviewSeenService.markSeen('shopA', 'r$i');
     }
     expect(
-      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(rows, ReviewSeenService.seenIdsFor('shopA')),
       0,
     );
     final more = [...rows, row('r8', OwnerPaymentState.review)];
     expect(
-      ReviewSeenService.unseenReviewCount(more, ReviewSeenService.seenIds),
+      ReviewSeenService.unseenReviewCount(more, ReviewSeenService.seenIdsFor('shopA')),
       1,
     );
   });
@@ -98,5 +99,81 @@ void main() {
     expect(stored.length, ReviewSeenService.maxStored);
     expect(stored.contains('x0'), isFalse);
     expect(stored.last, 'x${ReviewSeenService.maxStored + 4}');
+  });
+
+  test('sign-out (empty shop) clears memory; another shop never sees A ids',
+      () async {
+    await ReviewSeenService.markSeen('shopA', 'r1');
+    await ReviewSeenService.load('');
+    expect(ReviewSeenService.seenIdsFor(''), isEmpty);
+    expect(ReviewSeenService.seenIdsFor('shopA'), isEmpty);
+    expect(ReviewSeenService.seenIdsFor('shopB'), isEmpty);
+    expect(
+      ReviewSeenService.unseenReviewCount(
+          rows, ReviewSeenService.seenIdsFor('shopB')),
+      7,
+    );
+  });
+
+  test('corrupt stored value: load does not throw, badge = full count, '
+      'markSeen does not overwrite disk', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      ReviewSeenService.keyFor('shopA'): 42,
+    });
+    ReviewSeenService.resetForTest();
+    await ReviewSeenService.load('shopA');
+    expect(
+      ReviewSeenService.unseenReviewCount(
+          rows, ReviewSeenService.seenIdsFor('shopA')),
+      7,
+    );
+    expect(await ReviewSeenService.markSeen('shopA', 'r1'), isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get(ReviewSeenService.keyFor('shopA')), 42);
+  });
+
+  test('tap during page-open load is kept (calls run one at a time)',
+      () async {
+    final l = ReviewSeenService.load('shopA');
+    final a = ReviewSeenService.markSeen('shopA', 'r1');
+    final b = ReviewSeenService.markSeen('shopA', 'r2');
+    await Future.wait<Object?>([l, a, b]);
+    expect(ReviewSeenService.seenIdsFor('shopA'), {'r1', 'r2'});
+    ReviewSeenService.resetForTest();
+    await ReviewSeenService.load('shopA');
+    expect(ReviewSeenService.seenIdsFor('shopA'), {'r1', 'r2'});
+  });
+
+  test('whitespace ids match after trim; blank id always counts; '
+      'non-review states ignored', () async {
+    await ReviewSeenService.markSeen('shopA', ' r1 ');
+    final seen = ReviewSeenService.seenIdsFor('shopA');
+    expect(
+      ReviewSeenService.unseenReviewCount(
+          [row(' r1 ', OwnerPaymentState.review)], seen),
+      0,
+    );
+    expect(await ReviewSeenService.markSeen('shopA', '   '), isFalse);
+    expect(
+      ReviewSeenService.unseenReviewCount(
+          [row('   ', OwnerPaymentState.review)], seen),
+      1,
+    );
+    expect(
+      ReviewSeenService.unseenReviewCount([
+        row('n1', OwnerPaymentState.noRequest),
+        row('s1', OwnerPaymentState.sent),
+      ], <String>{}),
+      0,
+    );
+  });
+
+  test('duplicates in the stored list are removed on load', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      ReviewSeenService.keyFor('shopA'): <String>['r1', 'r1', '', 'r2'],
+    });
+    ReviewSeenService.resetForTest();
+    await ReviewSeenService.load('shopA');
+    expect(ReviewSeenService.seenIdsFor('shopA').toList(), ['r1', 'r2']);
   });
 }
