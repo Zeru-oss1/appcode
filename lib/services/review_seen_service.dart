@@ -63,6 +63,9 @@ class ReviewSeenService {
       final prefs = await SharedPreferences.getInstance();
       _seen = _normalize(prefs.getStringList(keyFor(b)) ?? const <String>[]);
       _loadedFor = b;
+      // Counts only — no id, shop or payment data is logged.
+      // ignore: avoid_print
+      print('[ReviewSeen] LOADED seen=${_seen.length}');
     } catch (e) {
       // Not loaded: badge shows the full count (never fewer) and markSeen
       // will not write, so the stored list is never overwritten.
@@ -84,10 +87,20 @@ class ReviewSeenService {
   static Future<bool> markSeen(String businessId, String rowId) {
     final b = businessId.trim();
     final id = rowId.trim();
-    if (b.isEmpty || id.isEmpty) return Future<bool>.value(false);
+    if (b.isEmpty || id.isEmpty) {
+      // ignore: avoid_print
+      print(
+        '[ReviewSeen] MARK_SKIPPED reason=${b.isEmpty ? 'NO_SHOP' : 'NO_ID'}',
+      );
+      return Future<bool>.value(false);
+    }
     return _serial(() async {
       if (_loadedFor != b) await _loadNow(b);
-      if (_loadedFor != b) return false;
+      if (_loadedFor != b) {
+        // ignore: avoid_print
+        print('[ReviewSeen] MARK_SKIPPED reason=NOT_LOADED');
+        return false;
+      }
       if (_seen.contains(id)) return false;
       _seen.add(id);
       while (_seen.length > maxStored) {
@@ -96,6 +109,8 @@ class ReviewSeenService {
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setStringList(keyFor(b), _seen.toList());
+        // ignore: avoid_print
+        print('[ReviewSeen] MARKED seen=${_seen.length}');
       } catch (e) {
         // Kept for this session only; the badge may come back after restart.
         // ignore: avoid_print

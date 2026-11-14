@@ -41,6 +41,8 @@ class _LogPageCache {
   final String key;
   List<Map<String, dynamic>> rows = const [];
   OwnerLedgerTotals today = OwnerLedgerTotals.empty;
+  // Review badge rows (newest _maxRows), independent of the list's limit.
+  List<Map<String, dynamic>> reviewRows = const [];
   int limit = _NotificationsLogPageState._pageSize;
   String filter = 'all';
   String search = '';
@@ -323,6 +325,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     if (cached != null) {
       _localMessages = cached.rows;
       _today = cached.today;
+      _reviewRows = cached.reviewRows;
       _limit = cached.limit;
       _selectedFilter = cached.filter;
       _searchQuery = cached.search;
@@ -423,6 +426,13 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           _ledger.todayTotalsOrNull().then<Object>(
             (v) => v ?? const _ReadFailed(),
           ),
+          // Owner phone test 2026-11-14 (#2): the badge must not depend on how
+          // many rows the list loaded (15 on «ሁሉም», 200 with a chip), so it
+          // always reads the same newest _maxRows rows. Local SQLite only.
+          if (_limit < _maxRows)
+            _ledger
+                .recentIncomingOrNull(limit: _maxRows)
+                .then<Object>((v) => v ?? const _ReadFailed()),
         ]);
         // Rule 4.5: the page or the account may have changed while we waited.
         if (!mounted || key != _LogPageCache.currentKey) return;
@@ -452,9 +462,17 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           continue;
         }
         final list = results[0] as List<Map<String, dynamic>>;
+        // Badge rows: the full read when the list already has _maxRows, else
+        // the separate read; a failed badge read keeps the last good rows.
+        final Object badgeResult = results.length > 2 ? results[2] : list;
+        final List<Map<String, dynamic>>? badgeRows =
+            badgeResult is List<Map<String, dynamic>>
+            ? badgeResult.where(ReviewSeenService.isReview).toList()
+            : null;
         setState(() {
           _listLoadFailed = false;
           _localMessages = list;
+          if (badgeRows != null) _reviewRows = badgeRows;
           _todayTotalsFailed = todayFailed;
           if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
           _isLoading = false;
@@ -462,6 +480,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         });
         final c = _LogPageCache.obtain();
         c.rows = list;
+        if (badgeRows != null) c.reviewRows = badgeRows;
         if (!todayFailed) c.today = todayResult as OwnerLedgerTotals;
         c.limit = _limit;
         _scheduleTimers();
@@ -553,10 +572,14 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   int get _pendingCount => _messages
       .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
       .length;
-  // Task 10 Step 2: "needs review" chip badge (all loaded days).
+  // Task 10 Step 2: "needs review" chip badge.
   // Review-badge fix (owner 2026-11-14): only review rows not opened yet.
+  // Owner phone test 2026-11-14 (#2): counted over [_reviewRows] (always the
+  // newest _maxRows rows), not over the list's current page, so switching
+  // chips no longer changes the number.
+  List<Map<String, dynamic>> _reviewRows = const [];
   int get _reviewCount =>
-      ReviewSeenService.unseenReviewCount(_messages, _reviewSeenIds);
+      ReviewSeenService.unseenReviewCount(_reviewRows, _reviewSeenIds);
   // Starts from the in-memory copy so a tab switch does not flash the old count.
   Set<String> _reviewSeenIds =
       ReviewSeenService.seenIdsFor(AppSession.businessId);

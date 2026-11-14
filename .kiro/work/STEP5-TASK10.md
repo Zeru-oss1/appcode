@@ -88,3 +88,10 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
   3. Ids trimmed the same way in `markSeen` and `unseenReviewCount`; a non-String id is treated as id-less.
   4. Stored list deduplicated, blanks dropped and capped on load (insertion-ordered `Set`).
   5. +5 tests: sign-out/shop isolation, corrupt value, concurrent load+taps, whitespace/blank ids + noRequest/sent ignored, duplicate cleanup.
+
+## 11. Owner phone test of PR #13 (2026-11-14) — findings
+
+- **#2 «ቁጥሩ ይዘባርቃል» — real bug (in `4b9ae50` and `98163ae`; not found by Gemini):** the badge counted review rows in `_messages` = the list's current page. On «ሁሉም» the list loads 15 rows (`_pageSize`); with any chip selected it loads 200 (`_maxRows`, `_syncLimitToFilters`). So switching chips changed the counted rows → 5, 2, … → **fixed**: the badge now counts over `_reviewRows`, always read from the newest `_maxRows` rows (one extra bounded local read when the list has fewer; a failed badge read keeps the last good rows). Kotlin/SQLite untouched.
+- **#1 «7 አይጠፋም»:** (a) by the approved design a seen payment **stays** in the «ግምገማ የሚፈልግ» list; only the red number goes down. (b) leaving/returning to «ሁሉም» changed the number because of #2. Sign-out does **not** delete the seen list (only memory; prefs key kept), and row ids are stable SQLite primary keys. Diagnostic count-only logs added: `[ReviewSeen] LOADED seen=N`, `MARKED seen=N`, `MARK_SKIPPED reason=…` (no id/shop/payment data).
+- **#3 unseen marker on the card:** new UI → plan only, waits for owner «አዎ» (AGENTS rule: plan + approval before code).
+- Hot restart re-reads Dart files from disk, so for this Dart-only change it is not the cause; the phone must be on the latest commit (owner was last seen on `4b9ae50`).
