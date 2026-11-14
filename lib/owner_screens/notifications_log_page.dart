@@ -17,6 +17,7 @@ import 'widgets/messages/messages_day_picker.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
+import '../services/review_seen_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -332,6 +333,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }
     _reloadLedger();
     if (_selectedDate != null) unawaited(_loadDayTotals());
+    unawaited(_loadReviewSeen());
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) => _reloadLedger(),
       onError: (Object e) {
@@ -552,9 +554,16 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
       .length;
   // Task 10 Step 2: "needs review" chip badge (all loaded days).
-  int get _reviewCount => _messages
-      .where((m) => m['ownerState'] == OwnerPaymentState.review.name)
-      .length;
+  // Review-badge fix (owner 2026-11-14): only review rows not opened yet.
+  int get _reviewCount =>
+      ReviewSeenService.unseenReviewCount(_messages, _reviewSeenIds);
+  Set<String> _reviewSeenIds = const <String>{};
+
+  Future<void> _loadReviewSeen() async {
+    await ReviewSeenService.load(AppSession.businessId);
+    if (!mounted) return;
+    setState(() => _reviewSeenIds = ReviewSeenService.seenIds);
+  }
 
   /// Totals the strip shows: the picked day's, or today's (unchanged).
   OwnerLedgerTotals get _stripTotals =>
@@ -675,6 +684,16 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   void _openDetailSheet(Map<String, dynamic> message) {
+    if (ReviewSeenService.isReview(message)) {
+      final id = (message['id'] as String?) ?? '';
+      unawaited(
+        ReviewSeenService.markSeen(AppSession.businessId, id).then((added) {
+          if (added && mounted) {
+            setState(() => _reviewSeenIds = ReviewSeenService.seenIds);
+          }
+        }),
+      );
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,

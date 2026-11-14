@@ -74,3 +74,11 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 5. Should-fix — sheet open across midnight, tap silently ignored → **fixed**: short message + labels re-read.
 6. Nit — stale docs → **fixed** (this file, PROGRESS).
 7. Nit — tests → **added** loading «…», English «Could not load», `todayTotalsOrNull` failed/empty; controller disposed; Entitlements getters. Page-level widget test with a mocked failing channel **not added** (page needs Firebase; out of this step).
+
+## 10. Review-badge fix (owner «አዎ» 2026-11-14; base `main` `00c2c1d`)
+
+- **Problem:** the «ግምገማ የሚፈልግ» chip badge (e.g. 7) counted every loaded review payment; opening a card changed nothing, so the number never went down (not mock — real rows, `ownerStateOf`).
+- **Now → after:** badge = all review rows → badge = review rows the owner has **not opened yet**. Opening a review card marks its local row id as seen in `SharedPreferences` (`owner_review_seen_v1_<businessId>`, this phone only, capped at 1000 ids). The payment stays under «ግምገማ የሚፈልግ» with its label; a new review payment raises the badge again.
+- **Files:** 🆕 `lib/services/review_seen_service.dart` · ✏️ `lib/owner_screens/notifications_log_page.dart` (`_reviewCount`, `_openDetailSheet`, load on open) · 🆕 `test/review_badge_seen_test.dart`.
+- **Not touched:** Kotlin, SQLite, `firestore.rules`, sync, Home, shared widgets, card/detail sheet, payment states.
+- ✅ `git diff --check` · 📋 tests written, not run (AGENTS rule 14; `dart` not on the AI machine, so `dart format` not run either) · 🧪 owner: open one review card → badge 7 → 6; restart app → stays 6.
