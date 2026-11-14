@@ -74,3 +74,29 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 5. Should-fix — sheet open across midnight, tap silently ignored → **fixed**: short message + labels re-read.
 6. Nit — stale docs → **fixed** (this file, PROGRESS).
 7. Nit — tests → **added** loading «…», English «Could not load», `todayTotalsOrNull` failed/empty; controller disposed; Entitlements getters. Page-level widget test with a mocked failing channel **not added** (page needs Firebase; out of this step).
+
+## 10. Review-badge fix (owner «አዎ» 2026-11-14; base `main` `00c2c1d`)
+
+- **Problem:** the «ግምገማ የሚፈልግ» chip badge (e.g. 7) counted every loaded review payment; opening a card changed nothing, so the number never went down (not mock — real rows, `ownerStateOf`).
+- **Now → after:** badge = all review rows → badge = review rows the owner has **not opened yet**. Opening a review card marks its local row id as seen in `SharedPreferences` (`owner_review_seen_v1_<businessId>`, this phone only, capped at 1000 ids). The payment stays under «ግምገማ የሚፈልግ» with its label; a new review payment raises the badge again.
+- **Files:** 🆕 `lib/services/review_seen_service.dart` · ✏️ `lib/owner_screens/notifications_log_page.dart` (`_reviewCount`, `_openDetailSheet`, load on open) · 🆕 `test/review_badge_seen_test.dart`.
+- **Not touched:** Kotlin, SQLite, `firestore.rules`, sync, Home, shared widgets, card/detail sheet, payment states.
+- ✅ `git diff --check` · 📋 tests written, not run (AGENTS rule 14; `dart` not on the AI machine, so `dart format` not run either) · 🧪 owner: open one review card → badge 7 → 6; restart app → stays 6.
+- **Gemini 4 Carbon review (`google/gemini-4-carbon`) — all 5 findings fixed:**
+  1. Another shop's seen ids can never be used: `seenIdsFor(businessId)` returns empty unless that exact shop is loaded; `load('')` (sign-out) clears memory; page checks `_LogPageCache.currentKey` after every await.
+  2. A failed/corrupt read no longer counts as loaded, so `markSeen` returns false and never overwrites the stored list; `load`/`markSeen` run one at a time (a tap during page open is kept); badge starts from the in-memory copy (no 6 → 7 → 6 flash on tab switch).
+  3. Ids trimmed the same way in `markSeen` and `unseenReviewCount`; a non-String id is treated as id-less.
+  4. Stored list deduplicated, blanks dropped and capped on load (insertion-ordered `Set`).
+  5. +5 tests: sign-out/shop isolation, corrupt value, concurrent load+taps, whitespace/blank ids + noRequest/sent ignored, duplicate cleanup.
+
+## 11. Owner phone test of PR #13 (2026-11-14) — findings
+
+- **#2 «ቁጥሩ ይዘባርቃል» — real bug (in `4b9ae50` and `98163ae`; not found by Gemini):** the badge counted review rows in `_messages` = the list's current page. On «ሁሉም» the list loads 15 rows (`_pageSize`); with any chip selected it loads 200 (`_maxRows`, `_syncLimitToFilters`). So switching chips changed the counted rows → 5, 2, … → **fixed**: the badge now counts over `_reviewRows`, always read from the newest `_maxRows` rows (one extra bounded local read when the list has fewer; a failed badge read keeps the last good rows). Kotlin/SQLite untouched.
+- **#1 «7 አይጠፋም»:** (a) by the approved design a seen payment **stays** in the «ግምገማ የሚፈልግ» list; only the red number goes down. (b) leaving/returning to «ሁሉም» changed the number because of #2. Sign-out does **not** delete the seen list (only memory; prefs key kept), and row ids are stable SQLite primary keys. Diagnostic count-only logs added: `[ReviewSeen] LOADED seen=N`, `MARKED seen=N`, `MARK_SKIPPED reason=…` (no id/shop/payment data).
+- **#3 unseen marker on the card:** new UI → plan only, waits for owner «አዎ» (AGENTS rule: plan + approval before code).
+- Hot restart re-reads Dart files from disk, so for this Dart-only change it is not the cause; the phone must be on the latest commit (owner was last seen on `4b9ae50`).
+- **Gemini 4 Carbon re-review of `af4f593` (`google/gemini-4-carbon`) — 1 should-fix + 3 nits, all fixed:**
+  1. `_reloadLedger` snapshots `_limit` once per read (`final int limit`), so a chip tap during a read cannot mix 15-row/200-row results or save a wrong `c.limit`.
+  2. First load with a failed 200-row read falls back to the visible page's review rows (never 0 next to visible review cards); later failures keep the last good rows (`ReviewSeenService.badgeRowsAfterReload`).
+  3. On first open the seen list is loaded together with the rows (same `setState`), so the badge never flashes 7 → 2; separate `_loadReviewSeen` removed.
+  4. +4 tests: same count on «ሁሉም» (15-row page) and with a chip (200 rows, review rows past row 15), failed-read keeps previous, first-load fallback, `isLoadedFor`.

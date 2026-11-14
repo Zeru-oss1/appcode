@@ -17,6 +17,7 @@ import 'widgets/messages/messages_day_picker.dart';
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
+import '../services/review_seen_service.dart';
 
 class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
@@ -40,6 +41,8 @@ class _LogPageCache {
   final String key;
   List<Map<String, dynamic>> rows = const [];
   OwnerLedgerTotals today = OwnerLedgerTotals.empty;
+  // Review badge rows (newest _maxRows), independent of the list's limit.
+  List<Map<String, dynamic>> reviewRows = const [];
   int limit = _NotificationsLogPageState._pageSize;
   String filter = 'all';
   String search = '';
@@ -322,6 +325,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     if (cached != null) {
       _localMessages = cached.rows;
       _today = cached.today;
+      _reviewRows = cached.reviewRows;
       _limit = cached.limit;
       _selectedFilter = cached.filter;
       _searchQuery = cached.search;
@@ -414,14 +418,32 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     try {
       do {
         _reloadAgain = false;
+        // Review 2026-11-14 (Gemini #1): one snapshot of _limit per read, so a
+        // chip tap during the read cannot mix 15-row and 200-row results.
+        final int limit = _limit;
+        // Review 2026-11-14 (Gemini #3): on the first open the seen list is
+        // read together with the rows, so the badge never flashes 7 → 2.
+        final String businessId = AppSession.businessId;
+        final Future<void>? seenLoad =
+            ReviewSeenService.isLoadedFor(businessId)
+            ? null
+            : ReviewSeenService.load(businessId);
         final results = await Future.wait<Object>([
           _ledger
-              .recentIncomingOrNull(limit: _limit)
+              .recentIncomingOrNull(limit: limit)
               .then<Object>((v) => v ?? const _ReadFailed()),
           _ledger.todayTotalsOrNull().then<Object>(
             (v) => v ?? const _ReadFailed(),
           ),
+          // Owner phone test 2026-11-14 (#2): the badge must not depend on how
+          // many rows the list loaded (15 on «ሁሉም», 200 with a chip), so it
+          // always reads the same newest _maxRows rows. Local SQLite only.
+          if (limit < _maxRows)
+            _ledger
+                .recentIncomingOrNull(limit: _maxRows)
+                .then<Object>((v) => v ?? const _ReadFailed()),
         ]);
+        if (seenLoad != null) await seenLoad;
         // Rule 4.5: the page or the account may have changed while we waited.
         if (!mounted || key != _LogPageCache.currentKey) return;
         _scheduleMidnight();
@@ -443,6 +465,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
             _listLoadFailed = true;
             _isLoading = false;
             _localMessages = const [];
+            _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
             _todayTotalsFailed = todayFailed;
             if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
             _recompute();
@@ -450,9 +473,22 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           continue;
         }
         final list = results[0] as List<Map<String, dynamic>>;
+        // Badge rows: the full read when the list already has _maxRows, else
+        // the separate read; a failed badge read keeps the last good rows.
+        final Object badgeResult = results.length > 2 ? results[2] : list;
+        final List<Map<String, dynamic>> badgeRows =
+            ReviewSeenService.badgeRowsAfterReload(
+              badgeRead: badgeResult is List<Map<String, dynamic>>
+                  ? badgeResult
+                  : null,
+              listRows: list,
+              previous: _reviewRows,
+            );
         setState(() {
           _listLoadFailed = false;
           _localMessages = list;
+          _reviewRows = badgeRows;
+          _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
           _todayTotalsFailed = todayFailed;
           if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
           _isLoading = false;
@@ -460,8 +496,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
         });
         final c = _LogPageCache.obtain();
         c.rows = list;
+        c.reviewRows = badgeRows;
         if (!todayFailed) c.today = todayResult as OwnerLedgerTotals;
-        c.limit = _limit;
+        c.limit = limit;
         _scheduleTimers();
       } while (_reloadAgain && mounted);
     } catch (e) {
@@ -551,10 +588,17 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   int get _pendingCount => _messages
       .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
       .length;
-  // Task 10 Step 2: "needs review" chip badge (all loaded days).
-  int get _reviewCount => _messages
-      .where((m) => m['ownerState'] == OwnerPaymentState.review.name)
-      .length;
+  // Task 10 Step 2: "needs review" chip badge.
+  // Review-badge fix (owner 2026-11-14): only review rows not opened yet.
+  // Owner phone test 2026-11-14 (#2): counted over [_reviewRows] (always the
+  // newest _maxRows rows), not over the list's current page, so switching
+  // chips no longer changes the number.
+  List<Map<String, dynamic>> _reviewRows = const [];
+  int get _reviewCount =>
+      ReviewSeenService.unseenReviewCount(_reviewRows, _reviewSeenIds);
+  // Starts from the in-memory copy so a tab switch does not flash the old count.
+  Set<String> _reviewSeenIds =
+      ReviewSeenService.seenIdsFor(AppSession.businessId);
 
   /// Totals the strip shows: the picked day's, or today's (unchanged).
   OwnerLedgerTotals get _stripTotals =>
@@ -675,6 +719,21 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   void _openDetailSheet(Map<String, dynamic> message) {
+    if (ReviewSeenService.isReview(message)) {
+      final Object? rawId = message['id'];
+      final String id = rawId is String ? rawId : '';
+      final String key = _LogPageCache.currentKey;
+      final String businessId = AppSession.businessId;
+      unawaited(
+        ReviewSeenService.markSeen(businessId, id).then((added) {
+          if (added && mounted && key == _LogPageCache.currentKey) {
+            setState(
+              () => _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId),
+            );
+          }
+        }),
+      );
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
