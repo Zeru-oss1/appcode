@@ -21,6 +21,10 @@
 - `firestore.rules` line 244 አካባቢ null check
 - 3 ፈተናዎች: Owner allow / Employee deny / Cross-business deny
 
+**ሁኔታ (2026-11-15, Issue #14):** ✅ **null check ተጨምሯል** — `match /payments/{paymentId}` ውስጥ `allow read` እና `allow update` አሁን `resource != null` ጠባቂ አላቸው። የሌለ ሰነድ ላይ ህጉ «Null value error» ከመፍጠር ይልቅ deny ይመልሳል።
+**የተረጋገጠ:** Firestore emulator (firebase-tools 13.35.1)፦ `test/firestore_payments` **12/12**፤ በድሮው ህግ ላይ 3 ወድቀዋል። Employee-other-shop deny እና missing-doc deny አሁን በሙከራ ተሸፍነዋል።
+**ያልተረጋገጠ:** Firebase Rules Playground ራሱ (የባለቤቱ ስልክ/console) እና `firebase deploy --only firestore:rules` — ባለቤቱ ያደርጋል።
+
 ### 3. Background Crash-Loop — Full Worker Verification
 
 **የት:** MASTER_GUIDE §5.3 — Step 2, የመጀመሪያው checklist  
