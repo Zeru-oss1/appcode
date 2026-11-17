@@ -193,13 +193,14 @@ test('owner may only make an open offer safer (ONE_TAP → LAST_FOUR, → owner 
 
 // ── isolation ──────────────────────────────────────────────────────────────
 // B2 changed this test: an employee listed in candidateEmployeeIds may now READ the offer.
-test('other owners see nothing; employees never see secrets, counters or index, nor write offers', async () => {
+test('other owners see nothing; employees never see secrets or index, nor write offers (counter: O125 tests)', async () => {
   const p = publish(owner()); await assertSucceeds(p.commit);
   for (const c of ['offers', 'offerSecrets']) {
     await assertFails(getDoc(doc(env.authenticatedContext('otherOwner', {}).firestore(), `businesses/shop/${c}/${p.id}`)));
   }
   await assertFails(getDoc(doc(employee(), `businesses/shop/offerSecrets/${p.id}`)));
   await assertSucceeds(getDoc(doc(employee(), `businesses/shop/offers/${p.id}`)));
+  // O125: without a profile naming his invitation the counter stays closed.
   await assertFails(getDoc(doc(employee(), 'businesses/shop/dailyCounters/offers')));
   await assertFails(getDoc(doc(employee(), 'businesses/shop/offerIndex/10000_telebirr')));
   await assertFails(publish(employee(), { ref: 'E1' }).commit);
@@ -207,6 +208,73 @@ test('other owners see nothing; employees never see secrets, counters or index, 
   await assertFails(updateDoc(doc(employee(), `businesses/shop/offers/${p.id}`),
     { mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp() }));
   await assertSucceeds(getDoc(doc(owner(), `businesses/shop/offerSecrets/${p.id}`)));
+});
+// O125 (owner 2026-11-17): the shop's own connected employee may GET today's
+// counter (Home "N / limit" and the full-limit stop); nothing else.
+async function seedEmployeeProfile(uid, connectionId, extra = {}) {
+  await admin(db => setDoc(doc(db, `users/${uid}`), { role: 'employee', entitlementConnectionId: connectionId, ...extra }));
+}
+test('O125: connected employee reads the counter; never lists, writes or deletes it', async () => {
+  await seedCounter(today(), 7);
+  await seedEmployeeProfile('employee', 'invitation');
+  const snap = await assertSucceeds(getDoc(doc(employee(), 'businesses/shop/dailyCounters/offers')));
+  assert.strictEqual(snap.data().count, 7);
+  await assertFails(getDocs(query(collection(employee(), 'businesses/shop/dailyCounters'), limit(1))));
+  await assertFails(setDoc(doc(employee(), 'businesses/shop/dailyCounters/offers'),
+    { day: today(), count: 0, lastOfferId: 'x', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(employee(), 'businesses/shop/dailyCounters/offers'), { count: 0 }));
+  await assertFails(deleteDoc(doc(employee(), 'businesses/shop/dailyCounters/offers')));
+  await assertFails(getDoc(doc(employee(), 'businesses/shop/dailyCounters/other')));
+  // A missing counter (nothing shared yet) reads as "does not exist", not an error.
+  await env.clearFirestore(); await seedBusiness(); await seedEmployeeProfile('employee', 'invitation');
+  const empty = await assertSucceeds(getDoc(doc(employee(), 'businesses/shop/dailyCounters/offers')));
+  assert.strictEqual(empty.exists(), false);
+  // The owner still reads (get + list) as before.
+  await seedCounter(today(), 2);
+  await assertSucceeds(getDoc(doc(owner(), 'businesses/shop/dailyCounters/offers')));
+  await assertSucceeds(getDocs(query(collection(owner(), 'businesses/shop/dailyCounters'), limit(1))));
+});
+test('O125: removed, other-shop, wrong-phone and non-employee callers cannot read the counter', async () => {
+  await seedCounter(today(), 7);
+  const read = db => getDoc(doc(db, 'businesses/shop/dailyCounters/offers'));
+  // Invitation no longer accepted (employee removed).
+  await seedEmployeeProfile('employee', 'invitation');
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'cancelled' }));
+  await assertFails(read(employee()));
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'accepted' }));
+  await assertSucceeds(read(employee()));
+  // Profile points at someone else's invitation.
+  await seedEmployeeProfile('employee', 'invitation2');
+  await assertFails(read(employee()));
+  // Invitation of another shop.
+  await admin(db => setDoc(doc(db, 'connections/otherShop'), { status: 'accepted', employeeUid: 'employee',
+    employeePhoneNumber: phone, ownerUid: 'otherOwner', ownerBusinessId: 'other' }));
+  await seedEmployeeProfile('employee', 'otherShop');
+  await assertFails(read(employee()));
+  // Rule 18: same owner, his SECOND shop's invitation does not open this shop.
+  await admin(async db => {
+    await setDoc(doc(db, 'businesses/shop2'), { businessId: 'shop2', ownerId: 'owner', businessName: 'Shop 2' });
+    await setDoc(doc(db, 'connections/shop2Invite'), { status: 'accepted', employeeUid: 'employee',
+      employeePhoneNumber: phone, ownerUid: 'owner', ownerBusinessId: 'shop2' });
+    await setDoc(doc(db, 'businesses/other/dailyCounters/offers'),
+      { day: today(), count: 1, lastOfferId: 'x', updatedAt: Timestamp.now() });
+  });
+  await seedEmployeeProfile('employee', 'shop2Invite');
+  await assertFails(read(employee()));
+  // A valid employee of 'shop' cannot read another shop's counter.
+  await seedEmployeeProfile('employee', 'invitation');
+  await assertSucceeds(read(employee()));
+  await assertFails(getDoc(doc(employee(), 'businesses/other/dailyCounters/offers')));
+  // Same uid, different verified phone.
+  await seedEmployeeProfile('employee', 'invitation');
+  await assertFails(read(env.authenticatedContext('employee', { phone_number: phone2 }).firestore()));
+  // Not an employee profile / empty selector / signed out / another owner.
+  await seedEmployeeProfile('employee', 'invitation', { role: 'owner' });
+  await assertFails(read(employee()));
+  await seedEmployeeProfile('employee', '');
+  await assertFails(read(employee()));
+  await assertFails(read(env.unauthenticatedContext().firestore()));
+  await assertFails(read(env.authenticatedContext('otherOwner', {}).firestore()));
 });
 test('index: owner-only, at most 10 entries, server time', async () => {
   const ref = doc(owner(), 'businesses/shop/offerIndex/10000_telebirr');

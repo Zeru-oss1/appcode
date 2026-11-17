@@ -1410,8 +1410,29 @@ service cloud.firestore {
       }
 
       // R1: today's offer counter; written only together with the new offer it names.
+      // O125 (owner 2026-11-17): an employee of THIS shop may GET (never list
+      // or write) the 'offers' counter, so his Home can show "N / limit" and
+      // stop new requests when today's limit is used up. Same proof as the
+      // shop read (isConnectedEmployee): his profile names an accepted,
+      // OTP-phone-matched invitation of this shop and its owner. The document
+      // holds only day, count, lastOfferId, updatedAt (no names, amounts or
+      // digits). The limit itself stays enforced by countsThisOffer.
+      function isCounterEmployee() {
+        let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        let connectionId = profile.get('entitlementConnectionId', '');
+        let conn = get(/databases/$(database)/documents/connections/$(connectionId)).data;
+        return profile.get('role', '') == 'employee' &&
+               connectionId is string && connectionId.size() > 0 &&
+               conn.status == 'accepted' &&
+               conn.employeeUid == request.auth.uid &&
+               conn.employeePhoneNumber == request.auth.token.phone_number &&
+               conn.ownerBusinessId == businessId &&
+               conn.ownerUid == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+      }
       match /dailyCounters/{counterId} {
-        allow read: if isBusinessOwner();
+        allow get: if isBusinessOwner() ||
+                      (isSignedIn() && counterId == 'offers' && isCounterEmployee());
+        allow list: if isBusinessOwner();
         allow create, update: if isBusinessOwner() &&
                                  counterId == 'offers' &&
                                  request.resource.data.keys().hasOnly(['day', 'count', 'lastOfferId', 'updatedAt']) &&

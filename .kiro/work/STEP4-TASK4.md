@@ -177,3 +177,33 @@
 5. Premium ሱቅ → «N / 50»።
 6. (አማራጭ) በ Firebase console `dailyCounters/offers` `count` = ገደቡ → «20 / 20  ሞልቷል» በቀይ።
 
+<a id="o125"></a>
+## O125 — የሰራተኛው የዛሬ ቆጣሪ «N / ገደብ» (2026-11-17)
+
+**ባለቤቱ የወሰነው (2026-11-17)፦** O125 ተመረጠ · ጠባብ rules ለውጥ ተፈቀደ (ሰራተኛ ማንበብ ብቻ) · ቁጥሩ ካልታወቀ መላክ አይቆምም (ሰርቨሩ ገደቡን ያስከብራል) · ሰራተኛው ላይ Premium/«ያሳድጉ» **አይታይም** — ሙሉ ሲሆን «የዛሬውን ገደብ ጨርሰዋል። እባክዎ ባለቤቱን ያነጋግሩ።» · ያልተሳኩ ክፍያዎች አይቆጠሩም። ውሳኔ 3 አልተመለሰም → ያለው ንድፍ ቀረ (ሳጥኑ 3 ሲቀር ብቻ ይታያል)።
+
+**ምን ተሰራ (📋 ኮድ ብቻ — አልተሮጠም)፦**
+- `firestore.rules` → `match /dailyCounters/{counterId}`፦ `allow read` ወደ `allow get` + `allow list` ተከፈለ። ባለቤቱ እንደበፊቱ ሁለቱንም ይችላል። አዲስ `isCounterEmployee()`፦ የሰራተኛው profile የሚጠቁመው ግብዣ `accepted` · የራሱ uid · OTP ስልክ · **ይህ** ሱቅ · የዚህ ሱቅ ባለቤት ሲሆን ብቻ `offers` ሰነዱን `get`። list/create/update/delete ለሰራተኛ የለም። ሰነዱ `day` `count` `lastOfferId` `updatedAt` ብቻ ይዟል።
+- `shared_transaction_service.dart`፦ `refreshSharedToday()` (አንድ `Source.server` get፣ 8 ሰከንድ timeout፣ uid/scope ከ await በፊትና በኋላ)፣ `sharedToday` (የዛሬ UTC ቀን + ተመሳሳይ ተጠቃሚ/ሱቅ ብቻ፤ ካልሆነ null)፣ `employeeDailyLimitState()` (null → ምንም፤ ≤3 ቀሪ → ማስጠንቀቂያ፤ ሞልቷል → ይቆማል)። Task 4 B `sharedTodayFromCounter` እንደገና ጥቅም ላይ ዋለ (አልተንቀሳቀሰም)።
+- `employee_home_tab.dart`፦ ቆጣሪው ሲከፈት/ከሌላ app ሲመለስ/ወደ ታች ሲጎተት ይነበባል፤ «ላክ» ሲጫን **አዲስ** ይነበባል (የቆየ ዋጋ ለውሳኔ አይውልም)። Premium sheet እና «ያሳድጉ» ጽሁፍ ከሰራተኛው የገደብ መንገድ ወጥተዋል (`_openPremiumFlow`፣ `_isPremium` እና 2 imports ጥቅም ስለሌላቸው ተወግደዋል)፤ ቀላል `_showDailyLimitSheet` (እሺ ብቻ) ገብቷል። ገደቡ ከ `Entitlements` ነው።
+- የቀደመው `PaymentLimitService` እና ያልተጠራው `addTransaction` **አልተነኩም**።
+
+**ያልተሳኩ ክፍያዎች፦** ቆጣሪው የሚጨምረው offer በተሳካ ሁኔታ ሰርቨር ላይ ሲጻፍ **በአንድ commit ውስጥ ብቻ** ነው (`countsThisOffer`፣ `OfferPublisher.kt:64`)። ኢንተርኔት ጠፍቶ ወይም rules እምቢ ብለው ያልተላከ ክፍያ አይቆጠርም። ⚠️ የተላከ ግን ሰራተኛው ያልተቀበለው/ጊዜው ያለፈበት offer **ይቆጠራል** — ይህ ነባሩ ህግ ነው (RDP §8.7 #2)፤ አልተቀየረም።
+
+**ግምገማ (1 ዙር, opus 5.5)፦** ከባድ ችግር አልተገኘም። ✅ ተቀበልኩ፦ (1) የአንድ ባለቤት 2ኛ ሱቅ ግብዣ ፈተና + ሌላ ሱቅ ቆጣሪ ፈተና ተጨመረ · (2) የድሮው ፈተና ርዕስ ተስተካከለ · (3) ገደቡ ከ server መልስ በኋላ ይነበባል። ❌ አልተቀበልኩም፦ `sharedTodayFromCounter`ን ከባለቤቱ ገጽ ማንቀሳቀስ — ህግ 3 (refactor የለም)።
+
+**ፋይሎች፦** ✏️ `firestore.rules` · ✏️ `lib/employee_screens/shared_transaction_service.dart` · ✏️ `lib/employee_screens/employee_main_screen/employee_home_tab.dart` · ✏️ `test/firestore_payment_requests/offers-rules.test.cjs` · 🆕 `test/o125_employee_daily_counter_test.dart`
+
+**💎/🔴፦** ቋሚ ቁጥር የለም። listener የለም፤ ንባብ = 1 ሰነድ + rules ውስጥ ≤3 `get` (profile · connection · shop)። ባዶ catch የለም። ገንዘብ፣ Kotlin፣ SQLite፣ sync አልተነኩም።
+
+**✅ የተሮጠ፦** `node --check` (rules ፈተና) · `git diff --check`። **📋 ያልተሮጠ፦** Firestore emulator (ባለቤቱ መመሪያ)፣ `dart format` (በዚህ ማሽን dart የለም)፣ `flutter analyze`/`test`፣ ስልክ።
+
+**🧪 የባለቤቱ ፈተና፦**
+1. `cd test/firestore_payment_requests` → `npm install` → `npm test` → ሁሉም pass (አዲሶቹ 2 O125 ፈተናዎች ጨምሮ)።
+2. `flutter analyze` → 0 errors · `flutter test test/o125_employee_daily_counter_test.dart` → 6/6።
+3. `firebase deploy --only firestore:rules` (**ከ APK በፊት**)።
+4. ሰራተኛ Home፣ ቆጣሪው ከ17 በታች → ምንም ሳጥን የለም።
+5. Firebase console → `businesses/{shop}/dailyCounters/offers` `count` = 17፣ `day` = ዛሬ (UTC ቀን ቁጥር) → Home ወደ ታች ይጎትቱ → ቢጫ «ዛሬ 3 ክፍያ ብቻ ይቀራል (17/20)»፤ ጥያቄ መላክ ይቻላል።
+6. `count` = 20 → «ላክ» → ቀይ «የዛሬውን ገደብ ጨርሰዋል። እባክዎ ባለቤቱን ያነጋግሩ።»፣ ጥያቄው አልተላከም፣ Premium ቁልፍ የለም።
+7. ኢንተርኔት ያጥፉ → Home → ሳጥን የለም (የውሸት 0 የለም)።
+8. ሰራተኛውን ያስወግዱ → ቆጣሪው መነበብ አይችልም (ሳጥን የለም)፤ ሌሎች ነገሮች እንደበፊቱ።

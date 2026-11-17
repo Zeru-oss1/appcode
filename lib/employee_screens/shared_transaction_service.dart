@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/entitlements.dart';
@@ -7,6 +8,24 @@ import '../services/entitlements_service.dart';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
 import '../services/payment_limit_service.dart';
+import '../owner_screens/today_payments_page.dart' show sharedTodayFromCounter;
+
+/// O125: what the employee Home shows for today's shared payments.
+enum EmployeeDailyLimitState { none, warning, full }
+
+/// O125: [used] null = not known → [EmployeeDailyLimitState.none] (no banner,
+/// no block; the server still enforces the limit). Warning when at most
+/// [warnWhenLeft] are left; full when [used] reached [limit].
+EmployeeDailyLimitState employeeDailyLimitState({
+  required int? used,
+  required int limit,
+  int warnWhenLeft = 3,
+}) {
+  if (used == null || limit <= 0) return EmployeeDailyLimitState.none;
+  if (used >= limit) return EmployeeDailyLimitState.full;
+  if (limit - used <= warnWhenLeft) return EmployeeDailyLimitState.warning;
+  return EmployeeDailyLimitState.none;
+}
 
 /// ─────────────────────────────────────────────────────────────────
 /// SharedTransactionService
@@ -93,6 +112,82 @@ class SharedTransactionService {
   bool get isLimitWarning {
     final remaining = remainingSlots;
     return !isLimitReached && remaining <= 3;
+  }
+
+  // ─── O125: today's shared payments (employee Home "N / limit") ───
+  // The same document the owner Home reads (Task 4 B):
+  // businesses/{shop}/dailyCounters/offers, written by the owner phone in the
+  // same commit as each offer, so a publish that failed (no internet, refused)
+  // never counted. Only a server answer is used; null = not known (no
+  // internet, timeout, refused, bad data): the Home then shows nothing and
+  // does not block — the server still refuses the offer over the limit.
+  static const Duration _sharedTodayTimeout = Duration(seconds: 8);
+  int? _sharedToday;
+  String _sharedTodayScope = '';
+  int _sharedTodayDay = -1;
+  int _sharedTodayRead = 0;
+
+  static int _utcDayNow() =>
+      DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
+
+  String get _sharedTodayCurrentScope =>
+      '${AppSession.authUid}|${AppSession.scopeGeneration}|'
+      '${AppSession.businessId.trim()}';
+
+  /// Last server count for this user + shop + UTC day; otherwise null.
+  int? get sharedToday {
+    if (_sharedTodayScope != _sharedTodayCurrentScope ||
+        _sharedTodayDay != _utcDayNow()) {
+      return null;
+    }
+    return _sharedToday;
+  }
+
+  /// Reads the counter once from the server (no listener). Call only after
+  /// [prepareEntitlements] returned true (the employee's shop is bound).
+  Future<int?> refreshSharedToday() async {
+    final int read = ++_sharedTodayRead;
+    final String? uid = FirebaseAuth.instance.currentUser?.uid;
+    final String scope = _sharedTodayCurrentScope;
+    final String businessId = AppSession.businessId.trim();
+    if (uid == null ||
+        uid != AppSession.authUid ||
+        AppSession.role != 'employee' ||
+        businessId.isEmpty) {
+      return null;
+    }
+    int? value;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('businesses')
+          .doc(businessId)
+          .collection('dailyCounters')
+          .doc('offers')
+          .get(const GetOptions(source: Source.server))
+          .timeout(_sharedTodayTimeout);
+      value = sharedTodayFromCounter(
+        exists: snap.exists,
+        data: snap.data(),
+        utcDay: _utcDayNow(),
+      );
+    } catch (e) {
+      debugPrint(
+        '[SharedTransactionService] daily counter read failed: ${e.runtimeType}',
+      );
+      value = null;
+    }
+    // Signed out / another shop meanwhile: this answer belongs to nobody.
+    if (scope != _sharedTodayCurrentScope ||
+        uid != FirebaseAuth.instance.currentUser?.uid) {
+      return null;
+    }
+    // A newer read started meanwhile: it owns the stored value.
+    if (read == _sharedTodayRead) {
+      _sharedToday = value;
+      _sharedTodayScope = scope;
+      _sharedTodayDay = _utcDayNow();
+    }
+    return value;
   }
 
   // ─── Streams ───────────────────────────────────────────────────
