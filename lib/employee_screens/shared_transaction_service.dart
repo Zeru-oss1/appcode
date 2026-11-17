@@ -27,6 +27,21 @@ EmployeeDailyLimitState employeeDailyLimitState({
   return EmployeeDailyLimitState.none;
 }
 
+/// O125 review fix (Spark quota): a return to the app reads the counter only
+/// after a real trip away (at least [minAway]) and when the last good answer
+/// for this user + shop + UTC day is at least [minGap] old. [sinceAnswer]
+/// null = no good answer known (never read, failed, other day/shop) → read.
+/// The «ላክ» read never asks this: it always reads fresh.
+bool shouldReadSharedTodayOnResume({
+  required Duration away,
+  required Duration? sinceAnswer,
+  Duration minAway = const Duration(seconds: 5),
+  Duration minGap = const Duration(seconds: 60),
+}) {
+  if (away < minAway) return false;
+  return sinceAnswer == null || sinceAnswer >= minGap;
+}
+
 /// ─────────────────────────────────────────────────────────────────
 /// SharedTransactionService
 /// ─────────────────────────────────────────────────────────────────
@@ -126,6 +141,21 @@ class SharedTransactionService {
   String _sharedTodayScope = '';
   int _sharedTodayDay = -1;
   int _sharedTodayRead = 0;
+  // When the last good answer was stored. Both clocks, the larger wins (the
+  // stopwatch skips deep sleep, the wall clock may jump), like the Home's
+  // "away" check — an unsure age reads again rather than skipping.
+  final Stopwatch _sharedTodayAnswerWatch = Stopwatch();
+  DateTime? _sharedTodayAnswerWall;
+
+  /// How old the last good answer for this user + shop + UTC day is; null
+  /// when none is known (then [sharedToday] is null too).
+  Duration? get sharedTodayAnswerAge {
+    final DateTime? wall = _sharedTodayAnswerWall;
+    if (sharedToday == null || wall == null) return null;
+    final Duration wallAge = DateTime.now().difference(wall).abs();
+    final Duration watchAge = _sharedTodayAnswerWatch.elapsed;
+    return wallAge > watchAge ? wallAge : watchAge;
+  }
 
   static int _utcDayNow() =>
       DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
@@ -176,6 +206,11 @@ class SharedTransactionService {
       );
       value = null;
     }
+    // Phone test aid (no ids, no numbers): one line per server read.
+    debugPrint(
+      '[SharedTransactionService] O125 counter read: '
+      '${value == null ? 'unknown' : 'ok'}',
+    );
     // Signed out / another shop meanwhile: this answer belongs to nobody.
     if (scope != _sharedTodayCurrentScope ||
         uid != FirebaseAuth.instance.currentUser?.uid) {
@@ -186,6 +221,12 @@ class SharedTransactionService {
       _sharedToday = value;
       _sharedTodayScope = scope;
       _sharedTodayDay = _utcDayNow();
+      if (value != null) {
+        _sharedTodayAnswerWall = DateTime.now();
+        _sharedTodayAnswerWatch
+          ..reset()
+          ..start();
+      }
     }
     return value;
   }

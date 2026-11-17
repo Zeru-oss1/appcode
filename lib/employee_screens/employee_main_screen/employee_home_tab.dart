@@ -255,7 +255,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _backgroundPause?.cancel();
       _backgroundPause = null;
       unawaited(_reconcileKnownOnline());
-      unawaited(_loadSharedToday());
       final generation = ++_lifecycleGeneration;
       // The stopwatch skips deep sleep (screen off); the wall clock may jump.
       // Either one long enough = away long enough (a refresh is harmless).
@@ -263,6 +262,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final away = wall > _awayWatch.elapsed ? wall : _awayWatch.elapsed;
       _awayWatch.stop();
       _awaySince = null;
+      // O125 review fix (Spark quota): a quick glance away (< 5 s) or a good
+      // answer younger than 60 s = no counter read; «ላክ» still reads fresh.
+      if (shouldReadSharedTodayOnResume(
+        away: away,
+        sinceAnswer: _transactionService.sharedTodayAnswerAge,
+        minAway: _resumeRefreshAfter,
+      )) {
+        unawaited(_loadSharedToday());
+      }
       unawaited(_resumeClock(generation, away));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -2041,7 +2049,17 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ══════════════════════════════════════════════════════════════
   // O125: today's shared payments — one server read, no listener
   // ══════════════════════════════════════════════════════════════
-  Future<void> _loadSharedToday() async {
+  // O125 review fix: open / resume / pull share one read at a time (the
+  // owner page does the same); a second caller waits for that answer.
+  Future<void>? _sharedTodayLoad;
+
+  Future<void> _loadSharedToday() {
+    return _sharedTodayLoad ??= _loadSharedTodayOnce().whenComplete(() {
+      _sharedTodayLoad = null;
+    });
+  }
+
+  Future<void> _loadSharedTodayOnce() async {
     try {
       if (!await _transactionService.prepareEntitlements()) return;
       if (!mounted) return;

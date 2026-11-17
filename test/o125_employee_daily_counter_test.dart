@@ -66,4 +66,45 @@ void main() {
       EmployeeDailyLimitState.none,
     );
   });
+
+  // O125 review fix (Spark quota): when a return to the app reads again.
+  group('read on return to the app', () {
+    const Duration s = Duration(seconds: 1);
+
+    test('a quick glance away (< 5 s) never reads', () {
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 4, sinceAnswer: null),
+        isFalse,
+      );
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 4, sinceAnswer: s * 600),
+        isFalse,
+      );
+    });
+
+    test('a real trip with no good answer known reads (failed / new day)', () {
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 5, sinceAnswer: null),
+        isTrue,
+      );
+    });
+
+    test('a good answer younger than 60 s is reused', () {
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 30, sinceAnswer: s * 59),
+        isFalse,
+      );
+    });
+
+    test('a good answer 60 s or older is read again', () {
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 30, sinceAnswer: s * 60),
+        isTrue,
+      );
+      expect(
+        shouldReadSharedTodayOnResume(away: s * 3600, sinceAnswer: s * 3600),
+        isTrue,
+      );
+    });
+  });
 }
