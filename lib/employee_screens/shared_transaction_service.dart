@@ -27,20 +27,67 @@ EmployeeDailyLimitState employeeDailyLimitState({
   return EmployeeDailyLimitState.none;
 }
 
-/// O125 review fix (Spark quota): a return to the app reads the counter only
-/// after a real trip away (at least [minAway]) and when the last good answer
-/// for this user + shop + UTC day is at least [minGap] old. [sinceAnswer]
-/// null = no good answer known (never read, failed, other day/shop) → read.
-/// The «ላክ» read never asks this: it always reads fresh.
+// ─── O125 review 3 (owner): the counter never slows «ላክ», no repeat reads ───
+// Pure rules (tested in test/o125_employee_daily_counter_test.dart). [used]
+// is today's last GOOD count (kept after a failed read), [limit] the shop's
+// Entitlements limit. "Far" = more than [farLeft] places left.
+bool _isFarFromDailyLimit(int? used, int limit, int farLeft) =>
+    used != null && limit > 0 && limit - used > farLeft;
+
+/// A return to the app reads the counter only after a real trip away (at
+/// least [minAway]) and when the last ATTEMPT (good or failed) is old
+/// enough: [farGap] when far from the limit, [nearGap] when [farLeft] or
+/// fewer are left or the count is unknown. [sinceAttempt] null = no attempt
+/// yet for this user + shop → read.
 bool shouldReadSharedTodayOnResume({
   required Duration away,
-  required Duration? sinceAnswer,
+  required Duration? sinceAttempt,
+  required int? used,
+  required int limit,
   Duration minAway = const Duration(seconds: 5),
-  Duration minGap = const Duration(seconds: 60),
+  Duration nearGap = const Duration(minutes: 1),
+  Duration farGap = const Duration(minutes: 5),
+  int farLeft = 5,
 }) {
   if (away < minAway) return false;
-  return sinceAnswer == null || sinceAnswer >= minGap;
+  if (sinceAttempt == null) return true;
+  final bool far = _isFarFromDailyLimit(used, limit, farLeft);
+  return sinceAttempt >= (far ? farGap : nearGap);
 }
+
+/// What «ላክ» does with the counter before sending.
+enum SubmitCounterStep {
+  /// Known, fresh enough and far from the limit: no read, no wait.
+  sendNow,
+
+  /// Unknown, older than [submitCounterStep]'s maxAge, near or at the limit:
+  /// one fresh read, waited at most 2 s (no answer = unknown = no block).
+  readFirst,
+}
+
+/// «ላክ»: [sinceAnswer] = age of today's last good count. Only a fresh read
+/// may stop a request ("full" is never decided from a kept number).
+SubmitCounterStep submitCounterStep({
+  required int? used,
+  required int limit,
+  required Duration? sinceAnswer,
+  Duration maxAge = const Duration(minutes: 10),
+  int farLeft = 5,
+}) {
+  if (used == null || sinceAnswer == null || sinceAnswer > maxAge) {
+    return SubmitCounterStep.readFirst;
+  }
+  return _isFarFromDailyLimit(used, limit, farLeft)
+      ? SubmitCounterStep.sendNow
+      : SubmitCounterStep.readFirst;
+}
+
+/// After a request was created: one background read only when the last
+/// attempt is older than [minGap] (none yet = read). Never delays «ላክ».
+bool shouldReadSharedTodayAfterRequest({
+  required Duration? sinceAttempt,
+  Duration minGap = const Duration(seconds: 60),
+}) => sinceAttempt == null || sinceAttempt > minGap;
 
 /// O125 review 2 (GPT-6.1): the counter's UTC day number, the same as
 /// firestore.rules utcDay() — only from TRUSTED time (the employee Home's
@@ -141,27 +188,51 @@ class SharedTransactionService {
   // businesses/{shop}/dailyCounters/offers, written by the owner phone in the
   // same commit as each offer, so a publish that failed (no internet, refused)
   // never counted. Only a server answer is used; null = not known (no
-  // internet, timeout, refused, bad data): the Home then shows nothing and
-  // does not block — the server still refuses the offer over the limit.
+  // internet, timeout, refused, bad data): nothing blocks (the server still
+  // refuses an offer over the limit) and today's last good number, if any,
+  // stays on the Home with its age (review 3) — never a fake 0.
   static const Duration _sharedTodayTimeout = Duration(seconds: 8);
+  // Last GOOD answer: its count, user + shop scope, trusted UTC day and age.
+  // O125 review 3 (owner): a failed read never erases it; only its age grows.
   int? _sharedToday;
   String _sharedTodayScope = '';
   int _sharedTodayDay = -1;
-  int _sharedTodayRead = 0;
-  // When the last good answer was stored. Both clocks, the larger wins (the
-  // stopwatch skips deep sleep, the wall clock may jump), like the Home's
-  // "away" check — an unsure age reads again rather than skipping.
   final Stopwatch _sharedTodayAnswerWatch = Stopwatch();
   DateTime? _sharedTodayAnswerWall;
+  // Last finished ATTEMPT (good or failed) for this user + shop: the
+  // return-to-app gap counts from here, so a failed read is not repeated
+  // at once either (O125 review 3).
+  String _sharedTodayAttemptScope = '';
+  final Stopwatch _sharedTodayAttemptWatch = Stopwatch();
+  DateTime? _sharedTodayAttemptWall;
+  // O125 review 3: one read at a time — «ላክ», open, return and pull share it.
+  Future<int?>? _sharedTodayInFlight;
+  String _sharedTodayInFlightScope = '';
+
+  // Both clocks, the larger wins (the stopwatch skips deep sleep, the wall
+  // clock may jump), like the Home's "away" check: unsure = older = read.
+  static Duration _sharedTodayAge(DateTime wall, Stopwatch watch) {
+    final Duration wallAge = DateTime.now().difference(wall).abs();
+    final Duration watchAge = watch.elapsed;
+    return wallAge > watchAge ? wallAge : watchAge;
+  }
 
   /// How old the last good answer for this user + shop + UTC day is; null
   /// when none is known (then [sharedTodayOn] is null too).
   Duration? sharedTodayAnswerAgeOn(DateTime? serverNow) {
     final DateTime? wall = _sharedTodayAnswerWall;
     if (sharedTodayOn(serverNow) == null || wall == null) return null;
-    final Duration wallAge = DateTime.now().difference(wall).abs();
-    final Duration watchAge = _sharedTodayAnswerWatch.elapsed;
-    return wallAge > watchAge ? wallAge : watchAge;
+    return _sharedTodayAge(wall, _sharedTodayAnswerWatch);
+  }
+
+  /// How long ago the last read for this user + shop finished (good or
+  /// failed); null = none yet.
+  Duration? get sharedTodayAttemptAge {
+    final DateTime? wall = _sharedTodayAttemptWall;
+    if (wall == null || _sharedTodayAttemptScope != _sharedTodayCurrentScope) {
+      return null;
+    }
+    return _sharedTodayAge(wall, _sharedTodayAttemptWatch);
   }
 
   String get _sharedTodayCurrentScope =>
@@ -180,77 +251,108 @@ class SharedTransactionService {
     return _sharedToday;
   }
 
-  /// Reads the counter once from the server (no listener). Call only after
+  /// Reads the counter from the server (no listener). Call only after
   /// [prepareEntitlements] returned true (the employee's shop is bound).
+  /// One read at a time: a caller that comes while a read for the same
+  /// user + shop is running gets that same answer (no second read).
+  /// Returns THIS server answer (null = unknown), never the kept older one.
   /// [serverNow] is asked before and after the read: the counter's day is
   /// judged on server-anchored time only, never on the phone's own date.
-  Future<int?> refreshSharedToday(DateTime? Function() serverNow) async {
-    final int read = ++_sharedTodayRead;
-    final String? uid = FirebaseAuth.instance.currentUser?.uid;
+  Future<int?> refreshSharedToday(DateTime? Function() serverNow) {
     final String scope = _sharedTodayCurrentScope;
-    final String businessId = AppSession.businessId.trim();
-    if (uid == null ||
-        uid != AppSession.authUid ||
-        AppSession.role != 'employee' ||
-        businessId.isEmpty) {
-      return null;
-    }
-    // O125 review 2 (GPT-6.1): a phone dated yesterday would read
-    // yesterday's full count as today's and block all day. Time not trusted
-    // yet = unknown = no block (owner decision 2), and no read is spent.
-    if (counterUtcDay(serverNow()) == null) {
-      debugPrint(
-        '[SharedTransactionService] O125 counter read: skipped (time not trusted)',
-      );
-      return null;
-    }
-    int? value;
-    int? answerDay;
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('businesses')
-          .doc(businessId)
-          .collection('dailyCounters')
-          .doc('offers')
-          .get(const GetOptions(source: Source.server))
-          .timeout(_sharedTodayTimeout);
-      answerDay = counterUtcDay(serverNow());
-      value = answerDay == null
-          ? null
-          : sharedTodayFromCounter(
-              exists: snap.exists,
-              data: snap.data(),
-              utcDay: answerDay,
-            );
-    } catch (e) {
-      debugPrint(
-        '[SharedTransactionService] daily counter read failed: ${e.runtimeType}',
-      );
-      value = null;
-    }
-    // Phone test aid (no ids, no numbers): one line per server read.
-    debugPrint(
-      '[SharedTransactionService] O125 counter read: '
-      '${value == null ? 'unknown' : 'ok'}',
+    final Future<int?>? running = _sharedTodayInFlight;
+    if (running != null && _sharedTodayInFlightScope == scope) return running;
+    final Future<int?> read = _readSharedTodayOnce(scope, serverNow);
+    _sharedTodayInFlight = read;
+    _sharedTodayInFlightScope = scope;
+    // [read] never throws (it logs and answers null).
+    unawaited(
+      read.whenComplete(() {
+        if (identical(_sharedTodayInFlight, read)) _sharedTodayInFlight = null;
+      }),
     );
-    // Signed out / another shop meanwhile: this answer belongs to nobody.
-    if (scope != _sharedTodayCurrentScope ||
-        uid != FirebaseAuth.instance.currentUser?.uid) {
-      return null;
-    }
-    // A newer read started meanwhile: it owns the stored value.
-    if (read == _sharedTodayRead) {
-      _sharedToday = value;
-      _sharedTodayScope = scope;
-      _sharedTodayDay = answerDay ?? -1;
-      if (value != null) {
+    return read;
+  }
+
+  Future<int?> _readSharedTodayOnce(
+    String scope,
+    DateTime? Function() serverNow,
+  ) async {
+    try {
+      final String? uid = FirebaseAuth.instance.currentUser?.uid;
+      final String businessId = AppSession.businessId.trim();
+      if (uid == null ||
+          uid != AppSession.authUid ||
+          AppSession.role != 'employee' ||
+          businessId.isEmpty) {
+        return null;
+      }
+      // O125 review 2 (GPT-6.1): a phone dated yesterday would read
+      // yesterday's full count as today's and block all day. Time not
+      // trusted yet = unknown = no block (owner decision 2), no read spent.
+      if (counterUtcDay(serverNow()) == null) {
+        debugPrint(
+          '[SharedTransactionService] O125 counter read: skipped (time not trusted)',
+        );
+        return null;
+      }
+      int? value;
+      int? answerDay;
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('businesses')
+            .doc(businessId)
+            .collection('dailyCounters')
+            .doc('offers')
+            .get(const GetOptions(source: Source.server))
+            .timeout(_sharedTodayTimeout);
+        answerDay = counterUtcDay(serverNow());
+        value = answerDay == null
+            ? null
+            : sharedTodayFromCounter(
+                exists: snap.exists,
+                data: snap.data(),
+                utcDay: answerDay,
+              );
+      } catch (e) {
+        debugPrint(
+          '[SharedTransactionService] daily counter read failed: ${e.runtimeType}',
+        );
+        value = null;
+      }
+      // Phone test aid (no ids, no numbers): one line per server read.
+      debugPrint(
+        '[SharedTransactionService] O125 counter read: '
+        '${value == null ? 'unknown' : 'ok'}',
+      );
+      // Signed out / another shop meanwhile: this answer belongs to nobody.
+      if (scope != _sharedTodayCurrentScope ||
+          uid != FirebaseAuth.instance.currentUser?.uid) {
+        return null;
+      }
+      _sharedTodayAttemptScope = scope;
+      _sharedTodayAttemptWall = DateTime.now();
+      _sharedTodayAttemptWatch
+        ..reset()
+        ..start();
+      // Only a good answer replaces the kept one (review 3: a failed read
+      // keeps today's good number; its age simply grows).
+      if (value != null && answerDay != null) {
+        _sharedToday = value;
+        _sharedTodayScope = scope;
+        _sharedTodayDay = answerDay;
         _sharedTodayAnswerWall = DateTime.now();
         _sharedTodayAnswerWatch
           ..reset()
           ..start();
       }
+      return value;
+    } catch (e) {
+      debugPrint(
+        '[SharedTransactionService] daily counter refresh failed: ${e.runtimeType}',
+      );
+      return null;
     }
-    return value;
   }
 
   // ─── Streams ───────────────────────────────────────────────────

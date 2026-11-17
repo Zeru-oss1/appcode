@@ -69,44 +69,112 @@ void main() {
     );
   });
 
-  // O125 review fix (Spark quota): when a return to the app reads again.
+  // O125 review 3 (owner, Spark quota): when a return to the app reads again.
+  // The gap counts from the last ATTEMPT (good or failed): 5 min far from
+  // the limit (more than 5 left), 1 min near it (5 or fewer) or unknown.
   group('read on return to the app', () {
     const Duration s = Duration(seconds: 1);
+    const Duration m = Duration(minutes: 1);
+    final int far = free - 6; // 6 left
+    final int near = free - 5; // 5 left
+
+    bool onResume(Duration away, Duration? sinceAttempt, int? used,
+            [int? limit]) =>
+        shouldReadSharedTodayOnResume(
+          away: away,
+          sinceAttempt: sinceAttempt,
+          used: used,
+          limit: limit ?? free,
+        );
 
     test('a quick glance away (< 5 s) never reads', () {
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 4, sinceAnswer: null),
-        isFalse,
-      );
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 4, sinceAnswer: s * 600),
-        isFalse,
-      );
+      expect(onResume(s * 4, null, null), isFalse);
+      expect(onResume(s * 4, m * 60, near), isFalse);
     });
 
-    test('a real trip with no good answer known reads (failed / new day)', () {
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 5, sinceAnswer: null),
-        isTrue,
-      );
+    test('a real trip with no attempt yet reads', () {
+      expect(onResume(s * 5, null, null), isTrue);
+      expect(onResume(s * 5, null, far), isTrue);
     });
 
-    test('a good answer younger than 60 s is reused', () {
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 30, sinceAnswer: s * 59),
-        isFalse,
-      );
+    test('far from the limit: no read within 5 min of the last attempt', () {
+      expect(onResume(m * 10, m * 4 + s * 59, far), isFalse);
+      expect(onResume(m * 10, m * 5, far), isTrue);
     });
 
-    test('a good answer 60 s or older is read again', () {
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 30, sinceAnswer: s * 60),
-        isTrue,
-      );
-      expect(
-        shouldReadSharedTodayOnResume(away: s * 3600, sinceAnswer: s * 3600),
-        isTrue,
-      );
+    test('5 or fewer left: read again after 1 min', () {
+      expect(onResume(s * 30, s * 59, near), isFalse);
+      expect(onResume(s * 30, m, near), isTrue);
+      expect(onResume(s * 30, m, free), isTrue); // full
+    });
+
+    test('unknown count (e.g. a failed read): not repeated within 1 min', () {
+      expect(onResume(s * 30, s * 59, null), isFalse);
+      expect(onResume(s * 30, m, null), isTrue);
+    });
+
+    test('a Premium shop is far from its own limit', () {
+      expect(onResume(s * 30, m * 2, free, premium), isFalse);
+      expect(onResume(s * 30, m * 2, premium - 5, premium), isTrue);
+    });
+  });
+
+  // O125 review 3 (owner): «ላክ» never waits for the counter when it is
+  // known, at most 10 min old and more than 5 places are left; otherwise one
+  // fresh read (waited at most 2 s in the Home). "Full" only from that read.
+  group('what «ላክ» does with the counter', () {
+    const Duration m = Duration(minutes: 1);
+    const Duration s = Duration(seconds: 1);
+
+    SubmitCounterStep onSend(int? used, Duration? sinceAnswer, [int? limit]) =>
+        submitCounterStep(
+          used: used,
+          limit: limit ?? free,
+          sinceAnswer: sinceAnswer,
+        );
+
+    test('known, fresh and far from the limit = send now (no read, no wait)', () {
+      expect(onSend(0, s), SubmitCounterStep.sendNow);
+      expect(onSend(free - 6, m * 10), SubmitCounterStep.sendNow);
+    });
+
+    test('older than 10 min = read first', () {
+      expect(onSend(free - 6, m * 10 + s), SubmitCounterStep.readFirst);
+    });
+
+    test('5 or fewer left, or full = read first (never blocked from cache)', () {
+      expect(onSend(free - 5, s), SubmitCounterStep.readFirst);
+      expect(onSend(free - 3, s), SubmitCounterStep.readFirst);
+      expect(onSend(free, s), SubmitCounterStep.readFirst);
+    });
+
+    test('unknown count or age = read first', () {
+      expect(onSend(null, s), SubmitCounterStep.readFirst);
+      expect(onSend(free - 6, null), SubmitCounterStep.readFirst);
+    });
+
+    test('a Premium shop uses its own limit', () {
+      expect(onSend(free, s, premium), SubmitCounterStep.sendNow);
+      expect(onSend(premium - 5, s, premium), SubmitCounterStep.readFirst);
+    });
+  });
+
+  // O125 review 3 (owner): after a request is created, one background read
+  // only when the last attempt is more than 60 s old.
+  group('read after a request is created', () {
+    const Duration s = Duration(seconds: 1);
+
+    test('no attempt yet = read in the background', () {
+      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: null), isTrue);
+    });
+
+    test('an attempt within 60 s (e.g. the «ላክ» read itself) = no read', () {
+      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 2), isFalse);
+      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 60), isFalse);
+    });
+
+    test('older than 60 s = one background read', () {
+      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 61), isTrue);
     });
   });
 
