@@ -42,6 +42,13 @@ bool shouldReadSharedTodayOnResume({
   return sinceAnswer == null || sinceAnswer >= minGap;
 }
 
+/// O125 review 2 (GPT-6.1): the counter's UTC day number, the same as
+/// firestore.rules utcDay() — only from TRUSTED time (the employee Home's
+/// server-anchored clock). null = time not trusted yet → the count is
+/// unknown (no banner, no block), never yesterday's number.
+int? counterUtcDay(DateTime? serverNow) =>
+    serverNow == null ? null : serverNow.millisecondsSinceEpoch ~/ 86400000;
+
 /// ─────────────────────────────────────────────────────────────────
 /// SharedTransactionService
 /// ─────────────────────────────────────────────────────────────────
@@ -148,26 +155,26 @@ class SharedTransactionService {
   DateTime? _sharedTodayAnswerWall;
 
   /// How old the last good answer for this user + shop + UTC day is; null
-  /// when none is known (then [sharedToday] is null too).
-  Duration? get sharedTodayAnswerAge {
+  /// when none is known (then [sharedTodayOn] is null too).
+  Duration? sharedTodayAnswerAgeOn(DateTime? serverNow) {
     final DateTime? wall = _sharedTodayAnswerWall;
-    if (sharedToday == null || wall == null) return null;
+    if (sharedTodayOn(serverNow) == null || wall == null) return null;
     final Duration wallAge = DateTime.now().difference(wall).abs();
     final Duration watchAge = _sharedTodayAnswerWatch.elapsed;
     return wallAge > watchAge ? wallAge : watchAge;
   }
-
-  static int _utcDayNow() =>
-      DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
 
   String get _sharedTodayCurrentScope =>
       '${AppSession.authUid}|${AppSession.scopeGeneration}|'
       '${AppSession.businessId.trim()}';
 
   /// Last server count for this user + shop + UTC day; otherwise null.
-  int? get sharedToday {
-    if (_sharedTodayScope != _sharedTodayCurrentScope ||
-        _sharedTodayDay != _utcDayNow()) {
+  /// [serverNow] = the Home's server-anchored time (null = not trusted).
+  int? sharedTodayOn(DateTime? serverNow) {
+    final int? day = counterUtcDay(serverNow);
+    if (day == null ||
+        _sharedTodayScope != _sharedTodayCurrentScope ||
+        _sharedTodayDay != day) {
       return null;
     }
     return _sharedToday;
@@ -175,7 +182,9 @@ class SharedTransactionService {
 
   /// Reads the counter once from the server (no listener). Call only after
   /// [prepareEntitlements] returned true (the employee's shop is bound).
-  Future<int?> refreshSharedToday() async {
+  /// [serverNow] is asked before and after the read: the counter's day is
+  /// judged on server-anchored time only, never on the phone's own date.
+  Future<int?> refreshSharedToday(DateTime? Function() serverNow) async {
     final int read = ++_sharedTodayRead;
     final String? uid = FirebaseAuth.instance.currentUser?.uid;
     final String scope = _sharedTodayCurrentScope;
@@ -186,7 +195,17 @@ class SharedTransactionService {
         businessId.isEmpty) {
       return null;
     }
+    // O125 review 2 (GPT-6.1): a phone dated yesterday would read
+    // yesterday's full count as today's and block all day. Time not trusted
+    // yet = unknown = no block (owner decision 2), and no read is spent.
+    if (counterUtcDay(serverNow()) == null) {
+      debugPrint(
+        '[SharedTransactionService] O125 counter read: skipped (time not trusted)',
+      );
+      return null;
+    }
     int? value;
+    int? answerDay;
     try {
       final snap = await FirebaseFirestore.instance
           .collection('businesses')
@@ -195,11 +214,14 @@ class SharedTransactionService {
           .doc('offers')
           .get(const GetOptions(source: Source.server))
           .timeout(_sharedTodayTimeout);
-      value = sharedTodayFromCounter(
-        exists: snap.exists,
-        data: snap.data(),
-        utcDay: _utcDayNow(),
-      );
+      answerDay = counterUtcDay(serverNow());
+      value = answerDay == null
+          ? null
+          : sharedTodayFromCounter(
+              exists: snap.exists,
+              data: snap.data(),
+              utcDay: answerDay,
+            );
     } catch (e) {
       debugPrint(
         '[SharedTransactionService] daily counter read failed: ${e.runtimeType}',
@@ -220,7 +242,7 @@ class SharedTransactionService {
     if (read == _sharedTodayRead) {
       _sharedToday = value;
       _sharedTodayScope = scope;
-      _sharedTodayDay = _utcDayNow();
+      _sharedTodayDay = answerDay ?? -1;
       if (value != null) {
         _sharedTodayAnswerWall = DateTime.now();
         _sharedTodayAnswerWatch

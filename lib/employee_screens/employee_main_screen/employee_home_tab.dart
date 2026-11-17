@@ -266,7 +266,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // answer younger than 60 s = no counter read; «ላክ» still reads fresh.
       if (shouldReadSharedTodayOnResume(
         away: away,
-        sinceAnswer: _transactionService.sharedTodayAnswerAge,
+        sinceAnswer: _transactionService.sharedTodayAnswerAgeOn(_counterNow()),
         minAway: _resumeRefreshAfter,
       )) {
         unawaited(_loadSharedToday());
@@ -2059,11 +2059,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     });
   }
 
+  /// O125 review 2 (GPT-6.1): the counter's day is judged on the
+  /// server-anchored clock only (never the phone's own date); null = no
+  /// server time yet → the count is unknown (no banner, no block).
+  DateTime? _counterNow() => _clock.hasServerTime ? _clock.now() : null;
+
   Future<void> _loadSharedTodayOnce() async {
     try {
       if (!await _transactionService.prepareEntitlements()) return;
       if (!mounted) return;
-      await _transactionService.refreshSharedToday();
+      // App open: the server-time check started with the pending-request
+      // restore may still be running; wait for it (never start another).
+      final Future<bool>? clockSync = _clockSync;
+      if (_counterNow() == null && clockSync != null) await clockSync;
+      if (!mounted) return;
+      await _transactionService.refreshSharedToday(_counterNow);
       if (mounted) setState(() {});
     } catch (e) {
       debugPrint('[EmployeeHomeTab] daily counter load failed: ${e.runtimeType}');
@@ -2417,7 +2427,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // ── O125: today's shared payments, fresh from the server ──
       // Unknown (no internet, timeout, refused) = no block: the server still
       // refuses an offer over the limit (firestore.rules countsThisOffer).
-      final int? usedCount = await _transactionService.refreshSharedToday();
+      final int? usedCount =
+          await _transactionService.refreshSharedToday(_counterNow);
       if (!mounted) return;
       setState(() {});
       // Read after the await: the plan may have changed meanwhile.
@@ -2878,7 +2889,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ── Limit banner — ከ PaymentInputSection በላይ ──────────────────
   Widget _buildLimitBanner() {
     // O125: unknown (not read yet / no internet) = no banner, never a fake 0.
-    final int? used = _transactionService.sharedToday;
+    final int? used = _transactionService.sharedTodayOn(_counterNow());
     if (used == null) return const SizedBox.shrink();
     final limit = _dailyLimit;
     final remaining = (limit - used).clamp(0, limit);
