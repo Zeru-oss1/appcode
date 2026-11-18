@@ -246,7 +246,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
       _initScopedEntitlements();
       _refreshEntitlements();
       _reloadLedger();
-      unawaited(_loadSharedToday());
+      _listenSharedToday(); // no read while the listener is attached
       unawaited(_checkSystemHealth()); // back from Settings
     }
   }
@@ -272,55 +272,160 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }
 
   // ── Task 4 B: today's shared-payment counter (owner only) ──
-  // Reads ONE document, businesses/{id}/dailyCounters/offers, which the
-  // native publisher writes and firestore.rules guard (offerDailyLimit). The
-  // limit shown comes from Entitlements.dailyPaymentLimit, never a literal.
-  // null = not known (no internet, read refused, bad data): never a fake 0.
-  int? _sharedToday;
-  bool _sharedTodayLoading = false;
-  bool _sharedTodayAgain = false;
+  // ONE document, businesses/{id}/dailyCounters/offers, which the native
+  // publisher writes and firestore.rules guard (offerDailyLimit). The limit
+  // shown comes from Entitlements.dailyPaymentLimit, never a literal.
+  // null = not known (no server answer, refused, bad data): never a fake 0.
+  // O125 review 4 (owner 2026-11-18): one document LISTENER instead of a
+  // server read on open / return / pull / every ledger signal — the server
+  // sends the document once and again only when the number changes, so
+  // "nothing new" costs no read. Only a server snapshot is used.
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sharedTodaySub;
+  String _sharedTodaySubBusinessId = '';
+  bool _sharedTodayKnown = false;
+  bool _sharedTodayExists = false;
+  Object? _sharedTodayDocDay;
+  Object? _sharedTodayDocCount;
+  DateTime? _sharedTodayFailedAt;
 
-  Future<void> _loadSharedToday() async {
-    if (_sharedTodayLoading) {
-      _sharedTodayAgain = true;
-      return;
-    }
-    _sharedTodayLoading = true;
-    try {
-      do {
-        _sharedTodayAgain = false;
-        final int? value = await _readSharedToday();
-        if (!mounted) return;
-        setState(() => _sharedToday = value);
-      } while (_sharedTodayAgain && mounted);
-    } finally {
-      _sharedTodayLoading = false;
-    }
+  /// Today's count from the last server snapshot; a document of an older
+  /// day counts as 0 without a new read.
+  int? get _sharedToday {
+    if (!_sharedTodayKnown || !_hasCurrentPremiumSession) return null;
+    // Same UTC day number as firestore.rules utcDay().
+    final int today = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
+    return sharedTodayFromCounter(
+      exists: _sharedTodayExists,
+      data: <String, dynamic>{
+        'day': _sharedTodayDocDay,
+        'count': _sharedTodayDocCount,
+      },
+      utcDay: today,
+    );
   }
 
-  Future<int?> _readSharedToday() async {
-    final String businessId = AppSession.businessId.trim();
-    if (!_hasCurrentPremiumSession || businessId.isEmpty) return null;
+  // No setState here: also called from dispose().
+  void _cancelSharedTodaySub() {
+    final sub = _sharedTodaySub;
+    _sharedTodaySub = null;
+    _sharedTodaySubBusinessId = '';
+    if (sub == null) return;
+    unawaited(
+      sub.cancel().catchError((Object e) {
+        debugPrint(
+          '[TodayPaymentsPage] counter listener cancel failed: ${e.runtimeType}',
+        );
+      }),
+    );
+  }
+
+  void _stopSharedToday() {
+    _cancelSharedTodaySub();
+    if (!_sharedTodayKnown) return;
+    _sharedTodayKnown = false;
+    _sharedTodayExists = false;
+    _sharedTodayDocDay = null;
+    _sharedTodayDocCount = null;
+    if (mounted) setState(() {});
+  }
+
+  /// Starts the one counter listener for this owner + shop. Safe to call
+  /// again and again (open, return, pull, ledger signal): while it is
+  /// attached nothing happens and nothing is read. After a failure it is
+  /// tried again only [counterListenerMayStart]'s gap later.
+  void _listenSharedToday() {
     try {
-      final snap = await FirebaseFirestore.instance
+      final String businessId = AppSession.businessId.trim();
+      if (!_hasCurrentPremiumSession || businessId.isEmpty) {
+        _stopSharedToday();
+        return;
+      }
+      final DateTime? failedAt = _sharedTodayFailedAt;
+      final bool listening =
+          _sharedTodaySub != null && _sharedTodaySubBusinessId == businessId;
+      if (!counterListenerMayStart(
+        listening: listening,
+        sinceFailure: failedAt == null
+            ? null
+            : DateTime.now().difference(failedAt).abs(),
+      )) {
+        return;
+      }
+      // A listener of another shop (if any) ends here.
+      _stopSharedToday();
+      debugPrint('[TodayPaymentsPage] counter listen: started');
+      _sharedTodaySubBusinessId = businessId;
+      _sharedTodaySub = FirebaseFirestore.instance
           .collection('businesses')
           .doc(businessId)
           .collection('dailyCounters')
           .doc('offers')
-          .get(const GetOptions(source: Source.server));
-      // Same UTC day number as firestore.rules utcDay().
-      final int today =
-          DateTime.now().toUtc().millisecondsSinceEpoch ~/ 86400000;
-      return sharedTodayFromCounter(
-        exists: snap.exists,
-        data: snap.data(),
-        utcDay: today,
-      );
+          .snapshots(includeMetadataChanges: true)
+          .listen(
+            (snap) => _onSharedTodaySnapshot(businessId, snap),
+            onError: (Object e) => _onSharedTodayError(businessId, e),
+          );
     } catch (e) {
       debugPrint(
-        '[TodayPaymentsPage] daily counter read failed: ${e.runtimeType}',
+        '[TodayPaymentsPage] counter listener start failed: ${e.runtimeType}',
       );
-      return null; // fail closed: shown as "unknown", never 0
+    }
+  }
+
+  void _onSharedTodaySnapshot(
+    String businessId,
+    DocumentSnapshot<Map<String, dynamic>> snap,
+  ) {
+    try {
+      // A late event of a listener that was already replaced or stopped.
+      if (businessId != _sharedTodaySubBusinessId) return;
+      // Signed out / another shop meanwhile: this number belongs to nobody.
+      if (!_hasCurrentPremiumSession ||
+          businessId != AppSession.businessId.trim()) {
+        _stopSharedToday();
+        return;
+      }
+      // A cached copy is not a server answer: wait for the server one.
+      if (snap.metadata.isFromCache) return;
+      final Map<String, dynamic>? data = snap.data();
+      final Object? day = data?['day'];
+      final Object? count = data?['count'];
+      // The same server answer again (internet came back, nothing new).
+      if (_sharedTodayKnown &&
+          _sharedTodayExists == snap.exists &&
+          _sharedTodayDocDay == day &&
+          _sharedTodayDocCount == count) {
+        return;
+      }
+      if (!mounted) return;
+      debugPrint('[TodayPaymentsPage] counter update');
+      setState(() {
+        _sharedTodayKnown = true;
+        _sharedTodayExists = snap.exists;
+        _sharedTodayDocDay = day;
+        _sharedTodayDocCount = count;
+      });
+    } catch (e) {
+      debugPrint(
+        '[TodayPaymentsPage] counter snapshot failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  // Firestore ends a listener on an error (refused, quota). Shown as
+  // "unknown", never 0; tried again later, never in a loop.
+  void _onSharedTodayError(String businessId, Object e) {
+    try {
+      if (businessId != _sharedTodaySubBusinessId) return;
+      debugPrint(
+        '[TodayPaymentsPage] daily counter listener failed: ${e.runtimeType}',
+      );
+      _sharedTodayFailedAt = DateTime.now();
+      _stopSharedToday();
+    } catch (err) {
+      debugPrint(
+        '[TodayPaymentsPage] counter error handling failed: ${err.runtimeType}',
+      );
     }
   }
 
@@ -346,11 +451,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // timer for the 2-minute "checking" window. Part C: no paymentEvents listener.
     WidgetsBinding.instance.addObserver(this);
     _reloadLedger();
-    unawaited(_loadSharedToday());
+    _listenSharedToday();
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
       (_) {
         _reloadLedger();
-        unawaited(_loadSharedToday());
+        _listenSharedToday(); // no read while the listener is attached
       },
       onError: (Object e) {
         // ignore: avoid_print
@@ -366,6 +471,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
     // The shared EntitlementsService is owned by AppSession, not this route.
     _ledgerChangeSub?.cancel();
+    _cancelSharedTodaySub();
     _flipTimer?.cancel();
     _agoTicker?.cancel();
     _scrollController.dispose();
@@ -409,7 +515,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }
 
   Future<void> _onRefresh() async {
-    await Future.wait<void>([_reloadLedger(), _loadSharedToday()]);
+    // O125 review 4: the pull reloads the local ledger only; the counter
+    // comes by itself when it changes (a failed listener is started again).
+    _listenSharedToday();
+    await _reloadLedger();
   }
 
   Future<void> _openHealthSettings(String method) async {
@@ -1427,6 +1536,20 @@ class _SparklinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SparklinePainter old) => old.color != color;
+}
+
+/// O125 review 4: a counter listener (owner Home, employee Home) starts only
+/// when none is attached for this user + shop ([listening] false), and
+/// after a failure only [retryGap] later ([sinceFailure] null = no failure).
+/// So open / return / pull / «ላክ» may all ask: an attached listener is
+/// never started twice and a refused one is not retried in a loop.
+bool counterListenerMayStart({
+  required bool listening,
+  required Duration? sinceFailure,
+  Duration retryGap = const Duration(seconds: 60),
+}) {
+  if (listening) return false;
+  return sinceFailure == null || sinceFailure >= retryGap;
 }
 
 /// Task 4 B: today's count from the dailyCounters/offers document.

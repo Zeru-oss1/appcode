@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/employee_screens/shared_transaction_service.dart';
 import 'package:paybirr/models/entitlements.dart';
 import 'package:paybirr/owner_screens/today_payments_page.dart'
-    show sharedTodayFromCounter;
+    show counterListenerMayStart, sharedTodayFromCounter;
 
 void main() {
   final int free = Entitlements.free.dailyPaymentLimit;
@@ -69,112 +69,94 @@ void main() {
     );
   });
 
-  // O125 review 3 (owner, Spark quota): when a return to the app reads again.
-  // The gap counts from the last ATTEMPT (good or failed): 5 min far from
-  // the limit (more than 5 left), 1 min near it (5 or fewer) or unknown.
-  group('read on return to the app', () {
+  // O125 review 4 (owner 2026-11-18): the counter is read only when it
+  // changes — one listener. Open / return / pull / «ላክ» may all ask for it:
+  // an attached listener is never started twice (no read), and a failed one
+  // (refused, rules older than the app) is tried again only 60 s later.
+  group('when the counter listener may start', () {
     const Duration s = Duration(seconds: 1);
-    const Duration m = Duration(minutes: 1);
-    final int far = free - 6; // 6 left
-    final int near = free - 5; // 5 left
 
-    bool onResume(Duration away, Duration? sinceAttempt, int? used,
-            [int? limit]) =>
-        shouldReadSharedTodayOnResume(
-          away: away,
-          sinceAttempt: sinceAttempt,
-          used: used,
-          limit: limit ?? free,
-        );
-
-    test('a quick glance away (< 5 s) never reads', () {
-      expect(onResume(s * 4, null, null), isFalse);
-      expect(onResume(s * 4, m * 60, near), isFalse);
+    test('attached = never started again (pull, return, «ላክ» read nothing)', () {
+      expect(
+        counterListenerMayStart(listening: true, sinceFailure: null),
+        isFalse,
+      );
+      expect(
+        counterListenerMayStart(listening: true, sinceFailure: s * 600),
+        isFalse,
+      );
     });
 
-    test('a real trip with no attempt yet reads', () {
-      expect(onResume(s * 5, null, null), isTrue);
-      expect(onResume(s * 5, null, far), isTrue);
+    test('not attached and no failure yet = start', () {
+      expect(
+        counterListenerMayStart(listening: false, sinceFailure: null),
+        isTrue,
+      );
     });
 
-    test('far from the limit: no read within 5 min of the last attempt', () {
-      expect(onResume(m * 10, m * 4 + s * 59, far), isFalse);
-      expect(onResume(m * 10, m * 5, far), isTrue);
+    test('a failed listener is not tried again within 60 s', () {
+      expect(
+        counterListenerMayStart(listening: false, sinceFailure: Duration.zero),
+        isFalse,
+      );
+      expect(
+        counterListenerMayStart(listening: false, sinceFailure: s * 59),
+        isFalse,
+      );
     });
 
-    test('5 or fewer left: read again after 1 min', () {
-      expect(onResume(s * 30, s * 59, near), isFalse);
-      expect(onResume(s * 30, m, near), isTrue);
-      expect(onResume(s * 30, m, free), isTrue); // full
-    });
-
-    test('unknown count (e.g. a failed read): not repeated within 1 min', () {
-      expect(onResume(s * 30, s * 59, null), isFalse);
-      expect(onResume(s * 30, m, null), isTrue);
-    });
-
-    test('a Premium shop is far from its own limit', () {
-      expect(onResume(s * 30, m * 2, free, premium), isFalse);
-      expect(onResume(s * 30, m * 2, premium - 5, premium), isTrue);
+    test('60 s after a failure = one more try', () {
+      expect(
+        counterListenerMayStart(listening: false, sinceFailure: s * 60),
+        isTrue,
+      );
     });
   });
 
-  // O125 review 3 (owner): «ላክ» never waits for the counter when it is
-  // known, at most 10 min old and more than 5 places are left; otherwise one
-  // fresh read (waited at most 2 s in the Home). "Full" only from that read.
-  group('what «ላክ» does with the counter', () {
-    const Duration m = Duration(minutes: 1);
-    const Duration s = Duration(seconds: 1);
-
-    SubmitCounterStep onSend(int? used, Duration? sinceAnswer, [int? limit]) =>
-        submitCounterStep(
-          used: used,
-          limit: limit ?? free,
-          sinceAnswer: sinceAnswer,
-        );
-
-    test('known, fresh and far from the limit = send now (no read, no wait)', () {
-      expect(onSend(0, s), SubmitCounterStep.sendNow);
-      expect(onSend(free - 6, m * 10), SubmitCounterStep.sendNow);
+  // Owner 2026-11-18: at the limit the employee sees two ways out — wait
+  // until tomorrow, or ask the owner to move to Premium (free shop only).
+  group('what the employee reads when the limit is full', () {
+    test('free shop: wait until tomorrow OR ask the owner for Premium', () {
+      final String am = employeeDailyLimitFullBody(
+        isAmharic: true,
+        isPremium: false,
+      );
+      expect(am, contains('እስከ ነገ ይጠብቁ'));
+      expect(am, contains('ፕሪሚየም'));
+      final String en = employeeDailyLimitFullBody(
+        isAmharic: false,
+        isPremium: false,
+      );
+      expect(en, contains('tomorrow'));
+      expect(en, contains('Premium'));
     });
 
-    test('older than 10 min = read first', () {
-      expect(onSend(free - 6, m * 10 + s), SubmitCounterStep.readFirst);
+    test('Premium shop: only "wait until tomorrow" (nothing to upgrade to)', () {
+      final String am = employeeDailyLimitFullBody(
+        isAmharic: true,
+        isPremium: true,
+      );
+      expect(am, contains('እስከ ነገ ይጠብቁ'));
+      expect(am, isNot(contains('ፕሪሚየም')));
+      final String en = employeeDailyLimitFullBody(
+        isAmharic: false,
+        isPremium: true,
+      );
+      expect(en, contains('tomorrow'));
+      expect(en, isNot(contains('Premium')));
     });
 
-    test('5 or fewer left, or full = read first (never blocked from cache)', () {
-      expect(onSend(free - 5, s), SubmitCounterStep.readFirst);
-      expect(onSend(free - 3, s), SubmitCounterStep.readFirst);
-      expect(onSend(free, s), SubmitCounterStep.readFirst);
-    });
-
-    test('unknown count or age = read first', () {
-      expect(onSend(null, s), SubmitCounterStep.readFirst);
-      expect(onSend(free - 6, null), SubmitCounterStep.readFirst);
-    });
-
-    test('a Premium shop uses its own limit', () {
-      expect(onSend(free, s, premium), SubmitCounterStep.sendNow);
-      expect(onSend(premium - 5, s, premium), SubmitCounterStep.readFirst);
-    });
-  });
-
-  // O125 review 3 (owner): after a request is created, one background read
-  // only when the last attempt is more than 60 s old.
-  group('read after a request is created', () {
-    const Duration s = Duration(seconds: 1);
-
-    test('no attempt yet = read in the background', () {
-      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: null), isTrue);
-    });
-
-    test('an attempt within 60 s (e.g. the «ላክ» read itself) = no read', () {
-      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 2), isFalse);
-      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 60), isFalse);
-    });
-
-    test('older than 60 s = one background read', () {
-      expect(shouldReadSharedTodayAfterRequest(sinceAttempt: s * 61), isTrue);
+    test('no limit number is written into the text (Entitlements only)', () {
+      for (final bool am in [true, false]) {
+        for (final bool p in [true, false]) {
+          final String text = employeeDailyLimitFullBody(
+            isAmharic: am,
+            isPremium: p,
+          );
+          expect(text, isNot(contains('$free')));
+          expect(text, isNot(contains('$premium')));
+        }
+      }
     });
   });
 
@@ -206,6 +188,34 @@ void main() {
       expect(used, 0);
       expect(
         employeeDailyLimitState(used: used, limit: free),
+        EmployeeDailyLimitState.none,
+      );
+    });
+
+    // Review 4: the listener keeps yesterday's document until the first
+    // offer of the new day; the kept number must read as 0, with no read.
+    test('a kept document of an older day = 0 used on the new day', () {
+      final Map<String, dynamic> kept = {'day': 20773, 'count': free};
+      expect(
+        sharedTodayFromCounter(exists: true, data: kept, utcDay: 20773),
+        free,
+      );
+      expect(
+        sharedTodayFromCounter(exists: true, data: kept, utcDay: 20774),
+        0,
+      );
+    });
+
+    test('no document yet = 0 used · bad fields = unknown (no block)', () {
+      expect(sharedTodayFromCounter(exists: false, data: null, utcDay: 20774), 0);
+      final int? bad = sharedTodayFromCounter(
+        exists: true,
+        data: {'day': null, 'count': null},
+        utcDay: 20774,
+      );
+      expect(bad, isNull);
+      expect(
+        employeeDailyLimitState(used: bad, limit: free),
         EmployeeDailyLimitState.none,
       );
     });

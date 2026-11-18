@@ -210,8 +210,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     super.initState();
     _transactionService.bindScope(FirebaseAuth.instance.currentUser?.uid ?? '');
     // Bind the accepted employee invitation; never initialize a cached scope.
-    // O125: then read today's shared-payment counter once.
-    unawaited(_loadSharedToday());
+    // O125 review 4: then start the one counter listener (read on change only).
+    _transactionService.sharedTodayRevision.addListener(_onSharedTodayChanged);
+    unawaited(_startSharedToday());
     WidgetsBinding.instance.addObserver(this);
     unawaited(_anchorClock());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
@@ -262,18 +263,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final away = wall > _awayWatch.elapsed ? wall : _awayWatch.elapsed;
       _awayWatch.stop();
       _awaySince = null;
-      // O125 review 3 (owner, Spark quota): a quick glance away (< 5 s), or
-      // a last attempt (good or failed) younger than 5 min far from the
-      // limit / 1 min near it or unknown = no counter read.
-      if (shouldReadSharedTodayOnResume(
-        away: away,
-        sinceAttempt: _transactionService.sharedTodayAttemptAge,
-        used: _transactionService.sharedTodayOn(_counterNow()),
-        limit: _dailyLimit,
-        minAway: _resumeRefreshAfter,
-      )) {
-        unawaited(_loadSharedToday());
-      }
+      // O125 review 4 (owner): coming back reads nothing — the listener
+      // brings the number only when it changed. This only starts it again
+      // if it is not attached (failed earlier; no-op otherwise).
+      if (away >= _resumeRefreshAfter) unawaited(_startSharedToday());
       unawaited(_resumeClock(generation, away));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -447,6 +440,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _offerService.onChanged = null;
     _offerService.stop();
     _offerService.dispose();
+    _transactionService.sharedTodayRevision.removeListener(
+      _onSharedTodayChanged,
+    );
+    _transactionService.stopSharedTodayListening(_counterOwner, notify: false);
     _countSub?.cancel();
     _connectivitySub?.cancel();
     _premiumSub?.cancel();
@@ -2045,22 +2042,37 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   Future<void> _onRefresh() async {
     widget.onConnectionCheck?.call();
     await _restorePendingRequests();
-    // O125 review 3 (owner): the pull never waits for the counter.
-    unawaited(_loadSharedToday());
+    // O125 review 4 (owner): the pull reads no counter — it comes by itself
+    // when it changes. Only a listener that failed earlier is started again.
+    unawaited(_startSharedToday());
     if (mounted) setState(() {});
   }
 
   // ══════════════════════════════════════════════════════════════
-  // O125: today's shared payments — one server read, no listener
+  // O125: today's shared payments — one listener, read on change only
   // ══════════════════════════════════════════════════════════════
-  // O125 review fix: open / resume / pull share one read at a time (the
-  // owner page does the same); a second caller waits for that answer.
-  Future<void>? _sharedTodayLoad;
+  // Review 4 (owner 2026-11-18): no read on open / return / pull / «ላክ».
+  // The service keeps ONE document listener for this user + shop; asking
+  // again while it is attached does nothing. This Home is its owner.
+  final Object _counterOwner = Object();
 
-  Future<void> _loadSharedToday() {
-    return _sharedTodayLoad ??= _loadSharedTodayOnce().whenComplete(() {
-      _sharedTodayLoad = null;
-    });
+  Future<void> _startSharedToday() async {
+    try {
+      final bool ready = await _transactionService.prepareEntitlements();
+      if (!mounted) return;
+      if (!ready) {
+        // No shop bound (removed, signed out, plan not loaded): no listener.
+        _transactionService.stopSharedTodayListening(_counterOwner);
+        return;
+      }
+      _transactionService.startSharedTodayListening(_counterOwner);
+    } catch (e) {
+      debugPrint('[EmployeeHomeTab] daily counter start failed: ${e.runtimeType}');
+    }
+  }
+
+  void _onSharedTodayChanged() {
+    if (mounted) setState(() {});
   }
 
   /// O125 review 2 (GPT-6.1): the counter's day is judged on the
@@ -2068,24 +2080,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// server time yet → the count is unknown (no banner, no block).
   DateTime? _counterNow() => _clock.hasServerTime ? _clock.now() : null;
 
-  Future<void> _loadSharedTodayOnce() async {
-    try {
-      if (!await _transactionService.prepareEntitlements()) return;
-      if (!mounted) return;
-      // App open: the server-time check started with the pending-request
-      // restore may still be running; wait for it (never start another).
-      final Future<bool>? clockSync = _clockSync;
-      if (_counterNow() == null && clockSync != null) await clockSync;
-      if (!mounted) return;
-      await _transactionService.refreshSharedToday(_counterNow);
-      if (mounted) setState(() {});
-    } catch (e) {
-      debugPrint('[EmployeeHomeTab] daily counter load failed: ${e.runtimeType}');
-    }
-  }
-
-  /// Owner 2026-11-17: no Premium offer on the employee phone — only the
-  /// shop's limit and "contact the owner". Full = blocks; warning = info.
+  /// Owner 2026-11-17: no Premium button or page on the employee phone.
+  /// Owner 2026-11-18: full = title, «ዛሬ N/limit», then the two ways out
+  /// (wait until tomorrow · ask the owner to move to Premium — the second
+  /// only for a free shop). Full = blocks; warning = info.
   Future<void> _showDailyLimitSheet({
     required int used,
     required int limit,
@@ -2094,15 +2092,16 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final am = widget.isAmharic;
     final int remaining = (limit - used).clamp(0, limit);
     final String title = full
-        ? (am ? 'የዛሬው ገደብ ሞልቷል' : "Today's limit is used up")
+        ? (am ? 'የዛሬው ገደብ ሞልቷል' : "Today's limit is full")
         : (am ? 'የዛሬው ገደብ ሊሞላ ነው' : "Today's limit is almost used up");
     final String body = full
-        ? (am
-              ? 'የዛሬውን ገደብ ጨርሰዋል። እባክዎ ባለቤቱን ያነጋግሩ።'
-              : "You have used up today's limit. Please contact the owner.")
+        ? employeeDailyLimitFullBody(
+            isAmharic: am,
+            isPremium: _transactionService.isPremium,
+          )
         : (am
-              ? 'ዛሬ $remaining ክፍያ ብቻ ይቀራል።'
-              : 'Only $remaining payments are left today.');
+              ? '$remaining ክፍያ ብቻ ይቀራል።'
+              : 'Only $remaining payments are left.');
     final Color accent = full ? AppColors.error : const Color(0xFFF59E0B);
     // O125 review 3 (owner): while this sheet is up the «ክፍያ መጣ» window
     // cannot open (_maybeAutoOpenOffer); when it closes, try at once.
@@ -2141,13 +2140,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             ),
             const SizedBox(height: 12),
             Text(
-              body,
-              style: const TextStyle(fontSize: 14, height: 1.4, color: AppColors.black),
+              am ? 'ዛሬ $used/$limit' : 'Today $used/$limit',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: accent),
             ),
             const SizedBox(height: 8),
             Text(
-              am ? 'ዛሬ፦ $used / $limit' : 'Today: $used / $limit',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: accent),
+              body,
+              style: const TextStyle(fontSize: 14, height: 1.4, color: AppColors.black),
             ),
             const SizedBox(height: 20),
             SizedBox(
@@ -2337,8 +2336,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // Owner 2026-11-06: temporary per-request cap (10,000 ETB) while the app
   // is proven with real money; larger requests come later.
   static const int _requestCapMinor = 1000000;
-  // O125 review 3 (owner): «ላክ» waits at most this long for the counter.
-  static const Duration _submitCounterWait = Duration(seconds: 2);
 
   Future<void> _submitPayment() async {
     if (_submitting) return;
@@ -2435,26 +2432,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!await _prepareEntitlements()) return;
       if (!mounted) return;
       // ── O125: today's shared payments ──
-      // Review 3 (owner): known, ≤ 10 min old and more than 5 places left →
-      // no read, no wait. Otherwise one fresh read (shared with a running
-      // one), waited at most 2 s. Unknown (no internet, timeout, refused) =
-      // no block: the server still refuses an offer over the limit
-      // (firestore.rules countsThisOffer). "Full" only from a fresh read.
-      final DateTime? counterNow = _counterNow();
-      int? usedCount;
-      if (submitCounterStep(
-            used: _transactionService.sharedTodayOn(counterNow),
-            limit: _dailyLimit,
-            sinceAnswer: _transactionService.sharedTodayAnswerAgeOn(counterNow),
-          ) ==
-          SubmitCounterStep.readFirst) {
-        usedCount = await _transactionService
-            .refreshSharedToday(_counterNow)
-            .timeout(_submitCounterWait, onTimeout: () => null);
-        if (!mounted) return;
-        setState(() {});
-      }
-      // Read after the await: the plan may have changed meanwhile.
+      // Review 4 (owner 2026-11-18): «ላክ» reads nothing and waits for
+      // nothing — the listener already holds the server's last number.
+      // Unknown (no server answer yet, refused) = no block: the server still
+      // refuses an offer over the limit (firestore.rules countsThisOffer).
+      // "Full" from the kept number is safe: the count only goes up within a
+      // day, and the day is judged here on trusted time.
+      _transactionService.startSharedTodayListening(_counterOwner);
+      final int? usedCount = _transactionService.sharedTodayOn(_counterNow());
       final limitCount = _dailyLimit;
       final limitState = employeeDailyLimitState(
         used: usedCount,
@@ -2656,12 +2641,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       _rememberKnownRequest(payment);
       _insertActive(payment);
-      // O125 review 3 (owner): keep the count fresh without slowing «ላክ».
-      if (shouldReadSharedTodayAfterRequest(
-        sinceAttempt: _transactionService.sharedTodayAttemptAge,
-      )) {
-        unawaited(_loadSharedToday());
-      }
 
       _amountController.clear();
       _noteController.clear();
