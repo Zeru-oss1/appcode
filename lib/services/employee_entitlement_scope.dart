@@ -34,3 +34,39 @@ class EmployeeEntitlementScope {
     return EmployeeEntitlementScope._(connectionId, businessId, ownerUid);
   }
 }
+
+/// O131: what a pull-to-refresh on the employee Home still asks the server.
+/// The pending-request query always runs (the pull is the employee's "show
+/// me what is really there"); these three are asked only when needed.
+class EmployeePullPlan {
+  /// Ask the server "is my invitation still accepted?".
+  final bool checkConnection;
+
+  /// Read the accepted invitation again (owner name / phone / shop id).
+  final bool readInvitation;
+
+  /// Ask for server time (a forced sign-in token refresh).
+  final bool syncClock;
+
+  const EmployeePullPlan({
+    required this.checkConnection,
+    required this.readInvitation,
+    required this.syncClock,
+  });
+}
+
+/// [scopeLive] = the invitation listener is attached (a removal is told by
+/// it at once, without a read). [invitationKnown] = the invitation was
+/// already read in this session for this user. [clockTrusted] = server time
+/// is already known. Without a live listener everything is asked as before.
+EmployeePullPlan employeePullPlan({
+  required bool scopeLive,
+  required bool invitationKnown,
+  required bool clockTrusted,
+}) {
+  return EmployeePullPlan(
+    checkConnection: !scopeLive,
+    readInvitation: !(scopeLive && invitationKnown),
+    syncClock: !clockTrusted,
+  );
+}

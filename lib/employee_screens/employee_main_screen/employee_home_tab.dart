@@ -13,6 +13,7 @@ import '../../models/entitlements.dart';
 import '../../models/offer.dart';
 import '../../models/payment_request.dart';
 import '../../services/app_session.dart';
+import '../../services/employee_entitlement_scope.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
@@ -1363,15 +1364,34 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// O52: one bounded server read on open, so requests survive app close,
   /// reboot and background kills. No listener. Also run by pull-to-refresh.
-  Future<void> _restorePendingRequests() async {
+  Future<void> _restorePendingRequests({bool fromPull = false}) async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final generation = AppSession.scopeGeneration;
     try {
       if (uid == null) return;
+      // O131 (owner 2026-11-19): a pull-to-refresh asks the server only for
+      // what is not known yet. With the invitation listener attached the
+      // invitation read in this session is used again (a removal is told by
+      // the listener), and server time is asked only when not known. App
+      // open (fromPull false) reads everything as before.
+      final Map<String, String>? cached = _contactCache;
+      final Map<String, String>? remembered =
+          cached != null && _contactCacheKey == _contactKey(uid)
+          ? Map.of(cached)
+          : null;
+      final plan = employeePullPlan(
+        scopeLive: AppSession.employeeScopeIsLive,
+        invitationKnown: remembered != null,
+        clockTrusted: _clock.hasServerTime,
+      );
+      final bool readInvitation = !fromPull || plan.readInvitation;
+      final bool syncClock = !fromPull || plan.syncClock;
       // O65: invitation read and server-clock read run in parallel.
       final results = await Future.wait<Object?>([
-        FirebaseService.getAcceptedOwnerContact(uid),
-        _syncClock(),
+        readInvitation
+            ? FirebaseService.getAcceptedOwnerContact(uid)
+            : Future<Map<String, String>?>.value(remembered),
+        syncClock ? _syncClock() : Future<bool>.value(true),
       ]);
       final contact = results.first as Map<String, String>?;
       if (generation == AppSession.scopeGeneration) _rememberContact(uid, contact);
@@ -2040,8 +2060,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   Future<void> _onRefresh() async {
-    widget.onConnectionCheck?.call();
-    await _restorePendingRequests();
+    // O131 (owner 2026-11-19): with the invitation listener attached a
+    // removal is told at once by it (EmployeeMainScreen), so the pull asks
+    // the server "am I still connected?" only when that listener is not
+    // attached (bind failed, offline start).
+    if (!AppSession.employeeScopeIsLive) widget.onConnectionCheck?.call();
+    await _restorePendingRequests(fromPull: true);
     // O125 review 4 (owner): the pull reads no counter — it comes by itself
     // when it changes. Only a listener that failed earlier is started again.
     unawaited(_startSharedToday());

@@ -87,6 +87,39 @@ class AppSession {
   static String? _employeeScopeBusinessId;
   static int? _employeeScopeGeneration;
 
+  /// O131: bumped when the live invitation listener says this employee's
+  /// accepted invitation ended or is no longer his (removed by the owner,
+  /// refused by the rules, stream closed). The employee screen then asks the
+  /// server once and shows the notice — so a pull-to-refresh need not ask.
+  static final ValueNotifier<int> employeeScopeLost = ValueNotifier<int>(0);
+
+  /// O131: true while the invitation listener of the signed-in employee and
+  /// his bound shop is attached. Only then is a removal told without a read.
+  static bool get employeeScopeIsLive {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      return role == 'employee' &&
+          uid != null &&
+          uid == authUid &&
+          _employeeScopeSubscription != null &&
+          _employeeScopeUid == uid &&
+          _employeeScopeGeneration == scopeGeneration &&
+          businessId.isNotEmpty &&
+          _employeeScopeBusinessId == businessId;
+    } catch (e) {
+      debugPrint('[AppSession] employee scope state failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  // The live invitation ended: stop first (so [employeeScopeIsLive] is
+  // already false), then tell the employee screen.
+  static void _employeeScopeEnded() {
+    _stopEmployeeEntitlementScope();
+    EntitlementsService().stop();
+    employeeScopeLost.value++;
+  }
+
   static void _stopEmployeeEntitlementScope() {
     ++_employeeScopeToken;
     _employeeScopeBinding = null;
@@ -207,8 +240,7 @@ class AppSession {
               if (current == null ||
                   current.businessId != scope.businessId ||
                   current.ownerUid != scope.ownerUid) {
-                _stopEmployeeEntitlementScope();
-                EntitlementsService().stop();
+                _employeeScopeEnded();
               }
             },
             onError: (Object e) {
@@ -216,13 +248,11 @@ class AppSession {
               debugPrint(
                 '[AppSession] employee scope listener failed: ${e.runtimeType}',
               );
-              _stopEmployeeEntitlementScope();
-              EntitlementsService().stop();
+              _employeeScopeEnded();
             },
             onDone: () {
               if (!isCurrent()) return;
-              _stopEmployeeEntitlementScope();
-              EntitlementsService().stop();
+              _employeeScopeEnded();
             },
           );
       EntitlementsService().init(scope.businessId);

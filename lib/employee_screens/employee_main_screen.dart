@@ -52,6 +52,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
   bool _leaving = false;
   bool _noticeOpen = false;
   bool _checking = false;
+  bool _checkAgain = false;
   DateTime? _lastCheck;
 
   @override
@@ -61,6 +62,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     _currentLanguage = widget.language;
     _shopName = widget.businessName;
     WidgetsBinding.instance.addObserver(this);
+    AppSession.employeeScopeLost.addListener(_onEmployeeScopeLost);
     unawaited(_checkConnection());
   }
 
@@ -68,14 +70,33 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
   void dispose() {
     _internetMonitor.dispose();
     WidgetsBinding.instance.removeObserver(this);
+    AppSession.employeeScopeLost.removeListener(_onEmployeeScopeLost);
     super.dispose();
+  }
+
+  /// O131: the invitation listener (AppSession) saw this employee's
+  /// invitation end → one server check now, so a removed employee is told at
+  /// once and a pull-to-refresh need not ask the server every time.
+  void _onEmployeeScopeLost() {
+    if (!mounted) return;
+    if (_checking) {
+      // A check is running (its answer may be older than the signal).
+      _checkAgain = true;
+      return;
+    }
+    unawaited(_checkConnection());
   }
 
   /// O61: an app that stayed open (or in the background) while the owner
   /// removed this employee checks again when it comes back to the front.
+  /// O131 (owner 2026-11-19: «አዲስ ነገር ከሌለ ባያነብስ»): only while the
+  /// invitation listener is NOT attached. With it attached nothing is read
+  /// on return — Firestore reconnects the listener and a removal that
+  /// happened meanwhile arrives through [_onEmployeeScopeLost].
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
+    if (AppSession.employeeScopeIsLive) return;
     final last = _lastCheck;
     if (last != null && DateTime.now().difference(last).inSeconds < 30) return;
     unawaited(_checkConnection());
@@ -84,6 +105,9 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
   /// Owner 2026-11-08: a removed employee is told on pull-to-refresh or when
   /// the server refuses a request too (was: only on open / return to the
   /// app). At most one check per 10 s (1–2 server reads each).
+  /// O131 (owner 2026-11-19): the Home calls this on a pull only while the
+  /// invitation listener is NOT attached; with it attached a removal is
+  /// told by [_onEmployeeScopeLost] at once, without a read per pull.
   void _checkConnectionOnUserAction() {
     final last = _lastCheck;
     if (last != null && DateTime.now().difference(last).inSeconds < 10) return;
@@ -110,6 +134,11 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     }
     _lastCheck = DateTime.now();
     debugPrint('[EmployeeMainScreen] connection check: ${result?.state.name}');
+    // O131: an "invitation ended" signal came while this check was running.
+    if (_checkAgain) {
+      _checkAgain = false;
+      if (mounted) unawaited(Future<void>(() => _checkConnection()));
+    }
     if (!mounted || result == null) return;
     // Non-nullable copy: safe to use inside the setState closure below.
     final EmployeeConnectionCheck check = result;
