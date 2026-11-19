@@ -51,6 +51,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             "127" to "telebirr",
             // O94 (owner 2026-11-10): the CBE SMS notification title is exactly "CBE"; 3 real samples.
             "cbe" to "cbe",
+            // O95 (owner 2026-11-20): the BOA (Bank of Abyssinia) SMS notification title is
+            // exactly "BOA"; 2 real samples. Premium bank: the plan is enforced on the server
+            // (firestore.rules bankAllowedForShop) — this phone always records the payment.
+            "boa" to "boa",
         )
 
         // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS
@@ -780,6 +784,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
     private fun providerRoute(providerHint: String): String = when {
         providerHint.startsWith("telebirr") -> "TELEBIRR"
         providerHint.startsWith("cbe") -> "CBE"
+        providerHint.startsWith("boa") -> "BOA"
         else -> "OTHER"
     }
 

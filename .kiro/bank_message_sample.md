@@ -24,7 +24,7 @@ Dear Abebaw Kebede Mekonnen You have received ETB 1,500.00 from account 1**5004 
 
 
 BOA (Bank of Abyssinia) — Premium bank (owner 2026-11-19/20)
-Not recorded yet: the SMS sender name exactly as the phone shows it (needed before any code).
+SMS sender name on the phone: BOA (owner 2026-11-20). The payer sees the same receipt number (owner 2026-11-20). The owner changed the links in these samples before sharing them.
 No date/time in the text. No payer account. The "Link your Fayda" line is temporary (owner): the bank may remove it. (In the real SMS that line ends with one space; removed here.)
 
 sample 1

@@ -113,6 +113,7 @@ object NativePaymentParser {
             when {
                 providerHint.startsWith("telebirr") -> parseTelebirr(text)
                 providerHint.startsWith("cbe") -> parseCbe(text)
+                providerHint.startsWith("boa") -> parseBoa(text)
                 else -> ParseResult(
                     status = ParseStatus.PROVIDER_UNSUPPORTED,
                     providerId = providerHint,
@@ -261,15 +262,22 @@ object NativePaymentParser {
 
     /**
      * O120/D4: incoming SMS of [providerHint] in one text, for the "one SMS" check on `when`.
-     * Only CBE needs it (Telebirr prints its own time) → 0. Failure → Int.MAX_VALUE (fail closed).
+     * Only banks that print no time need it (CBE, BOA); Telebirr prints its own time → 0.
+     * Failure → Int.MAX_VALUE (fail closed).
      */
     fun incomingCount(providerHint: String, text: String): Int {
-        if (!providerHint.startsWith("cbe")) return 0
+        val cbe = providerHint.startsWith("cbe")
+        val boa = providerHint.startsWith("boa")
+        if (!cbe && !boa) return 0
         return try {
             val normalized = INVISIBLE_MARKS.replace(text.replace("\r\n", "\n").replace("\r", "\n"), "")
-            CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+            if (cbe) {
+                CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+            } else {
+                BoaSms.incomingCount(normalized, getRegex("regex_boa_credited", BoaSms.CREDITED))
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "CBE_COUNT_FAILED error=${e.javaClass.simpleName}")
+            Log.w(TAG, "NO_TIME_BANK_COUNT_FAILED error=${e.javaClass.simpleName}")
             Int.MAX_VALUE
         }
     }
@@ -308,6 +316,51 @@ object NativePaymentParser {
             amountMinor = fields?.amountMinor,
             senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
             senderAccount = fields?.payerAccount.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            transactionId = fields?.receiptId.takeIf { parsed },
+            balanceMinor = fields?.balanceMinor.takeIf { parsed },
+            rawText = text,
+        )
+    }
+
+    // ─── BOA (O95, Premium bank) ──────────────────────────────────────────────
+
+    /**
+     * Same contract as CBE: amount, payer name and reference are mandatory (a BOA text
+     * without its complete Receipt link is never a payment). BOA prints no payer
+     * account/phone → senderAccount stays null, so the employee's check code is the last 2
+     * characters of the receipt number (PaymentMatcher.verificationCode). Balance is
+     * optional. No bank time: BOA prints none (BankEventTime, same path as CBE). The
+     * Feedback / "Link your Fayda" / help lines are never read.
+     */
+    private fun parseBoa(text: String): ParseResult {
+        val normalized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+
+        val fields = BoaSms.read(
+            normalized,
+            MAX_AMOUNT_ETB,
+            credited = getRegex("regex_boa_credited", BoaSms.CREDITED),
+            receipt = getRegex("regex_boa_receipt", BoaSms.RECEIPT),
+            balance = getRegex("regex_boa_balance", BoaSms.BALANCE),
+        )
+        val status = when {
+            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+            fields?.payerName == null -> ParseStatus.SENDER_MISSING
+            fields?.receiptId == null -> ParseStatus.MISSING_REFERENCE
+            else -> ParseStatus.PARSED
+        }
+        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ BOA not parsed status=${status.name}")
+        else Log.d(TAG, "PARSE_BOA_PARSED balancePresent=${fields?.balanceMinor != null}")
+
+        val parsed = status == ParseStatus.PARSED
+        return ParseResult(
+            status = status,
+            providerId = "boa",
+            amountMinor = fields?.amountMinor,
+            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            senderAccount = null,
             transactionId = fields?.receiptId.takeIf { parsed },
             balanceMinor = fields?.balanceMinor.takeIf { parsed },
             rawText = text,

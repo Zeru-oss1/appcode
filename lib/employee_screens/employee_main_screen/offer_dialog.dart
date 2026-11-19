@@ -1483,6 +1483,12 @@ class _LastFourDialogState extends State<_LastFourDialog> {
             ? (am
                   ? 'ደንበኛው የከፈለበትን ስልክ/አካውንት የመጨረሻ 4 ቁጥሮች ያስገቡ።'
                   : 'Enter the last 4 digits of the phone/account the customer paid from.')
+            : chosen.bank == 'boa'
+            // O95 (owner 2026-11-20): BOA shows no payer phone/account — say
+            // "receipt" clearly so an employee used to "last 4" is not confused.
+            ? (am
+                  ? 'አቢሲኒያ፦ ደንበኛው ያገኘውን የደረሰኝ ቁጥር (FT…) የመጨረሻ 2 ቁጥሮች ያስገቡ።'
+                  : 'Abyssinia: enter the last 2 characters of the receipt number (FT…) the customer got.')
             : (am
                   ? 'ደንበኛው በSMS ያገኘውን የክፍያ ቁጥር (Reference) የመጨረሻ 2 ፊደላት/ቁጥሮች ያስገቡ።'
                   : 'Enter the last 2 letters/digits of the reference in the customer\'s SMS.'),

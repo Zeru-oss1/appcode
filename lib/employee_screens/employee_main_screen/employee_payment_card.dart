@@ -29,6 +29,8 @@ class EmployeePaymentCard extends StatelessWidget {
       return 'TB';
     } else if (lower.contains('cbe') || lower.contains('ሲቢኢ')) {
       return 'CBE';
+    } else if (lower.contains('boa') || lower.contains('አቢሲኒያ')) {
+      return 'BOA'; // O95
     }
     return bankType.length > 3
         ? bankType.substring(0, 3).toUpperCase()

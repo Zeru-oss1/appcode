@@ -35,11 +35,13 @@ class Entitlements {
     'cbe',
   ];
 
+  // O95 (owner 2026-11-03, done 2026-11-20): Premium = 4 banks; Dashen dropped.
+  // The server checks the plan for 'awash' / 'boa' (firestore.rules
+  // bankAllowedForShop) — this list alone is not the protection.
   static const List<String> premiumBanks = <String>[
     'telebirr',
     'cbe',
     'awash',
-    'dashen',
     'boa',
   ];
 
@@ -68,7 +70,7 @@ class Entitlements {
     premiumExpiresAt: null,
   );
 
-  /// Active Premium tier template (D10=2, D18=50, retention=14, 5 banks, D21-D23=V2).
+  /// Active Premium tier template (D10=2, D18=50, retention=14, 4 banks, D21-D23=V2).
   factory Entitlements.premium({DateTime? expiresAt}) {
     return Entitlements(
       tier: 'premium',

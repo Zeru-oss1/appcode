@@ -49,8 +49,12 @@ void main() {
       expect(e.maxEmployees, 2);
       expect(e.dailyPaymentLimit, 50);
       expect(e.retentionDays, 14);
-      expect(e.allowedBanks.length, 5);
+      // O95: Premium = 4 banks (Dashen dropped by the owner 2026-11-03).
+      expect(e.allowedBanks.length, 4);
       expect(e.isBankAllowed('awash'), isTrue);
+      expect(e.isBankAllowed('boa'), isTrue);
+      expect(e.isBankAllowed('abyssinia'), isTrue);
+      expect(e.isBankAllowed('dashen'), isFalse);
       expect(e.canManualEntry, isFalse);
       expect(e.canExportData, isFalse);
       expect(e.reportsLevel, ReportsLevel.basic);
@@ -139,16 +143,23 @@ void main() {
       expect(PaymentRequest.fromFirestoreMap('req_bank', old)?.bank, '');
     });
 
-    test('O94: the owner phone captures Telebirr and CBE; request chips = allowed ∩ capturable', () {
-      expect(PaymentRequest.capturableBanks, const ['telebirr', 'cbe']);
-      // Free plan banks (from entitlements) both get a chip now.
+    test('O94 + O95: the owner phone captures Telebirr, CBE and BOA; request chips = allowed ∩ capturable', () {
+      expect(PaymentRequest.capturableBanks, const ['telebirr', 'cbe', 'boa']);
+      // Free plan: only its own two banks get a chip — never BOA.
       expect(
         Entitlements.freeBanks.where(PaymentRequest.capturableBanks.contains).toList(),
         const ['telebirr', 'cbe'],
       );
-      // Premium-only banks stay hidden until their parsers exist.
+      expect(Entitlements.free.allowedBanks.contains('boa'), isFalse);
+      expect(Entitlements.free.isBankAllowed('boa'), isFalse);
+      // Premium plan: BOA gets a chip too.
+      expect(
+        Entitlements.premiumBanks.where(PaymentRequest.capturableBanks.contains).toList(),
+        const ['telebirr', 'cbe', 'boa'],
+      );
+      // Awash stays hidden until its parser exists; Dashen is not a bank any more.
       expect(PaymentRequest.capturableBanks.contains('awash'), isFalse);
-      expect(PaymentRequest.capturableBanks.contains('boa'), isFalse);
+      expect(Entitlements.premiumBanks.contains('dashen'), isFalse);
     });
 
     test('Task 6 §3m: life comes from server extensions only (cap 15 min)', () {

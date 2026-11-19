@@ -2873,6 +2873,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     } else if (t.bankTag.toLowerCase().contains('cbe') ||
         t.bankTag.contains('ሲቢኢ')) {
       bank = Bank.cbe;
+    } else if (t.bankTag.toLowerCase().contains('boa') ||
+        t.bankTag.contains('አቢሲኒያ')) {
+      // O95: a BOA payment must not show as Telebirr in the detail sheet.
+      bank = Bank.boa;
     } else {
       bank = Bank.telebirr;
     }

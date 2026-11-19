@@ -252,7 +252,7 @@ object PaymentMatcher {
         "telebirr" -> "telebirr"
         "cbe", "cbe_birr" -> "cbe"
         "awash" -> "awash"
-        "dashen" -> "dashen"
+        // O95: Dashen was dropped from the plan (owner 2026-11-03) → no longer a bank id.
         "boa", "abyssinia" -> "boa"
         else -> null
     }

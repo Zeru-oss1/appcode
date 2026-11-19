@@ -747,7 +747,9 @@ class OwnerLocalLedgerService {
       'amountMinor': minor,
       'bank': provider.contains('telebirr')
           ? 'Telebirr'
-          : (provider.contains('cbe') ? 'CBE' : provider),
+          : (provider.contains('cbe')
+                ? 'CBE'
+                : (provider.contains('boa') ? 'BOA' : provider)), // O95
       'status': uiStatus,
       'ownerState': state.name,
       'personalIncome': personalIncome,
