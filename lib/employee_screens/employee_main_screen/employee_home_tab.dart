@@ -12,13 +12,11 @@ import '../../core/core/app_colors.dart';
 import '../../models/entitlements.dart';
 import '../../models/offer.dart';
 import '../../models/payment_request.dart';
-import '../../owner_screens/payment_premium_page.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/offer_service.dart';
-import '../../services/payment_limit_exceeded_sheet.dart';
 import '../../services/payment_request_service.dart';
 import '../history/transaction_model.dart';
 import '../history/transaction_detail_sheet.dart';
@@ -174,7 +172,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   int get _dailyLimit => _transactionService.currentLimit;
-  bool get _isPremium => _transactionService.isPremium;
 
   void _showEntitlementsUnavailable() {
     if (!mounted) return;
@@ -213,7 +210,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     super.initState();
     _transactionService.bindScope(FirebaseAuth.instance.currentUser?.uid ?? '');
     // Bind the accepted employee invitation; never initialize a cached scope.
-    unawaited(_transactionService.prepareEntitlements());
+    // O125 review 4: then start the one counter listener (read on change only).
+    _transactionService.sharedTodayRevision.addListener(_onSharedTodayChanged);
+    unawaited(_startSharedToday());
     WidgetsBinding.instance.addObserver(this);
     unawaited(_anchorClock());
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
@@ -264,6 +263,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final away = wall > _awayWatch.elapsed ? wall : _awayWatch.elapsed;
       _awayWatch.stop();
       _awaySince = null;
+      // O125 review 4 (owner): coming back reads nothing — the listener
+      // brings the number only when it changed. This only starts it again
+      // if it is not attached (failed earlier; no-op otherwise).
+      if (away >= _resumeRefreshAfter) unawaited(_startSharedToday());
       unawaited(_resumeClock(generation, away));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -437,6 +440,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _offerService.onChanged = null;
     _offerService.stop();
     _offerService.dispose();
+    _transactionService.sharedTodayRevision.removeListener(
+      _onSharedTodayChanged,
+    );
+    _transactionService.stopSharedTodayListening(_counterOwner, notify: false);
     _countSub?.cancel();
     _connectivitySub?.cancel();
     _premiumSub?.cancel();
@@ -2035,21 +2042,127 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   Future<void> _onRefresh() async {
     widget.onConnectionCheck?.call();
     await _restorePendingRequests();
+    // O125 review 4 (owner): the pull reads no counter — it comes by itself
+    // when it changes. Only a listener that failed earlier is started again.
+    unawaited(_startSharedToday());
     if (mounted) setState(() {});
   }
 
   // ══════════════════════════════════════════════════════════════
-  // Premium upgrade helper — ከ sheet ውስጥ ጠርቶ ፔጅ ይከፍታል
+  // O125: today's shared payments — one listener, read on change only
   // ══════════════════════════════════════════════════════════════
-  void _openPremiumFlow() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PaymentPremiumPage(
-          isAmharic: widget.isAmharic,
-          onFinished: () => Navigator.of(context).pop(),
+  // Review 4 (owner 2026-11-18): no read on open / return / pull / «ላክ».
+  // The service keeps ONE document listener for this user + shop; asking
+  // again while it is attached does nothing. This Home is its owner.
+  final Object _counterOwner = Object();
+
+  Future<void> _startSharedToday() async {
+    try {
+      final bool ready = await _transactionService.prepareEntitlements();
+      if (!mounted) return;
+      if (!ready) {
+        // No shop bound (removed, signed out, plan not loaded): no listener.
+        _transactionService.stopSharedTodayListening(_counterOwner);
+        return;
+      }
+      _transactionService.startSharedTodayListening(_counterOwner);
+    } catch (e) {
+      debugPrint('[EmployeeHomeTab] daily counter start failed: ${e.runtimeType}');
+    }
+  }
+
+  void _onSharedTodayChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// O125 review 2 (GPT-6.1): the counter's day is judged on the
+  /// server-anchored clock only (never the phone's own date); null = no
+  /// server time yet → the count is unknown (no banner, no block).
+  DateTime? _counterNow() => _clock.hasServerTime ? _clock.now() : null;
+
+  /// Owner 2026-11-17: no Premium button or page on the employee phone.
+  /// Owner 2026-11-18: full = title, «ዛሬ N/limit», then the two ways out
+  /// (wait until tomorrow · ask the owner to move to Premium — the second
+  /// only for a free shop). Full = blocks; warning = info.
+  Future<void> _showDailyLimitSheet({
+    required int used,
+    required int limit,
+    required bool full,
+  }) {
+    final am = widget.isAmharic;
+    final int remaining = (limit - used).clamp(0, limit);
+    final String title = full
+        ? (am ? 'የዛሬው ገደብ ሞልቷል' : "Today's limit is full")
+        : (am ? 'የዛሬው ገደብ ሊሞላ ነው' : "Today's limit is almost used up");
+    final String body = full
+        ? employeeDailyLimitFullBody(
+            isAmharic: am,
+            isPremium: _transactionService.isPremium,
+          )
+        : (am
+              ? '$remaining ክፍያ ብቻ ይቀራል።'
+              : 'Only $remaining payments are left.');
+    final Color accent = full ? AppColors.error : const Color(0xFFF59E0B);
+    // O125 review 3 (owner): while this sheet is up the «ክፍያ መጣ» window
+    // cannot open (_maybeAutoOpenOffer); when it closes, try at once.
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  full ? Icons.block_rounded : Icons.warning_amber_rounded,
+                  color: accent,
+                  size: 24,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.black,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              am ? 'ዛሬ $used/$limit' : 'Today $used/$limit',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: accent),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              body,
+              style: const TextStyle(fontSize: 14, height: 1.4, color: AppColors.black),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text(am ? 'እሺ' : 'OK'),
+              ),
+            ),
+          ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      if (mounted) _scheduleAutoOpen();
+    });
   }
 
   // ══════════════════════════════════════════════════════════════
@@ -2318,33 +2431,32 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       if (!await _prepareEntitlements()) return;
       if (!mounted) return;
-      // ── Hard block — limit ሙሉ ────────────────────────────────
-      final usedCount = _transactionService.usedCount;
+      // ── O125: today's shared payments ──
+      // Review 4 (owner 2026-11-18): «ላክ» reads nothing and waits for
+      // nothing — the listener already holds the server's last number.
+      // Unknown (no server answer yet, refused) = no block: the server still
+      // refuses an offer over the limit (firestore.rules countsThisOffer).
+      // "Full" from the kept number is safe: the count only goes up within a
+      // day, and the day is judged here on trusted time.
+      _transactionService.startSharedTodayListening(_counterOwner);
+      final int? usedCount = _transactionService.sharedTodayOn(_counterNow());
       final limitCount = _dailyLimit;
-      if (usedCount >= limitCount) {
-        showPaymentLimitExceededSheet(
-          context: context,
-          isAmharic: widget.isAmharic,
-          usedCount: usedCount,
-          limitCount: limitCount,
-          isPremium: _isPremium,
-          onSeePlans: _openPremiumFlow,
-          isHardBlock: true,
+      final limitState = employeeDailyLimitState(
+        used: usedCount,
+        limit: limitCount,
+      );
+      // ── Hard block — limit ሙሉ ────────────────────────────────
+      if (usedCount != null && limitState == EmployeeDailyLimitState.full) {
+        unawaited(
+          _showDailyLimitSheet(used: usedCount, limit: limitCount, full: true),
         );
         return;
       }
 
       // ── Soft warning — ከ 3 ቀሪ ሲቀር አስጠንቅቃ (ክፍያ ግን ይሄዳል) ──
-      final remainingSlots = limitCount - usedCount;
-      if (remainingSlots <= 3) {
-        showPaymentLimitExceededSheet(
-          context: context,
-          isAmharic: widget.isAmharic,
-          usedCount: usedCount,
-          limitCount: limitCount,
-          isPremium: _isPremium,
-          onSeePlans: _openPremiumFlow,
-          isHardBlock: false,
+      if (usedCount != null && limitState == EmployeeDailyLimitState.warning) {
+        unawaited(
+          _showDailyLimitSheet(used: usedCount, limit: limitCount, full: false),
         );
         // Soft warning ላይ ክፍያ ይቀጥላል — return የለም
       }
@@ -2784,11 +2896,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   // ── Limit banner — ከ PaymentInputSection በላይ ──────────────────
   Widget _buildLimitBanner() {
-    final used = _transactionService.usedCount;
+    // O125: unknown (not read yet / no internet) = no banner, never a fake 0.
+    final int? used = _transactionService.sharedTodayOn(_counterNow());
+    if (used == null) return const SizedBox.shrink();
     final limit = _dailyLimit;
     final remaining = (limit - used).clamp(0, limit);
-    final isReached = used >= limit;
-    final isWarning = !isReached && remaining <= 3;
+    final limitState = employeeDailyLimitState(used: used, limit: limit);
+    final isReached = limitState == EmployeeDailyLimitState.full;
+    final isWarning = limitState == EmployeeDailyLimitState.warning;
 
     // Limit ሩቅ ከሆነ banner አያሳይ
     if (!isReached && !isWarning) return const SizedBox.shrink();
@@ -2809,15 +2924,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: GestureDetector(
-        onTap: () => showPaymentLimitExceededSheet(
-          context: context,
-          isAmharic: widget.isAmharic,
-          usedCount: used,
-          limitCount: limit,
-          isPremium: _isPremium,
-          onSeePlans: _openPremiumFlow,
-          isHardBlock: isReached,
-        ),
+        onTap: () =>
+            _showDailyLimitSheet(used: used, limit: limit, full: isReached),
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
@@ -2834,11 +2942,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                 child: Text(
                   isReached
                       ? (widget.isAmharic
-                            ? 'የቀን ታሪክዎ ሞልቷል ($used/$limit) — ተጨማሪ ቀናት ለማግኘት ያሳድጉ'
-                            : 'Storage full ($used/$limit) — upgrade for more capacity')
+                            ? 'የዛሬውን ገደብ ጨርሰዋል ($used/$limit) — እባክዎ ባለቤቱን ያነጋግሩ'
+                            : "Today's limit is used up ($used/$limit) — please contact the owner")
                       : (widget.isAmharic
-                            ? '$remaining ክፍያ ብቻ ይቀራል ($used/$limit) — ተጨማሪ ለማግኘት ያሳድጉ'
-                            : '$remaining payments left ($used/$limit) — upgrade for more'),
+                            ? 'ዛሬ $remaining ክፍያ ብቻ ይቀራል ($used/$limit)'
+                            : '$remaining payments left today ($used/$limit)'),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,

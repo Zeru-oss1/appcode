@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/entitlements.dart';
@@ -7,6 +8,53 @@ import '../services/entitlements_service.dart';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
 import '../services/payment_limit_service.dart';
+import '../owner_screens/today_payments_page.dart'
+    show counterListenerMayStart, sharedTodayFromCounter;
+
+/// O125: what the employee Home shows for today's shared payments.
+enum EmployeeDailyLimitState { none, warning, full }
+
+/// O125: [used] null = not known → [EmployeeDailyLimitState.none] (no banner,
+/// no block; the server still enforces the limit). Warning when at most
+/// [warnWhenLeft] are left; full when [used] reached [limit].
+EmployeeDailyLimitState employeeDailyLimitState({
+  required int? used,
+  required int limit,
+  int warnWhenLeft = 3,
+}) {
+  if (used == null || limit <= 0) return EmployeeDailyLimitState.none;
+  if (used >= limit) return EmployeeDailyLimitState.full;
+  if (limit - used <= warnWhenLeft) return EmployeeDailyLimitState.warning;
+  return EmployeeDailyLimitState.none;
+}
+
+// ─── O125 review 4 (owner 2026-11-18): the counter is read only when it
+// changes — one document listener, no read on «ላክ», return or pull. ───
+
+/// What the employee reads when today's limit is full: wait until
+/// tomorrow, or (free shop only) ask the owner to move to Premium. Text
+/// only — no Premium button or page on the employee phone.
+String employeeDailyLimitFullBody({
+  required bool isAmharic,
+  required bool isPremium,
+}) {
+  if (isPremium) {
+    return isAmharic
+        ? 'ገደብዎን ጨርሰዋል። እባክዎ እስከ ነገ ይጠብቁ።'
+        : 'You have used up your limit. Please wait until tomorrow.';
+  }
+  return isAmharic
+      ? 'ገደብዎን ጨርሰዋል። እባክዎ እስከ ነገ ይጠብቁ፤ አለበለዚያም የንግዱን ባለቤት ወደ ፕሪሚየም እንዲያሳድግ ያነጋግሩ።'
+      : 'You have used up your limit. Please wait until tomorrow, or ask '
+            'the business owner to upgrade to Premium.';
+}
+
+/// O125 review 2 (GPT-6.1): the counter's UTC day number, the same as
+/// firestore.rules utcDay() — only from TRUSTED time (the employee Home's
+/// server-anchored clock). null = time not trusted yet → the count is
+/// unknown (no banner, no block), never yesterday's number.
+int? counterUtcDay(DateTime? serverNow) =>
+    serverNow == null ? null : serverNow.millisecondsSinceEpoch ~/ 86400000;
 
 /// ─────────────────────────────────────────────────────────────────
 /// SharedTransactionService
@@ -93,6 +141,234 @@ class SharedTransactionService {
   bool get isLimitWarning {
     final remaining = remainingSlots;
     return !isLimitReached && remaining <= 3;
+  }
+
+  // ─── O125: today's shared payments (employee Home "N / limit") ───
+  // The same document the owner Home shows (Task 4 B):
+  // businesses/{shop}/dailyCounters/offers, written by the owner phone in the
+  // same commit as each offer, so a publish that failed (no internet, refused)
+  // never counted.
+  // Review 4 (owner 2026-11-18): ONE document listener instead of reads on
+  // open / return / pull / «ላክ». The server sends the document once when the
+  // listener starts and again only when the number really changes, so
+  // "nothing new" costs no read and «ላክ» never waits for the network.
+  // Only a SERVER snapshot is used (a cached copy is ignored); null = not
+  // known (no server answer yet, refused, bad data, time not trusted):
+  // nothing blocks — the server still refuses an offer over the limit.
+  // The count only goes up within a UTC day (firestore.rules
+  // countsThisOffer), so a kept "full" stays true until the day changes,
+  // and the day is judged on trusted time each time the number is asked.
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sharedTodaySub;
+  String _sharedTodaySubScope = '';
+  // The Home that asked for the listener: only it may stop it (a Home being
+  // disposed late must not stop the listener of the Home that replaced it).
+  Object? _sharedTodayOwner;
+  // Last SERVER snapshot for [_sharedTodayScope] (user + shop).
+  bool _sharedTodayKnown = false;
+  bool _sharedTodayExists = false;
+  Object? _sharedTodayDocDay;
+  Object? _sharedTodayDocCount;
+  String _sharedTodayScope = '';
+  // Last listener failure for this user + shop: not started again at once
+  // (a refused listen is a billed read too).
+  String _sharedTodayFailScope = '';
+  final Stopwatch _sharedTodayFailWatch = Stopwatch();
+  DateTime? _sharedTodayFailWall;
+
+  /// Bumped when the known count changes (or becomes unknown): the Home
+  /// repaints its banner.
+  final ValueNotifier<int> sharedTodayRevision = ValueNotifier<int>(0);
+
+  String get _sharedTodayCurrentScope =>
+      '${AppSession.authUid}|${AppSession.scopeGeneration}|'
+      '${AppSession.businessId.trim()}';
+
+  // Both clocks, the larger wins (the stopwatch skips deep sleep, the wall
+  // clock may jump): unsure = older = one more try.
+  Duration? _sharedTodayFailAge(String scope) {
+    final DateTime? wall = _sharedTodayFailWall;
+    if (wall == null || _sharedTodayFailScope != scope) return null;
+    final Duration wallAge = DateTime.now().difference(wall).abs();
+    final Duration watchAge = _sharedTodayFailWatch.elapsed;
+    return wallAge > watchAge ? wallAge : watchAge;
+  }
+
+  /// Today's count from the last server snapshot for this user + shop;
+  /// null = not known. [serverNow] = the Home's server-anchored time (null =
+  /// not trusted → unknown, never the phone's own date). A document of an
+  /// older day counts as 0 (nothing shared yet today) without a new read.
+  int? sharedTodayOn(DateTime? serverNow) {
+    final int? day = counterUtcDay(serverNow);
+    if (day == null ||
+        !_sharedTodayKnown ||
+        _sharedTodayScope != _sharedTodayCurrentScope) {
+      return null;
+    }
+    return sharedTodayFromCounter(
+      exists: _sharedTodayExists,
+      data: <String, dynamic>{
+        'day': _sharedTodayDocDay,
+        'count': _sharedTodayDocCount,
+      },
+      utcDay: day,
+    );
+  }
+
+  void _forgetSharedToday({bool notify = true}) {
+    final bool had = _sharedTodayKnown;
+    _sharedTodayKnown = false;
+    _sharedTodayExists = false;
+    _sharedTodayDocDay = null;
+    _sharedTodayDocCount = null;
+    _sharedTodayScope = '';
+    if (had && notify) sharedTodayRevision.value++;
+  }
+
+  void _cancelSharedTodaySub() {
+    final sub = _sharedTodaySub;
+    _sharedTodaySub = null;
+    _sharedTodaySubScope = '';
+    if (sub == null) return;
+    debugPrint('[SharedTransactionService] O125 counter listen: stopped');
+    unawaited(
+      sub.cancel().catchError((Object e) {
+        debugPrint(
+          '[SharedTransactionService] counter listener cancel failed: ${e.runtimeType}',
+        );
+      }),
+    );
+  }
+
+  /// Starts the one counter listener for this user + shop. Safe to call
+  /// again and again (open, return to the app, pull, «ላክ»): while it is
+  /// attached nothing happens and nothing is read. After a failure it is
+  /// tried again only [counterListenerMayStart]'s gap later. Call after
+  /// [prepareEntitlements] returned true (the employee's shop is bound).
+  void startSharedTodayListening(Object owner) {
+    try {
+      _sharedTodayOwner = owner;
+      final String? uid = FirebaseAuth.instance.currentUser?.uid;
+      final String businessId = AppSession.businessId.trim();
+      if (uid == null ||
+          uid != AppSession.authUid ||
+          AppSession.role != 'employee' ||
+          businessId.isEmpty) {
+        _cancelSharedTodaySub();
+        _forgetSharedToday();
+        return;
+      }
+      final String scope = _sharedTodayCurrentScope;
+      final bool listening =
+          _sharedTodaySub != null && _sharedTodaySubScope == scope;
+      if (!counterListenerMayStart(
+        listening: listening,
+        sinceFailure: _sharedTodayFailAge(scope),
+      )) {
+        return;
+      }
+      // A listener of another user / shop (if any) ends here.
+      _cancelSharedTodaySub();
+      if (_sharedTodayScope != scope) _forgetSharedToday();
+      // Phone test aid (no ids, no numbers).
+      debugPrint('[SharedTransactionService] O125 counter listen: started');
+      _sharedTodaySubScope = scope;
+      _sharedTodaySub = FirebaseFirestore.instance
+          .collection('businesses')
+          .doc(businessId)
+          .collection('dailyCounters')
+          .doc('offers')
+          .snapshots(includeMetadataChanges: true)
+          .listen(
+            (snap) => _onSharedTodaySnapshot(scope, uid, snap),
+            onError: (Object e) => _onSharedTodayError(scope, e),
+          );
+    } catch (e) {
+      debugPrint(
+        '[SharedTransactionService] counter listener start failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  /// Stops the listener when [owner] is the Home that last asked for it.
+  /// The number is forgotten (unknown = no banner, no block). [notify]
+  /// false from dispose(): no screen may be told to repaint while the
+  /// widget tree is being torn down.
+  void stopSharedTodayListening(Object owner, {bool notify = true}) {
+    if (!identical(_sharedTodayOwner, owner)) return;
+    _sharedTodayOwner = null;
+    _cancelSharedTodaySub();
+    _forgetSharedToday(notify: notify);
+  }
+
+  void _onSharedTodaySnapshot(
+    String scope,
+    String uid,
+    DocumentSnapshot<Map<String, dynamic>> snap,
+  ) {
+    try {
+      // A late event of a listener that was already replaced or stopped.
+      if (scope != _sharedTodaySubScope) return;
+      // Signed out / another shop meanwhile: this number belongs to nobody.
+      if (scope != _sharedTodayCurrentScope ||
+          uid != FirebaseAuth.instance.currentUser?.uid) {
+        _cancelSharedTodaySub();
+        _forgetSharedToday();
+        return;
+      }
+      // A cached copy (app just opened, internet gone) is not a server
+      // answer: the last server number stays, the next server one replaces it.
+      if (snap.metadata.isFromCache) return;
+      final Map<String, dynamic>? data = snap.data();
+      final Object? day = data?['day'];
+      final Object? count = data?['count'];
+      // The same server answer again (internet came back, nothing new).
+      if (_sharedTodayKnown &&
+          _sharedTodayScope == scope &&
+          _sharedTodayExists == snap.exists &&
+          _sharedTodayDocDay == day &&
+          _sharedTodayDocCount == count) {
+        return;
+      }
+      _sharedTodayKnown = true;
+      _sharedTodayExists = snap.exists;
+      _sharedTodayDocDay = day;
+      _sharedTodayDocCount = count;
+      _sharedTodayScope = scope;
+      final bool readable =
+          !snap.exists || (day is int && count is int && count >= 0);
+      // Phone test aid (no ids, no numbers): one line per server change.
+      debugPrint(
+        '[SharedTransactionService] O125 counter update: '
+        '${readable ? 'ok' : 'unknown'}',
+      );
+      sharedTodayRevision.value++;
+    } catch (e) {
+      debugPrint(
+        '[SharedTransactionService] counter snapshot failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  // Firestore ends a listener on an error (refused, rules older than this
+  // app, quota). Unknown = no block; tried again later, never in a loop.
+  void _onSharedTodayError(String scope, Object e) {
+    try {
+      if (scope != _sharedTodaySubScope) return;
+      debugPrint(
+        '[SharedTransactionService] O125 counter listen: failed (${e.runtimeType})',
+      );
+      _cancelSharedTodaySub();
+      _sharedTodayFailScope = scope;
+      _sharedTodayFailWall = DateTime.now();
+      _sharedTodayFailWatch
+        ..reset()
+        ..start();
+      _forgetSharedToday();
+    } catch (err) {
+      debugPrint(
+        '[SharedTransactionService] counter error handling failed: ${err.runtimeType}',
+      );
+    }
   }
 
   // ─── Streams ───────────────────────────────────────────────────
