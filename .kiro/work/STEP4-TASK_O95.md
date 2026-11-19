@@ -29,7 +29,7 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 
 ### 🆕 አዲስ ተፈጠረ
 - `android/app/src/main/kotlin/com/example/paybirr/BoaSms.kt` — የBOA SMS ንባብ (pure JVM)
-- `android/app/src/test/kotlin/com/example/paybirr/BoaSmsTest.kt` — 17 ፈተናዎች (2ቱ እውነተኛ ናሙናዎች + አደጋ ጉዳዮች)
+- `android/app/src/test/kotlin/com/example/paybirr/BoaSmsTest.kt` — 20 ፈተናዎች (2ቱ እውነተኛ ናሙናዎች + አደጋ ጉዳዮች)
 - `.kiro/work/STEP4-TASK_O95.md` — ይህ ፋይል
 
 ### ✏️ ተቀየረ
@@ -41,9 +41,9 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 - `lib/models/entitlements.dart` — `premiumBanks`፦ `dashen` ወጣ (4 ባንክ፣ `:41`)
 - `lib/employee_screens/employee_main_screen/offer_dialog.dart` — የBOA የኮድ መመሪያ ጽሁፍ (`:1486`)
 - `lib/employee_screens/shared_transaction_service.dart` · `employee_home_tab.dart` · `employee_payment_card.dart` — BOA ክፍያ በታሪክ/ካርድ ላይ «Telebirr» ተብሎ እንዳይታይ
-- `lib/services/owner_local_ledger_service.dart` — በባለቤቱ ዝርዝር «BOA» (በ`boa` ፈንታ)
+- `lib/services/owner_local_ledger_service.dart` — በባለቤቱ ዝርዝር «Abyssinia» (በ`boa` ፈንታ፤ የባለቤቱ የባንክ ማጣሪያ የሚጠቀመው ያው ቁልፍ)
 - `test/task2_models_and_entitlements_test.dart` — የchip/የባንክ ዝርዝር ፈተናዎች
-- `test/firestore_payment_requests/payment-requests-rules.test.cjs` (+4 ፈተና፣ 1 ተስተካከለ) · `offers-rules.test.cjs` (+2) · `test/firestore_entitlements/entitlements-rules.test.cjs` (+3, `O128`)
+- `test/firestore_payment_requests/payment-requests-rules.test.cjs` (+6 ፈተና፣ 1 ተስተካከለ) · `offers-rules.test.cjs` (+3) · `test/firestore_entitlements/entitlements-rules.test.cjs` (+3, `O128`)
 - `.kiro/bank_message_sample.md` (2 ናሙና + ላኪ ስም) · `SIDE_TASKS.md` · `PROGRESS.md` · `GLOSSARY.md`
 
 ### 🗑️ ተሰረዘ
@@ -55,9 +55,9 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 ## 4. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
 
 - ✅ `git diff --check` · `node --check` (3ቱ rules ፈተና ፋይሎች) · `dart format -o none` (parse ብቻ፣ የተነኩ Dart ፋይሎች)
-- ✅ የ`BoaSms` regex አመክንዮ በ23 ጉዳዮች በተለየ ስክሪፕት (ከrepo ውጭ፣ ተመሳሳይ patterns) ተፈትሿል፦ ሁሉም እንደተጠበቀው። ⚠️ ይህ Kotlin አይደለም።
-- 📋 **Kotlin አልተቀናበረም** (`kotlinc`/Gradle አይሮጡም)፤ `BoaSmsTest` (17) አልተሮጠም
-- 📋 Firestore emulator አልተሮጠም (rules ፈተናዎች 9 አዲስ/የተስተካከሉ)
+- ✅ የ`BoaSms` regex አመክንዮ (ከግምገማው እርማቶች በኋላ) በ37 ጉዳዮች በተለየ ስክሪፕት (ከrepo ውጭ፣ ተመሳሳይ patterns) ተፈትሿል፦ ሁሉም እንደተጠበቀው። ⚠️ ይህ Kotlin አይደለም።
+- 📋 **Kotlin አልተቀናበረም** (`kotlinc`/Gradle አይሮጡም)፤ `BoaSmsTest` (20) አልተሮጠም
+- 📋 Firestore emulator አልተሮጠም (rules ፈተናዎች፦ `O95:` 9 + `O128:` 3 አዲስ፣ 1 የተስተካከለ)
 - 📋 `flutter analyze` / `flutter test` አልተሮጡም (ባለቤቱ፦ «analyze አታካሂድ»)
 - 📋 ስልክ ላይ አልተሞከረም
 
@@ -65,6 +65,7 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 
 - ቋሚ የፕላን ቁጥር (20/50/7/14/1/2) አልተጻፈም። የባንክ ዝርዝሮች፦ app → `Entitlements.freeBanks/premiumBanks`፤ rules → `bankAllowedForShop` (ያው ዝርዝር)።
 - **3 ግድግዳ፦** (1) app፦ የ«አቢሲኒያ» chip = የሱቁ `allowedBanks` ∩ `capturableBanks` (ነፃ ሱቅ አያየውም)። (2) **ሰርቨር፦** ሰራተኛው `boa` ጥያቄ ሲፈጥር (`firestore.rules:878`)። (3) **ሰርቨር፦** የባለቤቱ ስልክ `boa` ክፍያ ሲያጋራ (`:1115`)። 2 እና 3 ከapp ውጭ ስለሆኑ mod አያልፋቸውም።
+- **Premium ማለት app ራሱ የሚያሳየው ነው፦** tier `premium` + `premiumExpiresAt` መስኩ **አለ** (`null` = ማብቂያ የለውም፣ ወይም ወደፊት ያለ ሰዓት)። መስኩ ከሌለ ወይም ከተበላሸ = ነፃ (እንደ `EntitlementsService`)።
 - Premium ጊዜው ካለፈ → ቀጣዩ `boa` ጥያቄ ይከለከላል (እንደ ነፃ)፤ `O128` ስለተዘጋ ባለቤቱ ቀኑን ራሱ ማራዘም አይችልም።
 - ነፃ ባንኮች (Telebirr፣ CBE) ላይ ተጨማሪ የrules ንባብ የለም (`||` አጭር መንገድ)፤ ለPremium ባንክ የሱቁ ሰነድ በዚያው ግምገማ ውስጥ ቀድሞም ይነበባል (`isActiveEmployee` / `offerDailyLimit`)።
 - ⚠️ (1ሀ፣ የባለቤቱ ውሳኔ) ነፃ ሱቅ ላይ ስልኩ BOA ክፍያን በራሱ ዝርዝር ይመዘግባል («ጥያቄ የሌለው»)፤ ለሰራተኛ አይጋራም።
@@ -73,7 +74,7 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 
 - `parseBoa` በ`NativePaymentParser.parse` try/catch ውስጥ ነው (→ `PARSE_FAILED`)፤ `incomingCount` የራሱ try/catch + log አለው (→ fail closed)። ባዶ catch የለም።
 - **ገንዘብ፦** መጠኑ በ`MoneyText.toMinor` (integer minor units፣ `Double` የለም)። 3 አስርዮሽ ወይም ከጣሪያ በላይ → መጠን የለም → ክፍያ አይደለም።
-- **አይደገም (Rule 7)፦** መለያው የደረሰኝ ቁጥሩ ነው። የተቆረጠ ሊንክ በፍጹም አጭር ቁጥር ሆኖ አይወሰድም (`BoaSms.receiptId`)፤ የ`Feedback` ሊንክ ቁጥር (`CFT…`) አይወሰድም።
+- **አይደገም (Rule 7)፦** መለያው የደረሰኝ ቁጥሩ ነው። የሚወሰደው የእውነተኛ ናሙናዎቹ **ሙሉ ቅርጽ** ብቻ ነው (`FT` + 5 አሃዝ + 5 ፊደል/አሃዝ + 5 አሃዝ)፤ የተቆረጠ ወይም የተሰበረ ሊንክ አጭር ቁጥር ሆኖ አይወሰድም፤ አንድ ክፍያ የቀጣዩን ክፍያ ደረሰኝ አይወስድም (`BoaSms.read`)፤ የ`Feedback` ሊንክ ቁጥር (`CFT…`) አይወሰድም።
 - **አይጠፋ (Rule 6)፦** ደረሰኝ ሊንክ የሌለው የBOA ገቢ ጽሁፍ እንደ CBE «ያልታወቀ» ረድፍ ሆኖ በስልኩ ይቀመጣል (ገቢ አይቆጠርም)።
 - **ሰዓት፦** BOA ሰዓት አይጽፍም → የCBE መንገድ (`BankEventTime.bankPrintsTime("boa") == false` → `noBankTimeArrival`)፦ የSMS app ሰዓት፣ ካልታመነ → ግምገማ፣ matching አይገባም። አልተቀየረም።
 - **የግል መረጃ፦** አዲስ log መስመሮች ይዘት/ስም/ቁጥር የላቸውም (`PARSE_BOA_PARSED balancePresent=…`)። ጥሬ SMS ከስልኩ አይወጣም።
@@ -85,11 +86,11 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 
 | ሁኔታ | አደጋ | መከላከያ | ማረጋገጫ |
 |---|---|---|---|
-| mod APK፣ ነፃ ሱቅ፣ `bank:'boa'` | Premium በነፃ | rules `bankAllowedForShop` በጥያቄም በofferም | rules ፈተና `O95: a free shop is refused…` (2) |
+| mod APK፣ ነፃ ሱቅ፣ `bank:'boa'` | Premium በነፃ | rules `bankAllowedForShop` በጥያቄም በofferም | rules ፈተና `O95: a free shop is refused…` · `O95: a free shop cannot share…` · `O95: the bank of a request can never be changed…` |
 | Premium ጊዜው አልፏል | BOA መቀጠል | `exp > request.time` | `O95: expired or malformed Premium…` |
 | ባለቤቱ የማብቂያ ቀኑን ራሱ መቀየር | Premium ማራዘም | `O128` የተከለከሉ መስኮች | `O128:` (3 ፈተና) |
 | ባንኩ `Fayda`/`Feedback`/help መስመር ቢያወጣ | app መቆም | እነዚያ መስመሮች አይነበቡም | `withoutTheFaydaLine…` · `…ReceiptIsTheLastThing` |
-| notification ጽሁፉ ቢቆረጥ | አጭር ቁጥር → 2 ጊዜ መቁጠር · የተቆረጠ ስም | `receiptId` ሙሉ ሊንክ ብቻ · የተቆረጠ ስም = ስም የለም | `aCutReceiptLinkIsNotAReference` · `aPreviewCutInsideTheName…` |
+| notification ጽሁፉ ቢቆረጥ | አጭር ቁጥር → 2 ጊዜ መቁጠር · የተቆረጠ ስም | `receiptId` ሙሉ ሊንክ ብቻ · የተቆረጠ ስም = ስም የለም | `aCutOrWrappedReceiptLinkIsNotAReference` · `aCreditNeverTakesTheNextPaymentsReceipt` · `aPreviewCutInsideTheName…` |
 | ወጪ (debit) / OTP SMS | እንደ ገቢ መቁጠር | «was credited with» ግዴታ | `aDebitOrAnotherBoaTextIsNeverIncome` |
 | 2 SMS በአንድ notification | የተሳሳተ ሰዓት | `incomingCount` (እንደ CBE) | `twoCreditSmsInOneTextAreCountedAsTwo` |
 | ዳታ OFF / 2G | ጥያቄ/offer አለመድረስ | ነባር መንገድ (ያልተለወጠ)፦ ክፍያው በSQLite ይቀራል፣ ይደገማል | የስልክ ደረጃ 9 |
@@ -108,23 +109,25 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 ## 8. 🐛 የተገኘ ግን ያልተነካ
 
 - ንግድ (business) ሰነድ **ሲፈጠር** `premiumExpiresAt`/`premiumPlan` ማስቀመጥ አልተከለከለም (`firestore.rules` create)። ቀዳዳ አይደለም (`subscriptionTier` ሲፈጠር ተከልክሏል → ሁሌም free)፤ ለንጽህና ብቻ።
+- **`O132` (ሁሉም ባንኮች፣ ከBOA በፊትም የነበረ)፦** አንድ notification ሁለት SMS በአንድ ረጅም ጽሁፍ (BigText) አጣምሮ ካሳየ፣ የሚነበበው የመጀመሪያው ክፍያ ብቻ ነው (`extractSegments` አጫጭሮቹን «ቅጂ» ብሎ ይጥላል፣ እያንዳንዱ ማንበቢያ የመጀመሪያውን ገቢ ብቻ ይወስዳል)። ተመዝግቧል፣ አልተነካም።
+- **`O133` (ከBOA በፊትም የነበረ)፦** tier `premium` ሆኖ `premiumExpiresAt` መስክ ከሌለ፣ app ሱቁን ነፃ ያሳያል (20/1)፣ ሰርቨሩ ግን በ`offerDailyLimit`/`maxEmployeesOf` Premium ይቆጥረዋል (50/2)። ተመዝግቧል፣ አልተነካም (የBOA በር ከapp ጋር እንዲስማማ ተደርጓል)።
 - (1ሀ ውጤት) ነፃ ሱቅ BOA SMS ሲደርሰው matcher-ው እንደማንኛውም ክፍያ አንድ ጊዜ ጥያቄዎችን ይፈልጋል (ጥቂት Firestore ንባብ፣ ውጤት «ጥያቄ የለም»)።
 
 ## 9. ➡️ ቀጣዩ ስራ — 🧪 የባለቤቱ ፈተና
 
 **ቅደም ተከተል፦** rules ፈተና → Kotlin ፈተና → rules ማሰራጨት → የባለቤት APK → የሰራተኛ APK።
 
-1. **rules ፈተና (emulator)፦** `test/firestore_payment_requests` እና `test/firestore_entitlements` ውስጥ `npm test` → ስማቸው `O95:` (6) እና `O128:` (3) የሚጀምሩ ሁሉም ✔፤ የቀድሞ ውድቀቶች ዝርዝር ከ`main` ጋር አንድ አይነት።
-2. **Kotlin ፈተና፦** `BoaSmsTest` (17) ✔ + ነባሮቹ (`CbeSmsTest`፣ `PaymentMatcherTest`…) እንደበፊቱ።
+1. **rules ፈተና (emulator)፦** `test/firestore_payment_requests` እና `test/firestore_entitlements` ውስጥ `npm test` → ስማቸው `O95:` (9) እና `O128:` (3) የሚጀምሩ ሁሉም ✔፤ የቀድሞ ውድቀቶች ዝርዝር ከ`main` ጋር አንድ አይነት።
+2. **Kotlin ፈተና፦** `BoaSmsTest` (20) ✔ + ነባሮቹ (`CbeSmsTest`፣ `PaymentMatcherTest`…) እንደበፊቱ።
 3. `flutter analyze` → 0 error · `flutter test test/task2_models_and_entitlements_test.dart` ✔።
 4. `firebase deploy --only firestore:rules` (**ከAPK በፊት**)።
-5. **Premium የሙከራ ሱቅ** (console ላይ `subscriptionTier` = `premium`፣ `premiumExpiresAt` = ወደፊት ቀን)፦ የሰራተኛው «አቢሲኒያ» chip **ይታያል**።
+5. **Premium የሙከራ ሱቅ** (console ላይ `subscriptionTier` = `premium`፣ `premiumExpiresAt` = ወደፊት ቀን — ⚠️ መስኩ **መኖር አለበት**፤ ከሌለ ሱቁ ነፃ ነው)፦ የሰራተኛው «አቢሲኒያ» chip **ይታያል**።
 6. 10 ብር በBOA ይላኩ (አንድ ሰራተኛ፣ አንድ ጥያቄ፣ ከ300 በታች) → ሰራተኛው ላይ የከፋዩ ስም ይታያል → ✅ → ተረጋግጧል።
 7. 300 ብር ወይም ከዚያ በላይ (ወይም 2 ተመሳሳይ ጥያቄ) → መስኮቱ «አቢሲኒያ፦ … የደረሰኝ ቁጥር (FT…) የመጨረሻ 2 ቁጥሮች» ይላል → ትክክለኛ 2 → ተረጋግጧል፤ የተሳሳተ 2 → አይቀበልም።
-8. በባለቤቱ ዝርዝር ክፍያው «BOA» ተብሎ ይታያል፣ መጠኑ በሳንቲም ትክክል (ለምሳሌ 10.50)። በሰራተኛው ታሪክ «BOA» (Telebirr አይደለም)።
+8. በባለቤቱ ዝርዝር ክፍያው «Abyssinia» ተብሎ ይታያል፣ መጠኑ በሳንቲም ትክክል (ለምሳሌ 10.50)። በሰራተኛው ታሪክ «BOA» (Telebirr አይደለም)።
 9. ዳታ አጥፍተው BOA ይቀበሉ → ዳታ ሲበራ ክፍያው ይታያል/ይገጥማል (እንደ CBE)።
 10. ከBOA ገንዘብ **ይላኩ** (ወጪ) → እንደ ገቢ **አይቆጠርም**።
-11. **ነፃ የሙከራ ሱቅ** (ወይም `premiumExpiresAt` ያለፈ ቀን)፦ የ«አቢሲኒያ» chip **አይታይም**፤ BOA SMS ሲደርስ በባለቤቱ ዝርዝር «BOA … ጥያቄ የሌለው» ሆኖ ይታያል።
+11. **ነፃ የሙከራ ሱቅ** (ወይም `premiumExpiresAt` ያለፈ ቀን)፦ የ«አቢሲኒያ» chip **አይታይም**፤ BOA SMS ሲደርስ በባለቤቱ ዝርዝር «Abyssinia … ጥያቄ የሌለው» ሆኖ ይታያል።
 12. Telebirr እና CBE እንደበፊቱ ይሰራሉ (regression)።
 13. log፦ `CAPTURE_PROVIDER_ROUTE route=BOA` · `PARSE_BOA_PARSED` · `CAPTURE_NO_BANK_TIME trust=MESSAGE_TIME|NOTIFICATION_WHEN`።
 
@@ -134,4 +137,21 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 - **አንድ ባንክ = አንድ ትንሽ ፋይል፦** BOA የገባው `BoaSms.kt` + አንድ የላኪ መስመር በመጨመር ነው፤ ማዛመዱ አልተነካም። Awashም እንዲሁ ይሆናል።
 - **የሚያስፈልገውን ብቻ ማንበብ፦** ማንበቢያው «was credited with … by …» እና `Receipt:` ሊንኩን ብቻ ያያል፤ ስለዚህ ባንኩ `Link your Fayda`ን ቢያወጣ ምንም አይሰበርም።
 
-## 11. ግምገማ
+## 11. ግምገማ (2026-11-20)
+
+**የራሴ ምርመራ፦** ከማንበቢያው እስከ claim ያለውን መንገድ በኮዱ ተከታትያለሁ (`PaybirrNotificationListenerService.kt:435-530` → `BankEventTime` → `NativePaymentDatabase` → `PaymentMatcher.verificationCode` → `OfferPublisher.kt:189`, `:481-493` → rules)፦ ለBOA የተለየ ግምት የለም። offer/request ከተፈጠረ በኋላ `bank` ሊቀየር አይችልም (rules `hasOnly` ዝርዝሮች)።
+
+**GPT-6.1 Sol (session `session_CyPhfyolvesZwdy4mrIuIVJE4TGNYGP4ML16HAZa`፣ $0.61፣ ማንበብ ብቻ፣ commit `c00710f`)፦ ውሳኔው «DO NOT MERGE»፤ 6 ግኝቶች።**
+
+| # | ግኝት | የኔ ውሳኔ (ከኮዱ ጋር አመሳክሬ) |
+|---|---|---|
+| 1 HIGH | ስሙ «BOA» የሆነ contact የውሸት ክፍያ ያሳልፋል | ⏳ ትክክል ነው፣ ግን ይህ ነባሩ `O41` ነው (ለ«127»/«CBE» ያው)፤ ባለቤቱ ያውቀዋል፤ የራሱ ስራ ነው |
+| 2 HIGH | (ሀ) 2 SMS በአንድ ጽሁፍ → የመጀመሪያው ብቻ · (ለ) ደረሰኝ የሌለው ክፍያ የቀጣዩን ደረሰኝ ይወስዳል | (ለ) ✅ ተስተካከለ፦ ደረሰኙ የሚፈለገው በዚያው ክፍያ ክፍል ውስጥ ብቻ (`BoaSms.read`) + ፈተና። (ሀ) ⏳ የሁሉም ባንኮች የቆየ ባህሪ → `O132` |
+| 3 HIGH | ከደረሰኝ ቁጥሩ በኋላ ክፍተት መኖሩ «ሙሉ ነው» አያሰኝም (የተሰበረ ሊንክ → አጭር ቁጥር → 2 ጊዜ መቁጠር) | ✅ ተስተካከለ፦ ሙሉ ቅርጽ ብቻ (`BoaSms.RECEIPT`) + ፈተናዎች። ልዋጭ፦ BOA ቅርጹን ቢቀይር ክፍያዎቹ «ያልታወቀ» ሆነው ይቀመጣሉ (አይጠፉም፣ አይገመቱም) |
+| 4 MEDIUM | «Available Balance» ቢወጣና ጽሁፉ በአንድ መስመር ቢሆን የከፋዩ ስም ቀጣይ ዓረፍተ ነገሮችን ይውጣል | ✅ ተስተካከለ፦ ስሙ በመጀመሪያው «ነጥብ + ክፍተት» ያልቃል። ልዋጭ፦ «A. Kebede» አይነት ስም አይነበብም (አይገመትም) |
+| 5 MEDIUM | የባለቤቱ ዝርዝር «BOA»፣ ማጣሪያው «Abyssinia» → ማጣሪያው BOAን ይደብቃል | ✅ ተስተካከለ፦ «Abyssinia» |
+| 6 MEDIUM | `premiumExpiresAt` መስክ ከሌለ፦ rules Premium፣ app ነፃ | ✅ ለBOA በር ተስተካከለ (መስኩ መኖር አለበት) + ፈተናዎች። ለቀን ገደብ/ሰራተኛ ቁጥር ያለው የቆየ ልዩነት → `O133` |
+
+**በግምገማው ትክክል የተባሉ፦** የKotlin compile ስህተት በንባብ አልተገኘም (አልተቀናበረም) · 2ቱ ናሙናዎች · ወጪ/Feedback አይቆጠሩም · no-bank-time መንገድ · REFERENCE ኮድ · የrules በሮች (batch ጨምሮ) · `O128` · Telebirr/CBE አልተነኩም · የrules ፈተና slot/counter ቅደም ተከተሎች። **የጎደሉ ያላቸው ፈተናዎች፦** bank መቀየር ✅ ተጨመረ · missing/null/malformed ማብቂያ ለoffer ✅ ተጨመረ · setup/accept መንገድ Premium መንካት እና BOA reference-code claim ❌ አልተጨመሩም (ነባር ህጎች `hasOnly` ናቸው፤ ነባር claim ፈተናዎች ኮዱን ይሸፍናሉ)።
+
+**ከእርማቶቹ በኋላ ሁለተኛ ዙር ግምገማ አልተደረገም** (ህጉ፦ 1 ዙር)።

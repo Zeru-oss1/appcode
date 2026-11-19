@@ -749,7 +749,9 @@ class OwnerLocalLedgerService {
           ? 'Telebirr'
           : (provider.contains('cbe')
                 ? 'CBE'
-                : (provider.contains('boa') ? 'BOA' : provider)), // O95
+                // O95: 'Abyssinia' = the key of the owner's bank filter
+                // (BankFilterService), so the filter finds BOA rows.
+                : (provider.contains('boa') ? 'Abyssinia' : provider)),
       'status': uiStatus,
       'ownerState': state.name,
       'personalIncome': personalIncome,

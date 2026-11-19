@@ -147,6 +147,16 @@ test('O95: a Premium shop shares BOA / Awash; an expired Premium does not; Dashe
   await assertFails(publish(owner(), { ref: 'B7', offer: { bank: 'boa' }, count: 3 }).commit);
   await assertSucceeds(publish(owner(), { ref: 'B8', offer: { bank: 'telebirr' }, count: 3 }).commit);
 });
+test('O95: missing or malformed Premium end date = free for BOA offers; explicit null = no end', async () => {
+  await seedBusiness({ subscriptionTier: 'premium' }); // no premiumExpiresAt field
+  await assertFails(publish(owner(), { ref: 'B9', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: 'next year' });
+  await assertFails(publish(owner(), { ref: 'B10', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'free', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+  await assertFails(publish(owner(), { ref: 'B11', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: null });
+  await assertSucceeds(publish(owner(), { ref: 'B12', offer: { bank: 'boa' } }).commit);
+});
 test('offer fields are validated', async () => {
   const bad = [
     { mode: 'last_four' },                                      // payer name on LAST_FOUR

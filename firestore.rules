@@ -794,14 +794,18 @@ service cloud.firestore {
       // O95 (owner 2026-11-20): Awash and BOA are Premium banks. The plan is
       // checked HERE, on the server, when an employee asks for a payment and
       // when the owner phone shares one — a changed (modded) app cannot pass
-      // it. Same premium test as offerDailyLimit / maxEmployeesOf (mirrors
-      // Entitlements.fromBusinessMap): premium only with a valid, unexpired
-      // premiumExpiresAt (or none); anything malformed = free.
+      // it. Premium = what the app itself shows (EntitlementsService: "missing
+      // expiry != explicit null"): tier 'premium' AND the premiumExpiresAt
+      // field is PRESENT, either null (no end, set by the admin) or a time
+      // still in the future. A missing field or anything malformed = free.
+      // (Stricter than offerDailyLimit / maxEmployeesOf, which also accept a
+      // missing field — review 2026-11-20; those two are not changed here.)
       function shopIsPremiumNow() {
         let b = get(businessPath(businessId)).data;
         let tier = b.get('subscriptionTier', 'free');
         let exp = b.get('premiumExpiresAt', null);
         return tier is string && tier.trim().lower() == 'premium' &&
+               ('premiumExpiresAt' in b) &&
                (exp == null || (exp is timestamp && exp > request.time));
       }
       // Free banks: every shop, no extra document read. Premium banks: only a

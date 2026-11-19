@@ -84,17 +84,42 @@ class BoaSmsTest {
         assertNull(f.receiptId)
     }
 
-    // A cut link must never become a shorter, different reference (dedup → double count).
-    @Test fun aCutReceiptLinkIsNotAReference() {
-        val cutAtEnd = credit1 + "\nReceipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN05"
-        assertNull(BoaSms.read(cutAtEnd, max)!!.receiptId)
-        val cutWithDots = credit1 + "\nReceipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN05171..."
-        assertNull(BoaSms.read(cutWithDots, max)!!.receiptId)
-        val cutWithEllipsis = credit1 + "\nReceipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN0517…"
-        assertNull(BoaSms.read(cutWithEllipsis, max)!!.receiptId)
+    // A cut or wrapped link must never become a shorter, different reference (dedup →
+    // double count). Only the complete shape of the real samples is a receipt number.
+    @Test fun aCutOrWrappedReceiptLinkIsNotAReference() {
+        val link = "\nReceipt: https://cs.bankofabyssinia.com/slip/?trx="
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN05", max)!!.receiptId)
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN0517…", max)!!.receiptId)
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN0517...", max)!!.receiptId)
+        // Review 2026-11-20: a line break (or a space) inside the number, with more text after it.
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN05\n171\n" + feedback1, max)!!.receiptId)
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN05 171 " + help, max)!!.receiptId)
+        // A longer run of letters/digits is another shape → not guessed either.
+        assertNull(BoaSms.read(credit1 + link + "FT26318HJONN051719\n" + help, max)!!.receiptId)
         val noLink = BoaSms.read(credit1, max)!!
         assertNotNull(noLink.amountMinor)
         assertNull(noLink.receiptId)
+    }
+
+    @Test fun aCompleteNumberIsTakenWhateverFollowsIt() {
+        val link = "\nReceipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN05171"
+        assertEquals("FT26318HJONN05171", BoaSms.read(credit1 + link, max)!!.receiptId)
+        assertEquals("FT26318HJONN05171", BoaSms.read(credit1 + link + ".", max)!!.receiptId)
+        assertEquals("FT26318HJONN05171", BoaSms.read(credit1 + link + "…", max)!!.receiptId)
+        assertEquals("FT26318HJONN05171", BoaSms.read(credit1 + link + " " + help, max)!!.receiptId)
+    }
+
+    // Review 2026-11-20: one text can join two SMS. A credit whose own receipt is missing
+    // must never take the NEXT payment's number (wrong amount on that reference + dedup
+    // would then throw the real second payment away).
+    @Test fun aCreditNeverTakesTheNextPaymentsReceipt() {
+        val joined = credit1 + "\n" + help + "\n" + sample2
+        val first = BoaSms.read(joined, max)!!
+        assertEquals(1_000L, first.amountMinor)
+        assertNull(first.receiptId)
+        assertEquals(3_672L, first.balanceMinor)
+        // Both complete: the first credit keeps its own number.
+        assertEquals("FT26318HJONN05171", BoaSms.read(sample1 + "\n" + sample2, max)!!.receiptId)
     }
 
     @Test fun aDebitOrAnotherBoaTextIsNeverIncome() {
@@ -118,9 +143,29 @@ class BoaSmsTest {
         assertNull(BoaSms.read(sample1.replace("ETB 10.00 by", "ETB 10.005 by"), max))
     }
 
-    @Test fun aDotInsideTheNameStaysInTheName() {
-        val f = BoaSms.read(sample1.replace("Shewan Bogale Getie", "A. Kebede W/mariam"), max)!!
-        assertEquals("A. Kebede W/mariam", f.payerName)
+    // Review 2026-11-20: the name ends at the first full stop + space, whatever comes next,
+    // so a later sentence can never become part of the payer name.
+    @Test fun noLaterSentenceIsEverTakenIntoTheName() {
+        val flat = "Dear Abebe, your account 1*****57 was credited with ETB 10.00 by Alice Abebe. " +
+            "For help, call 8397 (24/7 Toll-Free). Bank of Abyssinia. " +
+            "Receipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN05171"
+        val f = BoaSms.read(flat, max)!!
+        assertEquals("Alice Abebe", f.payerName)
+        assertEquals(1_000L, f.amountMinor)
+        assertEquals("FT26318HJONN05171", f.receiptId)
+    }
+
+    @Test fun dotsAndSlashesInsideANameWord() {
+        val slash = BoaSms.read(sample1.replace("Shewan Bogale Getie", "Wasihun H/mariam W/tinsae"), max)!!
+        assertEquals("Wasihun H/mariam W/tinsae", slash.payerName)
+        val dotNoSpace = BoaSms.read(sample1.replace("Shewan Bogale Getie", "Kebede W.Mariam"), max)!!
+        assertEquals("Kebede W.Mariam", dotNoSpace.payerName)
+        // Known limit: an initial followed by a space ends the name there. A middle
+        // initial gives the first part; a leading initial gives no name (never guessed).
+        val middle = BoaSms.read(sample1.replace("Shewan Bogale Getie", "Abebe K. Tadesse"), max)!!
+        assertEquals("Abebe K", middle.payerName)
+        val leading = BoaSms.read(sample1.replace("Shewan Bogale Getie", "A. Kebede"), max)!!
+        assertNull(leading.payerName)
     }
 
     @Test fun aPreviewCutInsideTheNameGivesNoName() {

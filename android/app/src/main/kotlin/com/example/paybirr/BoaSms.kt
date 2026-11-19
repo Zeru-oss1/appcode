@@ -26,24 +26,29 @@ package com.example.paybirr
 object BoaSms {
     // Group 1 = amount, 2 = payer name. "your account … was credited with" is required: the
     // greeting (owner's name), a debit ("was debited with") and any other BOA text never
-    // match → not income. The name ends at the full stop that closes the sentence (before
-    // "Available Balance", "Receipt:", a line end or the end of the text), so a dot inside
-    // a name ("A. Kebede") stays in the name and a preview cut inside the name never matches.
+    // match → not income. The name ends at the FIRST full stop that is followed by a space,
+    // a line end or the end of the text — whatever sentence comes next ("Available
+    // Balance", "Receipt:", "For help…"), so no later sentence can ever be taken into the
+    // name (review 2026-11-20). A dot followed by a letter ("W.Mariam") stays in the name; a
+    // preview cut inside the name never matches. Known limit: a name written with a leading
+    // initial and a space ("A. Kebede") is not read (no name → not matched, kept on the
+    // phone) rather than guessed.
     const val CREDITED =
-        """(?i)your\s+account\s+[\d*]+\s+was\s+credited\s+with\s+ETB\s*([\d,]+(?:\.\d{1,2})?)\s+by\s+([^\n]+?)\.(?=\s*(?:Available\s+Balance|Receipt\s*:|\n|$))"""
+        """(?i)your\s+account\s+[\d*]+\s+was\s+credited\s+with\s+ETB\s*([\d,]+(?:\.\d{1,2})?)\s+by\s+([^\n]+?)\.(?=\s|$)"""
 
     // Receipt number from the Receipt link only ("/slip/?trx="). The Feedback link
-    // ("/cs/?trx=CFT…") is another number and is never taken. The whole run of letters and
-    // digits is captured; [receiptId] then decides whether the link is complete.
+    // ("/cs/?trx=CFT…") is another number and is never taken. Only the COMPLETE shape of
+    // the real samples is a receipt number: "FT" + 5 digits + 5 letters/digits + 5 digits
+    // (FT26318HJONN05171), not followed by another letter/digit. A link that was cut or
+    // wrapped ("…FT26318HJONN05" + line break) is shorter → never taken as a different,
+    // shorter reference (that would defeat dedup → the same payment counted twice; review
+    // 2026-11-20). If BOA ever changes this shape, BOA texts stop being read as payments
+    // (kept on the phone, never guessed) until this pattern is updated.
     const val RECEIPT =
-        """(?i)https?://cs\.bankofabyssinia\.com/slip/\?trx=([A-Za-z0-9]{10,40})(?![A-Za-z0-9])"""
+        """(?i)https?://cs\.bankofabyssinia\.com/slip/\?trx=(FT\d{5}[A-Z0-9]{5}\d{5})(?![A-Za-z0-9])"""
 
     const val BALANCE =
         """(?i)Available\s+Balance\s*:?\s*ETB\s*([\d,]+(?:\.\d{1,2})?)"""
-
-    // The receipt number in both real samples: "FT" + 5 digits + 5 letters/digits + 5 digits
-    // (FT26318HJONN05171). Used only for a link that is the very last thing in the text.
-    private val COMPLETE_RECEIPT = Regex("""FT\d{5}[A-Z0-9]{5}\d{5}""")
 
     class Fields(
         val amountMinor: Long?,
@@ -61,37 +66,25 @@ object BoaSms {
         balance: Regex = Regex(BALANCE),
     ): Fields? {
         val match = credited.find(text) ?: return null
+        // One text can join several SMS. The receipt (and balance) must belong to THIS
+        // credit: they are looked for only between this credit sentence and the next one,
+        // so a credit whose own receipt is missing never takes the next payment's number
+        // (review 2026-11-20).
+        val from = match.range.last + 1
+        val until = credited.find(text, from)?.range?.first ?: text.length
+        val own = text.substring(from, until)
         return Fields(
             amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
             payerName = cleanName(match.groupValues.getOrNull(2)),
-            receiptId = receiptId(text, receipt),
+            receiptId = receiptId(own, receipt),
             // Optional; a balance above the cap is simply not kept.
-            balanceMinor = MoneyText.toMinor(balance.find(text)?.groupValues?.getOrNull(1), maxWholeEtb),
+            balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
         )
     }
 
-    /**
-     * The receipt number, or null when the link is missing or may be cut short. A cut link
-     * must never be taken as a shorter, different number (that would defeat dedup → the same
-     * payment counted twice):
-     * - followed by a space / line end (both real samples continue with "Feedback:") → taken;
-     * - the very last thing in the text (the bank dropped the lines after it, or a preview
-     *   ended there) → taken only in the complete shape of the real samples;
-     * - followed by anything else ("…", ".") → not taken.
-     */
-    fun receiptId(text: String, receipt: Regex = Regex(RECEIPT)): String? {
-        val match = receipt.find(text) ?: return null
-        if (match.groups.size < 2) return null
-        val group = match.groups[1] ?: return null
-        val id = group.value
-        if (id.isEmpty()) return null
-        val end = group.range.last + 1
-        return when {
-            end < text.length && text[end].isWhitespace() -> id
-            end >= text.length && COMPLETE_RECEIPT.matches(id) -> id
-            else -> null
-        }
-    }
+    /** The complete receipt number in [text], or null (missing, cut or wrapped link). */
+    fun receiptId(text: String, receipt: Regex = Regex(RECEIPT)): String? =
+        receipt.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
 
     /** How many BOA credit SMS one text holds (a BigText notification can join several). */
     fun incomingCount(text: String, credited: Regex = Regex(CREDITED)): Int = credited.findAll(text).count()

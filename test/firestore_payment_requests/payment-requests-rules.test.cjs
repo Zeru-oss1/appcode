@@ -261,12 +261,30 @@ test('O95: a free shop is refused a BOA / Awash request; its own banks still go'
   await assertSucceeds(create(as(), { slot: 1, bank: 'telebirr' }).commit);
   await assertSucceeds(create(as(), { slot: 2, bank: 'cbe' }).commit);
 });
-test('O95: a Premium shop (unexpired, or with no end date) may ask for BOA / Awash', async () => {
+test('O95: a Premium shop (unexpired, or with an explicit "no end" null) may ask for BOA / Awash', async () => {
   await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: inOneDay() });
   await assertSucceeds(create(as(), { slot: 1, bank: 'boa' }).commit);
   await assertSucceeds(create(as(), { slot: 2, bank: 'awash' }).commit);
-  await setPlan({ premiumExpiresAt: deleteField() });
+  await setPlan({ premiumExpiresAt: null });
   await assertSucceeds(create(as(), { slot: 3, bank: 'boa' }).commit);
+});
+// The app shows a shop with no premiumExpiresAt field as free (EntitlementsService),
+// so the server refuses BOA there too — the two never disagree.
+test('O95: tier premium but NO premiumExpiresAt field is not Premium for BOA', async () => {
+  await setPlan({ subscriptionTier: 'premium' });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await assertFails(create(as(), { slot: 1, bank: 'awash' }).commit);
+  await assertSucceeds(create(as(), { slot: 1, bank: 'cbe' }).commit);
+});
+test('O95: the bank of a request can never be changed to a Premium bank afterwards', async () => {
+  const { commit, rid } = create(as(), { slot: 1, bank: 'telebirr' });
+  await assertSucceeds(commit);
+  const ref = db => doc(db, `businesses/shop/paymentRequests/${rid}`);
+  await assertFails(updateDoc(ref(as()), { bank: 'boa' }));
+  await assertFails(updateDoc(ref(as()), { bank: 'boa', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(as('owner', null)), { bank: 'boa', updatedAt: serverTimestamp() }));
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: inOneDay() });
+  await assertFails(updateDoc(ref(as()), { bank: 'boa', updatedAt: serverTimestamp() }));
 });
 test('O95: expired or malformed Premium is free → BOA refused, Telebirr still goes', async () => {
   await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000) });
