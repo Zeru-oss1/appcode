@@ -22,3 +22,21 @@ sample 3 (owner 2026-11-10)
 Dear Abebaw Kebede Mekonnen You have received ETB 1,500.00 from account 1**5004 (Walelgn Zerihun Endalew) to your account 1**5758. Your current balance is ETB1,503.49. Thanks for Banking with CBE. https://mbreciept.cbe.com.et/v2-hfHCxHA0yqVvdKVzovoP  for feedback: https://forms.gle/kGNGQpG3mQCCk3iD6.
 
 
+
+BOA (Bank of Abyssinia) — Premium bank (owner 2026-11-19/20)
+Not recorded yet: the SMS sender name exactly as the phone shows it (needed before any code).
+No date/time in the text. No payer account. The "Link your Fayda" line is temporary (owner): the bank may remove it. (In the real SMS that line ends with one space; removed here.)
+
+sample 1
+Dear Abebe, your account 1*****57 was credited with ETB 10.00 by Shewan Bogale Getie. Available Balance: ETB 36.72.
+Receipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318HJONN05171
+Feedback: https://cs.bankofabyssinia.com/cs/?trx=CFT26318LJVNN
+Link your Fayda: https://cs.bankofabyssinia.com/fayda_connect
+For help, call 8397 (24/7 Toll-Free). Bank of Abyssinia.
+
+sample 2
+Dear Yhunie, your account 1*****57 was credited with ETB 10.00 by Shewan Bogale Getie. Available Balance: ETB 35.72.
+Receipt: https://cs.bankofabyssinia.com/slip/?trx=FT26318W4JP405172
+Feedback: https://cs.bankofabyssinia.com/cs/?trx=CFT26318W4JP5
+Link your Fayda: https://cs.bankofabyssinia.com/fayda_connect
+For help, call 8397 (24/7 Toll-Free). Bank of Abyssinia.
