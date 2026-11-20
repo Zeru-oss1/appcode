@@ -53,7 +53,13 @@ class PaymentRequest {
   /// (O95): sender "BOA", 2 real samples; a Premium bank, so its chip shows
   /// only where the shop's plan allows it (and the server refuses it for a
   /// free shop — firestore.rules bankAllowedForShop).
-  static const List<String> capturableBanks = <String>['telebirr', 'cbe', 'boa'];
+  /// Awash added 2026-11-20 (O95): sender "AWASH BANK", 2 real samples; Premium.
+  static const List<String> capturableBanks = <String>[
+    'telebirr',
+    'cbe',
+    'boa',
+    'awash',
+  ];
   static const Duration extensionStep = Duration(minutes: 5);
   static const int maxExtensions = 2;
   // firestore.rules: +5 is still accepted this long after expiry; the slot frees after it.

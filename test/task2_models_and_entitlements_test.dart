@@ -143,8 +143,8 @@ void main() {
       expect(PaymentRequest.fromFirestoreMap('req_bank', old)?.bank, '');
     });
 
-    test('O94 + O95: the owner phone captures Telebirr, CBE and BOA; request chips = allowed ∩ capturable', () {
-      expect(PaymentRequest.capturableBanks, const ['telebirr', 'cbe', 'boa']);
+    test('O94 + O95: the owner phone captures Telebirr, CBE, BOA and Awash; request chips = allowed ∩ capturable', () {
+      expect(PaymentRequest.capturableBanks, const ['telebirr', 'cbe', 'boa', 'awash']);
       // Free plan: only its own two banks get a chip — never BOA.
       expect(
         Entitlements.freeBanks.where(PaymentRequest.capturableBanks.contains).toList(),
@@ -152,13 +152,13 @@ void main() {
       );
       expect(Entitlements.free.allowedBanks.contains('boa'), isFalse);
       expect(Entitlements.free.isBankAllowed('boa'), isFalse);
-      // Premium plan: BOA gets a chip too.
+      // Premium plan: Awash and BOA get a chip too (O95, sender "AWASH BANK" 2026-11-20).
       expect(
         Entitlements.premiumBanks.where(PaymentRequest.capturableBanks.contains).toList(),
-        const ['telebirr', 'cbe', 'boa'],
+        const ['telebirr', 'cbe', 'awash', 'boa'],
       );
-      // Awash stays hidden until its parser exists; Dashen is not a bank any more.
-      expect(PaymentRequest.capturableBanks.contains('awash'), isFalse);
+      expect(Entitlements.free.isBankAllowed('awash'), isFalse);
+      // Dashen is not a bank any more.
       expect(Entitlements.premiumBanks.contains('dashen'), isFalse);
     });
 

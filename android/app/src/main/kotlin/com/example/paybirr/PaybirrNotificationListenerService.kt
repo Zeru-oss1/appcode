@@ -55,9 +55,10 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // exactly "BOA"; 2 real samples. Premium bank: the plan is enforced on the server
             // (firestore.rules bankAllowedForShop) — this phone always records the payment.
             "boa" to "boa",
-            // O95 Awash: parser ready (AwashSms); its line is added only when the owner names
-            // the exact SMS title shown on the phone (Rule 2 — never guessed). Until then an
-            // Awash SMS is rejected at the sender gate, as before.
+            // O95 (owner 2026-11-20): the Awash SMS notification title is exactly "AWASH BANK"
+            // (capital letters; compared after normalizeSender → lower case); 2 real receiver
+            // samples. Premium bank: the plan is enforced on the server (bankAllowedForShop).
+            "awash bank" to "awash",
         )
 
         // SMS-source FALLBACK ONLY (see classifySmsSource): exact stock OEM/Google SMS

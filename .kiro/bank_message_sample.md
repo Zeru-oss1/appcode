@@ -42,7 +42,7 @@ Link your Fayda: https://cs.bankofabyssinia.com/fayda_connect
 For help, call 8397 (24/7 Toll-Free). Bank of Abyssinia.
 
 Awash Bank — Premium bank (owner 2026-11-20)
-SMS sender name on the phone: NOT GIVEN YET (needed before capture is switched on). The same two payments seen from both phones: the payer's "You have sent" SMS (never income) and the shop's "has been credited" SMS. (In the real SMS the survey line ends with one space; removed here.) Date/time is printed (24-hour); the Txn ID of the receiver SMS = the "Transaction ID" of the payer SMS. Both SMS hold the same receipt link. No payer account in the receiver SMS. The texts end cut by the notification ("Alert: Awash Bank wil…"), as shared.
+SMS sender name on the phone: AWASH BANK (capital letters; owner 2026-11-20). The same two payments seen from both phones: the payer's "You have sent" SMS (never income) and the shop's "has been credited" SMS. (In the real SMS the survey line ends with one space; removed here.) Date/time is printed (24-hour); the Txn ID of the receiver SMS = the "Transaction ID" of the payer SMS. Both SMS hold the same receipt link. No payer account in the receiver SMS. The texts end cut by the notification ("Alert: Awash Bank wil…"), as shared.
 
 sender (payer) sample 1
 Dear Customer, You have sent ETB 3,500 To (013351192603900) - KEBEDE ABEBE MEKONNIN by Transaction ID: 261120114731937 charge- 1.00 VAT- 0.15 EDRRF 0.05 ETB Date 2026-11-20 11:47:43 . Your Available Balance is 148.80. Download the receipt by link https://awashpay.awashbank.com:8225/-2KK4XAE17L-6KYL1M.  Help us do better – Please take our mini survey: https://shorturl.at/WISQB

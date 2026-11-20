@@ -1,7 +1,7 @@
 // O95 (owner 2026-11-20): the employee's bank row — telebirr · CBE ·
 // Abyssinia · Awash always in ONE row; a bank the plan does not allow has a
-// small grey lock and a tap only says "contact the owner"; Awash in a Premium
-// shop has no lock but a tap does nothing (the owner phone cannot read it yet).
+// small grey lock and a tap only says "contact the owner"; in a Premium shop
+// Abyssinia and Awash can be chosen (Awash since 2026-11-20, sender "AWASH BANK").
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/employee_screens/employee_main_screen/payment_input_section.dart';
@@ -120,7 +120,7 @@ void main() {
       expect(chosen, const ['telebirr']);
     });
 
-    testWidgets('premium shop: no lock; Abyssinia selectable; Awash tap does nothing',
+    testWidgets('premium shop: no lock; Abyssinia and Awash selectable',
         (tester) async {
       final chosen = await pump(tester, allowed: Entitlements.premiumBanks);
       expect(find.byIcon(Icons.lock_outline_rounded), findsNothing);
@@ -128,10 +128,10 @@ void main() {
       await tester.tap(find.text('አዋሽ'));
       await tester.pump();
       expect(find.byType(SnackBar), findsNothing);
-      expect(chosen, isEmpty);
+      expect(chosen, const ['awash']);
 
       await tester.tap(find.text('አቢሲኒያ'));
-      expect(chosen, const ['boa']);
+      expect(chosen, const ['awash', 'boa']);
     });
   });
 }

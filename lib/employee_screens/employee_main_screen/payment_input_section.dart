@@ -16,8 +16,8 @@ class PaymentInputSection extends StatelessWidget {
 
   /// O95 (owner 2026-11-20): the banks shown in the ONE row, in this order.
   /// Empty = only [banks]. A bank here that is neither in [banks] nor in
-  /// [lockedBanks] looks like a normal choice but a tap does nothing (owner:
-  /// Awash in a Premium shop until the owner phone can read Awash SMS).
+  /// [lockedBanks] looks like a normal choice but a tap does nothing (owner
+  /// 2026-11-20: a shown bank the owner phone cannot read yet; none today).
   final List<String> rowBanks;
 
   /// O95: banks the shop's plan does not allow — same look plus a small grey
@@ -318,8 +318,8 @@ class PaymentInputSection extends StatelessWidget {
     } else if (selectable && enabled) {
       onTap = () => onBankSelected!(bank);
     }
-    // Owner 2026-11-20: a shown bank the owner phone cannot read yet (Awash in
-    // a Premium shop) — no lock, but a tap does nothing (onTap stays null).
+    // Owner 2026-11-20: a shown bank the owner phone cannot read yet (none since
+    // Awash's sender was added) — no lock, but a tap does nothing (onTap null).
     return Semantics(
       button: true,
       selected: selected,
