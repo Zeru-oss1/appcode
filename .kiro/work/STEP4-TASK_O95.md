@@ -155,3 +155,30 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 **በግምገማው ትክክል የተባሉ፦** የKotlin compile ስህተት በንባብ አልተገኘም (አልተቀናበረም) · 2ቱ ናሙናዎች · ወጪ/Feedback አይቆጠሩም · no-bank-time መንገድ · REFERENCE ኮድ · የrules በሮች (batch ጨምሮ) · `O128` · Telebirr/CBE አልተነኩም · የrules ፈተና slot/counter ቅደም ተከተሎች። **የጎደሉ ያላቸው ፈተናዎች፦** bank መቀየር ✅ ተጨመረ · missing/null/malformed ማብቂያ ለoffer ✅ ተጨመረ · setup/accept መንገድ Premium መንካት እና BOA reference-code claim ❌ አልተጨመሩም (ነባር ህጎች `hasOnly` ናቸው፤ ነባር claim ፈተናዎች ኮዱን ይሸፍናሉ)።
 
 **ከእርማቶቹ በኋላ ሁለተኛ ዙር ግምገማ አልተደረገም** (ህጉ፦ 1 ዙር)።
+
+## 12. የሰራተኛው የባንክ መስመር (ባለቤቱ 2026-11-20 «ጀምር»)
+
+**የባለቤቱ ቃል (አጭር)፦** «የተቆለፉ ባንኮች» የሚል ርዕስ የለም፤ እንደሌሎቹ ምርጫዎች ይቀመጡ፣ ልዩነቱ ቁልፍ ብቻ ነው · በአንድ መስመር (ወደ ታች አይውረዱ) · አማርኛው «ንግድ ባንክ (CBE)» እንዲበቃ ሁሉም በእኩል መጠን · ቁልፉ ቢጫ ሳይሆን ግራጫ · አዋሽ በUI ይታይ፤ Premium ሲሆን ይከፈት ግን ሲነካ ምንም አይኑር (አዋሽ ማንበብ በኋላ)።
+
+| | በፊት | አሁን |
+|---|---|---|
+| ነፃ ሱቅ | ቴሌብር · CBE | ቴሌብር · CBE · 🔒አቢሲኒያ · 🔒አዋሽ (አንድ መስመር) |
+| Premium ሱቅ | ቴሌብር · CBE · አቢሲኒያ | ቴሌብር · CBE · አቢሲኒያ · አዋሽ (አዋሽ ሲነካ ምንም) |
+| 🔒 ሲነካ | — | «አዋሽ/አቢሲኒያ ባንክን ለማጣራት እባክዎ ባለቤቱን ያነጋግሩ።» — አይመረጥም |
+
+**ኮድ፦** `payment_input_section.dart` — `bankRow` (ቅደም ተከተል) · `lockedBanksFor` · `lockedBankMessage` · `sharedChipFontSize` (ለ4ቱም አንድ የፊደል መጠን ≤ 13፣ ረጅሙ ስም በእኩል ድርሻው እንዲበቃ፤ የመጨረሻ መከላከያ `FittedBox`) · `_buildBankRow` (`Row` + እኩል `Expanded`) · ቁልፍ = `Icons.lock_outline_rounded` `AppColors.greyMedium`። `employee_home_tab.dart` — `_allowedBanks` · `_lockedBanks` · `rowBanks`/`lockedBanks` ይተላለፋሉ። የሚመረጡት ባንኮች (`_shopBanks` = allowed ∩ capturable) እና በራስ መምረጥ አልተቀየሩም።
+
+**ያልተቀየረ፦** rules · Kotlin · matching · ቆጣሪ · የባንክ ስሞች በካርድ/ታሪክ (`bankLabel` ጽሁፍ አልተቀየረም — ታሪክ «CBE»ን በስሙ ያውቃል)። የተቆለፈ ባንክ ጥያቄ አይፈጥርም፤ ቢሞከርም `bankAllowedForShop` ይከለክላል።
+
+| ሁኔታ | አደጋ | መከላከያ | ማረጋገጫ |
+|---|---|---|---|
+| ጠባብ ስልክ (320) / ትልቅ የስልክ ፊደል | መስመሩ መቆረጥ/መፍሰስ | የጋራ መጠን (≥ 9) + `FittedBox` | ፈተና (320) + የስልክ ደረጃ 3 |
+| Premium አዋሽ ሲነካ ምንም | ሰራተኛው «ተበላሸ» ሊል | ባለቤቱ የወሰነው፤ አዋሽ ሲነበብ ይከፈታል | የስልክ ደረጃ 4 |
+| ፕላኑ ገና አልተጫነም (ጅምር) | — | fail closed = ነፃ → ለአፍታ 🔒 ከዚያ ይከፈታል | — |
+| Premium ያበቃል፣ አቢሲኒያ ተመርጦ ነበር | — | ነባሩ `_effectiveBank` ምርጫውን ይጥላል | — |
+
+**ፈተና፦** `test/o95_bank_row_test.dart` (ቅደም ተከተል · ነፃ=2 ቁልፍ/Premium=0 · የባለቤቱ መልዕክት · አንድ የፊደል መጠን · 320 ላይ አንድ መስመር ያለ overflow · 🔒 ሲነካ መልዕክት ብቻ · Premium አዋሽ ምንም · አቢሲኒያ ይመረጣል) — ተጽፏል፣ **አልሮጠም**። `dart format -o none` (parse ብቻ) · `git diff --check`።
+
+**🧪 የስልክ ደረጃዎች (employee APK)፦** 1) ነፃ ሱቅ፦ 4 ባንኮች በአንድ መስመር፣ አቢሲኒያና አዋሽ ግራጫ 🔒። 2) 🔒አዋሽ ንካ → «አዋሽ ባንክን ለማጣራት…»፣ ምንም አይመረጥም። 3) የስልኩን ፊደል ትልቅ አድርግ → አሁንም አንድ መስመር። 4) Premium ሱቅ (`subscriptionTier` = `premium`፣ `premiumExpiresAt` = **timestamp** የወደፊት ቀን)፦ ቁልፍ የለም፤ አቢሲኒያ ይመረጣል፤ አዋሽ ሲነካ ምንም። ⚠️ «Plan unavailable» ከወጣ የፕላኑ መረጃ አልተጫነም → `O134` (ቅድሚያ)።
+
+**ግምገማ፦** መካከለኛ (UI ብቻ) → ራሴ (ህግ v3 §5)።

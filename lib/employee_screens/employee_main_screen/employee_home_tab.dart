@@ -151,19 +151,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Pre-selected only when exactly one bank can be chosen (§3j).
   String? _selectedBank;
 
-  /// §3k R4: banks the shop is entitled to ∩ banks the owner's phone captures.
-  List<String> get _shopBanks {
-    List<String> allowed;
+  /// Banks the shop's plan allows (fail closed: Free).
+  List<String> get _allowedBanks {
     try {
-      allowed = _entitlementsService
+      return _entitlementsService
           .currentForBusiness(AppSession.businessId)
           .allowedBanks;
     } catch (e) {
       debugPrint('[EmployeeHomeTab] bank list read failed: ${e.runtimeType}');
-      allowed = Entitlements.freeBanks;
+      return Entitlements.freeBanks;
     }
-    return allowed.where(PaymentRequest.capturableBanks.contains).toList();
   }
+
+  /// §3k R4: banks the shop is entitled to ∩ banks the owner's phone captures.
+  /// Only these can be chosen.
+  List<String> get _shopBanks =>
+      _allowedBanks.where(PaymentRequest.capturableBanks.contains).toList();
+
+  /// O95 (owner 2026-11-20): shown with a small grey lock (plan does not
+  /// allow them); a tap only says "contact the owner".
+  List<String> get _lockedBanks =>
+      PaymentInputSection.lockedBanksFor(_allowedBanks);
 
   String? get _effectiveBank {
     final banks = _shopBanks;
@@ -3022,6 +3030,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               banks: _shopBanks,
               selectedBank: _effectiveBank,
               onBankSelected: (bank) => setState(() => _selectedBank = bank),
+              // O95: telebirr · CBE · Abyssinia · Awash always in one row.
+              rowBanks: PaymentInputSection.bankRow,
+              lockedBanks: _lockedBanks,
             ),
 
             // ── Pending Queue ─────────────────────────────────────
