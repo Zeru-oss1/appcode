@@ -1454,6 +1454,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
 
   List<Widget> _codeStep(bool am, Offer chosen) {
     final isPhone = chosen.codeKind == OfferCodeKind.phone;
+    final isAwash = chosen.bank == 'awash';
     final canType = !_done && _pendingClaim == null && !_needsReconcile && !_blocked &&
         !widget.service.isEntryLockedOn(widget.serverNow());
     final numbered = numberedOffers(_open);
@@ -1479,7 +1480,13 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       ),
       const SizedBox(height: 10),
       Text(
-        isPhone
+        isPhone && isAwash
+            // O95 (owner 2026-11-20): Awash shows no payer phone/account — the code is
+            // the last 4 digits of the Txn ID the customer's own SMS calls "Transaction ID".
+            ? (am
+                  ? 'አዋሽ፦ በደንበኛው SMS ውስጥ «Transaction ID» የሚለውን ቁጥር ይመልከቱ፤ የመጨረሻ 4 ቁጥሮቹን ያስገቡ።'
+                  : 'Awash: look for "Transaction ID" in the customer\'s SMS and enter its last 4 digits.')
+            : isPhone
             ? (am
                   ? 'ደንበኛው የከፈለበትን ስልክ/አካውንት የመጨረሻ 4 ቁጥሮች ያስገቡ።'
                   : 'Enter the last 4 digits of the phone/account the customer paid from.')
@@ -1510,6 +1517,10 @@ class _LastFourDialogState extends State<_LastFourDialog> {
                 : FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9]')),
           ],
           decoration: InputDecoration(
+            // O95 (owner's words): the field's name for Awash.
+            labelText: isPhone && isAwash
+                ? (am ? 'የTxn ID መጨረሻ 4 ቁጥሮች' : 'Last 4 digits of the Txn ID')
+                : null,
             hintText: isPhone ? '••••' : '••',
             border: const OutlineInputBorder(),
           ),

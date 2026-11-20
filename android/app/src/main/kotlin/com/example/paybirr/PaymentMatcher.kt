@@ -274,8 +274,16 @@ object PaymentMatcher {
      * trailing digits → REFERENCE fallback (last 2 letters/digits, upper-case: "DJD3R1UW8P"
      * → "8P"). Else null (no code → owner review).
      */
-    fun verificationCode(senderAccount: String?, reference: String?): VerificationCode? {
+    fun verificationCode(senderAccount: String?, reference: String?, bank: String? = null): VerificationCode? {
         val phone = CodeKind.PHONE_OR_ACCOUNT
+        // O95 (owner 2026-11-20): Awash prints no payer account; the customer's own "You have
+        // sent" SMS shows the same number as "Transaction ID" → the code is its last 4 digits
+        // (4 digits like a phone code: same rules shape `phone`, same entry limits). The Txn
+        // ID is never treated as an account. Fewer than 4 digits → null (owner review).
+        if (bank == "awash") {
+            val digits = reference.orEmpty().filter { it in '0'..'9' }
+            return if (digits.length >= phone.length) VerificationCode(phone, digits.takeLast(phone.length)) else null
+        }
         val visible = senderAccount.orEmpty().filter { it in '0'..'9' || it == '*' }
             .takeLastWhile { it in '0'..'9' }
         if (visible.length >= phone.length) {

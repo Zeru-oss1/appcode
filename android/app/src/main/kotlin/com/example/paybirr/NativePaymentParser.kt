@@ -114,6 +114,7 @@ object NativePaymentParser {
                 providerHint.startsWith("telebirr") -> parseTelebirr(text)
                 providerHint.startsWith("cbe") -> parseCbe(text)
                 providerHint.startsWith("boa") -> parseBoa(text)
+                providerHint.startsWith("awash") -> parseAwash(text)
                 else -> ParseResult(
                     status = ParseStatus.PROVIDER_UNSUPPORTED,
                     providerId = providerHint,
@@ -364,6 +365,66 @@ object NativePaymentParser {
             transactionId = fields?.receiptId.takeIf { parsed },
             balanceMinor = fields?.balanceMinor.takeIf { parsed },
             rawText = text,
+        )
+    }
+
+    // ─── Awash (O95, Premium bank) ────────────────────────────────────────────
+
+    /**
+     * Telebirr's contract (owner 2026-11-20): the payer's own "You have sent" SMS is rejected
+     * first (never income); amount, payer name and Txn ID are mandatory; the bank's printed
+     * date/time is the payment time (checked against the arrival like Telebirr, BankEventTime).
+     * Awash prints no payer account → senderAccount stays null: the Txn ID is never stored as
+     * an account. The employee's code = last 4 digits of the Txn ID
+     * (PaymentMatcher.verificationCode). Balance optional.
+     */
+    private fun parseAwash(text: String): ParseResult {
+        val normalized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+
+        if (AwashSms.isOutgoing(normalized, getRegex("regex_awash_outgoing", AwashSms.OUTGOING))) {
+            Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
+            return ParseResult(
+                status = ParseStatus.OUTGOING_REJECTED,
+                providerId = "awash",
+                amountMinor = null,
+                senderName = null,
+                senderAccount = null,
+                transactionId = null,
+                balanceMinor = null,
+                rawText = text,
+            )
+        }
+
+        val fields = AwashSms.read(
+            normalized,
+            MAX_AMOUNT_ETB,
+            credited = getRegex("regex_awash_credited", AwashSms.CREDITED),
+            balance = getRegex("regex_awash_balance", AwashSms.BALANCE),
+            receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK),
+        )
+        val status = when {
+            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+            fields?.payerName == null -> ParseStatus.SENDER_MISSING
+            fields?.txnId == null -> ParseStatus.MISSING_REFERENCE
+            else -> ParseStatus.PARSED
+        }
+        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ Awash not parsed status=${status.name}")
+        else Log.d(TAG, "PARSE_AWASH_PARSED balancePresent=${fields?.balanceMinor != null} timePresent=${fields?.bankTimeMs != null}")
+
+        val parsed = status == ParseStatus.PARSED
+        return ParseResult(
+            status = status,
+            providerId = "awash",
+            amountMinor = fields?.amountMinor,
+            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            senderAccount = null,
+            transactionId = fields?.txnId.takeIf { parsed },
+            balanceMinor = fields?.balanceMinor.takeIf { parsed },
+            rawText = text,
+            bankTimeMs = fields?.bankTimeMs.takeIf { parsed },
         )
     }
 

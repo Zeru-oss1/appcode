@@ -1,0 +1,84 @@
+// O95 (owner 2026-11-20): on an Awash payment the owner and the employee see
+// "Txn ID" and the full transaction number where other banks show the payer
+// account; other banks' rows are unchanged.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paybirr/employee_screens/history/transaction_detail_sheet.dart';
+import 'package:paybirr/employee_screens/history/transaction_model.dart';
+import 'package:paybirr/owner_screens/widgets/messages/message_detail_sheet.dart';
+
+void main() {
+  Future<void> pumpSheet(WidgetTester tester, Widget sheet) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 1400);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: SingleChildScrollView(child: sheet))),
+    );
+  }
+
+  Map<String, dynamic> ownerRow(String bank, String account) => {
+    'bank': bank,
+    'amount': 3500.0,
+    'customerName': 'MISGANAW BINALF',
+    'customerAccount': account,
+    'referenceNumber': '261120114731937',
+    'status': 'forwarded',
+    'time': '11:47',
+  };
+
+  testWidgets('owner: Awash shows Txn ID + full number instead of Account', (tester) async {
+    await pumpSheet(
+      tester,
+      MessageDetailSheet(message: ownerRow('Awash', ''), isAmharic: true),
+    );
+    expect(find.text('Txn ID'), findsOneWidget);
+    expect(find.text('261120114731937'), findsOneWidget);
+    expect(find.text('አካውንት'), findsNothing);
+    expect(find.text('የግብይት ቁጥር'), findsNothing); // not repeated
+  });
+
+  testWidgets('owner: CBE row unchanged', (tester) async {
+    await pumpSheet(
+      tester,
+      MessageDetailSheet(message: ownerRow('CBE', '1**6547'), isAmharic: true),
+    );
+    expect(find.text('Txn ID'), findsNothing);
+    expect(find.text('አካውንት'), findsOneWidget);
+    expect(find.text('1**6547'), findsOneWidget);
+    expect(find.text('የግብይት ቁጥር'), findsOneWidget);
+  });
+
+  TransactionModel txn(Bank bank, String phone) => TransactionModel(
+    id: 't1',
+    senderName: 'MISGANAW BINALF',
+    senderPhone: phone,
+    amount: 3500,
+    bank: bank,
+    refNumber: '261120114731937',
+    status: TransactionStatus.success,
+    dateTime: DateTime(2026, 11, 20, 11, 48),
+    cashierName: 'Ab',
+  );
+
+  testWidgets('employee: Awash shows Txn ID + full number', (tester) async {
+    await pumpSheet(
+      tester,
+      TransactionDetailSheet(transaction: txn(Bank.awash, ''), isAmharic: true),
+    );
+    expect(find.text('Txn ID'), findsOneWidget);
+    expect(find.text('261120114731937'), findsOneWidget);
+    expect(find.text('የከፋይ ስልክ/አካውንት'), findsNothing);
+    expect(find.text('የደረሰኝ ቁጥር'), findsNothing);
+  });
+
+  testWidgets('employee: Telebirr rows unchanged', (tester) async {
+    await pumpSheet(
+      tester,
+      TransactionDetailSheet(transaction: txn(Bank.telebirr, '2519****1641'), isAmharic: true),
+    );
+    expect(find.text('Txn ID'), findsNothing);
+    expect(find.text('የከፋይ ስልክ/አካውንት'), findsOneWidget);
+    expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget);
+  });
+}

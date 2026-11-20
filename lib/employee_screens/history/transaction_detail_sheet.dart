@@ -33,6 +33,9 @@ class TransactionDetailSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isSuccess = transaction.status == TransactionStatus.success;
+    final isAwash = transaction.bank == Bank.awash;
+    final hasRef = transaction.refNumber.trim().isNotEmpty &&
+        transaction.refNumber.trim() != '—';
     return Container(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -100,9 +103,12 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
                 value: transaction.senderName,
               ),
+              // O95 (owner 2026-11-20): Awash prints no payer account — "Txn ID" and
+              // the full transaction number take that place (never stored as an account).
+              if (isAwash && hasRef) _referenceRow(context, txnLabel: true),
               // Never a made-up number: shown only when there is a real one
               // (masked, from the receipt after the claim — O85).
-              if (transaction.senderPhone.trim().isNotEmpty)
+              if (!isAwash && transaction.senderPhone.trim().isNotEmpty)
                 _DetailRow(
                   label: isAmharic ? 'የከፋይ ስልክ/አካውንት' : 'Payer phone/account',
                   value: transaction.senderPhone,
@@ -126,30 +132,7 @@ class TransactionDetailSheet extends StatelessWidget {
                     : (isAmharic ? 'ሰዓት' : 'Time'),
                 value: DateFormat('hh:mm a').format(transaction.dateTime),
               ),
-              if (transaction.refNumber.trim().isNotEmpty &&
-                  transaction.refNumber.trim() != '—')
-                _DetailRow(
-                  // Owner 2026-11-03 (O85): the full reference after the claim;
-                  // "…XXXX" (last 4) from an older owner app.
-                  label: transaction.refNumber.startsWith('…')
-                      ? (isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)')
-                      : (isAmharic ? 'የደረሰኝ ቁጥር' : 'Reference'),
-                  value: transaction.refNumber,
-                  trailing: IconButton(
-                    icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: transaction.refNumber),
-                      );
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
-                          duration: const Duration(seconds: 1),
-                        ),
-                      );
-                    },
-                  ),
-                ),
+              if (!isAwash && hasRef) _referenceRow(context, txnLabel: false),
               _DetailRow(
                 label: isAmharic ? 'ገንዘቡን የተቀበለው' : 'Received By',
                 value: transaction.cashierName,
@@ -178,6 +161,33 @@ class TransactionDetailSheet extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _referenceRow(BuildContext context, {required bool txnLabel}) {
+    return _DetailRow(
+      // Owner 2026-11-03 (O85): the full reference after the claim;
+      // "…XXXX" (last 4) from an older owner app. O95: Awash says "Txn ID".
+      label: txnLabel
+          ? (transaction.refNumber.startsWith('…')
+                ? (isAmharic ? 'Txn ID (መጨረሻ 4)' : 'Txn ID (last 4)')
+                : 'Txn ID')
+          : transaction.refNumber.startsWith('…')
+          ? (isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)')
+          : (isAmharic ? 'የደረሰኝ ቁጥር' : 'Reference'),
+      value: transaction.refNumber,
+      trailing: IconButton(
+        icon: const Icon(Icons.copy, size: 18, color: AppColors.blue),
+        onPressed: () {
+          Clipboard.setData(ClipboardData(text: transaction.refNumber));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(isAmharic ? 'ተቀድቷል' : 'Copied'),
+              duration: const Duration(seconds: 1),
+            ),
+          );
+        },
       ),
     );
   }
