@@ -81,4 +81,31 @@ void main() {
     expect(find.text('የከፋይ ስልክ/አካውንት'), findsOneWidget);
     expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget);
   });
+
+  testWidgets('owner: BOA shows the receipt number instead of Account', (tester) async {
+    final row = ownerRow('Abyssinia', '')..['referenceNumber'] = 'FT26318HJONN05171';
+    await pumpSheet(tester, MessageDetailSheet(message: row, isAmharic: true));
+    expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget);
+    expect(find.text('FT26318HJONN05171'), findsOneWidget);
+    expect(find.text('አካውንት'), findsNothing);
+    expect(find.text('የግብይት ቁጥር'), findsNothing); // not repeated
+  });
+
+  testWidgets('employee: BOA shows the receipt number once, in the account place', (tester) async {
+    final t = TransactionModel(
+      id: 't2',
+      senderName: 'Shewan Bogale Getie',
+      senderPhone: '',
+      amount: 10,
+      bank: Bank.boa,
+      refNumber: 'FT26318HJONN05171',
+      status: TransactionStatus.success,
+      dateTime: DateTime(2026, 11, 20, 11, 48),
+      cashierName: 'Ab',
+    );
+    await pumpSheet(tester, TransactionDetailSheet(transaction: t, isAmharic: true));
+    expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget);
+    expect(find.text('FT26318HJONN05171'), findsOneWidget);
+    expect(find.text('የከፋይ ስልክ/አካውንት'), findsNothing);
+  });
 }

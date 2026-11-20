@@ -1,6 +1,8 @@
 package com.example.paybirr
 
 import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Step 4 / Task 6 part B1 — decides, inside one Firestore transaction on the OWNER's phone,
@@ -174,6 +176,23 @@ object OfferPlanner {
     fun offerId(businessId: String, reference: String): String {
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest("$businessId|$reference".toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    /**
+     * O95 review finding 1 (owner option ሀ): banks whose check code is part of the reference
+     * (Awash: last 4 digits of the Txn ID, whose first 10 digits are the printed date/time).
+     * A plain SHA-256 of shop + reference could be recomputed by an employee from the offer
+     * id, the shop id and the paid time (≈100,000 tries) → the code would be known before any
+     * counted entry. Their offer id is keyed with the owner phone's secret ([OfferKey]).
+     */
+    fun needsKeyedOfferId(bank: String?): Boolean = bank == "awash"
+
+    /** HMAC-SHA256(key, "shop|reference") as 64 hex characters — same shape as [offerId]. */
+    fun keyedOfferId(key: ByteArray, businessId: String, reference: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        val bytes = mac.doFinal("$businessId|$reference".toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 

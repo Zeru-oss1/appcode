@@ -176,4 +176,20 @@ class AwashSmsTest {
         assertFalse(phone.fromReference)
         assertFalse(OfferPlanner.equalCodeNeedsReview(phone))
     }
+
+    // Review finding 1 (owner option ሀ, 2026-11-20): the Awash offer id is keyed with the owner
+    // phone's secret, so it is not SHA-256(shop|Txn ID) that an employee could recompute.
+    @Test fun theAwashOfferIdIsKeyed() {
+        val shop = "XDVNkq95SnIfMFVo1LDH"
+        val txn = "261120114731937"
+        val key = ByteArray(32) { it.toByte() }
+        val keyed = OfferPlanner.keyedOfferId(key, shop, txn)
+        assertTrue(Regex("^[0-9a-f]{64}$").matches(keyed)) // same shape the rules require
+        assertEquals(keyed, OfferPlanner.keyedOfferId(key, shop, txn)) // stable → dedup holds
+        assertFalse(keyed == OfferPlanner.offerId(shop, txn))
+        assertFalse(keyed == OfferPlanner.keyedOfferId(ByteArray(32) { 7 }, shop, txn))
+        assertFalse(keyed == OfferPlanner.keyedOfferId(key, shop, "261120115842063"))
+        assertTrue(OfferPlanner.needsKeyedOfferId("awash"))
+        for (other in listOf("telebirr", "cbe", "boa", null)) assertFalse(OfferPlanner.needsKeyedOfferId(other))
+    }
 }

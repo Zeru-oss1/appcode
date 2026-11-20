@@ -34,6 +34,9 @@ class TransactionDetailSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final isSuccess = transaction.status == TransactionStatus.success;
     final isAwash = transaction.bank == Bank.awash;
+    // O95 (owner 2026-11-20): BOA prints no payer account either — its receipt
+    // number takes the account place (Telebirr / CBE unchanged).
+    final isBoa = transaction.bank == Bank.boa || transaction.bank == Bank.abyssinia;
     final hasRef = transaction.refNumber.trim().isNotEmpty &&
         transaction.refNumber.trim() != '—';
     return Container(
@@ -106,9 +109,10 @@ class TransactionDetailSheet extends StatelessWidget {
               // O95 (owner 2026-11-20): Awash prints no payer account — "Txn ID" and
               // the full transaction number take that place (never stored as an account).
               if (isAwash && hasRef) _referenceRow(context, txnLabel: true),
+              if (isBoa && hasRef) _referenceRow(context, txnLabel: false),
               // Never a made-up number: shown only when there is a real one
               // (masked, from the receipt after the claim — O85).
-              if (!isAwash && transaction.senderPhone.trim().isNotEmpty)
+              if (!isAwash && !isBoa && transaction.senderPhone.trim().isNotEmpty)
                 _DetailRow(
                   label: isAmharic ? 'የከፋይ ስልክ/አካውንት' : 'Payer phone/account',
                   value: transaction.senderPhone,
@@ -132,7 +136,7 @@ class TransactionDetailSheet extends StatelessWidget {
                     : (isAmharic ? 'ሰዓት' : 'Time'),
                 value: DateFormat('hh:mm a').format(transaction.dateTime),
               ),
-              if (!isAwash && hasRef) _referenceRow(context, txnLabel: false),
+              if (!isAwash && !isBoa && hasRef) _referenceRow(context, txnLabel: false),
               _DetailRow(
                 label: isAmharic ? 'ገንዘቡን የተቀበለው' : 'Received By',
                 value: transaction.cashierName,

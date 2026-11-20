@@ -379,10 +379,14 @@ object NativePaymentParser {
      * (PaymentMatcher.verificationCode). Balance optional.
      */
     private fun parseAwash(text: String): ParseResult {
-        val normalized = INVISIBLE_MARKS.replace(
+        val sanitized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
+        val credited = getRegex("regex_awash_credited", AwashSms.CREDITED)
+        // Same as Telebirr: a cut preview line ("…" / "...") is dropped whenever the rest still
+        // holds a complete credit SMS, so a preview can never supply the amount or the name.
+        val normalized = preferUntruncated(sanitized, listOf(credited))
 
         if (AwashSms.isOutgoing(normalized, getRegex("regex_awash_outgoing", AwashSms.OUTGOING))) {
             Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
@@ -401,7 +405,7 @@ object NativePaymentParser {
         val fields = AwashSms.read(
             normalized,
             MAX_AMOUNT_ETB,
-            credited = getRegex("regex_awash_credited", AwashSms.CREDITED),
+            credited = credited,
             balance = getRegex("regex_awash_balance", AwashSms.BALANCE),
             receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK),
         )
@@ -529,7 +533,7 @@ object NativePaymentParser {
      * when nothing survives, the untouched text is returned and the normal
      * AMOUNT_MISSING / SENDER_MISSING checks apply.
      */
-    private fun preferUntruncated(text: String): String {
+    private fun preferUntruncated(text: String, fullMatches: List<Regex>? = null): String {
         if (!text.contains('\u2026') && !text.contains("...")) return text
 
         val kept = text.split("\n")
@@ -540,6 +544,9 @@ object NativePaymentParser {
             .joinToString("\n")
             .trim()
         if (kept.isBlank()) return text
+
+        // O95: Awash passes its own complete-SMS pattern; Telebirr keeps its three (unchanged).
+        if (fullMatches != null) return if (fullMatches.any { it.containsMatchIn(kept) }) kept else text
 
         val hasFullMatch =
             getRegex("regex_telebirr_received", FALLBACK_RECEIVED).containsMatchIn(kept) ||
