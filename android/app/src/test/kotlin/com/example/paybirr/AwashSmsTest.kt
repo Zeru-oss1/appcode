@@ -136,4 +136,44 @@ class AwashSmsTest {
         assertNull(AwashSms.read("Dear Customer, Your available balance is now ETB 3,551.23.", max))
         assertNotNull(AwashSms.read(receiver1, max))
     }
+
+    // Review 2026-11-20 (GPT-6.1 Sol 3): a cut preview followed by another full SMS on the
+    // same line never lends its amount to the next payment's Txn ID.
+    @Test fun aCutPreviewNeverTakesTheNextPaymentsTxnId() {
+        val joined = "Dear Customer, ETB 10 has been credited to your account from ALPHA... " + receiver2
+        val f = AwashSms.read(joined, max)!!
+        assertEquals(2_000L, f.amountMinor) // 20 ETB of the full SMS, never the preview's 10
+        assertEquals("261120115842063", f.txnId)
+        assertEquals("MISGANAW BINALF", f.payerName)
+    }
+
+    // Review 2026-11-20 (GPT-6.1 Sol 5): a missing or differently written time keeps the
+    // payment (Rule 6) with no bank time → the Telebirr rule sends it to owner review.
+    @Test fun aMissingTimeKeepsThePaymentForReview() {
+        val noTime = receiver1.replace("on : 2026-11-20 11:47:43  ", "")
+        val f = AwashSms.read(noTime, max)!!
+        assertEquals(350_000L, f.amountMinor)
+        assertEquals("261120114731937", f.txnId)
+        assertNull(f.bankTimeMs)
+        assertEquals(BankEventTime.PaymentTime.Suspect, BankEventTime.paymentTime(time1, f.bankTimeMs, "awash"))
+        val noSeconds = AwashSms.read(receiver1.replace("11:47:43", "11:47"), max)!!
+        assertEquals("261120114731937", noSeconds.txnId)
+        assertNull(noSeconds.bankTimeMs)
+    }
+
+    @Test fun namesWithSlashOrAmharicAreRead() {
+        assertEquals("WASIHUN H/MARIAM", AwashSms.read(receiver1.replace("MISGANAW BINALF", "WASIHUN H/MARIAM"), max)!!.payerName)
+        assertEquals("ምስጋናው ቢናልፍ", AwashSms.read(receiver1.replace("MISGANAW BINALF", "ምስጋናው ቢናልፍ"), max)!!.payerName)
+    }
+
+    // Review 2026-11-20 (GPT-6.1 Sol 2): equal last-4 of two Txn IDs prove nothing about one
+    // payer → owner review like a REFERENCE code; phone codes keep P1 (no review).
+    @Test fun equalTxnCodesGoToOwnerReview() {
+        val awash = PaymentMatcher.verificationCode(null, "261120114731937", "awash")!!
+        assertTrue(awash.fromReference)
+        assertTrue(OfferPlanner.equalCodeNeedsReview(awash))
+        val phone = PaymentMatcher.verificationCode("2519****1641", "DJD3R1UW8P")!!
+        assertFalse(phone.fromReference)
+        assertFalse(OfferPlanner.equalCodeNeedsReview(phone))
+    }
 }

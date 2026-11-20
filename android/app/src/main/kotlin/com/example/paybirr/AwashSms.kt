@@ -24,11 +24,20 @@ object AwashSms {
     // Group 1 = amount, 2 = payer name, 3–8 = year, month, day, hour, minute, second
     // (24-hour, East Africa Time like Telebirr), 9 = Txn ID. The whole sentence is required
     // in this order, so the greeting, the balance, a debit and the payer's "You have sent"
-    // SMS never match. The Txn ID counts only when COMPLETE: its digits must be followed by
-    // " ." and then a space or the end — a preview cut inside the number never matches (a
-    // shorter, different reference would defeat dedup → the same payment counted twice).
+    // SMS never match.
+    // - Payer name (review 2026-11-20): letters (any script) and name marks only — space . '
+    //   ’ - / — at most 80 characters. It can never run over a comma or a digit, so a cut
+    //   preview ("… from ALPHA...") followed by another full SMS on the same line can never
+    //   lend its amount to the next payment's Txn ID; the bound also keeps the search short.
+    // - Date/time: read when it has the real shape; if Awash ever prints it differently or
+    //   leaves it out, the payment is still read with NO bank time → like Telebirr it goes to
+    //   owner review (BankEventTime: a bank that prints a time but none was read = Suspect),
+    //   never dropped and never dated from the Txn ID.
+    // - The Txn ID counts only when COMPLETE: its digits must be followed by " ." and then a
+    //   space or the end — a preview cut inside the number never matches (a shorter, different
+    //   reference would defeat dedup → the same payment counted twice).
     const val CREDITED =
-        """(?i)ETB\s*([\d,]+(?:\.\d{1,2})?)\s+has\s+been\s+credited\s+to\s+your\s+account\s+from\s+([^\n]+?)\s+on\s*:\s*(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s+with\s+Txn\s+ID\s*:\s*(\d{10,20})(?=\s*\.(?:\s|$))"""
+        """(?i)ETB\s*([\d,]+(?:\.\d{1,2})?)\s+has\s+been\s+credited\s+to\s+your\s+account\s+from\s+([\p{L}\p{M}][\p{L}\p{M}.'’/\- ]{1,79}?)\s+(?:on\s*:\s*(?:(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})|[0-9:/\- ]{1,30}?)?\s*)?with\s+Txn\s+ID\s*:\s*(\d{10,20})(?=\s*\.(?:\s|$))"""
 
     // The payer's own SMS ("You have sent ETB … To (…) … by Transaction ID: …").
     const val OUTGOING = """(?i)you\s+have\s+sent\s+ETB"""
@@ -46,7 +55,7 @@ object AwashSms {
         val amountMinor: Long?,
         val payerName: String?,
         val txnId: String?,
-        /** Bank date/time in ms (UTC), or null when the printed date/time is impossible. */
+        /** Bank date/time in ms (UTC), or null when it is missing or impossible (→ review). */
         val bankTimeMs: Long?,
         val balanceMinor: Long?,
         val receiptLink: String?,
@@ -74,20 +83,23 @@ object AwashSms {
             amountMinor = MoneyText.toMinor(g.getOrNull(1), maxWholeEtb),
             payerName = cleanName(g.getOrNull(2)),
             txnId = g.getOrNull(9)?.takeIf { it.isNotEmpty() },
-            bankTimeMs = BankEventTime.eastAfricaMs(
-                year = g[3].toInt(), month = g[4].toInt(), day = g[5].toInt(),
-                hour = g[6].toInt(), minute = g[7].toInt(), second = g[8].toInt(),
-            ),
+            bankTimeMs = bankTime(g),
             // Optional; a balance above the cap is simply not kept.
             balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
             receiptLink = receiptLink.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() },
         )
     }
 
+    /** The printed date/time (groups 3–8), or null when it is missing or impossible. */
+    private fun bankTime(g: List<String>): Long? {
+        val parts = (3..8).map { g.getOrNull(it)?.toIntOrNull() ?: return null }
+        return BankEventTime.eastAfricaMs(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+    }
+
     /** A real payer name has at least two letters; a name cut by a preview is no name. */
     private fun cleanName(raw: String?): String? {
         val cleaned = raw?.trim() ?: return null
-        if (cleaned.endsWith(".") || cleaned.contains('…')) return null
+        if (cleaned.endsWith(".") || cleaned.contains('…') || cleaned.contains("..")) return null
         return cleaned.takeIf { name -> name.count { it.isLetter() } >= 2 }
     }
 }

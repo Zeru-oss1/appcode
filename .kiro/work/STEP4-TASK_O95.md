@@ -182,3 +182,37 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 **🧪 የስልክ ደረጃዎች (employee APK)፦** 1) ነፃ ሱቅ፦ 4 ባንኮች በአንድ መስመር፣ አቢሲኒያና አዋሽ ግራጫ 🔒። 2) 🔒አዋሽ ንካ → «አዋሽ ባንክን ለማጣራት…»፣ ምንም አይመረጥም። 3) የስልኩን ፊደል ትልቅ አድርግ → አሁንም አንድ መስመር። 4) Premium ሱቅ (`subscriptionTier` = `premium`፣ `premiumExpiresAt` = **timestamp** የወደፊት ቀን)፦ ቁልፍ የለም፤ አቢሲኒያ ይመረጣል፤ አዋሽ ሲነካ ምንም። ⚠️ «Plan unavailable» ከወጣ የፕላኑ መረጃ አልተጫነም → `O134` (ቅድሚያ)።
 
 **ግምገማ፦** መካከለኛ (UI ብቻ) → ራሴ (ህግ v3 §5)።
+
+## 13. Awash (ባለቤቱ 2026-11-20 ማዘዣ፤ branch `o95-awash` በ`aba988a` ላይ)
+
+**ናሙና፦** 2 የከፋይ + 2 የተቀባይ SMS → `.kiro/bank_message_sample.md` (Awash) + `AwashSmsTest.kt`። **የላኪ ስም አልተሰጠም** → የላኪ መስመሩና `capturableBanks` += `awash` አልገቡም (Rule 2፤ እስከዚያ Awash SMS በላኪ በሩ ይመለሳል፣ Premium ላይ አዋሽ ሲነካ ምንም)።
+
+| ከቴሌብር የተከተልኩት | ለአዋሽ ያስማማሁት |
+|---|---|
+| የከፋይ ወጪ SMS መጀመሪያ ውድቅ (`OUTGOING_REJECTED`) | «You have sent ETB» |
+| መጠን (integer minor) + የከፋይ ስም + ማጣቀሻ ግዴታ | ማጣቀሻ = Txn ID (ሙሉ መሆን አለበት፦ « .» ይከተለዋል) |
+| የባንክ ሰዓት → `bankTimeMs`፤ ከደረሰበት ጋር [−2 ሰዓት, +5 ደቂቃ]፤ የለም = ግምገማ | ቅርጹ `on : YYYY-MM-DD HH:MM:SS` (EAT ተገምቷል)፤ `BANKS_WITH_TIME` += `awash`፤ ከTxn ID አይገመትም |
+| dedup = ማጣቀሻ · offer id = SHA256(shop\|ማጣቀሻ) · Q3 · quarantine · 10 ደቂቃ · 1 claim · ቆጣሪ | አልተቀየሩም |
+| ኮድ፦ የከፋይ ስልክ መጨረሻ 4 (`phone`) | የTxn ID መጨረሻ 4 ቁጥሮች፤ ዓይነቱ `phone` (rules አልተቀየሩም)፤ አካውንት ሆኖ አይቀመጥም (`senderAccount` = null)፤ እኩል ኮዶች → ግምገማ (`fromReference`) |
+| የሰራተኛ መስኮት | መስክ «የTxn ID መጨረሻ 4 ቁጥሮች» + «Transaction ID»ን ይመልከቱ |
+| ዝርዝር ገጽ «አካውንት» | Awash፦ «Txn ID» + ሙሉ ቁጥሩ (ባለቤት `MessageDetailSheet`፣ ሰራተኛ `TransactionDetailSheet`)፤ ሌሎች ባንኮች አልተቀየሩም |
+| Premium (ከBOA) | `bankAllowedForShop` (ቀድሞ አለ) · ነፃ ሱቅ 🔒 |
+
+**ናሙና ማረጋገጫ (ፈተና ተጽፏል፣ አልሮጠም፤ regex በPython scratch ተፈትሿል — Kotlin አይደለም)፦** 3,500 → 350000 minor · ኮድ 1937 · 20 → 2000 · ኮድ 2063 · ሰዓት 11:47:43 / 11:58:16 EAT · ደረሰኝ ሊንክ `https://awashpay.awashbank.com:8225/-2KK4XAE17L-6KYL1M` / `…/-2KK4XB1TSF-6KYS1Z` ይነበባል። 20 ብር ከ300 በታች → ONE_TAP (ኮድ አይጠየቅም፤ ነባር ህግ)።
+
+**ደረሰኝ ሊንክ፦** ይነበባል/ይረጋገጣል ግን **አይቀመጥም**። app ውስጥ ሊንክ የሚከፍት «ነባር የደረሰኝ መክፈቻ» የለም (`grep lib/`፦ `launchUrl` በድጋፍ/መግቢያ ገጽ ብቻ)፤ ጥሬ SMS በSQLite አይቀመጥም። ማስቀመጥ = አዲስ SQLite አምድ (v13)፤ ለሰራተኛ = `offerReceipts` + rules → የባለቤት ውሳኔ።
+
+**ግምገማ — GPT-6.1 Sol (`session_F432pzVcO9ngVkg8TiuT0OHGKN62ArDzz6EHWYtL`፣ $0.57፣ ማንበብ ብቻ፣ `be782eb`)፦**
+
+| # | ግኝት | ውሳኔ (ከኮዱ ጋር አመሳክሬ) |
+|---|---|---|
+| 1 HIGH | ሰራተኛው offer id (SHA256(shop\|Txn ID))፣ shop id እና `paidAt` ያያል፤ የTxn ID መጀመሪያ 10 ቁጥሮች = YYMMDDHHMM → ቀሪ 100,000 በሰከንድ ይሞከራሉ → ኮዱ ከclaim በፊት ይታወቃል | ✅ ትክክል (`OfferPlanner.kt:174`)። **የባለቤት ውሳኔ** (keyed offer id)፤ Awash ገና አልበራም |
+| 2 HIGH | `phone` ዓይነት እኩል ኮዶችን ክፍት ይተዋል (P1)፤ የTxn ID መጨረሻ መመሳሰል አንድ ከፋይ አያሳይም | ✅ ተስተካከለ፦ `VerificationCode.fromReference` → `equalCodeNeedsReview` = ግምገማ |
+| 3 HIGH | የተቆረጠ preview + ሌላ ሙሉ SMS በአንድ መስመር → የመጀመሪያው መጠን ከሁለተኛው Txn ID ጋር | ✅ ተስተካከለ፦ ስሙ ፊደል/. ' ’ - / ክፍተት ብቻ ≤ 80 (ኮማ/ቁጥር አያልፍም) + ፈተና |
+| 4 MEDIUM | 2 ሙሉ SMS በአንድ ጽሁፍ → ሁለተኛው አይነበብም | ⏳ ነባሩ `O132` (ሁሉም ባንኮች) |
+| 5 MEDIUM | ሰዓት ከሌለ ክፍያው ይጠፋል (AMOUNT_MISSING) | ✅ ተስተካከለ፦ ሰዓት አማራጭ → null → Suspect (ቴሌብር ህግ) + ፈተና |
+| 6 MEDIUM | ReDoS (ያልተገደበ ስም) | ✅ ተስተካከለ (ገደብ 80)፤ Python ሙከራ 5,000 ክፍተት 0.03 ሰ |
+
+**ከእርማቱ በኋላ ሁለተኛ ዙር ግምገማ አልተደረገም (1 ዙር)፤ ራሴ ደግሜ ፈትሻለሁ።**
+
+**🧪 የስልክ ደረጃዎች (የላኪ ስም ከገባ በኋላ)፦** 1) Premium ሱቅ፦ ሰራተኛ «አዋሽ» 3,500 ጥያቄ → ደንበኛ ይከፍላል → መስኮት «የTxn ID መጨረሻ 4 ቁጥሮች» → 1937 → ✅። 2) 20 ብር → አንድ ንክኪ። 3) ባለቤት ዝርዝር፦ «Txn ID 261120…» (አካውንት የለም)። 4) ሰራተኛ ታሪክ፦ «Txn ID» + ሙሉ ቁጥር። 5) የከፋይ «You have sent» SMS በባለቤት ስልክ ቢደርስ ገቢ አይሆንም። 6) ነፃ ሱቅ፦ 🔒 አዋሽ + መልዕክት።

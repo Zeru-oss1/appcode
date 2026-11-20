@@ -266,7 +266,13 @@ object PaymentMatcher {
         REFERENCE(REFERENCE_CODE_LENGTH),
     }
 
-    data class VerificationCode(val kind: CodeKind, val value: String)
+    /**
+     * [fromReference] (O95 review 2026-11-20): the digits come from the transaction number, not
+     * from the payer's phone/account (Awash). Two such equal codes prove nothing about one
+     * payer, so they go to owner review like a REFERENCE code (OfferPlanner.equalCodeNeedsReview);
+     * the stored kind stays `phone` (4 digits, rules unchanged).
+     */
+    data class VerificationCode(val kind: CodeKind, val value: String, val fromReference: Boolean = false)
 
     /**
      * The secret the customer's 4 digits are compared with. Never shown to an employee.
@@ -282,7 +288,11 @@ object PaymentMatcher {
         // ID is never treated as an account. Fewer than 4 digits → null (owner review).
         if (bank == "awash") {
             val digits = reference.orEmpty().filter { it in '0'..'9' }
-            return if (digits.length >= phone.length) VerificationCode(phone, digits.takeLast(phone.length)) else null
+            return if (digits.length >= phone.length) {
+                VerificationCode(phone, digits.takeLast(phone.length), fromReference = true)
+            } else {
+                null
+            }
         }
         val visible = senderAccount.orEmpty().filter { it in '0'..'9' || it == '*' }
             .takeLastWhile { it in '0'..'9' }
