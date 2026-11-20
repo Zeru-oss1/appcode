@@ -252,7 +252,7 @@ object PaymentMatcher {
         "telebirr" -> "telebirr"
         "cbe", "cbe_birr" -> "cbe"
         "awash" -> "awash"
-        "dashen" -> "dashen"
+        // O95: Dashen was dropped from the plan (owner 2026-11-03) → no longer a bank id.
         "boa", "abyssinia" -> "boa"
         else -> null
     }
@@ -266,7 +266,13 @@ object PaymentMatcher {
         REFERENCE(REFERENCE_CODE_LENGTH),
     }
 
-    data class VerificationCode(val kind: CodeKind, val value: String)
+    /**
+     * [fromReference] (O95 review 2026-11-20): the digits come from the transaction number, not
+     * from the payer's phone/account (Awash). Two such equal codes prove nothing about one
+     * payer, so they go to owner review like a REFERENCE code (OfferPlanner.equalCodeNeedsReview);
+     * the stored kind stays `phone` (4 digits, rules unchanged).
+     */
+    data class VerificationCode(val kind: CodeKind, val value: String, val fromReference: Boolean = false)
 
     /**
      * The secret the customer's 4 digits are compared with. Never shown to an employee.
@@ -274,8 +280,22 @@ object PaymentMatcher {
      * trailing digits → REFERENCE fallback (last 2 letters/digits, upper-case: "DJD3R1UW8P"
      * → "8P"). Else null (no code → owner review).
      */
-    fun verificationCode(senderAccount: String?, reference: String?): VerificationCode? {
+    fun verificationCode(senderAccount: String?, reference: String?, bank: String? = null): VerificationCode? {
         val phone = CodeKind.PHONE_OR_ACCOUNT
+        // O95 (owner 2026-11-20): Awash prints no payer account. Its masked account is
+        // "****" + the last 4 Txn ID digits (AwashSms.maskedTxn) — the number the customer's own
+        // SMS shows as "Transaction ID" → the code is those 4 digits (rules kind `phone`, same
+        // entry limits). Equal ones prove nothing about one payer → fromReference (owner
+        // review). Never the reference (the receipt-link code). Fewer than 4 digits → null.
+        if (bank == "awash") {
+            val digits = senderAccount.orEmpty().filter { it in '0'..'9' || it == '*' }
+                .takeLastWhile { it in '0'..'9' }
+            return if (digits.length >= phone.length) {
+                VerificationCode(phone, digits.takeLast(phone.length), fromReference = true)
+            } else {
+                null
+            }
+        }
         val visible = senderAccount.orEmpty().filter { it in '0'..'9' || it == '*' }
             .takeLastWhile { it in '0'..'9' }
         if (visible.length >= phone.length) {

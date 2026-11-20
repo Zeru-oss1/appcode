@@ -227,7 +227,7 @@ object OfferPlanner {
      * review. A 2-character reference code collides between different customers → review stays.
      */
     fun equalCodeNeedsReview(code: PaymentMatcher.VerificationCode?): Boolean =
-        code?.kind == PaymentMatcher.CodeKind.REFERENCE
+        code?.kind == PaymentMatcher.CodeKind.REFERENCE || code?.fromReference == true
 
     /** Still pending, same amount + bank, payment inside its window, still claimable now. */
     fun stillClaimable(new: NewOffer, c: Candidate, r: RemoteRequest?, serverNowMs: Long): Boolean {

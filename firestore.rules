@@ -775,6 +775,11 @@ service cloud.firestore {
                          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
                            'ownerId', 'businessId', 'createdAt', 'isPremium',
                            'subscriptionTier', 'todayEventCount', 'lastSyncTimestamp',
+                           // O128 (owner 2026-11-20): the owner can never move,
+                           // set or remove his own Premium end date or plan —
+                           // offerDailyLimit, maxEmployeesOf and shopIsPremiumNow
+                           // all trust premiumExpiresAt (a missing date = no end).
+                           'premiumExpiresAt', 'premiumPlan',
                            // §19: only through the steps below
                            'setupState'
                          ])) ||
@@ -784,6 +789,31 @@ service cloud.firestore {
       // §19 (owner choice ሀ): payments only in an active shop.
       function isShopActive() {
         return setupStateOf(get(businessPath(businessId)).data) == 'active';
+      }
+
+      // O95 (owner 2026-11-20): Awash and BOA are Premium banks. The plan is
+      // checked HERE, on the server, when an employee asks for a payment and
+      // when the owner phone shares one — a changed (modded) app cannot pass
+      // it. Premium = what the app itself shows (EntitlementsService: "missing
+      // expiry != explicit null"): tier 'premium' AND the premiumExpiresAt
+      // field is PRESENT, either null (no end, set by the admin) or a time
+      // still in the future. A missing field or anything malformed = free.
+      // (Stricter than offerDailyLimit / maxEmployeesOf, which also accept a
+      // missing field — review 2026-11-20; those two are not changed here.)
+      function shopIsPremiumNow() {
+        let b = get(businessPath(businessId)).data;
+        let tier = b.get('subscriptionTier', 'free');
+        let exp = b.get('premiumExpiresAt', null);
+        return tier is string && tier.trim().lower() == 'premium' &&
+               ('premiumExpiresAt' in b) &&
+               (exp == null || (exp is timestamp && exp > request.time));
+      }
+      // Free banks: every shop, no extra document read. Premium banks: only a
+      // Premium shop. Anything else (Dashen was dropped 2026-11-03) = refused.
+      // Same lists as Entitlements.freeBanks / premiumBanks (Dart).
+      function bankAllowedForShop(bank) {
+        return bank in ['telebirr', 'cbe'] ||
+               (bank in ['awash', 'boa'] && shopIsPremiumNow());
       }
       
       // Allow delete: Never (keep business data for audit)
@@ -848,8 +878,8 @@ service cloud.firestore {
                            'senderName', 'note', 'status', 'createdAt'
                          ]) &&
                          // Task 6: bank the customer pays with — required, used by
-                         // matching. Same list as Entitlements.premiumBanks (Dart).
-                         request.resource.data.bank in ['telebirr', 'cbe', 'awash', 'dashen', 'boa'] &&
+                         // matching. O95: a Premium bank only in a Premium shop.
+                         bankAllowedForShop(request.resource.data.bank) &&
                          request.resource.data.requestId == requestId &&
                          request.resource.data.businessId == businessId &&
                          request.resource.data.employeeId == request.auth.uid &&
@@ -1085,7 +1115,8 @@ service cloud.firestore {
                offerId.matches('^[0-9a-f]{64}$') &&
                d.businessId == businessId &&
                d.amountMinor is int && d.amountMinor >= 1000 && d.amountMinor <= 5000000 &&
-               d.bank in ['telebirr', 'cbe', 'awash', 'dashen', 'boa'] &&
+               // O95: a Premium bank's payment is shared only by a Premium shop.
+               bankAllowedForShop(d.bank) &&
                d.paidAt is timestamp &&
                d.paidAt <= request.time + duration.value(5, 'm') &&
                d.paidAt >= request.time - duration.value(1, 'd') &&

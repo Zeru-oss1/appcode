@@ -14,6 +14,16 @@ class PaymentInputSection extends StatelessWidget {
   final String? selectedBank;
   final ValueChanged<String>? onBankSelected;
 
+  /// O95 (owner 2026-11-20): the banks shown in the ONE row, in this order.
+  /// Empty = only [banks]. A bank here that is neither in [banks] nor in
+  /// [lockedBanks] looks like a normal choice but a tap does nothing (owner
+  /// 2026-11-20: a shown bank the owner phone cannot read yet; none today).
+  final List<String> rowBanks;
+
+  /// O95: banks the shop's plan does not allow — same look plus a small grey
+  /// lock; a tap only says "contact the owner", never selects.
+  final List<String> lockedBanks;
+
   /// O67: request is being saved on the server — show progress, block taps.
   final bool isSubmitting;
   final bool isAmharic;
@@ -28,7 +38,82 @@ class PaymentInputSection extends StatelessWidget {
     this.banks = const <String>[],
     this.selectedBank,
     this.onBankSelected,
+    this.rowBanks = const <String>[],
+    this.lockedBanks = const <String>[],
   });
+
+  /// O95 (owner 2026-11-20): the employee's bank row, always this order.
+  static const List<String> bankRow = <String>['telebirr', 'cbe', 'boa', 'awash'];
+
+  /// O95: row banks the shop's plan does not allow ([allowed] =
+  /// `Entitlements.allowedBanks`). Free → boa, awash; Premium → none.
+  static List<String> lockedBanksFor(List<String> allowed) =>
+      bankRow.where((bank) => !allowed.contains(bank)).toList();
+
+  /// O95 (owner's words): what a tap on a locked bank says.
+  static String lockedBankMessage(String bank, bool isAmharic) {
+    switch (bank) {
+      case 'boa':
+        return isAmharic
+            ? 'አቢሲኒያ ባንክን ለማጣራት እባክዎ ባለቤቱን ያነጋግሩ።'
+            : 'To check Bank of Abyssinia payments, please contact the owner.';
+      case 'awash':
+        return isAmharic
+            ? 'አዋሽ ባንክን ለማጣራት እባክዎ ባለቤቱን ያነጋግሩ።'
+            : 'To check Awash Bank payments, please contact the owner.';
+      default:
+        final label = bankLabel(bank, isAmharic);
+        return isAmharic
+            ? '$label ለማጣራት እባክዎ ባለቤቱን ያነጋግሩ።'
+            : 'To check $label payments, please contact the owner.';
+    }
+  }
+
+  static const double _chipGap = 8;
+  static const double _chipHeight = 38;
+  static const double _chipPadding = 6; // each side
+  static const double _lockSize = 13;
+  static const double _lockGap = 3;
+  static const double _maxFont = 13;
+  static const double _minFont = 9;
+  static const FontWeight _chipWeight = FontWeight.w600;
+
+  /// O95 (owner 2026-11-20): ONE font size for every chip in the row — the
+  /// largest (≤ 13) at which the longest label (Amharic "ንግድ ባንክ (CBE)")
+  /// still fits its equal share of [maxWidth]. Pure; used by the row and tests.
+  static double sharedChipFontSize({
+    required List<String> row,
+    required Set<String> locked,
+    required bool isAmharic,
+    required double maxWidth,
+    TextScaler textScaler = TextScaler.noScaling,
+    TextStyle? baseStyle,
+  }) {
+    if (row.isEmpty || !maxWidth.isFinite || maxWidth <= 0) return _maxFont;
+    final double share = (maxWidth - _chipGap * (row.length - 1)) / row.length;
+    double font = _maxFont;
+    for (final bank in row) {
+      final double room =
+          share - 2 * _chipPadding - (locked.contains(bank) ? _lockSize + _lockGap : 0);
+      if (room <= 0) return _minFont;
+      final painter = TextPainter(
+        text: TextSpan(
+          text: bankLabel(bank, isAmharic),
+          style: (baseStyle ?? const TextStyle())
+              .copyWith(fontSize: _maxFont, fontWeight: _chipWeight),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      final double width = painter.width;
+      painter.dispose();
+      if (width > room) {
+        font = (font < _maxFont * room / width) ? font : _maxFont * room / width;
+      }
+    }
+    return font.clamp(_minFont, _maxFont).toDouble();
+  }
 
   static String bankLabel(String bank, bool isAmharic) {
     switch (bank) {
@@ -118,7 +203,7 @@ class PaymentInputSection extends StatelessWidget {
               isDense: true,
             ),
           ),
-          if (banks.isNotEmpty) ...[
+          if (banks.isNotEmpty || rowBanks.isNotEmpty) ...[
             Divider(height: 24, color: AppColors.greyLight),
             Text(
               isAmharic
@@ -131,21 +216,7 @@ class PaymentInputSection extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final bank in banks)
-                  ChoiceChip(
-                    label: Text(bankLabel(bank, isAmharic)),
-                    selected: selectedBank == bank,
-                    onSelected: isSubmitting || onBankSelected == null
-                        ? null
-                        : (_) => onBankSelected!(bank),
-                    selectedColor: AppColors.blue.withValues(alpha: 0.15),
-                  ),
-              ],
-            ),
+            _buildBankRow(context),
           ],
           const SizedBox(height: 12),
           Text(
@@ -202,5 +273,118 @@ class PaymentInputSection extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// O95 (owner 2026-11-20): all banks in ONE row (never wraps), equal width,
+  /// one shared font size; a locked bank differs only by a small grey lock.
+  Widget _buildBankRow(BuildContext context) {
+    final List<String> row = rowBanks.isNotEmpty ? rowBanks : banks;
+    final Set<String> locked = lockedBanks.toSet();
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double font = sharedChipFontSize(
+          row: row,
+          locked: locked,
+          isAmharic: isAmharic,
+          maxWidth: constraints.maxWidth,
+          textScaler: scaler,
+          baseStyle: DefaultTextStyle.of(context).style,
+        );
+        return Row(
+          children: [
+            for (int i = 0; i < row.length; i++) ...[
+              if (i > 0) const SizedBox(width: _chipGap),
+              Expanded(
+                child: _bankChip(context, row[i], locked.contains(row[i]), font),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _bankChip(BuildContext context, String bank, bool locked, double font) {
+    final bool selectable = !locked && banks.contains(bank);
+    final bool selected = selectable && selectedBank == bank;
+    final bool enabled = !isSubmitting && onBankSelected != null;
+    final Color textColor = selected
+        ? AppColors.blue
+        : (enabled ? AppColors.black : AppColors.greyMedium);
+    VoidCallback? onTap;
+    if (locked) {
+      onTap = () => _showLockedMessage(context, bank);
+    } else if (selectable && enabled) {
+      onTap = () => onBankSelected!(bank);
+    }
+    // Owner 2026-11-20: a shown bank the owner phone cannot read yet (none since
+    // Awash's sender was added) — no lock, but a tap does nothing (onTap null).
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: locked ? '${bankLabel(bank, isAmharic)} 🔒' : null,
+      child: Material(
+        color: selected ? AppColors.blue.withValues(alpha: 0.15) : AppColors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: selected ? AppColors.blue.withValues(alpha: 0.6) : AppColors.greyLight,
+            width: 1.2,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: _chipHeight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _chipPadding),
+              child: Center(
+                // Last resort only (font size already shared): never overflow.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (locked) ...[
+                        const Icon(
+                          Icons.lock_outline_rounded,
+                          size: _lockSize,
+                          color: AppColors.greyMedium,
+                        ),
+                        const SizedBox(width: _lockGap),
+                      ],
+                      Text(
+                        bankLabel(bank, isAmharic),
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: font,
+                          fontWeight: _chipWeight,
+                          color: textColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLockedMessage(BuildContext context, String bank) {
+    try {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text(lockedBankMessage(bank, isAmharic))),
+      );
+    } catch (e) {
+      debugPrint('[PaymentInputSection] locked bank message failed: ${e.runtimeType}');
+    }
   }
 }

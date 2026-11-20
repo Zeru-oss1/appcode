@@ -13,6 +13,13 @@ class MessageDetailSheet extends StatelessWidget {
     required this.isAmharic,
   });
 
+  /// O95: the owner's ledger labels Awash rows 'Awash' (OwnerLocalLedgerService).
+  bool get isAwash => message['bank'] == 'Awash';
+
+  /// O95 (owner 2026-11-20): BOA ('Abyssinia' in the ledger) prints no payer
+  /// account either — its receipt number takes the account place.
+  bool get isBoa => message['bank'] == 'Abyssinia';
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -59,12 +66,27 @@ class MessageDetailSheet extends StatelessWidget {
             '${((message['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2)} ${isAmharic ? 'ብር' : 'ETB'}',
           ),
           _row(isAmharic ? 'የላከው ደንበኛ' : 'Sender', (message['customerName'] as String?) ?? ''),
-          _row(
-            isAmharic ? 'አካውንት' : 'Account',
-            _nonEmpty(message['customerAccount']) ??
-                _nonEmpty(message['customerPhone']) ??
-                (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
-          ),
+          // O95 (owner 2026-11-20): Awash keeps its Txn ID like a masked account
+          // ("****1937", the employee's code) — shown as "Txn ID". BOA prints no
+          // payer account: its receipt number takes the account place (not repeated).
+          // Telebirr and CBE are unchanged.
+          if (isAwash)
+            _row(
+              'Txn ID',
+              _nonEmpty(message['customerAccount']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
+            )
+          else if (isBoa)
+            _row(
+              isAmharic ? 'የደረሰኝ ቁጥር' : 'Receipt no.',
+              _nonEmpty(message['referenceNumber']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
+            )
+          else
+            _row(
+              isAmharic ? 'አካውንት' : 'Account',
+              _nonEmpty(message['customerAccount']) ??
+                  _nonEmpty(message['customerPhone']) ??
+                  (isAmharic ? 'አልተጠቀሰም' : 'Not specified'),
+            ),
           if (message['personalIncome'] != true)
             _row(
               isAmharic ? 'የተቀበለ ሰራተኛ' : 'Received by',
@@ -75,10 +97,14 @@ class MessageDetailSheet extends StatelessWidget {
             isAmharic ? 'ሰዓት' : 'Time',
             '${message['time'] ?? ''} • ${isAmharic ? (message['dateLabelAm'] ?? message['dateLabel'] ?? 'ዛሬ') : (message['dateLabelEn'] ?? message['dateLabel'] ?? 'Today')}',
           ),
-          _row(
-            isAmharic ? 'የግብይት ቁጥር' : 'Reference',
-            _nonEmpty(message['referenceNumber']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
-          ),
+          if (!isBoa)
+            _row(
+              // O95: Awash's reference is its receipt-link code, not the Txn ID.
+              isAwash
+                  ? (isAmharic ? 'የደረሰኝ ቁጥር' : 'Receipt no.')
+                  : (isAmharic ? 'የግብይት ቁጥር' : 'Reference'),
+              _nonEmpty(message['referenceNumber']) ?? (isAmharic ? 'አልተጠቀሰም' : 'N/A'),
+            ),
           const SizedBox(height: 10),
 
           // Raw SMS (only when we have it)

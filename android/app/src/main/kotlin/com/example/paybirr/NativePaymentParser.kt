@@ -113,6 +113,8 @@ object NativePaymentParser {
             when {
                 providerHint.startsWith("telebirr") -> parseTelebirr(text)
                 providerHint.startsWith("cbe") -> parseCbe(text)
+                providerHint.startsWith("boa") -> parseBoa(text)
+                providerHint.startsWith("awash") -> parseAwash(text)
                 else -> ParseResult(
                     status = ParseStatus.PROVIDER_UNSUPPORTED,
                     providerId = providerHint,
@@ -261,15 +263,22 @@ object NativePaymentParser {
 
     /**
      * O120/D4: incoming SMS of [providerHint] in one text, for the "one SMS" check on `when`.
-     * Only CBE needs it (Telebirr prints its own time) → 0. Failure → Int.MAX_VALUE (fail closed).
+     * Only banks that print no time need it (CBE, BOA); Telebirr prints its own time → 0.
+     * Failure → Int.MAX_VALUE (fail closed).
      */
     fun incomingCount(providerHint: String, text: String): Int {
-        if (!providerHint.startsWith("cbe")) return 0
+        val cbe = providerHint.startsWith("cbe")
+        val boa = providerHint.startsWith("boa")
+        if (!cbe && !boa) return 0
         return try {
             val normalized = INVISIBLE_MARKS.replace(text.replace("\r\n", "\n").replace("\r", "\n"), "")
-            CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+            if (cbe) {
+                CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
+            } else {
+                BoaSms.incomingCount(normalized, getRegex("regex_boa_credited", BoaSms.CREDITED))
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "CBE_COUNT_FAILED error=${e.javaClass.simpleName}")
+            Log.w(TAG, "NO_TIME_BANK_COUNT_FAILED error=${e.javaClass.simpleName}")
             Int.MAX_VALUE
         }
     }
@@ -311,6 +320,115 @@ object NativePaymentParser {
             transactionId = fields?.receiptId.takeIf { parsed },
             balanceMinor = fields?.balanceMinor.takeIf { parsed },
             rawText = text,
+        )
+    }
+
+    // ─── BOA (O95, Premium bank) ──────────────────────────────────────────────
+
+    /**
+     * Same contract as CBE: amount, payer name and reference are mandatory (a BOA text
+     * without its complete Receipt link is never a payment). BOA prints no payer
+     * account/phone → senderAccount stays null, so the employee's check code is the last 2
+     * characters of the receipt number (PaymentMatcher.verificationCode). Balance is
+     * optional. No bank time: BOA prints none (BankEventTime, same path as CBE). The
+     * Feedback / "Link your Fayda" / help lines are never read.
+     */
+    private fun parseBoa(text: String): ParseResult {
+        val normalized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+
+        val fields = BoaSms.read(
+            normalized,
+            MAX_AMOUNT_ETB,
+            credited = getRegex("regex_boa_credited", BoaSms.CREDITED),
+            receipt = getRegex("regex_boa_receipt", BoaSms.RECEIPT),
+            balance = getRegex("regex_boa_balance", BoaSms.BALANCE),
+        )
+        val status = when {
+            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+            fields?.payerName == null -> ParseStatus.SENDER_MISSING
+            fields?.receiptId == null -> ParseStatus.MISSING_REFERENCE
+            else -> ParseStatus.PARSED
+        }
+        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ BOA not parsed status=${status.name}")
+        else Log.d(TAG, "PARSE_BOA_PARSED balancePresent=${fields?.balanceMinor != null}")
+
+        val parsed = status == ParseStatus.PARSED
+        return ParseResult(
+            status = status,
+            providerId = "boa",
+            amountMinor = fields?.amountMinor,
+            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            senderAccount = null,
+            transactionId = fields?.receiptId.takeIf { parsed },
+            balanceMinor = fields?.balanceMinor.takeIf { parsed },
+            rawText = text,
+        )
+    }
+
+    // ─── Awash (O95, Premium bank) ────────────────────────────────────────────
+
+    /**
+     * Telebirr's contract (owner 2026-11-20): the payer's own "You have sent" SMS is rejected
+     * first (never income); amount, payer name, Txn ID and the complete receipt link are
+     * mandatory; the bank's printed date/time is the payment time (checked against the arrival
+     * like Telebirr, BankEventTime). Owner 2026-11-20 ("like a masked account"): senderAccount =
+     * "****" + last 4 Txn ID digits (the employee's code, like Telebirr's masked phone); the
+     * reference = the receipt-link code (like CBE / BOA), never the full Txn ID. Balance optional.
+     */
+    private fun parseAwash(text: String): ParseResult {
+        val sanitized = INVISIBLE_MARKS.replace(
+            text.replace("\r\n", "\n").replace("\r", "\n"),
+            ""
+        ).trim()
+        val credited = getRegex("regex_awash_credited", AwashSms.CREDITED)
+        // Same as Telebirr: a cut preview line ("…" / "...") is dropped whenever the rest still
+        // holds a complete credit SMS, so a preview can never supply the amount or the name.
+        val normalized = preferUntruncated(sanitized, listOf(credited))
+
+        if (AwashSms.isOutgoing(normalized, getRegex("regex_awash_outgoing", AwashSms.OUTGOING))) {
+            Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
+            return ParseResult(
+                status = ParseStatus.OUTGOING_REJECTED,
+                providerId = "awash",
+                amountMinor = null,
+                senderName = null,
+                senderAccount = null,
+                transactionId = null,
+                balanceMinor = null,
+                rawText = text,
+            )
+        }
+
+        val fields = AwashSms.read(
+            normalized,
+            MAX_AMOUNT_ETB,
+            credited = credited,
+            balance = getRegex("regex_awash_balance", AwashSms.BALANCE),
+            receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK),
+        )
+        val status = when {
+            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+            fields?.payerName == null -> ParseStatus.SENDER_MISSING
+            AwashSms.maskedTxn(fields?.txnId) == null || fields?.receiptCode == null -> ParseStatus.MISSING_REFERENCE
+            else -> ParseStatus.PARSED
+        }
+        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ Awash not parsed status=${status.name}")
+        else Log.d(TAG, "PARSE_AWASH_PARSED balancePresent=${fields?.balanceMinor != null} timePresent=${fields?.bankTimeMs != null}")
+
+        val parsed = status == ParseStatus.PARSED
+        return ParseResult(
+            status = status,
+            providerId = "awash",
+            amountMinor = fields?.amountMinor,
+            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+            senderAccount = AwashSms.maskedTxn(fields?.txnId).takeIf { status != ParseStatus.AMOUNT_MISSING },
+            transactionId = fields?.receiptCode.takeIf { parsed },
+            balanceMinor = fields?.balanceMinor.takeIf { parsed },
+            rawText = text,
+            bankTimeMs = fields?.bankTimeMs.takeIf { parsed },
         )
     }
 
@@ -415,7 +533,7 @@ object NativePaymentParser {
      * when nothing survives, the untouched text is returned and the normal
      * AMOUNT_MISSING / SENDER_MISSING checks apply.
      */
-    private fun preferUntruncated(text: String): String {
+    private fun preferUntruncated(text: String, fullMatches: List<Regex>? = null): String {
         if (!text.contains('\u2026') && !text.contains("...")) return text
 
         val kept = text.split("\n")
@@ -426,6 +544,9 @@ object NativePaymentParser {
             .joinToString("\n")
             .trim()
         if (kept.isBlank()) return text
+
+        // O95: Awash passes its own complete-SMS pattern; Telebirr keeps its three (unchanged).
+        if (fullMatches != null) return if (fullMatches.any { it.containsMatchIn(kept) }) kept else text
 
         val hasFullMatch =
             getRegex("regex_telebirr_received", FALLBACK_RECEIVED).containsMatchIn(kept) ||

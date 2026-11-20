@@ -131,6 +131,32 @@ test('daily limit: free 20, premium 50, expired premium is free', async () => {
   await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
   await assertSucceeds(publish(owner(), { ref: 'P3', count: 21 }).commit);
 });
+// ── O95 (owner 2026-11-20): a Premium bank's payment is shared only by a Premium shop ──
+// (a changed owner app in a free shop cannot publish a BOA / Awash offer).
+test('O95: a free shop cannot share a BOA / Awash payment; CBE still goes', async () => {
+  await assertFails(publish(owner(), { ref: 'B1', offer: { bank: 'boa' } }).commit);
+  await assertFails(publish(owner(), { ref: 'B2', offer: { bank: 'awash' } }).commit);
+  await assertSucceeds(publish(owner(), { ref: 'B3', offer: { bank: 'cbe' } }).commit);
+});
+test('O95: a Premium shop shares BOA / Awash; an expired Premium does not; Dashen never', async () => {
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+  await assertSucceeds(publish(owner(), { ref: 'B4', offer: { bank: 'boa' } }).commit);
+  await assertSucceeds(publish(owner(), { ref: 'B5', offer: { bank: 'awash' }, count: 2 }).commit);
+  await assertFails(publish(owner(), { ref: 'B6', offer: { bank: 'dashen' }, count: 3 }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+  await assertFails(publish(owner(), { ref: 'B7', offer: { bank: 'boa' }, count: 3 }).commit);
+  await assertSucceeds(publish(owner(), { ref: 'B8', offer: { bank: 'telebirr' }, count: 3 }).commit);
+});
+test('O95: missing or malformed Premium end date = free for BOA offers; explicit null = no end', async () => {
+  await seedBusiness({ subscriptionTier: 'premium' }); // no premiumExpiresAt field
+  await assertFails(publish(owner(), { ref: 'B9', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: 'next year' });
+  await assertFails(publish(owner(), { ref: 'B10', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'free', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
+  await assertFails(publish(owner(), { ref: 'B11', offer: { bank: 'boa' } }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: null });
+  await assertSucceeds(publish(owner(), { ref: 'B12', offer: { bank: 'boa' } }).commit);
+});
 test('offer fields are validated', async () => {
   const bad = [
     { mode: 'last_four' },                                      // payer name on LAST_FOUR

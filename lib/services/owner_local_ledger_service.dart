@@ -747,7 +747,15 @@ class OwnerLocalLedgerService {
       'amountMinor': minor,
       'bank': provider.contains('telebirr')
           ? 'Telebirr'
-          : (provider.contains('cbe') ? 'CBE' : provider),
+          : (provider.contains('cbe')
+                ? 'CBE'
+                // O95: 'Abyssinia' = the key of the owner's bank filter
+                // (BankFilterService), so the filter finds BOA rows.
+                : (provider.contains('boa')
+                      ? 'Abyssinia'
+                      // O95: 'Awash' = the owner's bank-filter key (BankFilterService)
+                      // and the Txn ID label in MessageDetailSheet.
+                      : (provider.contains('awash') ? 'Awash' : provider))),
       'status': uiStatus,
       'ownerState': state.name,
       'personalIncome': personalIncome,

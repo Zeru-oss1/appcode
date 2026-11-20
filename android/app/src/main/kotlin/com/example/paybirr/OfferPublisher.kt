@@ -186,7 +186,7 @@ object OfferPublisher {
         if (paidAt < System.currentTimeMillis() + offset - OfferPlanner.WINDOW_MS) {
             return reconcileOld(Refs(firestore, businessId, offerId, amount, bank), offerId, attempts, arrivalOf(row))
         }
-        val code = PaymentMatcher.verificationCode(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String, reference)
+        val code = PaymentMatcher.verificationCode(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String, reference, bank)
         val new = OfferPlanner.NewOffer(
             offerId = offerId,
             amountMinor = amount,

@@ -49,8 +49,17 @@ class PaymentRequest {
 
   /// Banks the owner's phone can capture today (§3k R4). Request chips are
   /// allowed ∩ capturable. CBE added 2026-11-10 (O94): the owner confirmed the
-  /// sender "CBE" and gave 3 real credit SMS samples.
-  static const List<String> capturableBanks = <String>['telebirr', 'cbe'];
+  /// sender "CBE" and gave 3 real credit SMS samples. BOA added 2026-11-20
+  /// (O95): sender "BOA", 2 real samples; a Premium bank, so its chip shows
+  /// only where the shop's plan allows it (and the server refuses it for a
+  /// free shop — firestore.rules bankAllowedForShop).
+  /// Awash added 2026-11-20 (O95): sender "AWASH BANK", 2 real samples; Premium.
+  static const List<String> capturableBanks = <String>[
+    'telebirr',
+    'cbe',
+    'boa',
+    'awash',
+  ];
   static const Duration extensionStep = Duration(minutes: 5);
   static const int maxExtensions = 2;
   // firestore.rules: +5 is still accepted this long after expiry; the slot frees after it.

@@ -12,6 +12,7 @@ import java.util.TimeZone
  * confirmed 2026-10-23; the English sample's "15:25" shows the 24-hour format):
  * - English "... on 13/10/2026 15:25:36. ..."
  * - Amharic "... በ 07/10/2026 03:49:37 ተቀብለዋል ..."
+ * - Awash (O95) "... on : 2026-11-20 11:47:43 with Txn ID ..." — read by AwashSms.
  * Other banks (e.g. CBE) print no time → null; the arrival time is used, unchecked.
  */
 object BankEventTime {
@@ -26,7 +27,9 @@ object BankEventTime {
     // without signal. Only judges "real message or old copy" — unrelated to requests.
     private const val MAX_AGE_MS = 2L * 60L * 60L * 1000L
     // Banks whose real SMS always carries a time (real samples, .kiro/bank_message_sample.md).
-    private val BANKS_WITH_TIME = setOf("telebirr")
+    // O95 (owner 2026-11-20): Awash prints "on : 2026-11-20 11:47:43" (AwashSms) → the
+    // Telebirr rule: the printed time must agree with the arrival, a missing one = review.
+    private val BANKS_WITH_TIME = setOf("telebirr", "awash")
 
     sealed class PaymentTime {
         class Known(val ms: Long) : PaymentTime()
@@ -172,12 +175,24 @@ object BankEventTime {
         return try {
             val m = regex.find(text) ?: return null
             val (day, month, year, hour, minute, second) = m.destructured
+            eastAfricaMs(year.toInt(), month.toInt(), day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * A bank's printed 24-hour East Africa Time (UTC+3) → ms, or null for an impossible
+     * date/time such as 31/02 or 25:00. Shared by Telebirr and Awash (O95).
+     */
+    fun eastAfricaMs(year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int): Long? {
+        return try {
             // Calendar (not java.time) so it also works on old Android versions.
             val cal = Calendar.getInstance(TimeZone.getTimeZone("GMT+03:00"))
             cal.isLenient = false
             cal.clear()
-            cal.set(year.toInt(), month.toInt() - 1, day.toInt(), hour.toInt(), minute.toInt(), second.toInt())
-            cal.timeInMillis // throws on an impossible date/time such as 31/02 or 25:00
+            cal.set(year, month - 1, day, hour, minute, second)
+            cal.timeInMillis // throws on an impossible date/time
         } catch (e: Exception) {
             null
         }

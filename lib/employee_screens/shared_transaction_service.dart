@@ -500,6 +500,14 @@ class SharedTransactionService {
       } else if (t.bankTag.toLowerCase().contains('cbe') ||
           t.bankTag.contains('ሲቢኢ')) {
         bank = Bank.cbe;
+      } else if (t.bankTag.toLowerCase().contains('boa') ||
+          t.bankTag.contains('አቢሲኒያ')) {
+        // O95: a BOA payment must not show as Telebirr in History.
+        bank = Bank.boa;
+      } else if (t.bankTag.toLowerCase().contains('awash') ||
+          t.bankTag.contains('አዋሽ')) {
+        // O95: an Awash payment shows as Awash (Txn ID row) in History.
+        bank = Bank.awash;
       } else {
         bank = Bank.telebirr;
       }

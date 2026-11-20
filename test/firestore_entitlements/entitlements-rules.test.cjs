@@ -1,7 +1,7 @@
 const { readFileSync } = require('node:fs');
 const { test, before, after, beforeEach } = require('node:test');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, getDoc, updateDoc, deleteDoc, collection, getDocs, query, where, limit, Timestamp } = require('firebase/firestore');
+const { doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, limit, Timestamp } = require('firebase/firestore');
 let env;
 const phone = '+251911111111';
 before(async () => {
@@ -93,4 +93,30 @@ test('employee may keep its own selector; a forged selector is refused', async (
  await assertSucceeds(getDoc(doc(employee(),'businesses/shop')));
  await assertFails(updateDoc(doc(employee(),'users/employee'),{entitlementConnectionId:'forged'}));
  await assertSucceeds(getDoc(doc(employee(),'businesses/shop')));
+});
+
+// O128 (owner 2026-11-20): the owner can never set, move or remove his own
+// Premium end date or plan (a missing date means "no end" to the rules).
+test('O128: the owner cannot set, move or remove premiumExpiresAt', async () => {
+ const shop = doc(employee('owner'),'businesses/shop');
+ // Seeded: premium with no end date → adding one or extending is refused.
+ await assertFails(updateDoc(shop,{premiumExpiresAt:Timestamp.fromMillis(Date.now()+365*86400000)}));
+ // An expired Premium cannot be extended, cleared or removed by the owner.
+ await admin(db => updateDoc(doc(db,'businesses/shop'),{premiumExpiresAt:Timestamp.fromMillis(Date.now()-1000)}));
+ await assertFails(updateDoc(shop,{premiumExpiresAt:Timestamp.fromMillis(Date.now()+86400000)}));
+ await assertFails(updateDoc(shop,{premiumExpiresAt:null}));
+ await assertFails(updateDoc(shop,{premiumExpiresAt:deleteField()}));
+ // Hidden inside an otherwise ordinary update: still refused.
+ await assertFails(updateDoc(shop,{businessName:'New name',premiumExpiresAt:deleteField()}));
+});
+test('O128: the owner cannot change premiumPlan', async () => {
+ const shop = doc(employee('owner'),'businesses/shop');
+ await assertFails(updateDoc(shop,{premiumPlan:'yearly'}));
+ await admin(db => updateDoc(doc(db,'businesses/shop'),{premiumPlan:'monthly'}));
+ await assertFails(updateDoc(shop,{premiumPlan:'yearly'}));
+ await assertFails(updateDoc(shop,{premiumPlan:deleteField()}));
+});
+test('O128: an ordinary owner update still works; an employee still cannot touch the plan', async () => {
+ await assertSucceeds(updateDoc(doc(employee('owner'),'businesses/shop'),{businessName:'New name'}));
+ await assertFails(updateDoc(doc(employee(),'businesses/shop'),{premiumExpiresAt:deleteField()}));
 });

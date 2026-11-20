@@ -245,9 +245,63 @@ test('Task 6: bank is required and must be a known bank', async () => {
   await assertFails(create(as(), { slot: 1, omitBank: true }).commit);
   await assertFails(create(as(), { slot: 1, bank: 'unknown' }).commit);
   await assertFails(create(as(), { slot: 1, bank: '' }).commit);
-  for (const [i, bank] of ['telebirr', 'cbe', 'boa'].entries()) {
+  // The seeded shop is on the free plan: its two banks go (O95: BOA / Awash below).
+  for (const [i, bank] of ['telebirr', 'cbe'].entries()) {
     await assertSucceeds(create(as(), { slot: i + 1, bank }).commit);
   }
+});
+
+// ── O95 (owner 2026-11-20): Premium banks (Awash, BOA) only in a Premium shop ──
+// The plan is checked on the server, so a changed (modded) employee app that
+// sends bank 'boa' from a free shop is refused.
+const setPlan = fields => admin(db => updateDoc(doc(db, 'businesses/shop'), fields));
+const inOneDay = () => Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000);
+test('O95: a free shop is refused a BOA / Awash request; its own banks still go', async () => {
+  for (const bank of ['boa', 'awash']) await assertFails(create(as(), { slot: 1, bank }).commit);
+  await assertSucceeds(create(as(), { slot: 1, bank: 'telebirr' }).commit);
+  await assertSucceeds(create(as(), { slot: 2, bank: 'cbe' }).commit);
+});
+test('O95: a Premium shop (unexpired, or with an explicit "no end" null) may ask for BOA / Awash', async () => {
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: inOneDay() });
+  await assertSucceeds(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await assertSucceeds(create(as(), { slot: 2, bank: 'awash' }).commit);
+  await setPlan({ premiumExpiresAt: null });
+  await assertSucceeds(create(as(), { slot: 3, bank: 'boa' }).commit);
+});
+// The app shows a shop with no premiumExpiresAt field as free (EntitlementsService),
+// so the server refuses BOA there too — the two never disagree.
+test('O95: tier premium but NO premiumExpiresAt field is not Premium for BOA', async () => {
+  await setPlan({ subscriptionTier: 'premium' });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await assertFails(create(as(), { slot: 1, bank: 'awash' }).commit);
+  await assertSucceeds(create(as(), { slot: 1, bank: 'cbe' }).commit);
+});
+test('O95: the bank of a request can never be changed to a Premium bank afterwards', async () => {
+  const { commit, rid } = create(as(), { slot: 1, bank: 'telebirr' });
+  await assertSucceeds(commit);
+  const ref = db => doc(db, `businesses/shop/paymentRequests/${rid}`);
+  await assertFails(updateDoc(ref(as()), { bank: 'boa' }));
+  await assertFails(updateDoc(ref(as()), { bank: 'boa', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref(as('owner', null)), { bank: 'boa', updatedAt: serverTimestamp() }));
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: inOneDay() });
+  await assertFails(updateDoc(ref(as()), { bank: 'boa', updatedAt: serverTimestamp() }));
+});
+test('O95: expired or malformed Premium is free → BOA refused, Telebirr still goes', async () => {
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: 'next year' });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await setPlan({ subscriptionTier: 'free', premiumExpiresAt: inOneDay() });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  // The old flag alone is not a plan.
+  await setPlan({ subscriptionTier: deleteField(), premiumExpiresAt: deleteField(), isPremium: true });
+  await assertFails(create(as(), { slot: 1, bank: 'boa' }).commit);
+  await assertSucceeds(create(as(), { slot: 1, bank: 'telebirr' }).commit);
+});
+test('O95: Dashen is no longer a bank, also for a Premium shop', async () => {
+  await assertFails(create(as(), { slot: 1, bank: 'dashen' }).commit);
+  await setPlan({ subscriptionTier: 'premium', premiumExpiresAt: inOneDay() });
+  await assertFails(create(as(), { slot: 1, bank: 'dashen' }).commit);
 });
 
 test('Task 6: owner phone matching query (createdAt range, limit 10) is allowed; employee cannot list the shop', async () => {
