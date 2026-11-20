@@ -106,10 +106,12 @@ class TransactionDetailSheet extends StatelessWidget {
                 label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
                 value: transaction.senderName,
               ),
-              // O95 (owner 2026-11-20): Awash prints no payer account — "Txn ID" and
-              // the full transaction number take that place (never stored as an account).
-              if (isAwash && hasRef) _referenceRow(context, txnLabel: true),
-              if (isBoa && hasRef) _referenceRow(context, txnLabel: false),
+              // O95 (owner 2026-11-20): Awash keeps its Txn ID like a masked account
+              // ("****1937", from the receipt after the claim) — labelled "Txn ID".
+              // BOA prints no payer account: its receipt number takes that place.
+              if (isAwash && transaction.senderPhone.trim().isNotEmpty)
+                _DetailRow(label: 'Txn ID', value: transaction.senderPhone),
+              if (isBoa && hasRef) _referenceRow(context),
               // Never a made-up number: shown only when there is a real one
               // (masked, from the receipt after the claim — O85).
               if (!isAwash && !isBoa && transaction.senderPhone.trim().isNotEmpty)
@@ -136,7 +138,7 @@ class TransactionDetailSheet extends StatelessWidget {
                     : (isAmharic ? 'ሰዓት' : 'Time'),
                 value: DateFormat('hh:mm a').format(transaction.dateTime),
               ),
-              if (!isAwash && !isBoa && hasRef) _referenceRow(context, txnLabel: false),
+              if (!isBoa && hasRef) _referenceRow(context),
               _DetailRow(
                 label: isAmharic ? 'ገንዘቡን የተቀበለው' : 'Received By',
                 value: transaction.cashierName,
@@ -169,15 +171,11 @@ class TransactionDetailSheet extends StatelessWidget {
     );
   }
 
-  Widget _referenceRow(BuildContext context, {required bool txnLabel}) {
+  Widget _referenceRow(BuildContext context) {
     return _DetailRow(
       // Owner 2026-11-03 (O85): the full reference after the claim;
-      // "…XXXX" (last 4) from an older owner app. O95: Awash says "Txn ID".
-      label: txnLabel
-          ? (transaction.refNumber.startsWith('…')
-                ? (isAmharic ? 'Txn ID (መጨረሻ 4)' : 'Txn ID (last 4)')
-                : 'Txn ID')
-          : transaction.refNumber.startsWith('…')
+      // "…XXXX" (last 4) from an older owner app.
+      label: transaction.refNumber.startsWith('…')
           ? (isAmharic ? 'ደረሰኝ (መጨረሻ 4)' : 'Reference (last 4)')
           : (isAmharic ? 'የደረሰኝ ቁጥር' : 'Reference'),
       value: transaction.refNumber,

@@ -143,7 +143,7 @@ object PaymentMatchRunner {
                 val published = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     OfferPublisher.PublishResult(0, false, failed = true)
                 } else {
-                    OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid, context)
+                    OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
                 }
                 // O91 (owner 2026-11-03): a request made just after a payment was published.
                 // Its progress / failure / leftover work schedules the next run like the rest.

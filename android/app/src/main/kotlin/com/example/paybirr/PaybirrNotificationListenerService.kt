@@ -497,12 +497,6 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     // O120/D4 (owner 2026-11-10): a bank that prints no time is timed only by trusted
                     // SMS-app evidence; without it the payment is kept but never matched (review).
                     val bank = PaymentMatcher.bankForProvider(result.providerId)
-                    // O95 finding 1: the owner-phone secret for keyed offer ids exists before the
-                    // first such payment is stored (OfferPublisher refuses a key made later for
-                    // a row already tried). load() never throws; a failure only delays sharing.
-                    if (result.status == NativePaymentParser.ParseStatus.PARSED && OfferPlanner.needsKeyedOfferId(bank)) {
-                        OfferKey.load(applicationContext)
-                    }
                     val noBankTime = if (
                         result.status == NativePaymentParser.ParseStatus.PARSED &&
                         bank != null && !BankEventTime.bankPrintsTime(bank)

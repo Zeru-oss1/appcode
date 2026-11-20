@@ -59,19 +59,34 @@ class AwashSmsTest {
         assertEquals("https://awashpay.awashbank.com:8225/-2KK4XB1TSF-6KYS1Z", f.receiptLink)
     }
 
-    // Owner 2026-11-20: 3,500 ETB → 1937, 20 ETB → 2063 (last 4 digits of the Txn ID).
+    // Owner 2026-11-20: 3,500 ETB → 1937, 20 ETB → 2063 — the Txn ID kept like a masked account.
     @Test fun theCheckCodeIsTheLastFourDigitsOfTheTxnId() {
-        val one = PaymentMatcher.verificationCode(null, AwashSms.read(receiver1, max)!!.txnId, "awash")!!
+        assertEquals("****1937", AwashSms.maskedTxn(AwashSms.read(receiver1, max)!!.txnId))
+        assertEquals("****2063", AwashSms.maskedTxn(AwashSms.read(receiver2, max)!!.txnId))
+        val one = PaymentMatcher.verificationCode("****1937", "2KK4XAE17L6KYL1M", "awash")!!
         assertEquals(PaymentMatcher.CodeKind.PHONE_OR_ACCOUNT, one.kind) // 4 digits, rules kind "phone"
         assertEquals("1937", one.value)
-        val two = PaymentMatcher.verificationCode(null, AwashSms.read(receiver2, max)!!.txnId, "awash")!!
-        assertEquals("2063", two.value)
+        assertEquals("2063", PaymentMatcher.verificationCode("****2063", "2KK4XB1TSF6KYS1Z", "awash")!!.value)
         assertTrue(PaymentMatcher.entryMatches("1937", one))
         assertFalse(PaymentMatcher.entryMatches("2063", one))
-        // Too short a Txn ID → no code → owner review, never a guessed one.
-        assertNull(PaymentMatcher.verificationCode(null, "123", "awash"))
-        // Other banks unchanged: without the bank the old rule still applies.
-        assertEquals("37", PaymentMatcher.verificationCode(null, "261120114731937")!!.value)
+        // Too short → no code → owner review, never a guessed one; never from the reference.
+        assertNull(AwashSms.maskedTxn("123"))
+        assertNull(PaymentMatcher.verificationCode(null, "2KK4XAE17L6KYL1M", "awash"))
+        // After the claim the employee sees it masked, like a Telebirr phone.
+        assertEquals("****1937", OfferPlanner.maskAccount("****1937"))
+    }
+
+    // Review finding 1 (owner 2026-11-20, "like a masked account"): the reference (dedup key +
+    // offer id) is the random receipt-link code — never the Txn ID, whose first 10 digits are the
+    // printed date/time and could be rebuilt from the offer id by an employee.
+    @Test fun theReferenceIsTheReceiptLinkCodeNotTheTxnId() {
+        assertEquals("2KK4XAE17L6KYL1M", AwashSms.read(receiver1, max)!!.receiptCode)
+        assertEquals("2KK4XB1TSF6KYS1Z", AwashSms.read(receiver2, max)!!.receiptCode)
+        assertEquals("2KK4XAE17L6KYL1M", OfferPlanner.receiptReference("2KK4XAE17L6KYL1M")) // rules shape
+        assertFalse(OfferPlanner.offerId("shop", "2KK4XAE17L6KYL1M") == OfferPlanner.offerId("shop", "261120114731937"))
+        // A cut or missing link → no reference → not a payment (same as CBE, owner D2).
+        val cutLink = receiver1.substring(0, receiver1.indexOf("6KYL1M") + 3) + "…"
+        assertNull(AwashSms.read(cutLink, max)!!.receiptCode)
     }
 
     // The customer reads the same number as "Transaction ID" in their own SMS.
@@ -127,9 +142,6 @@ class AwashSmsTest {
 
     @Test fun bankIdAndEmployeeReceipt() {
         assertEquals("awash", PaymentMatcher.bankForProvider("awash"))
-        assertEquals("261120114731937", OfferPlanner.receiptReference("261120114731937"))
-        // The Txn ID is never stored as an account: Awash rows carry no account → no masked account.
-        assertNull(OfferPlanner.maskAccount(null))
     }
 
     @Test fun aGreetingOrBalanceAloneIsNotIncome() {
@@ -169,27 +181,11 @@ class AwashSmsTest {
     // Review 2026-11-20 (GPT-6.1 Sol 2): equal last-4 of two Txn IDs prove nothing about one
     // payer → owner review like a REFERENCE code; phone codes keep P1 (no review).
     @Test fun equalTxnCodesGoToOwnerReview() {
-        val awash = PaymentMatcher.verificationCode(null, "261120114731937", "awash")!!
+        val awash = PaymentMatcher.verificationCode("****1937", "2KK4XAE17L6KYL1M", "awash")!!
         assertTrue(awash.fromReference)
         assertTrue(OfferPlanner.equalCodeNeedsReview(awash))
         val phone = PaymentMatcher.verificationCode("2519****1641", "DJD3R1UW8P")!!
         assertFalse(phone.fromReference)
         assertFalse(OfferPlanner.equalCodeNeedsReview(phone))
-    }
-
-    // Review finding 1 (owner option ሀ, 2026-11-20): the Awash offer id is keyed with the owner
-    // phone's secret, so it is not SHA-256(shop|Txn ID) that an employee could recompute.
-    @Test fun theAwashOfferIdIsKeyed() {
-        val shop = "XDVNkq95SnIfMFVo1LDH"
-        val txn = "261120114731937"
-        val key = ByteArray(32) { it.toByte() }
-        val keyed = OfferPlanner.keyedOfferId(key, shop, txn)
-        assertTrue(Regex("^[0-9a-f]{64}$").matches(keyed)) // same shape the rules require
-        assertEquals(keyed, OfferPlanner.keyedOfferId(key, shop, txn)) // stable → dedup holds
-        assertFalse(keyed == OfferPlanner.offerId(shop, txn))
-        assertFalse(keyed == OfferPlanner.keyedOfferId(ByteArray(32) { 7 }, shop, txn))
-        assertFalse(keyed == OfferPlanner.keyedOfferId(key, shop, "261120115842063"))
-        assertTrue(OfferPlanner.needsKeyedOfferId("awash"))
-        for (other in listOf("telebirr", "cbe", "boa", null)) assertFalse(OfferPlanner.needsKeyedOfferId(other))
     }
 }

@@ -282,12 +282,14 @@ object PaymentMatcher {
      */
     fun verificationCode(senderAccount: String?, reference: String?, bank: String? = null): VerificationCode? {
         val phone = CodeKind.PHONE_OR_ACCOUNT
-        // O95 (owner 2026-11-20): Awash prints no payer account; the customer's own "You have
-        // sent" SMS shows the same number as "Transaction ID" → the code is its last 4 digits
-        // (4 digits like a phone code: same rules shape `phone`, same entry limits). The Txn
-        // ID is never treated as an account. Fewer than 4 digits → null (owner review).
+        // O95 (owner 2026-11-20): Awash prints no payer account. Its masked account is
+        // "****" + the last 4 Txn ID digits (AwashSms.maskedTxn) — the number the customer's own
+        // SMS shows as "Transaction ID" → the code is those 4 digits (rules kind `phone`, same
+        // entry limits). Equal ones prove nothing about one payer → fromReference (owner
+        // review). Never the reference (the receipt-link code). Fewer than 4 digits → null.
         if (bank == "awash") {
-            val digits = reference.orEmpty().filter { it in '0'..'9' }
+            val digits = senderAccount.orEmpty().filter { it in '0'..'9' || it == '*' }
+                .takeLastWhile { it in '0'..'9' }
             return if (digits.length >= phone.length) {
                 VerificationCode(phone, digits.takeLast(phone.length), fromReference = true)
             } else {

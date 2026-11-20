@@ -14,11 +14,15 @@ package com.example.paybirr
  *
  * Follows the Telebirr contract (owner 2026-11-20): the bank prints its own date/time, so
  * the payment time is that printed time, checked against the arrival like Telebirr
- * (BankEventTime, "awash" in BANKS_WITH_TIME); the reference is the Txn ID (dedup key and
- * offer id, the same number the payer's "You have sent" SMS shows as "Transaction ID").
- * Awash prints no payer account/phone: the Txn ID is NEVER stored as an account; the
- * employee's check code is the last 4 digits of the Txn ID (PaymentMatcher.verificationCode).
- * The payer's own "You have sent" SMS is never income.
+ * (BankEventTime, "awash" in BANKS_WITH_TIME). The payer's own "You have sent" SMS is never
+ * income.
+ *
+ * Owner 2026-11-20 (review finding 1, "like a masked account"): the Txn ID is kept ONLY as a
+ * masked account "****1937" (last 4 digits = the employee's check code, exactly like Telebirr's
+ * masked phone). The reference (dedup key + offer id) is the receipt-link code, like CBE / BOA:
+ * random, so nobody can rebuild it from the offer id, the shop id and the paid time (the full
+ * Txn ID could be: its first 10 digits are the printed date/time). No complete receipt link →
+ * not a payment (same as CBE, owner D2).
  */
 object AwashSms {
     // Group 1 = amount, 2 = payer name, 3–8 = year, month, day, hour, minute, second
@@ -59,6 +63,8 @@ object AwashSms {
         val bankTimeMs: Long?,
         val balanceMinor: Long?,
         val receiptLink: String?,
+        /** Letters/digits of the receipt link's code ("-2KK4XAE17L-6KYL1M" → "2KK4XAE17L6KYL1M"). */
+        val receiptCode: String?,
     )
 
     /** True for the payer's own "You have sent" SMS (never income). */
@@ -79,6 +85,7 @@ object AwashSms {
         val from = match.range.last + 1
         val until = credited.find(text, from)?.range?.first ?: text.length
         val own = text.substring(from, until)
+        val link = receiptLink.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
         return Fields(
             amountMinor = MoneyText.toMinor(g.getOrNull(1), maxWholeEtb),
             payerName = cleanName(g.getOrNull(2)),
@@ -86,8 +93,21 @@ object AwashSms {
             bankTimeMs = bankTime(g),
             // Optional; a balance above the cap is simply not kept.
             balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
-            receiptLink = receiptLink.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() },
+            receiptLink = link,
+            receiptCode = link?.let { receiptCode(it) },
         )
+    }
+
+    /** The masked account kept for an Awash payment: "****" + last 4 Txn ID digits, or null. */
+    fun maskedTxn(txnId: String?): String? {
+        val digits = txnId.orEmpty().filter { it in '0'..'9' }
+        return if (digits.length >= 4) "****" + digits.takeLast(4) else null
+    }
+
+    /** "https://…:8225/-2KK4XAE17L-6KYL1M" → "2KK4XAE17L6KYL1M" (8–40 letters/digits), else null. */
+    fun receiptCode(link: String): String? {
+        val code = link.substringAfterLast('/').filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }
+        return code.takeIf { it.length in 8..40 }
     }
 
     /** The printed date/time (groups 3–8), or null when it is missing or impossible. */

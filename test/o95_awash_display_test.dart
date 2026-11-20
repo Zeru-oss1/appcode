@@ -1,6 +1,6 @@
-// O95 (owner 2026-11-20): on an Awash payment the owner and the employee see
-// "Txn ID" and the full transaction number where other banks show the payer
-// account; other banks' rows are unchanged.
+// O95 (owner 2026-11-20): Awash shows "Txn ID ****1937" (kept like a masked
+// account) where other banks show the payer account; BOA shows its receipt
+// number there; Telebirr / CBE rows are unchanged.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/employee_screens/history/transaction_detail_sheet.dart';
@@ -27,15 +27,14 @@ void main() {
     'time': '11:47',
   };
 
-  testWidgets('owner: Awash shows Txn ID + full number instead of Account', (tester) async {
-    await pumpSheet(
-      tester,
-      MessageDetailSheet(message: ownerRow('Awash', ''), isAmharic: true),
-    );
+  testWidgets('owner: Awash shows Txn ID ****1937 instead of Account', (tester) async {
+    final row = ownerRow('Awash', '****1937')..['referenceNumber'] = '2KK4XAE17L6KYL1M';
+    await pumpSheet(tester, MessageDetailSheet(message: row, isAmharic: true));
     expect(find.text('Txn ID'), findsOneWidget);
-    expect(find.text('261120114731937'), findsOneWidget);
+    expect(find.text('****1937'), findsOneWidget);
     expect(find.text('አካውንት'), findsNothing);
-    expect(find.text('የግብይት ቁጥር'), findsNothing); // not repeated
+    expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget); // the receipt-link code
+    expect(find.text('2KK4XAE17L6KYL1M'), findsOneWidget);
   });
 
   testWidgets('owner: CBE row unchanged', (tester) async {
@@ -61,15 +60,23 @@ void main() {
     cashierName: 'Ab',
   );
 
-  testWidgets('employee: Awash shows Txn ID + full number', (tester) async {
-    await pumpSheet(
-      tester,
-      TransactionDetailSheet(transaction: txn(Bank.awash, ''), isAmharic: true),
+  testWidgets('employee: Awash shows Txn ID ****1937 in the account place', (tester) async {
+    final t = TransactionModel(
+      id: 't1',
+      senderName: 'MISGANAW BINALF',
+      senderPhone: '****1937',
+      amount: 3500,
+      bank: Bank.awash,
+      refNumber: '2KK4XAE17L6KYL1M',
+      status: TransactionStatus.success,
+      dateTime: DateTime(2026, 11, 20, 11, 48),
+      cashierName: 'Ab',
     );
+    await pumpSheet(tester, TransactionDetailSheet(transaction: t, isAmharic: true));
     expect(find.text('Txn ID'), findsOneWidget);
-    expect(find.text('261120114731937'), findsOneWidget);
+    expect(find.text('****1937'), findsOneWidget);
     expect(find.text('የከፋይ ስልክ/አካውንት'), findsNothing);
-    expect(find.text('የደረሰኝ ቁጥር'), findsNothing);
+    expect(find.text('የደረሰኝ ቁጥር'), findsOneWidget);
   });
 
   testWidgets('employee: Telebirr rows unchanged', (tester) async {

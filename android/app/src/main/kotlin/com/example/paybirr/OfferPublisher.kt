@@ -1,6 +1,5 @@
 package com.example.paybirr
 
-import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.tasks.Task
@@ -76,10 +75,9 @@ object OfferPublisher {
         sqliteDb: NativePaymentDatabase,
         businessId: String,
         authUid: String,
-        context: Context? = null,
     ): PublishResult {
         return try {
-            publishInternal(firestore, sqliteDb, businessId, authUid, context)
+            publishInternal(firestore, sqliteDb, businessId, authUid)
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) PublishResult(0, true, failed = true) else throw e
         } catch (e: Exception) {
@@ -94,10 +92,7 @@ object OfferPublisher {
         sqliteDb: NativePaymentDatabase,
         businessId: String,
         authUid: String,
-        context: Context?,
     ): PublishResult {
-        // O95 finding 1: read once per run, only when a keyed-id bank (Awash) row is published.
-        val offerKey by lazy { context?.let { OfferKey.load(it) } }
         val phoneNow = System.currentTimeMillis()
         val rows = sqliteDb.getRowsToPublish(businessId, authUid, phoneNow, MAX_ROWS_PER_RUN)
         if (rows.isEmpty()) return PublishResult(0, false)
@@ -120,7 +115,7 @@ object OfferPublisher {
             val res = if (offset == null) {
                 retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
             } else {
-                publishOne(firestore, row, businessId, offset, attempts) { offerKey }
+                publishOne(firestore, row, businessId, offset, attempts)
             }
             reached = reached || res.reached
             val (state, offerId, nextAt, nextAttempts) = res
@@ -174,7 +169,6 @@ object OfferPublisher {
         businessId: String,
         offset: Long,
         attempts: Int,
-        offerKey: () -> OfferKey.Loaded?,
     ): RowResult {
         val amount = row[NativePaymentDatabase.COL_AMOUNT] as? Long
         val bank = PaymentMatcher.bankForProvider(row[NativePaymentDatabase.COL_PROVIDER] as? String)
@@ -186,20 +180,7 @@ object OfferPublisher {
             return RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts)
         }
 
-        val offerId = if (OfferPlanner.needsKeyedOfferId(bank)) {
-            // O95 finding 1: never an unkeyed id for Awash. No readable key → try again later.
-            val key = offerKey() ?: return retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
-            if (key.createdNow && attempts > 0) {
-                // A key made only now, for a row already tried before: the earlier try used a
-                // key that is gone, so its offer may exist under another id. Never share it a
-                // second time (Rule 7) — it stays on the owner's list, not offered.
-                Log.w(TAG, "OFFER_KEY_NEW_FOR_OLD_ROW action=NOT_OFFERED")
-                return RowResult(NativePaymentDatabase.OFFER_LATE, null, null, attempts)
-            }
-            OfferPlanner.keyedOfferId(key.bytes, businessId, reference)
-        } else {
-            OfferPlanner.offerId(businessId, reference)
-        }
+        val offerId = OfferPlanner.offerId(businessId, reference)
         // Too old for any live request. R4 first: an earlier commit whose result was never saved
         // (app killed) must be recorded as published, not as late (review 2026-10-26).
         if (paidAt < System.currentTimeMillis() + offset - OfferPlanner.WINDOW_MS) {

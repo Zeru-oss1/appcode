@@ -372,11 +372,11 @@ object NativePaymentParser {
 
     /**
      * Telebirr's contract (owner 2026-11-20): the payer's own "You have sent" SMS is rejected
-     * first (never income); amount, payer name and Txn ID are mandatory; the bank's printed
-     * date/time is the payment time (checked against the arrival like Telebirr, BankEventTime).
-     * Awash prints no payer account → senderAccount stays null: the Txn ID is never stored as
-     * an account. The employee's code = last 4 digits of the Txn ID
-     * (PaymentMatcher.verificationCode). Balance optional.
+     * first (never income); amount, payer name, Txn ID and the complete receipt link are
+     * mandatory; the bank's printed date/time is the payment time (checked against the arrival
+     * like Telebirr, BankEventTime). Owner 2026-11-20 ("like a masked account"): senderAccount =
+     * "****" + last 4 Txn ID digits (the employee's code, like Telebirr's masked phone); the
+     * reference = the receipt-link code (like CBE / BOA), never the full Txn ID. Balance optional.
      */
     private fun parseAwash(text: String): ParseResult {
         val sanitized = INVISIBLE_MARKS.replace(
@@ -412,7 +412,7 @@ object NativePaymentParser {
         val status = when {
             fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
             fields?.payerName == null -> ParseStatus.SENDER_MISSING
-            fields?.txnId == null -> ParseStatus.MISSING_REFERENCE
+            AwashSms.maskedTxn(fields?.txnId) == null || fields?.receiptCode == null -> ParseStatus.MISSING_REFERENCE
             else -> ParseStatus.PARSED
         }
         if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ Awash not parsed status=${status.name}")
@@ -424,8 +424,8 @@ object NativePaymentParser {
             providerId = "awash",
             amountMinor = fields?.amountMinor,
             senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
-            senderAccount = null,
-            transactionId = fields?.txnId.takeIf { parsed },
+            senderAccount = AwashSms.maskedTxn(fields?.txnId).takeIf { status != ParseStatus.AMOUNT_MISSING },
+            transactionId = fields?.receiptCode.takeIf { parsed },
             balanceMinor = fields?.balanceMinor.takeIf { parsed },
             rawText = text,
             bankTimeMs = fields?.bankTimeMs.takeIf { parsed },
