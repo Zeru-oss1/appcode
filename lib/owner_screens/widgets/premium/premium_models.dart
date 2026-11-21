@@ -57,6 +57,7 @@ class BankAccount {
 
 /// Dummy plans - Firebase ገና ስላልተገናኘ mock data ብቻ ነው።
 /// ዋጋዎቹን በኋላ ላይ ካስፈለገ በቀላሉ እዚህ ብቻ መቀየር ይቻላል።
+/// ⚠️ Mock — አፑ ከመለቀቁ በፊት በእውነተኛ ዋጋ ይተካ (SIDE_TASKS `O136`)።
 List<PremiumPlan> dummyPremiumPlans(bool isAmharic) {
   return [
     PremiumPlan(
@@ -83,6 +84,7 @@ List<PremiumPlan> dummyPremiumPlans(bool isAmharic) {
 }
 
 /// Dummy bank accounts - Firebase ገና ስላልተገናኘ mock data ብቻ ነው።
+/// ⚠️ Mock — አፑ ከመለቀቁ በፊት በእውነተኛ የPayBirr አካውንቶች ይተካ (SIDE_TASKS `O136`)።
 List<BankAccount> dummyBankAccounts() {
   return const [
     BankAccount(
@@ -105,13 +107,6 @@ List<BankAccount> dummyBankAccounts() {
       accountHolder: 'PayBirr PLC',
       brandColor: Color(0xFFE65100),
       initials: 'AW',
-    ),
-    BankAccount(
-      bankName: 'ዳሸን (Dashen)',
-      accountNumber: '0055 8899 0011',
-      accountHolder: 'PayBirr PLC',
-      brandColor: Color(0xFF1565C0),
-      initials: 'DB',
     ),
   ];
 }
