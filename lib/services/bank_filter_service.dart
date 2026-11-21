@@ -20,7 +20,7 @@ class BankFilterService {
   factory BankFilterService() => _instance;
   BankFilterService._internal();
 
-  // ── Bank Data ────────────────────────────────────────────────────────────
+  // ── Bank Data ────────────────────────────────────────────────────────────────────────────
   // Single source of truth for all bank filtering.
   // key: English name (stored/used for logic)
   // am: Amharic display name
@@ -46,13 +46,6 @@ class BankFilterService {
       'key': 'Awash',
       'am': 'አዋሽ ባንክ',
       'en': 'Awash Bank',
-      'free': false,
-      'enabled': false,
-    },
-    {
-      'key': 'Dashen',
-      'am': 'ዳሽን ባንክ',
-      'en': 'Dashen Bank',
       'free': false,
       'enabled': false,
     },
