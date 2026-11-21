@@ -44,7 +44,7 @@ class OwnerMorePage extends StatefulWidget {
 
 class _OwnerMorePageState extends State<OwnerMorePage>
     with WidgetsBindingObserver {
-  // ── EntitlementsService ────────────────────────────────────────
+  // ── EntitlementsService ──────────────────────────────────────
   final _entitlementsService = EntitlementsService();
   StreamSubscription<Entitlements>? _premiumSub;
   StreamSubscription<User?>? _premiumAuthSub;
