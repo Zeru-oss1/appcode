@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/ethiopian_date_formatter.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TodayActivityCard — compact premium analytics card (≤ 180 px height target)
@@ -36,6 +38,8 @@ class _TodayActivityCardState extends State<TodayActivityCard>
   late AnimationController _ctrl;
   late Animation<double> _fadeIn;
   late Animation<double> _slideUp;
+  // Fires just after midnight so the date pill never shows yesterday's date.
+  Timer? _midnightTimer;
 
   @override
   void initState() {
@@ -52,76 +56,36 @@ class _TodayActivityCardState extends State<TodayActivityCard>
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) _ctrl.forward();
     });
+    _scheduleMidnightRefresh();
+  }
+
+  void _scheduleMidnightRefresh() {
+    _midnightTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
+    _midnightTimer = Timer(
+      nextMidnight.difference(now) + const Duration(seconds: 1),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _scheduleMidnightRefresh();
+      },
+    );
   }
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
 
   // ── Ethiopian calendar ───────────────────────────────────────
-  String _getFormattedDate() {
-    final g = DateTime.now();
-    final etMonthsAm = [
-      'መስከረም',
-      'ጥቅምት',
-      'ህዳር',
-      'ታህሳስ',
-      'ጥር',
-      'የካቲት',
-      'መጋቢት',
-      'ሚያዚያ',
-      'ግንቦት',
-      'ሰኔ',
-      'ሐምሌ',
-      'ነሐሴ',
-      'ጳጉሜ',
-    ];
-    final etMonthsEn = [
-      'Meskerm',
-      'Tikimt',
-      'Hidar',
-      'Tahsas',
-      'Tir',
-      'Yekatit',
-      'Megabit',
-      'Miazia',
-      'Ginbot',
-      'Sene',
-      'Hamle',
-      'Nehase',
-      'Pagume',
-    ];
-    final jdn = _toJDN(g.year, g.month, g.day);
-    final etDate = _jdnToEthiopian(jdn);
-    final mIdx = (etDate[1] - 1).clamp(0, 12);
-    return widget.isAmharic
-        ? '${etMonthsAm[mIdx]} ${etDate[2]}'
-        : '${etMonthsEn[mIdx]} ${etDate[2]}';
-  }
-
-  int _toJDN(int y, int m, int d) {
-    final a = (14 - m) ~/ 12;
-    final yr = y + 4800 - a;
-    final mo = m + 12 * a - 3;
-    return d +
-        (153 * mo + 2) ~/ 5 +
-        365 * yr +
-        yr ~/ 4 -
-        yr ~/ 100 +
-        yr ~/ 400 -
-        32045;
-  }
-
-  List<int> _jdnToEthiopian(int jdn) {
-    final r = (jdn - 1723856) % 1461;
-    final n = r % 365 + 365 * (r ~/ 1460);
-    final year = 4 * ((jdn - 1723856) ~/ 1461) + r ~/ 365 - r ~/ 1460;
-    final month = n ~/ 30 + 1;
-    final day = n % 30 + 1;
-    return [year, month, day];
-  }
+  // Month names come from the shared formatter (same spelling everywhere).
+  String _getFormattedDate() => EthiopianDateFormatter.compact(
+    DateTime.now(),
+    isAmharic: widget.isAmharic,
+  );
 
   // ── Build ─────────────────────────────────────────────────────
   @override
@@ -346,222 +310,3 @@ class _TodayActivityCardState extends State<TodayActivityCard>
                       child: Row(
                         children: [
                           // trend icon
-                          Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              color: AppColors.white.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              isUp
-                                  ? Icons.trending_up_rounded
-                                  : Icons.trending_down_rounded,
-                              size: 13,
-                              color: AppColors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-
-                          // percent label
-                          RichText(
-                            text: TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: '${isUp ? '+' : '-'}$pct%  ',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.white,
-                                  ),
-                                ),
-                                TextSpan(
-                                  text: widget.isAmharic
-                                      ? 'ከትናንት ጋር ሲነጻጸር'
-                                      : 'vs yesterday',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.white.withValues(
-                                      alpha: 0.60,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          const Spacer(),
-
-                          // Sparkline — white
-                          _Sparkline(animated: _ctrl),
-
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 14,
-                            color: AppColors.white.withValues(alpha: 0.40),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _StatChip — compact icon + number + label
-// ─────────────────────────────────────────────────────────────────────────────
-class _StatChip extends StatelessWidget {
-  final IconData icon;
-  final int value;
-  final String label;
-  final Color iconColor;
-
-  const _StatChip({
-    required this.icon,
-    required this.value,
-    required this.label,
-    required this.iconColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: iconColor),
-        const SizedBox(height: 3),
-        TweenAnimationBuilder<int>(
-          tween: IntTween(begin: 0, end: value),
-          duration: const Duration(milliseconds: 800),
-          curve: Curves.easeOutCubic,
-          builder: (_, v, __) => Text(
-            v.toString(),
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: AppColors.white,
-              height: 1.0,
-            ),
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w500,
-            color: AppColors.white.withValues(alpha: 0.60),
-            letterSpacing: 0.1,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _Sparkline — lightweight line-style graph (no external package)
-// ─────────────────────────────────────────────────────────────────────────────
-class _Sparkline extends StatelessWidget {
-  final Animation<double> animated;
-
-  const _Sparkline({required this.animated});
-
-  static const _points = [0.45, 0.38, 0.60, 0.50, 0.70, 0.62, 1.0];
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animated,
-      builder: (_, __) => CustomPaint(
-        size: const Size(52, 22),
-        painter: _SparklinePainter(
-          points: _points,
-          color: AppColors.white,
-          progress: animated.value,
-        ),
-      ),
-    );
-  }
-}
-
-class _SparklinePainter extends CustomPainter {
-  final List<double> points;
-  final Color color;
-  final double progress;
-
-  _SparklinePainter({
-    required this.points,
-    required this.color,
-    required this.progress,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (points.isEmpty) return;
-
-    final paint = Paint()
-      ..color = color.withValues(alpha: 0.90)
-      ..strokeWidth = 1.8
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-
-    final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [color.withValues(alpha: 0.25), color.withValues(alpha: 0.0)],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height))
-      ..style = PaintingStyle.fill;
-
-    final path = Path();
-    final fillPath = Path();
-    final step = size.width / (points.length - 1);
-
-    Offset? prev;
-    for (int i = 0; i < points.length; i++) {
-      final x = i * step;
-      final y = size.height - (points[i] * size.height * 0.85 + 1);
-      final pt = Offset(x, y);
-
-      if (i == 0) {
-        path.moveTo(pt.dx, pt.dy);
-        fillPath.moveTo(pt.dx, size.height);
-        fillPath.lineTo(pt.dx, pt.dy);
-      } else {
-        // smooth bezier
-        final cp1 = Offset(prev!.dx + step * 0.5, prev.dy);
-        final cp2 = Offset(pt.dx - step * 0.5, pt.dy);
-        path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, pt.dx, pt.dy);
-        fillPath.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, pt.dx, pt.dy);
-      }
-      prev = pt;
-
-      // stop at animation progress
-      if (i / (points.length - 1) >= progress) break;
-    }
-
-    fillPath.lineTo(prev!.dx, size.height);
-    fillPath.close();
-
-    canvas.drawPath(fillPath, fillPaint);
-    canvas.drawPath(path, paint);
-
-    // dot at last visible point
-    canvas.drawCircle(prev, 2.5, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_SparklinePainter old) =>
-      old.progress != progress || old.color != color;
-}
