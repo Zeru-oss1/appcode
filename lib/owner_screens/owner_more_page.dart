@@ -44,7 +44,7 @@ class OwnerMorePage extends StatefulWidget {
 
 class _OwnerMorePageState extends State<OwnerMorePage>
     with WidgetsBindingObserver {
-  // ── EntitlementsService ──────────────────────────────────────
+  // ── EntitlementsService ────────────────────────────────────────
   final _entitlementsService = EntitlementsService();
   StreamSubscription<Entitlements>? _premiumSub;
   StreamSubscription<User?>? _premiumAuthSub;
@@ -72,9 +72,8 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     _businessNameLocal = AppSession.businessName.isNotEmpty
         ? AppSession.businessName
         : widget.businessName;
-    _phoneNumber = AppSession.phoneNumber.isNotEmpty
-        ? AppSession.phoneNumber
-        : '+251 91 234 5678';
+    // No placeholder number: nobody can sign in without a phone number.
+    _phoneNumber = AppSession.phoneNumber;
 
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
