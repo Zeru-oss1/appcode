@@ -14,7 +14,7 @@ class OwnerDashboardTexts {
       'employee_empty_hint': '💡 የሰራተኛዎን ስልክ ቁጥር በማስገባት ጥያቄ ይላኩ',
       'send_request': 'ጥያቄ ላክ',
       'pending_status': 'በመጠባበቅ ላይ',
-      'pending_desc': 'ሰራተኛው ወደ PayBirr በሰራተኝነት ገብቶ የግንኙነት ጥያቄውን እስከቀበል ይጠብቁ።',
+      'pending_desc': 'ሰራተኛው ወደ PayBirr በሰራተኝነት ገብቶ የግንኙነት ጥያቄውን እስኪቀበል ይጠብቁ።',
       'cancel_request': 'ጥያቄ ሰርዝ',
       'connected_status': 'ተገናኝቷል',
       'connected_desc': 'ይህ ሰራተኛ ከንግድዎ ጋር በተሳካ ሁኔታ ተገናኝቷል',
@@ -29,7 +29,7 @@ class OwnerDashboardTexts {
       'skip_message': 'የንግድ ስምዎ መመዝገብ ግዴታ ነው። ሰራተኛ መጨመር በኋላ ማድረግ ይችላሉ።',
       'skip_waiting_title': 'ግብዣው በመጠባበቅ ላይ ነው',
       'skip_waiting_message':
-          'ሰራተኛው ገና አልተቀበለም። መቀጠል ይችላሉ፤ ግብዣው በ«ሰራተኞች» ገፅ ላይ ይቆያል፤ ሰራተኛው ሲቀበል እዚያው ይገናኛል።',
+          'ሰራተኛው ገና አልተቀበለም። መቀጠል ይችላሉ፤ ግብዣው በ«ሰራተኞች» ገጽ ላይ ይቆያል፤ ሰራተኛው ሲቀበል እዚያው ይገናኛል።',
       'skip_continue': 'ቀጥል',
       'skip_back': 'ተመለስ',
       'ok_continue': 'እሺ ቀጥል',
@@ -45,7 +45,7 @@ class OwnerDashboardTexts {
       'no': 'አይ',
       // §19: Back from the shop setup.
       'back_cancel_first': 'ለመመለስ በመጠባበቅ ላይ ያሉትን ግብዣዎች መጀመሪያ ይሰርዙ።',
-      'back_shop_approved': 'ሰራተኛ ስለተገናኘ ሱቅዎ ጸድቃል። ለመቀጠል «እሺ ቀጥል»ን ይጫኑ።',
+      'back_shop_approved': 'ሰራተኛ ስለተገናኘ ሱቅዎ ጸድቋል። ለመቀጠል «እሺ ቀጥል»ን ይጫኑ።',
     },
     'English': {
       'header_title': 'PayBirr',
