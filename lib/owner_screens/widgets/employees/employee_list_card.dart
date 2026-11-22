@@ -208,23 +208,23 @@ class EmployeeListCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
 
-                      // ── Work hours (ካለ ብቻ) ──────────────────────────────
+                      // Work hours: never show a guessed schedule.
                       Builder(
                         builder: (_) {
                           final startH = employee['workStartHour'];
                           final startM = employee['workStartMinute'];
                           final endH = employee['workEndHour'];
                           final endM = employee['workEndMinute'];
-                          if (startH == null ||
-                              startM == null ||
-                              endH == null ||
-                              endM == null) {
-                            return const SizedBox.shrink();
-                          }
-                          final String start =
-                              '${startH.toString().padLeft(2, '0')}:${startM.toString().padLeft(2, '0')}';
-                          final String end =
-                              '${endH.toString().padLeft(2, '0')}:${endM.toString().padLeft(2, '0')}';
+                          String formatTime(int hour, int minute) =>
+                              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+                          final label = startH is int &&
+                                  startM is int &&
+                                  endH is int &&
+                                  endM is int
+                              ? '${formatTime(startH, startM)} – ${formatTime(endH, endM)}'
+                              : (isAmharic
+                                    ? 'የስራ ሰዓት አልተሞላም'
+                                    : 'Work hours not set');
                           return Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Row(
@@ -235,11 +235,13 @@ class EmployeeListCard extends StatelessWidget {
                                   color: AppColors.blue,
                                 ),
                                 const SizedBox(width: 3),
-                                Text(
-                                  '$start – $end',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.greyDark,
+                                Flexible(
+                                  child: Text(
+                                    label,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppColors.greyDark,
+                                    ),
                                   ),
                                 ),
                               ],

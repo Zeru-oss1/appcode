@@ -8,7 +8,6 @@ export 'invite_flow.dart' show InviteOutcome, InviteKind;
 
 // ─── Locked banks map (English key → Amharic display) ─────────────────────────
 const Map<String, String> _lockedBanksAmharic = {
-  'Dashen Bank': 'ዳሽን ባንክ',
   'Awash Bank': 'አዋሽ ባንክ',
   'Abyssinia Bank': 'አቢሲኒያ ባንክ',
 };

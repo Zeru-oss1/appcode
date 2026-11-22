@@ -35,7 +35,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
 
   // locked banks: key=English name (stored), amharic display name
   static const Map<String, String> _lockedBanksAmharic = {
-    'Dashen Bank': 'ዳሽን ባንክ',
     'Awash Bank': 'አዋሽ ባንክ',
     'Abyssinia Bank': 'አቢሲኒያ ባንክ',
   };

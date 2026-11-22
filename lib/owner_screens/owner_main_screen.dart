@@ -188,10 +188,6 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                   'isPaused': false,
                   'permissionType': 'all',
                   'allowedBanks': ['ቴሌብር', 'CBE'],
-                  'workStartHour': 8,
-                  'workStartMinute': 0,
-                  'workEndHour': 17,
-                  'workEndMinute': 0,
                   'todayMessageCount': 0,
                   'status': status,
                   'connectionId': connectionDoc.id,
@@ -237,10 +233,6 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 'isPaused': false, // TODO: Add pause functionality
                 'permissionType': 'all', // TODO: Load from settings
                 'allowedBanks': ['ቴሌብር', 'CBE'], // TODO: Load from settings
-                'workStartHour': 8, // TODO: Load from settings
-                'workStartMinute': 0,
-                'workEndHour': 17,
-                'workEndMinute': 0,
                 'todayMessageCount': 0, // TODO: Count from messages collection
                 'status': status,
                 'connectionId': connectionDoc.id,

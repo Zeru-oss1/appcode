@@ -175,6 +175,9 @@
       **A suspect date/time can escape O93 through [ዝለል] while offline.** The bank-time check runs only inside the matcher after it has the server clock (`PaymentMatchRunner.kt` ~350-375, needs internet). Until then the row is `match_status = NULL` and counts as today's income. [ዝለል] accepts NULL rows (`NativePaymentDatabase.skipPaymentForOwner`, `canSkipRow`) and sets `skipped`; the matcher never reads `skipped` rows again → an old/edited copy skipped while offline stays in today's total for good. Without [ዝለል] the row drops out once the phone is online. Same fraud family as `O41`/`O93`. Fix options (owner decision): check bank time against arrival on the phone clock before matching, or let [ዝለል] refuse rows whose time is not judged yet. → [STEP4-TASK6 §8a](STEP4-TASK6.md)
       **Status 2026-11-05:** owner approved the fix. Code written in [STEP4-TASK6 §8a-2](STEP4-TASK6.md): suspect is decided when the SMS is stored (no internet needed) if the clock is trusted (cached server time, or automatic phone time not reset). Not run, not phone-tested. **Still open:** with no trusted clock (hand-set phone time, offline, no recent server time) the old gap remains, and rows below 10 birr / without a reference are ended `ineligible` before any time check — needs an owner decision ("not yet judged" state).
 
+- [ ] **O136** 🟠 | Order: 136 | Found in: Premium checkout / owner copy fixes | Date: 2026-11-21
+      **Release blocker: Premium checkout uses mock prices and pay-to accounts; tapping Send does not upload the receipt screenshot, create a verification record or notify the owner of the result.** Replace the mock prices and accounts with approved values, implement receipt submission and verified outcomes, and test the flow on a phone before release. Note: `premium_models.dart` and `payment_premium_page.dart`; the current verification dialog is UI only.
+
 ## 🟡 Low
 
 - [ ] **O64** 🟡 | Order: 64 | Found in: Step 4 / O63 | Date: 2026-10-19
