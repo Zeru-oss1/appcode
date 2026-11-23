@@ -21,7 +21,7 @@ class OwnerDashboardTexts {
       'add_employee': 'ሰራተኛ ጨምር',
       'premium_title': 'Premium ያስፈልጋል',
       'premium_message':
-          'ከ2 በላይ ሰራተኞችን ለመጨመር Premium አባል መሆን ያስፈልጋል። በPremium ብዙ ሰራተኞችን እና ተጨማሪ ጥቅሞችን ያግኙ።',
+          'ተጨማሪ ሰራተኞችን ለመጨመር Premium አባል መሆን ያስፈልጋል። በPremium ተጨማሪ ሰራተኞችን እና ሌሎች ጥቅሞችን ያግኙ።',
       'premium_subscribe': 'Premium ይመዝገቡ',
       'later': 'በኋላ',
       'skip': 'ለጊዜው ዝለል',
@@ -67,7 +67,7 @@ class OwnerDashboardTexts {
       'add_employee': 'Add Employee',
       'premium_title': 'Premium Required',
       'premium_message':
-          'Adding more than 2 employees requires a Premium membership. Get more employees and extra benefits with Premium.',
+          'Adding more employees requires a Premium membership. Get more employees and extra benefits with Premium.',
       'premium_subscribe': 'Subscribe to Premium',
       'later': 'Later',
       'skip': 'Skip for now',

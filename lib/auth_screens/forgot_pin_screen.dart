@@ -7,6 +7,7 @@ import '../core/core/app_colors.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
+import '../services/notification_listener_service.dart';
 import '../services/input_validator.dart';
 import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
@@ -223,6 +224,13 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       AppSession.employeeName = profile['employeeName'] ?? '';
 
       await AppSession.save();
+      // This flow already verified OTP and saved the new PIN for this UID.
+      // An earlier trusted sign-out must not block capture after recovery.
+      if (!stillCurrent() || !await AppSession.finishTrustedExitAfterPin(uid)) {
+        throw Exception(isAmharic
+            ? 'መለያውን መመለስ አልተቻለም። ደግመው ይሞክሩ።'
+            : 'Could not resume the account. Please try again.');
+      }
 
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
@@ -247,6 +255,11 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                 : 'Payment capture could not be started. Please try again.',
           );
         }
+        unawaited(
+          NotificationListenerService.instance.initialize().catchError((Object e) {
+            debugPrint('[ForgotPin] notification listener init failed: ${e.runtimeType}');
+          }),
+        );
       }
 
       debugPrint('✅ [ForgotPin] PIN reset & account restored');

@@ -59,7 +59,7 @@ Future<void> showUpgradeBottomSheet({
             ],
           ),
           const SizedBox(height: 16),
-          ..._bullet(isAmharic ? 'እስከ 4 ሰራተኞች ጨምሩ' : 'Add up to 4 employees'),
+          ..._bullet(isAmharic ? 'ተጨማሪ ሰራተኞች' : 'More employees'),
           ..._bullet(isAmharic ? 'ሁሉንም ባንኮች ይጠቀሙ' : 'Use all supported banks'),
           ..._bullet(isAmharic ? 'ስማርት ሪፖርቶች' : 'Smart reports'),
           const SizedBox(height: 18),

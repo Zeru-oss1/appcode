@@ -50,13 +50,6 @@ class BankFilterService {
       'enabled': false,
     },
     {
-      'key': 'Dashen',
-      'am': 'ዳሽን ባንክ',
-      'en': 'Dashen Bank',
-      'free': false,
-      'enabled': false,
-    },
-    {
       'key': 'Abyssinia',
       'am': 'አቢሲኒያ ባንክ',
       'en': 'Abyssinia Bank',

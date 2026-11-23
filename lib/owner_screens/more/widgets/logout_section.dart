@@ -52,7 +52,7 @@ class LogoutSection extends StatelessWidget {
           style: const TextStyle(fontSize: 12, color: AppColors.greyDark),
         ),
         const SizedBox(height: 12),
-        // 🚪 Full sign out — real sign-out, capture stops, OTP to return.
+        // 🚪 Full sign out — capture stops, returns to LoginPage.
         SizedBox(
           width: double.infinity,
           height: 50,

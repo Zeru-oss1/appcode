@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/notification_listener_service.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/global_error_handler.dart';
@@ -87,8 +88,19 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     }
   }
 
-  void _verifyPin(String pin) async {
-    if (pin.length < 4) return;
+  bool _verifyingPin = false;
+
+  Future<void> _verifyPin(String pin) async {
+    if (pin.length < 4 || _verifyingPin) return;
+    _verifyingPin = true;
+    try {
+      await _verifyPinOnce(pin);
+    } finally {
+      _verifyingPin = false;
+    }
+  }
+
+  Future<void> _verifyPinOnce(String pin) async {
     FocusScope.of(context).unfocus();
 
     // ════════════════════════════════════════════════════════════
@@ -117,7 +129,18 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     // Verify PIN using secure storage
     final result = await PinService.verifyPin(pin);
 
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
+      return;
+    }
     if (result.isValid) {
+      final resumed = await AppSession.finishTrustedExitAfterPin(signedInUser.uid);
+      if (!mounted) return;
+      if (!resumed) {
+        _showError(isAmharicMsg
+            ? 'መመለስ አልተቻለም። እባክዎ ደግመው ይሞክሩ።'
+            : 'Could not resume. Please try again.');
+        return;
+      }
       // Call the external callback (no-op in FLOW B, fine either way).
       widget.onSuccess();
 
@@ -162,6 +185,13 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
           );
           return;
         }
+        // Idempotent: ensures listener is attached even after a cold restart
+        // that landed on LoginPage while signedOutOnDevice was true.
+        unawaited(
+          NotificationListenerService.instance.initialize().catchError((Object e) {
+            debugPrint('[PIN] notification listener init failed: ${e.runtimeType}');
+          }),
+        );
       }
 
       // ════════════════════════════════════════════════════════════

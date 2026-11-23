@@ -175,7 +175,7 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
               ),
             ],
           ),
-          // O28: same two session actions as the owner (G1)
+          // O28: same session actions as the owner (G1)
           EmployeeMoreSection(
             tiles: [
               EmployeeMoreTile(
@@ -193,8 +193,8 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
                     ? 'ከአካውንት ሙሉ በሙሉ ውጣ'
                     : 'Sign out completely',
                 subtitle: widget.isAmharic
-                    ? 'ለመመለስ OTP ያስፈልጋል።'
-                    : 'OTP is needed to return.',
+                    ? 'በዚህ ስልክ በPIN ይመለሱ፤ ሌላ ቁጥር OTP ይጠይቃል።'
+                    : 'Return on this phone with your PIN; another number needs OTP.',
                 isDanger: true,
                 trailingType: EmployeeMoreTileTrailing.none,
                 onTap: () => confirmFullSignOut(

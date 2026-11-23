@@ -122,8 +122,8 @@ class PremiumStatusCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             isAmharic
-                ? 'ከ2 በላይ ሰራተኞች፣ ተጨማሪ ባንኮችን ያገናኙ እና ሌሎች ጥቅሞችን ያግኙ'
-                : 'Add more than 2 employees, connect more banks, and unlock other benefits',
+                ? 'ተጨማሪ ሰራተኞች፣ ተጨማሪ ባንኮችን ያገናኙ እና ሌሎች ጥቅሞችን ያግኙ'
+                : 'More employees, connect more banks, and unlock other benefits',
             style: const TextStyle(
               fontSize: 12.5,
               color: AppColors.greyDark,
@@ -142,7 +142,7 @@ class PremiumStatusCard extends StatelessWidget {
                 color: AppColors.white,
               ),
               label: Text(
-                isAmharic ? 'ያሳድጉ ' : 'Upgrade ',
+                isAmharic ? 'ያሳድጉ' : 'Upgrade',
                 style: const TextStyle(
                   color: AppColors.white,
                   fontWeight: FontWeight.bold,

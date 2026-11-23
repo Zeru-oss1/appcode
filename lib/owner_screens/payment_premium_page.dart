@@ -40,14 +40,82 @@ class _PaymentPremiumPageState extends State<PaymentPremiumPage> {
   void _goToStep(int step) => setState(() => _currentStep = step);
 
   Future<void> _submitPayment() async {
+    if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
     // TODO: ወደፊት Firebase ላይ screenshot upload እና payment record መፍጠር እዚህ ይገባል
+    // ⚠️ Mock — እስካሁን ምንም አይላክም። ክፍያው በእጅ ስለሚረጋገጥ «ክፍያ ደርሶናል» አንልም፤
+    // «በማረጋገጥ ላይ» የሚል መልዕክት ብቻ እናሳያለን።
     await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
-    setState(() {
-      _isSubmitting = false;
-      _currentStep = 2;
-    });
+    setState(() => _isSubmitting = false);
+    await _showVerifyingDialog();
+    if (!mounted) return;
+    _handleReturnHome();
+  }
+
+  /// «ላክ» ከተነካ በኋላ የሚታይ መልዕክት። ክፍያው በእጅ ስለሚረጋገጥ ውጤቱ ወዲያው አይታወቅም።
+  Future<void> _showVerifyingDialog() {
+    final bool isAmharic = widget.isAmharic;
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: PremiumColors.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: const Icon(
+          Icons.hourglass_top_rounded,
+          color: PremiumColors.warning,
+          size: 44,
+        ),
+        title: Text(
+          isAmharic ? 'በማረጋገጥ ላይ' : 'Verifying your payment',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: PremiumColors.textPrimary,
+          ),
+        ),
+        content: Text(
+          isAmharic
+              ? 'እባክዎ በትዕግስት ይጠብቁ። አንዳንድ ጊዜ እስከ 24 ሰዓት ሊወስድ ይችላል። ገጹን ቢዘጉትም ውጤቱን እናሳውቅዎታለን።'
+              : 'Please wait patiently. This can sometimes take up to 24 hours. Even if you close this page, we will let you know the result.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 14,
+            height: 1.5,
+            color: PremiumColors.textSecondary,
+          ),
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: PremiumColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(
+                isAmharic ? 'እሺ' : 'OK',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _handleReturnHome() {

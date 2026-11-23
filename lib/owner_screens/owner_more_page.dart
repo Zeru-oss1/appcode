@@ -52,6 +52,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   late final String _premiumSessionUid;
 
   bool _isPremiumUser = false;
+  bool _planChecking = true;
   int? _premiumDaysLeft;
   Timer? _countdownTimer;
   bool _premiumForeground = true;
@@ -72,18 +73,14 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     _businessNameLocal = AppSession.businessName.isNotEmpty
         ? AppSession.businessName
         : widget.businessName;
-    _phoneNumber = AppSession.phoneNumber.isNotEmpty
-        ? AppSession.phoneNumber
-        : '+251 91 234 5678';
+    // No placeholder number: nobody can sign in without a phone number.
+    _phoneNumber = AppSession.phoneNumber;
 
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
     WidgetsBinding.instance.addObserver(this);
     try {
-      if (_hasCurrentPremiumSession && AppSession.businessId.trim().isNotEmpty) {
-        _entitlementsService.init(AppSession.businessId);
-      }
       _refreshPremium(rebuild: false);
       // Never trust a queued payload: re-read the latest business-scoped value.
       // Keep listening while same-session business recovery is pending.
@@ -119,7 +116,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     if (!mounted) return;
     try {
       final value = _hasCurrentPremiumSession
-          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          ? AppSession.ownerPlanView.plan
           : Entitlements.free;
       _applyPremium(value, rebuild: rebuild);
     } catch (e) {
@@ -132,8 +129,11 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     if (!mounted) return;
     final premium = value.isPremium;
     final days = _calcDaysLeft(value);
-    final changed = premium != _isPremiumUser || days != _premiumDaysLeft;
+    final checking = !_hasCurrentPremiumSession || AppSession.ownerPlanChecking;
+    final changed = premium != _isPremiumUser || days != _premiumDaysLeft ||
+        checking != _planChecking;
     void update() {
+      _planChecking = checking;
       _isPremiumUser = premium;
       _premiumDaysLeft = days;
     }
@@ -235,12 +235,15 @@ class _OwnerMorePageState extends State<OwnerMorePage>
                 },
               ),
               const SizedBox(height: 24),
-              PremiumStatusCard(
-                isAmharic: isAmharic,
-                isPremium: _isPremiumUser,
-                daysLeft: _premiumDaysLeft,
-                onTap: widget.onGoToPremium,
-              ),
+              if (_planChecking)
+                Text(AppSession.ownerPlanCheckingLabel(isAmharic))
+              else
+                PremiumStatusCard(
+                  isAmharic: isAmharic,
+                  isPremium: _isPremiumUser,
+                  daysLeft: _premiumDaysLeft,
+                  onTap: widget.onGoToPremium,
+                ),
               const SizedBox(height: 24),
               MoreSectionTitle(isAmharic ? 'ማስተካከያ' : 'Settings'),
               SharedLanguageCard(
@@ -249,11 +252,12 @@ class _OwnerMorePageState extends State<OwnerMorePage>
                 onLanguageChanged: widget.onLanguageChanged,
               ),
               const SizedBox(height: 12),
-              PaymentSourcesCard(
-                isAmharic: isAmharic,
-                isPremium: _isPremiumUser,
-                onGoToPremium: widget.onGoToPremium,
-              ),
+              if (!_planChecking)
+                PaymentSourcesCard(
+                  isAmharic: isAmharic,
+                  isPremium: _isPremiumUser,
+                  onGoToPremium: widget.onGoToPremium,
+                ),
               const SizedBox(height: 12),
               SharedSecuritySettingsCard(isAmharic: isAmharic),
               const SizedBox(height: 12),

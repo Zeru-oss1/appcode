@@ -12,6 +12,7 @@ import 'firebase_service.dart' as fb;
 import 'payment_limit_service.dart';
 import 'payment_messages_service.dart';
 import 'pin_service.dart';
+import 'plan_hint.dart';
 
 /// Result of [AppSession.signOutFully] (G1 / O12).
 ///
@@ -49,6 +50,8 @@ class AppSession {
   static const keyEmployeeName = 'employee_name';
   static const keyIsPremium = 'is_premium';
   static const keyShopSetupOpen = 'shop_setup_open';
+  static const keySignedOutOnDevice = 'signed_out_on_device';
+  static bool _trustedExitInProgress = false;
 
   // ─── In-memory session values ──────────────────────────────────────────────
   static String language = 'English';
@@ -62,6 +65,7 @@ class AppSession {
   /// §19: [businessId] names a shop still in setup (invitations only, no
   /// payment work). Cleared when the shop becomes active or is left.
   static bool shopSetupOpen = false;
+  static bool signedOutOnDevice = false;
   static String employeeName = '';
 
   // Legacy default only; owner premium UI reads EntitlementsService.
@@ -86,6 +90,15 @@ class AppSession {
   static int _employeeScopeToken = 0;
   static String? _employeeScopeBusinessId;
   static int? _employeeScopeGeneration;
+  static int? _employeeScopeDeniedGeneration;
+
+  static bool get employeeScopeDenied =>
+      _employeeScopeDeniedGeneration == scopeGeneration;
+
+  static void _denyEmployeeScope() {
+    _employeeScopeDeniedGeneration = scopeGeneration;
+    EntitlementsService().forgetEmployeeHint();
+  }
 
   /// O131: bumped when the live invitation listener says this employee's
   /// accepted invitation ended or is no longer his (removed by the owner,
@@ -117,6 +130,8 @@ class AppSession {
   static void _employeeScopeEnded() {
     _stopEmployeeEntitlementScope();
     EntitlementsService().stop();
+    // O134: the invitation ended — its remembered plan must not show again.
+    EntitlementsService().forgetEmployeeHint();
     employeeScopeLost.value++;
   }
 
@@ -199,7 +214,11 @@ class AppSession {
           .limit(2)
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent() || invitations.docs.length != 1) return false;
+      if (!isCurrent()) return false;
+      if (invitations.docs.length != 1) {
+        _denyEmployeeScope();
+        return false;
+      }
       final doc = invitations.docs.single;
       final scope = EmployeeEntitlementScope.fromConnection(
         connectionId: doc.id,
@@ -207,22 +226,31 @@ class AppSession {
         authUid: uid,
         verifiedPhone: phone,
       );
-      if (scope == null) return false;
+      if (scope == null) {
+        _denyEmployeeScope();
+        return false;
+      }
       // Only a selector. Rules independently validate the live connection,
       // authenticated UID, OTP phone, business ID and actual business owner.
       final profileRef = db.collection('users').doc(uid);
       final profile = await profileRef
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent() || profile.data()?['role'] != 'employee') return false;
+      if (!isCurrent()) return false;
+      if (profile.data()?['role'] != 'employee') {
+        _denyEmployeeScope();
+        return false;
+      }
       if (profile.data()?['entitlementConnectionId'] != scope.connectionId) {
         await profileRef
             .update({'entitlementConnectionId': scope.connectionId})
             .timeout(_scopeRecoveryTimeout);
       }
       if (!isCurrent()) return false;
-      await _ensureEmployeePhoneEntry(db, phone, scope, isCurrent);
-      if (!isCurrent()) return false;
+      // O134: best-effort backfill, not part of the plan: it no longer holds
+      // back the shop listener (same single read, one round trip sooner).
+      unawaited(_ensureEmployeePhoneEntry(db, phone, scope, isCurrent));
+      _employeeScopeDeniedGeneration = null;
       _employeeScopeBusinessId = scope.businessId;
       businessId = scope.businessId;
       // Memory-only: a restart must re-confirm the invitation, not trust prefs.
@@ -255,13 +283,17 @@ class AppSession {
               _employeeScopeEnded();
             },
           );
-      EntitlementsService().init(scope.businessId);
+      // O134: this employee's server answers become the next open's hint.
+      EntitlementsService().init(scope.businessId, rememberForUid: uid);
       return isCurrent();
     } catch (e) {
       debugPrint('[AppSession] employee scope bind failed: ${e.runtimeType}');
       if (isCurrent()) {
         _stopEmployeeEntitlementScope();
         EntitlementsService().stop();
+        if (e is FirebaseException && e.code == 'permission-denied') {
+          _denyEmployeeScope();
+        }
       }
       return false;
     }
@@ -320,8 +352,19 @@ class AppSession {
     businessName = prefs.getString(keyBusinessName) ?? '';
     businessId = prefs.getString(keyBusinessId) ?? '';
     shopSetupOpen = prefs.getBool(keyShopSetupOpen) ?? false;
+    signedOutOnDevice = prefs.getBool(keySignedOutOnDevice) ?? false;
     employeeName = prefs.getString(keyEmployeeName) ?? '';
     isPremium = prefs.getBool(keyIsPremium) ?? isPremium;
+    // O134: the last server-confirmed employee plan (display only; checked
+    // against the signed-in uid before it is shown). Same prefs, no I/O.
+    try {
+      EntitlementsService().restoreHint(
+        prefs.getString(PlanHintStore.key),
+        ownerRaw: prefs.getString(PlanHintStore.ownerKey),
+      );
+    } catch (e) {
+      debugPrint('[AppSession] plan hint restore failed: ${e.runtimeType}');
+    }
 
     // TODO: Remove this block when Firebase is connected.
     if (isPremium) PaymentLimitService().debugSetPremium(true);
@@ -353,6 +396,7 @@ class AppSession {
     await prefs.setString(keyBusinessName, businessName);
     await prefs.setString(keyBusinessId, businessId);
     await prefs.setBool(keyShopSetupOpen, shopSetupOpen);
+    await prefs.setBool(keySignedOutOnDevice, signedOutOnDevice);
     await prefs.setString(keyEmployeeName, employeeName);
     await prefs.setBool(keyIsPremium, isPremium);
 
@@ -401,28 +445,33 @@ class AppSession {
     }
   }
 
-  // ─── _startPaymentListeners ───────────────────────────────────────────────
-  /// የ `_stopPaymentListeners` **ነጸብራቅ**፦ ማንነት ሲረጋገጥ (app start · login ·
-  /// app-lock re-bind) የንግዱ entitlements listener ይጀምር — `O44`።
-  ///
-  /// ለምን አስፈለገ፦ `EntitlementsService` ከዚህ በፊት የሚጀምረው ከሁለት ገጽ `initState`
-  /// ብቻ ነበር (`manage_employees_page` · `employee_home_tab`)። ስለዚህ ባለቤቱ
-  /// "ሰራተኞች አስተዳድር" **ሳይከፍት** ሌሎቹ ገጾች ሁሉ `Entitlements.free` (20/1/7)
-  /// ያነቡ ነበር — የከፈለ premium ባለቤት የ Free ቁጥር ያይ ነበር። `stop()` አንድ መውጫ
-  /// አስቀድሞ ነበረው፤ የሚጎድለው **የመግቢያው ጎን** ነው።
-  ///
-  /// `init()` idempotent ነው — ተመሳሳይ businessId ላይ ወዲያው ይመለሳል፣ ስለዚህ የሁለቱ
-  /// ገጾች ጥሪዎች እንዳሉ ይቀራሉ (ህግ 3፦ የሚሰራ ኮድ አይፈርስም)። businessId ባዶ ከሆነ
-  /// `init()` ራሱ `stop()` ይጠራል (fail-closed · ህግ 13)።
-  ///
-  /// ⚠️ `PaymentMessagesService()` እዚህ **አልተጨመረም** — ያ አሁንም ከገጾቹ
-  /// `initState` ይጀምራል፤ መቀየሩ ከዚህ task ወሰን ውጭ ነው (ህግ 2)።
-  ///
-  /// try/catch ግዴታ፦ listener መጀመር ቢወድቅ login መቆም የለበትም። ባዶ catch
-  /// የተከለከለ — ሁሌም log (ህግ 8)። log ላይ businessId/payload አይገባም (RDP-21)።
+  /// Non-authoritative owner UI state, scoped to the current signed-in shop.
+  static EmployeePlanView get ownerPlanView {
+    if (role != 'owner' || authUid.isEmpty ||
+        FirebaseAuth.instance.currentUser?.uid != authUid) {
+      return EmployeePlanView.checking;
+    }
+    return EntitlementsService().ownerPlanView(uid: authUid, businessId: businessId);
+  }
+
+  static bool get ownerPlanChecking =>
+      ownerPlanView.state == PlanDisplayState.checking;
+
+  static String ownerPlanCheckingLabel(bool isAmharic) => isAmharic
+      ? 'የሱቁ ዕቅድ እየተረጋገጠ ነው…'
+      : 'Checking the shop plan…';
+
+  /// Keep one shop-plan listener for the signed-in owner. Starting it again
+  /// for the same UID and shop is a no-op, including after app lock.
+  static void ensureOwnerPlanListening() {
+    if (role != 'owner' || authUid.isEmpty || businessId.isEmpty || shopSetupOpen ||
+        FirebaseAuth.instance.currentUser?.uid != authUid) return;
+    EntitlementsService().init(businessId, rememberForUid: authUid, forOwner: true);
+  }
+
   static void _startPaymentListeners(String reason) {
     try {
-      EntitlementsService().init(businessId);
+      ensureOwnerPlanListening();
       debugPrint('[AppSession] ENTITLEMENTS_LISTENER_STARTED — $reason');
     } catch (e) {
       debugPrint(
@@ -520,6 +569,7 @@ class AppSession {
       );
       return false;
     }
+    if (_trustedExitInProgress || signedOutOnDevice) return false;
     if (authUid.isNotEmpty && authUid != user.uid) {
       debugPrint(
         '[AppSession] CAPTURE_SCOPE_BIND_REJECTED reason=AUTH_UID_MISMATCH',
@@ -544,7 +594,7 @@ class AppSession {
         );
         return false;
       }
-      if (!_isScopeBindCurrent(generation, user.uid)) {
+      if (_trustedExitInProgress || !_isScopeBindCurrent(generation, user.uid)) {
         debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=RECOVERY');
         return false;
       }
@@ -559,7 +609,7 @@ class AppSession {
       await save();
     }
 
-    if (!_isScopeBindCurrent(generation, user.uid)) {
+    if (_trustedExitInProgress || !_isScopeBindCurrent(generation, user.uid)) {
       debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=BEFORE_NATIVE');
       return false;
     }
@@ -574,7 +624,7 @@ class AppSession {
         'businessId': businessId,
         'ownerUid': user.uid,
       });
-      if (!_isScopeBindCurrent(generation, user.uid)) {
+      if (_trustedExitInProgress || !_isScopeBindCurrent(generation, user.uid)) {
         debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=AFTER_NATIVE');
         if (FirebaseAuth.instance.currentUser == null) {
           await _clearNativeCaptureScope('ensureOwnerCaptureScope() stale');
@@ -594,6 +644,125 @@ class AppSession {
     }
   }
 
+  /// True when this device holds a complete, UID-bound local PIN session for
+  /// the live Firebase user so "Sign out completely" can return to LoginPage
+  /// and let the same number re-enter via PIN while stopping capture.
+  static Future<bool> canUseTrustedExit() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null ||
+        user.uid != authUid ||
+        fullName.isEmpty ||
+        phoneNumber.isEmpty ||
+        user.phoneNumber != phoneNumber ||
+        (role != 'owner' && role != 'employee')) {
+      return false;
+    }
+    try {
+      return await PinService.hasPinForUid(user.uid);
+    } catch (e) {
+      debugPrint('[AppSession] trusted exit check failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Sign out on this device to LoginPage while keeping Firebase bound only
+  /// for this account's local PIN shortcut. Stops owner capture and pending
+  /// sync on this phone and persists [signedOutOnDevice] across restarts.
+  static Future<bool> signOutToPin() async {
+    if (_trustedExitInProgress) return false;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null ||
+        user.uid != authUid ||
+        fullName.isEmpty ||
+        phoneNumber.isEmpty ||
+        user.phoneNumber != phoneNumber ||
+        (role != 'owner' && role != 'employee')) {
+      return false;
+    }
+    final uid = user.uid;
+    final generation = scopeGeneration;
+    final owner = role == 'owner';
+    bool isCurrent() => generation == scopeGeneration && authUid == uid &&
+        FirebaseAuth.instance.currentUser?.uid == uid;
+    _trustedExitInProgress = true;
+    try {
+      if (!await PinService.hasPinForUid(uid) || !isCurrent()) return false;
+      if (owner) {
+        final paused = await _nativeChannel.invokeMethod<bool>(
+          'pauseOwnerCapture',
+          {'ownerUid': uid},
+        );
+        if (paused != true || !isCurrent()) return false;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (!isCurrent()) return false;
+      await prefs.setBool(keySignedOutOnDevice, true);
+      signedOutOnDevice = true;
+      scopeGeneration++;
+      _stopPaymentListeners('signOutToPin()');
+      // Same account/shop display hints are deliberately kept.
+      return true;
+    } catch (e) {
+      debugPrint('[AppSession] trusted exit failed: ${e.runtimeType}');
+      return false;
+    } finally {
+      _trustedExitInProgress = false;
+    }
+  }
+
+  /// Called after the existing secure PIN verifier (or Forgot PIN reset)
+  /// succeeds for the live UID.
+  static Future<bool> finishTrustedExitAfterPin(String verifiedUid) async {
+    bool signedIn() => FirebaseAuth.instance.currentUser?.uid == verifiedUid &&
+        (authUid.isEmpty || authUid == verifiedUid);
+    if (!signedIn() || _trustedExitInProgress) return false;
+    try {
+      if (role == 'owner') {
+        final resumed = await _nativeChannel.invokeMethod<bool>(
+          'resumeOwnerCaptureAfterPin',
+          {'ownerUid': verifiedUid},
+        );
+        if (resumed != true || !signedIn()) return false;
+      }
+      if (signedOutOnDevice) {
+        final prefs = await SharedPreferences.getInstance();
+        if (!signedIn()) return false;
+        await prefs.setBool(keySignedOutOnDevice, false);
+        signedOutOnDevice = false;
+      }
+      return signedIn();
+    } catch (e) {
+      debugPrint('[AppSession] trusted exit resume failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Clears [signedOutOnDevice] when real OTP verification or a signed-out
+  /// startup establishes a fresh flow. When [resumeUid] is provided, replaces
+  /// any CAPTURE_PAUSED sentinel with a timestamp watermark (keeping capture
+  /// off until [ensureOwnerCaptureScope] binds a fresh scope).
+  static Future<void> clearSignedOutOnDevice({String? resumeUid}) async {
+    try {
+      if (resumeUid != null &&
+          resumeUid.isNotEmpty &&
+          FirebaseAuth.instance.currentUser?.uid == resumeUid) {
+        await _nativeChannel.invokeMethod<bool>(
+          'resumeOwnerCaptureAfterPin',
+          {'ownerUid': resumeUid},
+        );
+      }
+    } catch (e) {
+      debugPrint('[AppSession] capture watermark clear failed: ${e.runtimeType}');
+    }
+    signedOutOnDevice = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(keySignedOutOnDevice);
+    } catch (e) {
+      debugPrint('[AppSession] signedOutOnDevice clear failed: ${e.runtimeType}');
+    }
+  }
+
   // ─── lockApp ──────────────────────────────────────────────────────────────
   /// G1 "🔒 አፑን ቆልፍ" — NOT a logout. Firebase session, uid-bound native scope,
   /// native capture, SQLite queue and sync worker all stay active. Only the UI
@@ -610,6 +779,7 @@ class AppSession {
   static Future<void> leaveRemovedBusiness() async {
     scopeGeneration++;
     _stopPaymentListeners('leaveRemovedBusiness()');
+    EntitlementsService().forgetHint();
     role = 'pending';
     businessId = '';
     businessName = '';
@@ -648,6 +818,7 @@ class AppSession {
     scopeGeneration++;
     // Clear shared premium state before waiting for native cleanup.
     _stopPaymentListeners('signOutFully()');
+    EntitlementsService().forgetHint();
     final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
 
     var prefsCleared = true;
@@ -655,6 +826,7 @@ class AppSession {
       final prefs = await SharedPreferences.getInstance();
       prefsCleared = await prefs.remove(keyBusinessId);
       prefsCleared = await prefs.remove(keyShopSetupOpen) && prefsCleared;
+      prefsCleared = await prefs.remove(keySignedOutOnDevice) && prefsCleared;
     } catch (e) {
       prefsCleared = false;
       debugPrint(
@@ -663,6 +835,7 @@ class AppSession {
     }
     businessId = '';
     shopSetupOpen = false;
+    signedOutOnDevice = false;
 
     final complete = nativeCleared && prefsCleared;
     debugPrint(
@@ -695,6 +868,7 @@ class AppSession {
   static Future<void> deleteAccount() async {
     // የአሮጌው ንግድ listener መጀመሪያ ይቆም — ከዚያ local data ይሰረዝ (§4.1 "መለያ መሰረዝ")
     _stopPaymentListeners('deleteAccount()');
+    EntitlementsService().forgetHint();
 
     // G1: invalidate in-flight binds, stop native capture scope + sync work.
     scopeGeneration++;
@@ -723,6 +897,7 @@ class AppSession {
     businessName = '';
     businessId = '';
     shopSetupOpen = false;
+    signedOutOnDevice = false;
     employeeName = '';
     isPremium = false;
 
@@ -758,6 +933,7 @@ class AppSession {
     // አዲስ Firebase account ገብቷል — የአሮጌው account listener ወዲያው ይቆም
     // (§4.1 "መለያ መቀየር")። የአሮጌው ንግድ ክፍያ ወደ አዲሱ session አይገባም።
     _stopPaymentListeners('clearAccountScopedLocalState()');
+    EntitlementsService().forgetHint();
 
     // G1: the old account's native capture scope must never serve the new uid.
     scopeGeneration++;
@@ -780,6 +956,7 @@ class AppSession {
     await prefs.remove(keyBusinessName);
     await prefs.remove(keyBusinessId);
     await prefs.remove(keyShopSetupOpen);
+    await prefs.remove(keySignedOutOnDevice);
     await prefs.remove(keyEmployeeName);
 
     // Delete the old account's local secure PIN - it must never be
@@ -793,6 +970,7 @@ class AppSession {
     businessName = '';
     businessId = '';
     shopSetupOpen = false;
+    signedOutOnDevice = false;
     employeeName = '';
 
     debugPrint(

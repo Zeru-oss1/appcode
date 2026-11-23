@@ -39,6 +39,69 @@ async function seedBusiness(extra = {}) {
 }
 beforeEach(async () => { await env.clearFirestore(); await seedBusiness(); });
 
+test('employee settings: the shop owner can update display details, work hours, banks, and pause', async () => {
+  const ref = doc(owner(), 'connections/invitation');
+  await assertSucceeds(updateDoc(ref, {
+    employeeDisplayName: 'Cashier A', role: 'Cashier',
+    allowedBanks: ['ቴሌብር', 'CBE'], isPaused: true,
+    workStartHour: 8, workStartMinute: 30, workEndHour: 17, workEndMinute: 0,
+  }));
+  const saved = (await assertSucceeds(getDoc(ref))).data();
+  assert.equal(saved.workStartMinute, 30);
+  assert.equal(saved.workEndHour, 17);
+  assert.deepEqual(saved.allowedBanks, ['ቴሌብር', 'CBE']);
+  assert.equal(saved.isPaused, true);
+  assert.equal(saved.employeePhoneNumber, phone);
+  assert.equal(saved.employeeUid, 'employee');
+});
+
+test('employee settings: allowedBanks respects Free vs Premium (O133) and rejects malformed values', async () => {
+  const ref = doc(owner(), 'connections/invitation');
+  // Free shop: cannot enable Premium banks, empty list, duplicates, unknown banks, or non-bool isPaused
+  await assertFails(updateDoc(ref, { allowedBanks: ['ቴሌብር', 'Awash Bank'] }));
+  await assertFails(updateDoc(ref, { allowedBanks: [] }));
+  await assertFails(updateDoc(ref, { allowedBanks: ['CBE', 'CBE'] }));
+  await assertFails(updateDoc(ref, { allowedBanks: ['Dashen'] }));
+  await assertFails(updateDoc(ref, { isPaused: 'yes' }));
+  // O133: subscriptionTier 'premium' WITHOUT premiumExpiresAt field is still Free
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { subscriptionTier: 'premium' }));
+  await assertFails(updateDoc(ref, { allowedBanks: ['ቴሌብር', 'Awash Bank'] }));
+  // Expired Premium -> still Free
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), {
+    subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000),
+  }));
+  await assertFails(updateDoc(ref, { allowedBanks: ['ቴሌብር', 'Awash Bank'] }));
+  // Premium with explicit null expiry -> all 4 banks allowed
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), {
+    subscriptionTier: 'premium', premiumExpiresAt: null,
+  }));
+  await assertSucceeds(updateDoc(ref, {
+    allowedBanks: ['ቴሌብር', 'CBE', 'Awash Bank', 'Abyssinia Bank'], isPaused: false,
+  }));
+  const saved = (await assertSucceeds(getDoc(ref))).data();
+  assert.deepEqual(saved.allowedBanks, ['ቴሌብር', 'CBE', 'Awash Bank', 'Abyssinia Bank']);
+  assert.equal(saved.isPaused, false);
+});
+
+test('employee settings: no edit by another party or after removal', async () => {
+  const update = db => updateDoc(doc(db, 'connections/invitation'), {
+    workStartHour: 8, workStartMinute: 30,
+  });
+  await assertFails(update(employee()));
+  await assertFails(update(env.authenticatedContext('otherOwner', {}).firestore()));
+  await admin(db => updateDoc(doc(db, 'connections/invitation'), { status: 'removed' }));
+  await assertFails(update(owner()));
+});
+
+test('employee settings: invalid times and identity changes are denied', async () => {
+  const ref = doc(owner(), 'connections/invitation');
+  await assertFails(updateDoc(ref, { workStartHour: 8 }));
+  await assertFails(updateDoc(ref, { workEndHour: 24, workEndMinute: 0 }));
+  await assertFails(updateDoc(ref, { workEndHour: 23, workEndMinute: 60 }));
+  await assertFails(updateDoc(ref, { workStartHour: 8, workStartMinute: 0, employeeUid: 'another' }));
+  await assertFails(updateDoc(ref, { workStartHour: 8, workStartMinute: 0, employeePhoneNumber: phone2 }));
+});
+
 const seedCounter = (day, count) => admin(db => setDoc(doc(db, 'businesses/shop/dailyCounters/offers'),
   { day, count, lastOfferId: 'x', updatedAt: Timestamp.now() }));
 
@@ -121,7 +184,11 @@ test('counter cannot be written without a new offer, nor point at an old one, no
 test('daily limit: free 20, premium 50, expired premium is free', async () => {
   await seedCounter(today(), 20);
   await assertFails(publish(owner(), { count: 21 }).commit);
+  // O133: tier premium WITHOUT the premiumExpiresAt field = free (like the app).
   await seedBusiness({ subscriptionTier: 'premium' });
+  await assertFails(publish(owner(), { count: 21 }).commit);
+  // An explicit null = Premium without end.
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: null });
   await assertSucceeds(publish(owner(), { count: 21 }).commit);
   await seedCounter(today(), 50);
   await assertFails(publish(owner(), { ref: 'P2', count: 51 }).commit);
@@ -130,6 +197,16 @@ test('daily limit: free 20, premium 50, expired premium is free', async () => {
   await assertFails(publish(owner(), { ref: 'P3', count: 21 }).commit);
   await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) });
   await assertSucceeds(publish(owner(), { ref: 'P3', count: 21 }).commit);
+});
+// O133 (owner 2026-11-21): the server counts a shop as Premium exactly when the app does.
+test('O133: tier premium with a missing or malformed end date shares only the free 20', async () => {
+  await seedBusiness({ subscriptionTier: 'premium' }); // no premiumExpiresAt field
+  await seedCounter(today(), 19);
+  await assertSucceeds(publish(owner(), { ref: 'F20', count: 20 }).commit); // the free 20 still go
+  await assertFails(publish(owner(), { ref: 'F21', count: 21 }).commit);
+  await seedBusiness({ subscriptionTier: 'premium', premiumExpiresAt: 'next year' });
+  await seedCounter(today(), 20);
+  await assertFails(publish(owner(), { ref: 'F21', count: 21 }).commit);
 });
 // ── O95 (owner 2026-11-20): a Premium bank's payment is shared only by a Premium shop ──
 // (a changed owner app in a free shop cannot publish a BOA / Awash offer).

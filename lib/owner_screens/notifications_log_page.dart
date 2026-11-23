@@ -16,6 +16,7 @@ import 'widgets/messages/messages_day_picker.dart';
 
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
+import '../services/plan_hint.dart';
 import '../services/owner_local_ledger_service.dart';
 import '../services/review_seen_service.dart';
 
@@ -23,10 +24,13 @@ class NotificationsLogPage extends StatefulWidget {
   final bool isAmharic;
   final VoidCallback? onGoToEmployees; // §7t E5: "connect your employee" banner
 
+  final bool isActive;
+
   const NotificationsLogPage({
     super.key,
     required this.isAmharic,
     this.onGoToEmployees,
+    this.isActive = true,
   });
 
   @override
@@ -90,7 +94,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   Entitlements get _scopedEntitlements {
     try {
       return _hasCurrentPremiumSession
-          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          ? AppSession.ownerPlanView.plan
           : Entitlements.free;
     } catch (e) {
       debugPrint(
@@ -100,24 +104,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     }
   }
 
-  void _initScopedEntitlements() {
-    try {
-      final businessId = AppSession.businessId.trim();
-      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
-        // Starts the shared listener; does not imply the grant has loaded.
-        _entitlementsService.init(businessId);
-      }
-    } catch (e) {
-      debugPrint(
-        '[NotificationsLogPage] entitlement init failed: ${e.runtimeType}',
-      );
-    }
-  }
-
   StreamSubscription<Entitlements>? _entitlementSub;
   StreamSubscription<User?>? _premiumAuthSub;
   bool _entitlementStreamFailed = false;
-  bool _lastNotifiedPremium = false;
+  bool? _lastConfirmedPremium;
 
   Entitlements get _entitlements =>
       _entitlementStreamFailed ? Entitlements.free : _scopedEntitlements;
@@ -146,10 +136,12 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       }
     });
     if (dropped) _syncLimitToFilters();
-    final premium = _entitlements.isPremium;
-    final upgraded = !_lastNotifiedPremium && premium;
-    _lastNotifiedPremium = premium;
-    if (upgraded) {
+    if (failed || !_hasCurrentPremiumSession ||
+        AppSession.ownerPlanView.state != PlanDisplayState.confirmed) return;
+    final premium = AppSession.ownerPlanView.plan.isPremium;
+    final upgraded = _lastConfirmedPremium == false && premium;
+    _lastConfirmedPremium = premium;
+    if (upgraded && widget.isActive) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -168,7 +160,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-    _initScopedEntitlements();
+    final initialPlan = AppSession.ownerPlanView;
+    if (_hasCurrentPremiumSession && initialPlan.state == PlanDisplayState.confirmed) {
+      _lastConfirmedPremium = initialPlan.plan.isPremium;
+    }
     try {
       _entitlementSub = _entitlementsService.stream.listen(
         // Ignore queued payloads; render the current session-scoped value.
@@ -400,7 +395,6 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _initScopedEntitlements();
       _refreshEntitlements();
       _dropDayIfNotAllowed(); // clock / timezone / date changed while away
       _reloadLedger();
@@ -663,6 +657,12 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   void _onBankFilterTap(String bankKey, bool isFree) {
+    if (!isFree && AppSession.ownerPlanChecking) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
+      ));
+      return;
+    }
     final isPremium = _entitlements.isPremium;
 
     // ── Premium bank ስለሆነ እና user premium ያልሆነ ከሆነ ──
@@ -744,6 +744,10 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   Future<void> _onRefresh() async {
+    if (_hasCurrentPremiumSession && AppSession.businessId.isNotEmpty) {
+      AppSession.ensureOwnerPlanListening();
+      unawaited(_entitlementsService.ensureReady(AppSession.businessId));
+    }
     await _reloadLedger();
   }
 
@@ -909,6 +913,13 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
               },
             ),
           ),
+          if (AppSession.ownerPlanChecking)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(AppSession.ownerPlanCheckingLabel(isAmharic)),
+              ),
+            ),
           // ── Summary card ────────────────────────────────────────────────
           SliverToBoxAdapter(
             child: Padding(

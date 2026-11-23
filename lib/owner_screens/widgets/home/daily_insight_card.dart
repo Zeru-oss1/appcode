@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../services/ethiopian_date_formatter.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TodayActivityCard — compact premium analytics card (≤ 180 px height target)
@@ -36,6 +38,8 @@ class _TodayActivityCardState extends State<TodayActivityCard>
   late AnimationController _ctrl;
   late Animation<double> _fadeIn;
   late Animation<double> _slideUp;
+  // Fires just after midnight so the date pill never shows yesterday's date.
+  Timer? _midnightTimer;
 
   @override
   void initState() {
@@ -52,76 +56,36 @@ class _TodayActivityCardState extends State<TodayActivityCard>
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) _ctrl.forward();
     });
+    _scheduleMidnightRefresh();
+  }
+
+  void _scheduleMidnightRefresh() {
+    _midnightTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
+    _midnightTimer = Timer(
+      nextMidnight.difference(now) + const Duration(seconds: 1),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _scheduleMidnightRefresh();
+      },
+    );
   }
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
     _ctrl.dispose();
     super.dispose();
   }
 
   // ── Ethiopian calendar ───────────────────────────────────────
-  String _getFormattedDate() {
-    final g = DateTime.now();
-    final etMonthsAm = [
-      'መስከረም',
-      'ጥቅምት',
-      'ህዳር',
-      'ታህሳስ',
-      'ጥር',
-      'የካቲት',
-      'መጋቢት',
-      'ሚያዚያ',
-      'ግንቦት',
-      'ሰኔ',
-      'ሐምሌ',
-      'ነሐሴ',
-      'ጳጉሜ',
-    ];
-    final etMonthsEn = [
-      'Meskerm',
-      'Tikimt',
-      'Hidar',
-      'Tahsas',
-      'Tir',
-      'Yekatit',
-      'Megabit',
-      'Miazia',
-      'Ginbot',
-      'Sene',
-      'Hamle',
-      'Nehase',
-      'Pagume',
-    ];
-    final jdn = _toJDN(g.year, g.month, g.day);
-    final etDate = _jdnToEthiopian(jdn);
-    final mIdx = (etDate[1] - 1).clamp(0, 12);
-    return widget.isAmharic
-        ? '${etMonthsAm[mIdx]} ${etDate[2]}'
-        : '${etMonthsEn[mIdx]} ${etDate[2]}';
-  }
-
-  int _toJDN(int y, int m, int d) {
-    final a = (14 - m) ~/ 12;
-    final yr = y + 4800 - a;
-    final mo = m + 12 * a - 3;
-    return d +
-        (153 * mo + 2) ~/ 5 +
-        365 * yr +
-        yr ~/ 4 -
-        yr ~/ 100 +
-        yr ~/ 400 -
-        32045;
-  }
-
-  List<int> _jdnToEthiopian(int jdn) {
-    final r = (jdn - 1723856) % 1461;
-    final n = r % 365 + 365 * (r ~/ 1460);
-    final year = 4 * ((jdn - 1723856) ~/ 1461) + r ~/ 365 - r ~/ 1460;
-    final month = n ~/ 30 + 1;
-    final day = n % 30 + 1;
-    return [year, month, day];
-  }
+  // Month names come from the shared formatter (same spelling everywhere).
+  String _getFormattedDate() => EthiopianDateFormatter.compact(
+    DateTime.now(),
+    isAmharic: widget.isAmharic,
+  );
 
   // ── Build ─────────────────────────────────────────────────────
   @override

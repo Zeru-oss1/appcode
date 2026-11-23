@@ -57,7 +57,7 @@ class PaymentLimitService {
       if (AppSession.role == 'owner' && _hasEntitlementSession) {
         // Employees bind only after server-confirming their accepted connection.
         // Idempotent. Payment writes separately await readiness.
-        _entitlementsService.init(AppSession.businessId.trim());
+        AppSession.ensureOwnerPlanListening();
       }
     } catch (e) {
       debugPrint(

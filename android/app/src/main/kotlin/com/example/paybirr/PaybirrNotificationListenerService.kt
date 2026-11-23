@@ -607,9 +607,18 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
         var attempt = 0
         while (true) {
-            val outcome = db.storeCapturedPayment(
-                result, scope.businessId, scope.ownerUid, postTimeMs, recovered = recovered, forceSuspect = forceSuspect
-            )
+            val outcome = EncryptedPrefsManager.storeWhileCaptureIsCurrent(
+                isCurrent = { isScopeStillCurrent(scope) },
+                store = {
+                    db.storeCapturedPayment(
+                        result, scope.businessId, scope.ownerUid, postTimeMs,
+                        recovered = recovered, forceSuspect = forceSuspect,
+                    )
+                },
+            ) ?: run {
+                diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_BEFORE_STORE")
+                return null
+            }
             if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {
                 return outcome
             }
@@ -621,10 +630,6 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 return outcome
             }
             attempt++
-            if (!isScopeStillCurrent(scope)) {
-                diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_BEFORE_STORE")
-                return null
-            }
         }
     }
 

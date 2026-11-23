@@ -26,6 +26,65 @@ object EncryptedPrefsManager {
     private const val KEY_BUSINESS_OWNER_UID = "business_owner_uid"
     private const val KEY_SCOPE_ESTABLISHED_AT = "scope_established_at"
     private const val NO_TIMESTAMP = 0L
+    private const val CAPTURE_CONTROL_PREFS = "paybirr_capture_controls"
+    private const val CAPTURE_PAUSED = -1L
+    private val captureWriteLock = Any()
+
+    private fun captureControls(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(CAPTURE_CONTROL_PREFS, Context.MODE_PRIVATE)
+
+    // Independent of the encrypted scope: a Keystore error cannot reopen capture.
+    fun pauseCapture(context: Context, uid: String): Boolean = synchronized(captureWriteLock) {
+        val prefs = captureControls(context)
+        val previous = prefs.getLong(uid, NO_TIMESTAMP)
+        if (prefs.edit().putLong(uid, CAPTURE_PAUSED).commit()) return@synchronized true
+        // SharedPreferences can change in-memory values even on failed writes.
+        // If the request did not complete, restore the previous in-process state.
+        val rollback = prefs.edit()
+        if (previous != NO_TIMESTAMP) rollback.putLong(uid, previous) else rollback.remove(uid)
+        if (!rollback.commit()) Log.w(TAG, "CAPTURE_PAUSE_ROLLBACK_NOT_PERSISTED")
+        false
+    }
+
+    fun resumeCaptureAfterPin(context: Context, uid: String): Boolean = synchronized(captureWriteLock) {
+        val prefs = captureControls(context)
+        if (prefs.getLong(uid, NO_TIMESTAMP) != CAPTURE_PAUSED) return@synchronized true
+        // Never expose the previous capture window: the next binding starts a
+        // new window and cannot replay SMS received while signed out.
+        if (!clearBusinessScope(context)) return@synchronized false
+        // Reject any older scope even if a different preferences backend
+        // becomes available later (e.g. the Android Keystore recovers).
+        if (prefs.edit().putLong(uid, System.currentTimeMillis()).commit()) return@synchronized true
+        if (!prefs.edit().putLong(uid, CAPTURE_PAUSED).commit()) {
+            Log.w(TAG, "CAPTURE_PAUSE_RESTORE_NOT_PERSISTED")
+        }
+        false
+    }
+
+    // Full sign-out / account switch: after clearBusinessScope() succeeds,
+    // replace any CAPTURE_PAUSED sentinel with a current timestamp watermark.
+    // Older scopes remain rejected even if Keystore later recovers one, while
+    // a future OTP sign-in for a previously paused owner can bind a fresh scope.
+    fun clearCaptureControlsOnFullSignOut(context: Context): Boolean = synchronized(captureWriteLock) {
+        val prefs = captureControls(context)
+        val pausedUids = prefs.all.entries
+            .filter { it.value == CAPTURE_PAUSED }
+            .map { it.key }
+        if (pausedUids.isEmpty()) return@synchronized true
+        val now = System.currentTimeMillis()
+        val editor = prefs.edit()
+        for (uid in pausedUids) {
+            editor.putLong(uid, now)
+        }
+        val committed = editor.commit()
+        if (!committed) Log.w(TAG, "CAPTURE_CONTROLS_FULL_CLEAR_NOT_PERSISTED")
+        committed
+    }
+
+    // Finish any insert already in progress before acknowledging the pause.
+    // The full notification parse and retry sleeps stay outside this lock.
+    fun <T> storeWhileCaptureIsCurrent(isCurrent: () -> Boolean, store: () -> T): T? =
+        synchronized(captureWriteLock) { if (isCurrent()) store() else null }
 
     /** A complete, UID-bound capture scope. Never logged. */
     data class BusinessScope(
@@ -67,6 +126,8 @@ object EncryptedPrefsManager {
             Log.w("PaybirrCaptureDiag", "IDENTITY_SCOPE_SAVE_REJECTED reason=INVALID_ARGS")
             return false
         }
+        val control = captureControls(context).getLong(ownerUid, NO_TIMESTAMP)
+        if (control == CAPTURE_PAUSED || establishedAtMs < control) return false
         val committed = getPrefs(context).edit()
             .putString(KEY_BUSINESS_ID, businessId)
             .putString(KEY_BUSINESS_OWNER_UID, ownerUid)
@@ -85,6 +146,8 @@ object EncryptedPrefsManager {
             Log.i("PaybirrCaptureDiag", "IDENTITY_SCOPE_READ result=AUTH_MISSING")
             return null
         }
+        val control = captureControls(context).getLong(authUid, NO_TIMESTAMP)
+        if (control == CAPTURE_PAUSED) return null
         val prefs = getPrefs(context)
         val businessId = prefs.getString(KEY_BUSINESS_ID, null)
         if (businessId.isNullOrBlank()) {
@@ -93,7 +156,7 @@ object EncryptedPrefsManager {
         }
         val ownerUid = prefs.getString(KEY_BUSINESS_OWNER_UID, null)
         val establishedAtMs = prefs.getLong(KEY_SCOPE_ESTABLISHED_AT, NO_TIMESTAMP)
-        if (ownerUid.isNullOrBlank() || establishedAtMs <= NO_TIMESTAMP) {
+        if (ownerUid.isNullOrBlank() || establishedAtMs <= NO_TIMESTAMP || establishedAtMs < control) {
             Log.i("PaybirrCaptureDiag", "IDENTITY_SCOPE_READ result=SCOPE_INCOMPLETE")
             return null
         }

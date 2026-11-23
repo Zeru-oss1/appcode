@@ -19,6 +19,7 @@ import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
 import '../services/app_session.dart';
+import '../services/ethiopian_date_formatter.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
 
@@ -74,27 +75,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Entitlements get _scopedEntitlements {
     try {
       return _hasCurrentPremiumSession
-          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          ? AppSession.ownerPlanView.plan
           : Entitlements.free;
     } catch (e) {
       debugPrint(
         '[TodayPaymentsPage] entitlement read failed: ${e.runtimeType}',
       );
       return Entitlements.free;
-    }
-  }
-
-  void _initScopedEntitlements() {
-    try {
-      final businessId = AppSession.businessId.trim();
-      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
-        // Starts the shared listener; does not imply the grant has loaded.
-        _entitlementsService.init(businessId);
-      }
-    } catch (e) {
-      debugPrint(
-        '[TodayPaymentsPage] entitlement init failed: ${e.runtimeType}',
-      );
     }
   }
 
@@ -116,7 +103,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-    _initScopedEntitlements();
     try {
       _entitlementSub = _entitlementsService.stream.listen(
         // Ignore queued payloads; render the current session-scoped value.
@@ -183,6 +169,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   // §7t point 2: one timer to the moment a "looking for a request" row turns
   // "no request" (nothing is written then), instead of a reload every minute.
   Timer? _flipTimer;
+  Timer? _midnightTimer;
   Timer? _agoTicker; // repaints "ከX ደቂቃ በፊት" only (no read)
   bool _ledgerLoading = false;
   bool _ledgerAgain = false;
@@ -240,10 +227,22 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     }
   }
 
+  void _scheduleMidnightRefresh() {
+    _midnightTimer?.cancel();
+    final now = DateTime.now();
+    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
+    _midnightTimer = Timer(nextMidnight.difference(now), () {
+      if (!mounted) return;
+      setState(() {});
+      unawaited(_reloadLedger());
+      _scheduleMidnightRefresh();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _initScopedEntitlements();
+      _scheduleMidnightRefresh();
       _refreshEntitlements();
       _reloadLedger();
       _listenSharedToday(); // no read while the listener is attached
@@ -450,6 +449,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // change signal (new payment, Task 6 state, employee names — §7t), plus one
     // timer for the 2-minute "checking" window. Part C: no paymentEvents listener.
     WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnightRefresh();
     _reloadLedger();
     _listenSharedToday();
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
@@ -474,15 +474,21 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     _cancelSharedTodaySub();
     _flipTimer?.cancel();
     _agoTicker?.cancel();
+    _midnightTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
 
   // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
   void _onAddEmployeeFromHome() {
+    if (AppSession.ownerPlanChecking) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
+      ));
+      return;
+    }
     final int employeeCount = widget.employees.length;
     // O43 / D9: Free 1 · Premium 2 from Entitlements (legacy flag not used here).
-    _initScopedEntitlements();
     final entitlements = _entitlements;
     final bool isPremium = entitlements.isPremium;
     final int employeeLimit = entitlements.maxEmployees;
@@ -518,6 +524,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // O125 review 4: the pull reloads the local ledger only; the counter
     // comes by itself when it changes (a failed listener is started again).
     _listenSharedToday();
+    if (_hasCurrentPremiumSession && AppSession.businessId.isNotEmpty) {
+      AppSession.ensureOwnerPlanListening();
+      unawaited(_entitlementsService.ensureReady(AppSession.businessId));
+    }
     await _reloadLedger();
   }
 
@@ -591,7 +601,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     // ***** 1b. Today's shared payments: N / limit (Task 4 B) *****
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: _buildSharedTodayLine(isAmharic: isAmharic),
+                      child: AppSession.ownerPlanChecking
+                          ? Text(AppSession.ownerPlanCheckingLabel(isAmharic))
+                          : _buildSharedTodayLine(isAmharic: isAmharic),
                     ),
                     const SizedBox(height: 12),
 
@@ -884,6 +896,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                             ),
                             const SizedBox(width: 6),
                             // Premium badge: same gold hue, a little darker and smaller (icon only when premium)
+                            if (!AppSession.ownerPlanChecking)
                             GestureDetector(
                               onTap: widget.onShowUpgradeTeaser,
                               child: AnimatedContainer(
@@ -1357,67 +1370,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   }
 
   // ── Ethiopian calendar helper ──
-  String _getFormattedDate() {
-    final g = DateTime.now();
-    final etMonthsAm = [
-      'መስከረም',
-      'ጥቅምት',
-      'ህዳር',
-      'ታህሳስ',
-      'ጥር',
-      'የካቲት',
-      'መጋቢት',
-      'ሚያዚያ',
-      'ግንቦት',
-      'ሰኔ',
-      'ሐምሌ',
-      'ነሐሴ',
-      'ጳጉሜ',
-    ];
-    final etMonthsEn = [
-      'Meskerm',
-      'Tikimt',
-      'Hidar',
-      'Tahsas',
-      'Tir',
-      'Yekatit',
-      'Megabit',
-      'Miazia',
-      'Ginbot',
-      'Sene',
-      'Hamle',
-      'Nehase',
-      'Pagume',
-    ];
-    final jdn = _toJDN(g.year, g.month, g.day);
-    final etDate = _jdnToEthiopian(jdn);
-    final mIdx = (etDate[1] - 1).clamp(0, 12);
-    return widget.isAmharic
-        ? '${etMonthsAm[mIdx]} ${etDate[2]}'
-        : '${etMonthsEn[mIdx]} ${etDate[2]}';
-  }
-
-  int _toJDN(int y, int m, int d) {
-    final a = (14 - m) ~/ 12;
-    final yr = y + 4800 - a;
-    final mo = m + 12 * a - 3;
-    return d +
-        (153 * mo + 2) ~/ 5 +
-        365 * yr +
-        yr ~/ 4 -
-        yr ~/ 100 +
-        yr ~/ 400 -
-        32045;
-  }
-
-  List<int> _jdnToEthiopian(int jdn) {
-    final r = (jdn - 1723856) % 1461;
-    final n = r % 365 + 365 * (r ~/ 1460);
-    final year = 4 * ((jdn - 1723856) ~/ 1461) + r ~/ 365 - r ~/ 1460;
-    final month = n ~/ 30 + 1;
-    final day = n % 30 + 1;
-    return [year, month, day];
-  }
+  String _getFormattedDate() => EthiopianDateFormatter.compact(
+    DateTime.now(),
+    isAmharic: widget.isAmharic,
+  );
 
   // ── Helper: internet pill is now in the header row above ──
 }

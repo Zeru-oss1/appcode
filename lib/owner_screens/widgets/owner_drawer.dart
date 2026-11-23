@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:paybirr/shared/more/about/installed_app_version.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/owner_screens/widgets/owner_profile_pages.dart';
@@ -16,6 +17,7 @@ Widget buildOwnerDrawer({
   required VoidCallback onLogout,
   required VoidCallback onGoToPremium,
   bool isPremium = false,
+  bool planChecking = false,
 }) {
   return Drawer(
     backgroundColor: AppColors.white,
@@ -34,7 +36,9 @@ Widget buildOwnerDrawer({
             padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
               // ── Upgrade row (not premium only) ──────────────────────
-              if (!isPremium) ...[
+              if (planChecking)
+                ListTile(title: Text(AppSession.ownerPlanCheckingLabel(isAmharic)))
+              else if (!isPremium) ...[
                 _PremiumUpgradeTile(isAmharic: isAmharic),
                 const SizedBox(height: 4),
               ],
@@ -89,7 +93,7 @@ Widget buildOwnerDrawer({
                 color: AppColors.greyLight,
               ),
 
-              // ── G1: Full sign out (real Firebase sign-out) ───────────────
+              // ── G1: Full sign out ───────────────
               _DrawerTile(
                 iconData: Icons.logout_rounded,
                 iconColor: AppColors.error,
@@ -108,8 +112,9 @@ Widget buildOwnerDrawer({
         const Divider(height: 1, color: AppColors.greyLight),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Text(
-            'PayBirr  ·  v1.0.0',
+          child: InstalledAppVersionText(
+            isAmharic: isAmharic,
+            withAppName: true,
             style: const TextStyle(
               fontSize: 11.5,
               color: AppColors.greyMedium,

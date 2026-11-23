@@ -50,8 +50,8 @@ class PaymentPremiumPage extends StatelessWidget {
                 icon: Icons.people_alt_rounded,
                 title: isAmharic ? 'ተጨማሪ ሰራተኞች' : 'More Employees',
                 description: isAmharic
-                    ? 'ከ2 በላይ ሰራተኞችን ያስተዳድሩ'
-                    : 'Manage more than 2 employees',
+                    ? 'ተጨማሪ ሰራተኞችን ያስተዳድሩ'
+                    : 'Manage more employees',
                 isAvailableNow: false,
                 isAmharic: isAmharic,
               ),
@@ -189,7 +189,7 @@ class PaymentPremiumPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          _buildCheckItem(isAmharic ? '2 ሰራተኞች' : '2 Employees'),
+          _buildCheckItem(isAmharic ? '1 ሰራተኛ' : '1 Employee'),
           const SizedBox(height: 8),
           _buildCheckItem(
             isAmharic ? 'Basic notifications' : 'Basic notifications',
