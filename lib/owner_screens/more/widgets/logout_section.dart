@@ -6,11 +6,15 @@ import '../../widgets/owner_session_actions.dart';
 class LogoutSection extends StatelessWidget {
   final bool isAmharic;
   final VoidCallback onLoggedOut;
+  // O28: the employee uses the same two buttons; only the texts differ
+  // (an employee phone never receives payments).
+  final bool forEmployee;
 
   const LogoutSection({
     super.key,
     required this.isAmharic,
     required this.onLoggedOut,
+    this.forEmployee = false,
   });
 
   @override
@@ -45,9 +49,13 @@ class LogoutSection extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          isAmharic
-              ? 'ክፍያዎችን መቀበል ይቀጥላል። ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
-              : 'Payments keep being received. Your PIN is needed to return.',
+          forEmployee
+              ? (isAmharic
+                    ? 'ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
+                    : 'Your PIN is needed to return.')
+              : (isAmharic
+                    ? 'ክፍያዎችን መቀበል ይቀጥላል። ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
+                    : 'Payments keep being received. Your PIN is needed to return.'),
           textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 12, color: AppColors.greyDark),
         ),
@@ -61,6 +69,7 @@ class LogoutSection extends StatelessWidget {
               context,
               isAmharic: isAmharic,
               onSignedOut: onLoggedOut,
+              forEmployee: forEmployee,
             ),
             icon: const Icon(
               Icons.logout_rounded,

@@ -10,7 +10,7 @@ import '../../shared/more/language/shared_language_card.dart';
 import 'employee_more_profile_card.dart';
 import 'employee_more_section.dart';
 import 'employee_more_tile.dart';
-import '../../owner_screens/widgets/owner_session_actions.dart';
+import '../../owner_screens/more/widgets/logout_section.dart';
 import 'employee_more_sheets.dart';
 
 class EmployeeMorePage extends StatefulWidget {
@@ -175,35 +175,12 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
               ),
             ],
           ),
-          // O28: same session actions as the owner (G1)
-          EmployeeMoreSection(
-            tiles: [
-              EmployeeMoreTile(
-                icon: Icons.lock_outline_rounded,
-                title: widget.isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
-                subtitle: widget.isAmharic
-                    ? 'ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
-                    : 'Your PIN is needed to return.',
-                trailingType: EmployeeMoreTileTrailing.none,
-                onTap: () => lockOwnerApp(context),
-              ),
-              EmployeeMoreTile(
-                icon: Icons.logout_rounded,
-                title: widget.isAmharic
-                    ? 'ከአካውንት ሙሉ በሙሉ ውጣ'
-                    : 'Sign out completely',
-                subtitle: widget.isAmharic
-                    ? 'በዚህ ስልክ በPIN ይመለሱ፤ ሌላ ቁጥር OTP ይጠይቃል።'
-                    : 'Return on this phone with your PIN; another number needs OTP.',
-                isDanger: true,
-                trailingType: EmployeeMoreTileTrailing.none,
-                onTap: () => confirmFullSignOut(
-                  context,
-                  isAmharic: widget.isAmharic,
-                  forEmployee: true,
-                ),
-              ),
-            ],
+          // O28: the owner's own two buttons (G1) — same look and dialog.
+          const SizedBox(height: 8),
+          LogoutSection(
+            isAmharic: widget.isAmharic,
+            onLoggedOut: () {},
+            forEmployee: true,
           ),
         ],
       ),

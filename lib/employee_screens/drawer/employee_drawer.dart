@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:paybirr/shared/more/about/installed_app_version.dart';
 import '../../core/core/app_colors.dart';
-import '../../services/account_switch_service.dart';
-import '../../auth_screens/login/login_page.dart';
 import 'profile/employee_profile_page.dart';
 import 'employee_drawer_dialogs.dart';
 import '../../owner_screens/widgets/owner_session_actions.dart';
@@ -308,74 +306,30 @@ class EmployeeDrawer extends StatelessWidget {
                   // Divider
                   const Divider(color: AppColors.greyLight, height: 1),
 
-                  // 🧪 TEST MODE: Switch Account
-                  if (const bool.fromEnvironment('dart.vm.product') == false)
-                    ListTile(
-                      leading: const Text('🔄', style: TextStyle(fontSize: 20)),
-                      title: const Text(
-                        '🧪 Switch Account (Test)',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
-                          color: AppColors.blue,
-                        ),
-                      ),
-                      onTap: () async {
-                        Navigator.pop(context); // Close drawer
-
-                        // QA tile: tear down the Firebase Auth session AND
-                        // this account's local state (PIN, authUid, phone,
-                        // role, business) so the next login must go through
-                        // a real OTP as a different account. Firestore data
-                        // is left untouched.
-                        await AccountSwitchService.switchAccount();
-
-                        // Navigate directly to login
-                        if (context.mounted) {
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(
-                              builder: (_) => const LoginPage(),
-                            ),
-                            (route) => false,
-                          );
-                        }
-                      },
-                    ),
-
-                  // O28: Lock app (PIN to return) — same as the owner (G1)
-                  ListTile(
-                    leading: const Icon(
-                      Icons.lock_outline_rounded,
-                      color: AppColors.blue,
-                    ),
-                    title: Text(
-                      isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.blue,
-                      ),
-                    ),
+                  // O28: same two session tiles and look as the owner drawer (G1)
+                  _SessionTile(
+                    iconData: Icons.lock_outline_rounded,
+                    iconColor: AppColors.blue,
+                    iconBg: const Color(0xFFE8F0FE),
+                    title: isAmharic ? 'አፑን ቆልፍ' : 'Lock app',
+                    subtitle: isAmharic
+                        ? 'ወደ አፑ ለመመለስ PIN ያስፈልጋል።'
+                        : 'PIN needed to return.',
                     onTap: () async {
                       Navigator.pop(context);
                       await lockOwnerApp(context);
                     },
                   ),
-
-                  // O28: Full sign out
-                  ListTile(
-                    leading: const Icon(
-                      Icons.logout_rounded,
-                      color: AppColors.error,
-                    ),
-                    title: Text(
-                      isAmharic ? 'ከአካውንት ሙሉ በሙሉ ውጣ' : 'Sign out completely',
-                      style: const TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.error,
-                      ),
-                    ),
+                  const Divider(
+                    height: 1,
+                    indent: 56,
+                    color: AppColors.greyLight,
+                  ),
+                  _SessionTile(
+                    iconData: Icons.logout_rounded,
+                    iconColor: AppColors.error,
+                    iconBg: const Color(0xFFFFEBEB),
+                    title: isAmharic ? 'ከአካውንት ሙሉ በሙሉ ውጣ' : 'Sign out completely',
                     onTap: () {
                       Navigator.pop(context);
                       confirmFullSignOut(
@@ -402,6 +356,79 @@ class EmployeeDrawer extends StatelessWidget {
                   ),
                 ),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// Same look as the owner drawer's session tiles (owner_drawer.dart _DrawerTile).
+class _SessionTile extends StatelessWidget {
+  final IconData iconData;
+  final Color iconColor;
+  final Color iconBg;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  const _SessionTile({
+    required this.iconData,
+    required this.iconColor,
+    required this.iconBg,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: iconBg,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(iconData, color: iconColor, size: 20),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.black,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.greyDark,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.greyLight,
+              size: 20,
             ),
           ],
         ),

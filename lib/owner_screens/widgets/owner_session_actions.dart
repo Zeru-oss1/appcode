@@ -61,8 +61,8 @@ Future<void> confirmFullSignOut(
         content: Text(
           forEmployee
               ? (isAmharic
-                    ? 'ከወጡ በኋላ የክፍያ ጥያቄ መላክም ሆነ ማረጋገጫ ማየት አይችሉም። በዚህ ስልክ በተመሳሳይ ቁጥር ሲመለሱ በPIN መግባት ይችላሉ።'
-                    : 'After signing out you cannot send payment requests or see confirmations. Returning on this phone with the same number uses your PIN.')
+                    ? 'በዚህ ስልክ በተመሳሳይ ቁጥር ሲመለሱ በPIN መግባት ይችላሉ። ሌላ ቁጥር OTP ይጠይቃል።'
+                    : 'Returning on this phone with the same number uses your PIN. Another number needs OTP.')
               : (isAmharic
                     ? 'ከወጡ በኋላ PayBirr በዚህ ስልክ አዲስ ክፍያዎችን አይመዘግብም። በዚህ ስልክ በተመሳሳይ ቁጥር ሲመለሱ በPIN መግባት ይችላሉ።'
                     : 'After signing out, PayBirr will not record new payments on this phone. Returning on this phone with the same number uses your PIN.'),
