@@ -80,11 +80,15 @@ service cloud.firestore {
     }
     // Mirrors Entitlements.fromBusinessMap (Dart) maxEmployees, like
     // offerDailyLimit mirrors the daily limit: premium only while valid.
+    // O133 (owner 2026-11-21, option ሀ): same test as shopIsPremiumNow and
+    // the app (EntitlementsService) — the premiumExpiresAt field must be
+    // PRESENT (null = no end, or a future time). A missing field = free.
     function maxEmployeesOf(bid) {
       let b = get(/databases/$(database)/documents/businesses/$(bid)).data;
       let tier = b.get('subscriptionTier', 'free');
       let exp = b.get('premiumExpiresAt', null);
       let premium = tier is string && tier.trim().lower() == 'premium' &&
+                    ('premiumExpiresAt' in b) &&
                     (exp == null || (exp is timestamp && exp > request.time));
       return premium ? 2 : 1;
     }
@@ -373,7 +377,53 @@ service cloud.firestore {
                        isOwnOpenShop(request.resource.data.ownerBusinessId) &&
                        claimsInviteSlot();
       
-      // Allow update: Employee accepting/rejecting, owner canceling
+      // Settings are metadata, not membership or payment permissions.
+      function businessIsPremiumNow(bid) {
+        let b = get(businessPath(bid)).data;
+        let tier = b.get('subscriptionTier', 'free');
+        let exp = b.get('premiumExpiresAt', null);
+        return tier is string && tier.trim().lower() == 'premium' &&
+               ('premiumExpiresAt' in b) &&
+               (exp == null || (exp is timestamp && exp > request.time));
+      }
+      function validAllowedBanks(d, bid) {
+        let banks = d.get('allowedBanks', null);
+        return !d.diff(resource.data).affectedKeys().hasAny(['allowedBanks']) ||
+               (banks is list &&
+                banks.size() >= 1 && banks.size() <= 4 &&
+                banks.toSet().size() == banks.size() &&
+                (banks.hasOnly(['ቴሌብር', 'CBE']) ||
+                 (banks.hasOnly(['ቴሌብር', 'CBE', 'Awash Bank', 'Abyssinia Bank']) &&
+                  businessIsPremiumNow(bid))));
+      }
+      function validSettingsTime(d, hourKey, minuteKey) {
+        let hour = d.get(hourKey, null);
+        let minute = d.get(minuteKey, null);
+        return (!(hourKey in d) && !(minuteKey in d)) ||
+               (hour is int && hour >= 0 && hour < 24 &&
+                minute is int && minute >= 0 && minute < 60);
+      }
+      function editsAcceptedEmployeeSettings() {
+        let d = request.resource.data;
+        let name = d.get('employeeDisplayName', null);
+        let role = d.get('role', null);
+        let paused = d.get('isPaused', null);
+        return request.auth.uid == resource.data.ownerUid &&
+               resource.data.status == 'accepted' &&
+               d.diff(resource.data).affectedKeys().hasOnly([
+                 'employeeDisplayName', 'role', 'workStartHour', 'workStartMinute',
+                 'workEndHour', 'workEndMinute', 'allowedBanks', 'isPaused'
+               ]) &&
+               (name == null || (name is string && name.size() > 0 && name.size() <= 100)) &&
+               (role == null || (role is string && role.size() <= 100)) &&
+               (paused == null || paused is bool) &&
+               validSettingsTime(d, 'workStartHour', 'workStartMinute') &&
+               validSettingsTime(d, 'workEndHour', 'workEndMinute') &&
+               isOwnOpenShop(resource.data.ownerBusinessId) &&
+               validAllowedBanks(d, resource.data.ownerBusinessId);
+      }
+
+      // Allow update: Employee accepting/rejecting, owner editing/canceling/removing
       allow update: if isSignedIn() &&
                        (
                          // Employee accepting/rejecting
@@ -386,6 +436,8 @@ service cloud.firestore {
                           (request.resource.data.status == 'rejected' ||
                            (isFreeToAccept() && claimsEmployeeSlot()))) ||
                          
+                         editsAcceptedEmployeeSettings() ||
+
                          // Owner canceling pending request
                          (request.auth.uid == resource.data.ownerUid &&
                           request.resource.data.status == 'cancelled' &&
@@ -778,7 +830,8 @@ service cloud.firestore {
                            // O128 (owner 2026-11-20): the owner can never move,
                            // set or remove his own Premium end date or plan —
                            // offerDailyLimit, maxEmployeesOf and shopIsPremiumNow
-                           // all trust premiumExpiresAt (a missing date = no end).
+                           // all trust premiumExpiresAt (null = no end; since
+                           // O133 a MISSING field = free in all three).
                            'premiumExpiresAt', 'premiumPlan',
                            // §19: only through the steps below
                            'setupState'
@@ -798,8 +851,9 @@ service cloud.firestore {
       // expiry != explicit null"): tier 'premium' AND the premiumExpiresAt
       // field is PRESENT, either null (no end, set by the admin) or a time
       // still in the future. A missing field or anything malformed = free.
-      // (Stricter than offerDailyLimit / maxEmployeesOf, which also accept a
-      // missing field — review 2026-11-20; those two are not changed here.)
+      // O133 (2026-11-21): offerDailyLimit and maxEmployeesOf now use the
+      // same field test, so the four never disagree (app, banks, offers,
+      // employees).
       function shopIsPremiumNow() {
         let b = get(businessPath(businessId)).data;
         let tier = b.get('subscriptionTier', 'free');
@@ -1082,13 +1136,16 @@ service cloud.firestore {
       function utcDay() {
         return int(request.time.toMillis() / 86400000);
       }
-      // Mirrors Entitlements.fromBusinessMap (Dart): premium only with a valid,
-      // unexpired premiumExpiresAt (or none); anything malformed = free.
+      // Mirrors Entitlements.fromBusinessMap (Dart): premium only with a
+      // PRESENT premiumExpiresAt that is null (no end) or still in the future
+      // (O133: a missing field = free, like shopIsPremiumNow and the app);
+      // anything malformed = free.
       function offerDailyLimit() {
         let b = get(/databases/$(database)/documents/businesses/$(businessId)).data;
         let tier = b.get('subscriptionTier', 'free');
         let exp = b.get('premiumExpiresAt', null);
         let premium = tier is string && tier.trim().lower() == 'premium' &&
+                      ('premiumExpiresAt' in b) &&
                       (exp == null || (exp is timestamp && exp > request.time));
         return premium ? 50 : 20;
       }

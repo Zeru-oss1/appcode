@@ -13,10 +13,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.PackageInfoCompat
 import com.google.firebase.auth.FirebaseAuth
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /**
  * MainActivity — Flutter entry point.
@@ -39,6 +41,7 @@ class MainActivity : FlutterActivity() {
 
         // O19 / G1: bounded failed-events list for the owner UI (Rule 9).
         private const val FAILED_EVENTS_UI_LIMIT = 100
+        private val captureControlExecutor = Executors.newSingleThreadExecutor()
         
         // Order 5: Standard Firestore auto-ID format (exactly 20 alphanumeric)
         private val FIRESTORE_AUTO_ID_REGEX = Regex("^[A-Za-z0-9]{20}$")
@@ -81,6 +84,26 @@ class MainActivity : FlutterActivity() {
             )
             ledgerReceiverRegistered = true
         }
+
+        // The labels in both roles use the installed Android package metadata.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.paybirr/app_version")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "getInstalledVersion") {
+                    result.notImplemented()
+                } else {
+                    try {
+                        @Suppress("DEPRECATION")
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(mapOf(
+                            "version" to info.versionName,
+                            "build" to PackageInfoCompat.getLongVersionCode(info).toString(),
+                        ))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Installed app version unavailable")
+                        result.error("VERSION_UNAVAILABLE", null, null)
+                    }
+                }
+            }
 
         // Task 4: Encrypted preferences channel for businessId storage
         val encryptedPrefsChannel = MethodChannel(
@@ -328,6 +351,43 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "pauseOwnerCapture", "resumeOwnerCaptureAfterPin" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    val pausing = call.method == "pauseOwnerCapture"
+                    val context = applicationContext
+                    // Pausing waits for an in-progress SQLite insert, off the UI thread.
+                    // MethodChannel.Result MUST be invoked on the Android UI thread.
+                    captureControlExecutor.execute {
+                        try {
+                            if (uid.isNullOrBlank() || FirebaseAuth.getInstance().currentUser?.uid != uid) {
+                                runOnUiThread { result.success(false) }
+                            } else if (pausing) {
+                                val paused = EncryptedPrefsManager.pauseCapture(context, uid)
+                                if (paused) {
+                                    try {
+                                        FirestoreSyncWorker.cancel(context)
+                                    } catch (e: Exception) {
+                                        // The durable scope gate also blocks new background work.
+                                        Log.w(TAG, "CAPTURE_WORK_CANCEL_FAILED error=${e.javaClass.simpleName}")
+                                        try {
+                                            PaymentMatchWorker.cancel(context)
+                                        } catch (matchError: Exception) {
+                                            Log.w(TAG, "CAPTURE_MATCH_CANCEL_FAILED error=${matchError.javaClass.simpleName}")
+                                        }
+                                    }
+                                }
+                                runOnUiThread { result.success(paused) }
+                            } else {
+                                val resumed = EncryptedPrefsManager.resumeCaptureAfterPin(context, uid)
+                                runOnUiThread { result.success(resumed) }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "CAPTURE_CONTROL_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread { result.error("CAPTURE_CONTROL_FAILED", null, null) }
+                        }
+                    }
+                }
+
                 "clearBusinessId", "clearAuthData" -> {
                     try {
                         // G1: stop sync work first; a cancelled run unlocks its own rows
@@ -339,6 +399,7 @@ class MainActivity : FlutterActivity() {
                         }
                         val committed = EncryptedPrefsManager.clearBusinessScope(applicationContext)
                         if (committed) {
+                            EncryptedPrefsManager.clearCaptureControlsOnFullSignOut(applicationContext)
                             result.success(true)
                         } else {
                             Log.w("PaybirrCaptureDiag", "IDENTITY_SCOPE_CLEAR_FAILED")

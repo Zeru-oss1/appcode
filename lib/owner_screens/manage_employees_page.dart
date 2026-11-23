@@ -51,8 +51,16 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   // Free = 1 employee (D9), Premium = 2 employees (D10), Grandfather on downgrade (D25).
   final _entitlementsService = EntitlementsService();
   StreamSubscription<Entitlements>? _entitlementsSub;
-  Entitlements _entitlements = Entitlements.free;
-  bool _isPremiumUser = false;
+  int _ownerGeneration = -1;
+  String _ownerUid = '';
+  bool get _sameOwner => _ownerGeneration == AppSession.scopeGeneration &&
+      _ownerUid.isNotEmpty && _ownerUid == AppSession.authUid &&
+      AppSession.role == 'owner';
+  Entitlements get _entitlements =>
+      _sameOwner ? AppSession.ownerPlanView.plan : Entitlements.free;
+  bool get _isPremiumUser => _entitlements.isPremium;
+  bool get _checkingPlan => !_sameOwner || AppSession.ownerPlanChecking;
+  bool _checkingInvitePlan = false;
 
   final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
 
@@ -71,18 +79,10 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   void initState() {
     super.initState();
     _inviteInFlight.addListener(_onInviteInFlightChanged);
-    if (AppSession.businessId.isNotEmpty) {
-      _entitlementsService.init(AppSession.businessId);
-    }
-    _entitlements = _entitlementsService.current;
-    _isPremiumUser = _entitlements.isPremium;
-    _entitlementsSub = _entitlementsService.stream.listen((ent) {
-      if (mounted) {
-        setState(() {
-          _entitlements = ent;
-          _isPremiumUser = ent.isPremium;
-        });
-      }
+    _ownerGeneration = AppSession.scopeGeneration;
+    _ownerUid = AppSession.authUid;
+    _entitlementsSub = _entitlementsService.stream.listen((_) {
+      if (mounted) setState(() {});
     });
   }
 
@@ -102,7 +102,22 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   // ── Add employee ─────────────────────────────────────────────────────────────
   Future<void> _onAddEmployeePressed() async {
     // O66: a count from an unloaded list could wrongly allow or block.
-    if (widget.isLoading || widget.loadFailed || _inviting) return;
+    if (widget.isLoading || widget.loadFailed || _inviting ||
+        !_sameOwner || _checkingInvitePlan) return;
+    final shop = AppSession.businessId;
+    _checkingInvitePlan = true;
+    late final bool ready;
+    try {
+      AppSession.ensureOwnerPlanListening();
+      ready = await _entitlementsService.ensureReady(shop);
+    } finally {
+      _checkingInvitePlan = false;
+    }
+    if (!mounted || !_sameOwner || shop != AppSession.businessId) return;
+    if (!ready) {
+      _showInviteSnack(AppSession.ownerPlanCheckingLabel(isAmharic));
+      return;
+    }
     // Premium stays blocked at capacity; Free can open the employee upgrade sheet.
     if (_employees.length >= _employeeLimit) {
       if (_isPremiumUser) return;
@@ -358,7 +373,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           ownerEnabledBanks: _ownerEnabledBanks,
           isPremiumUser: _isPremiumUser,
           onGoToMessages: widget.onGoToMessages,
-          onUpdated: () => setState(() {}),
+          onUpdated: () {
+            if (mounted) setState(() {});
+          },
           onRemoved: () => _removeOnServer(employee),
         ),
       ),
@@ -444,7 +461,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  _isPremiumUser
+                  _checkingPlan
+                      ? AppSession.ownerPlanCheckingLabel(isAmharic)
+                      : _isPremiumUser
                       ? (isAmharic
                             ? 'ፕሪሚየም — እስከ $_employeeLimit ሰራተኞች መጨመር ይችላሉ።'
                             : 'Premium — you can add up to $_employeeLimit employees.')
@@ -462,7 +481,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           const SizedBox(width: 12),
 
           // ── Right: upgrade button ─────────────────────────────────────────
-          if (!_isPremiumUser)
+          if (!_checkingPlan && !_isPremiumUser)
             GestureDetector(
               onTap: () => widget.onGoToPremium?.call(),
               child: Container(

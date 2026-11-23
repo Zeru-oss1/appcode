@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
+import 'plan_hint.dart';
 
 /// Singleton service providing real-time business [Entitlements] (`PREMIUM_SPEC.md` §2.3, §4.1).
 ///
@@ -23,7 +24,10 @@ class EntitlementsService with WidgetsBindingObserver {
 
   factory EntitlementsService() => _instance;
 
-  EntitlementsService._internal() : _now = DateTime.now, _sourceForTest = null;
+  EntitlementsService._internal()
+    : _now = DateTime.now,
+      _sourceForTest = null,
+      _persistHints = true;
 
   /// Isolated service for regression tests; no Firebase or new dependency needed.
   @visibleForTesting
@@ -31,10 +35,13 @@ class EntitlementsService with WidgetsBindingObserver {
     required Stream<Map<String, dynamic>?> Function(String) source,
     required DateTime Function() now,
   }) : _now = now,
-       _sourceForTest = source;
+       _sourceForTest = source,
+       _persistHints = false;
 
   final DateTime Function() _now;
   final Stream<Map<String, dynamic>?> Function(String)? _sourceForTest;
+  // O134: tests keep the hint in memory only.
+  final bool _persistHints;
   final StreamController<Entitlements> _controller =
       StreamController<Entitlements>.broadcast();
 
@@ -49,6 +56,141 @@ class EntitlementsService with WidgetsBindingObserver {
   bool _snapshotReady = false;
   Completer<bool>? _readiness;
 
+  // O134: a listener that ended with an error never answers again. It is
+  // attached again only when a caller WAITS for the plan ([ensureReady]:
+  // a send, a pull, a bounded retry) and not sooner than [reattachGap] after
+  // the failure — never from a plain init(), so a refused read cannot loop.
+  bool _listenerFailed = false;
+  bool _terminalPlanFailure = false;
+
+  bool hasTerminalPlanFailureFor(String businessId) =>
+      _terminalPlanFailure && _currentBusinessId == businessId.trim();
+  final Stopwatch _failedWatch = Stopwatch();
+  @visibleForTesting
+  Duration reattachGap = const Duration(seconds: 3);
+
+  // ─── O134: last server-confirmed plan (display only) ───────────────────
+  // Survives stop() on purpose: a bind that failed for the network is when
+  // the bank row needs it. Cleared only by [forgetHint].
+  PlanHint? _hint;
+  PlanHint? _ownerHint;
+  Timer? _ownerHintExpiry;
+  bool _rememberForOwner = false;
+
+  // Owner hints never accept an unknown shop. A local hint cannot make
+  // currentForBusiness() or ensureReady() return a server-confirmed plan.
+  EmployeePlanView ownerPlanView({required String uid, required String businessId}) {
+    final shop = businessId.trim();
+    if (uid.isEmpty || shop.isEmpty) return EmployeePlanView.checking;
+    if (_rememberForOwner && _rememberUid == uid && isConfirmedFor(shop)) {
+      return EmployeePlanView(PlanDisplayState.confirmed, current);
+    }
+    final hint = _ownerHint;
+    if (hint == null || hint.uid != uid || hint.businessId != shop) {
+      return EmployeePlanView.checking;
+    }
+    return EmployeePlanView(PlanDisplayState.remembered, hint.toEntitlements(_now()));
+  }
+
+  void _scheduleOwnerHintExpiry() {
+    _ownerHintExpiry?.cancel();
+    final hint = _ownerHint;
+    final ms = hint?.expiresAtMs;
+    if (!_rememberForOwner || hint == null || ms == null ||
+        hint.uid != _rememberUid || hint.businessId != _currentBusinessId) return;
+    final remaining = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true)
+        .difference(_now());
+    if (remaining > Duration.zero) {
+      _ownerHintExpiry = Timer(remaining, () => _emit(current));
+    }
+  }
+  // The account whose server answers are remembered (null = none).
+  String? _rememberUid;
+
+  /// True only after a SERVER snapshot of [businessId] (the bound shop).
+  bool isConfirmedFor(String businessId) {
+    final trimmed = businessId.trim();
+    return trimmed.isNotEmpty &&
+        _snapshotReady &&
+        trimmed == _currentBusinessId;
+  }
+
+  /// Called once from AppSession.load() with the stored value (no extra I/O).
+  void restoreHint(String? raw, {String? ownerRaw}) {
+    _hint = PlanHint.decode(raw);
+    _ownerHint = PlanHint.decode(ownerRaw);
+  }
+
+  /// Leave / removed / sign-out / delete account: the hint goes with it.
+  void forgetHint() {
+    _hint = null;
+    _ownerHint = null;
+    _ownerHintExpiry?.cancel();
+    _rememberUid = null;
+    if (_persistHints) unawaited(PlanHintStore.clear());
+  }
+
+  void forgetEmployeeHint() {
+    final hadHint = _hint != null;
+    _hint = null;
+    if (hadHint) _emit(_current);
+    if (_persistHints && hadHint) unawaited(PlanHintStore.clearEmployee());
+  }
+
+  void _clearOwnerHint() {
+    _ownerHint = null;
+    _ownerHintExpiry?.cancel();
+    if (_persistHints) unawaited(PlanHintStore.clearOwner());
+  }
+
+  /// O134: what the employee's bank row shows. The server's answer for the
+  /// bound shop wins; before it, this employee's last confirmed plan (even
+  /// while the bind is still running, [boundBusinessId] empty); otherwise
+  /// "checking". Never used to decide a request — prepareEntitlements() is.
+  EmployeePlanView employeePlanView({
+    required String uid,
+    required String boundBusinessId,
+  }) {
+    try {
+      final bound = boundBusinessId.trim();
+      if (!_rememberForOwner && uid.isNotEmpty && _rememberUid == uid &&
+          isConfirmedFor(bound)) {
+        return EmployeePlanView(PlanDisplayState.confirmed, current);
+      }
+      final hint = _hint;
+      if (hint != null &&
+          uid.isNotEmpty &&
+          hint.uid == uid &&
+          (bound.isEmpty || bound == hint.businessId)) {
+        return EmployeePlanView(
+          PlanDisplayState.remembered,
+          hint.toEntitlements(_now()),
+        );
+      }
+    } catch (e) {
+      debugPrint('[EntitlementsService] plan view failed: ${e.runtimeType}');
+    }
+    return EmployeePlanView.checking;
+  }
+
+  // Saved only when the confirmed plan differs from the kept one.
+  void _rememberConfirmed(String businessId) {
+    final uid = _rememberUid;
+    if (uid == null || uid.isEmpty) return;
+    final next = PlanHint.of(uid: uid, businessId: businessId, plan: _current);
+    final previous = _rememberForOwner ? _ownerHint : _hint;
+    if (previous != null && previous.sameAs(next)) return;
+    if (_rememberForOwner) {
+      _ownerHint = next;
+      _scheduleOwnerHintExpiry();
+    } else {
+      _hint = next;
+    }
+    if (_persistHints) {
+      unawaited(PlanHintStore.save(next, forOwner: _rememberForOwner));
+    }
+  }
+
   /// Wait for a real snapshot, never the synthetic Free emitted by init().
   /// Concurrent callers share the existing listener; timeout never grants a plan.
   Future<bool> ensureReady(
@@ -56,8 +198,20 @@ class EntitlementsService with WidgetsBindingObserver {
     Duration timeout = const Duration(seconds: 8),
   }) async {
     final trimmed = businessId.trim();
-    if (trimmed.isEmpty || timeout <= Duration.zero) return false;
-    init(trimmed);
+    if (trimmed.isEmpty || timeout <= Duration.zero ||
+        hasTerminalPlanFailureFor(trimmed)) return false;
+    if (_listenerFailed &&
+        trimmed == _currentBusinessId &&
+        _failedWatch.elapsed >= reattachGap) {
+      // Dead listener: one new attach (same shop, same remembered employee).
+      final rememberUid = _rememberUid;
+      final forOwner = _rememberForOwner;
+      _detachSubscription();
+      _listenerFailed = false;
+      init(trimmed, rememberForUid: rememberUid, forOwner: forOwner);
+    } else {
+      init(trimmed);
+    }
     final generation = _generation;
     if (_snapshotReady) return trimmed == _currentBusinessId;
     final pending = _readiness;
@@ -182,13 +336,22 @@ class EntitlementsService with WidgetsBindingObserver {
   }
 
   /// Idempotent for the same active business. No polling or extra document read.
-  void init(String businessId, {FirebaseFirestore? firestore}) {
+  /// [rememberForUid] binds server answers to a verified account for display.
+  void init(
+    String businessId, {
+    FirebaseFirestore? firestore,
+    String? rememberForUid,
+    bool forOwner = false,
+  }) {
     final trimmed = businessId.trim();
     if (trimmed.isEmpty) {
       stop();
       return;
     }
-    if (_currentBusinessId == trimmed && _subscription != null) {
+    final sameShop = _currentBusinessId == trimmed;
+    final sameAccount = rememberForUid == null ||
+        (_rememberUid == rememberForUid && _rememberForOwner == forOwner);
+    if (sameShop && sameAccount && (_subscription != null || _listenerFailed)) {
       _revalidate();
       return;
     }
@@ -198,7 +361,12 @@ class EntitlementsService with WidgetsBindingObserver {
     _generation++;
     final capturedGeneration = _generation;
     _detachSubscription();
+    _listenerFailed = false;
+    _terminalPlanFailure = false;
     _currentBusinessId = trimmed;
+    _rememberUid = rememberForUid;
+    _rememberForOwner = forOwner;
+    _scheduleOwnerHintExpiry();
     _failClosed();
 
     try {
@@ -213,14 +381,23 @@ class EntitlementsService with WidgetsBindingObserver {
                 .doc(trimmed)
                 .snapshots(includeMetadataChanges: true)
                 // Cached membership/grants are not proof of current access.
-                .where((snap) => !snap.metadata.isFromCache)
+                .where((snap) => !snap.metadata.isFromCache &&
+                    !snap.metadata.hasPendingWrites)
                 .map((snap) => snap.exists ? snap.data() : null);
       _subscription = source.listen(
         (data) {
           if (capturedGeneration != _generation) return;
           try {
             _publishMap(data);
+            _terminalPlanFailure = data == null;
             _resolveReadiness(data != null);
+            if (data != null) {
+              _rememberConfirmed(trimmed);
+            } else if (_rememberForOwner) {
+              _clearOwnerHint();
+            } else {
+              forgetEmployeeHint();
+            }
           } catch (e) {
             debugPrint('[EntitlementsService] mapping error: ${e.runtimeType}');
             _resolveReadiness(false);
@@ -232,18 +409,40 @@ class EntitlementsService with WidgetsBindingObserver {
           debugPrint(
             '[EntitlementsService] listener error: ${error.runtimeType}',
           );
+          if (error is FirebaseException && error.code == 'permission-denied') {
+            _terminalPlanFailure = true;
+            if (_rememberForOwner) {
+              _clearOwnerHint();
+            } else {
+              forgetEmployeeHint();
+            }
+          }
+          _listenerFailed = true;
+          _failedWatch
+            ..reset()
+            ..start();
           _resolveReadiness(false);
           _failClosed();
         },
         onDone: () {
           if (capturedGeneration != _generation) return;
           _subscription = null;
+          if (!_listenerFailed) {
+            _listenerFailed = true;
+            _failedWatch
+              ..reset()
+              ..start();
+          }
           _resolveReadiness(false);
           _failClosed();
         },
       );
     } catch (e) {
       debugPrint('[EntitlementsService] init failed: ${e.runtimeType}');
+      _listenerFailed = true;
+      _failedWatch
+        ..reset()
+        ..start();
       _resolveReadiness(false);
       _failClosed();
     }
@@ -263,6 +462,11 @@ class EntitlementsService with WidgetsBindingObserver {
     _readiness = null;
     _generation++;
     _currentBusinessId = null;
+    _rememberUid = null;
+    _rememberForOwner = false;
+    _ownerHintExpiry?.cancel();
+    _listenerFailed = false;
+    _terminalPlanFailure = false;
     _failClosed();
     if (_observingLifecycle) {
       WidgetsBinding.instance.removeObserver(this);

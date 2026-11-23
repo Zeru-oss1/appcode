@@ -283,6 +283,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
           '✅ [OTP] Existing user, no local PIN for this account - OLD PIN recovery required',
         );
 
+        await AppSession.clearSignedOutOnDevice(resumeUid: user.uid);
         if (!mounted) return;
 
         // Navigate to PIN verification screen
@@ -316,6 +317,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
             : '⚠️ [OTP] Incomplete profile on Firebase - resuming registration',
       );
 
+      await AppSession.clearSignedOutOnDevice(resumeUid: user.uid);
       if (!mounted) return;
 
       Navigator.of(context).pushReplacement(

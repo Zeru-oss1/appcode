@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'installed_app_version.dart';
 
 // ***** ስለ PayBirr - Employee እና Owner ገፆች ሁለቱም ይህን ይጠቀማሉ *****
 class AboutAppPage extends StatelessWidget {
@@ -6,7 +7,6 @@ class AboutAppPage extends StatelessWidget {
   const AboutAppPage({super.key, required this.isAmharic});
 
   static const Color primaryColor = Color(0xFF0052CC);
-  static const String _version = '1.0.0';
 
   @override
   Widget build(BuildContext context) {
@@ -37,8 +37,8 @@ class AboutAppPage extends StatelessWidget {
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  isAmharic ? 'ስሪት $_version' : 'Version $_version',
+                InstalledAppVersionText(
+                  isAmharic: isAmharic,
                   style: const TextStyle(fontSize: 12.5, color: Colors.grey),
                 ),
               ],

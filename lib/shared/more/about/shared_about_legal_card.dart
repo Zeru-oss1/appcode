@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../owner_screens/more/widgets/settings_tile.dart';
 import 'about_app_page.dart';
+import 'installed_app_version.dart';
 
 // ***** ስለ እና ህጋዊ መረጃ - Owner እና Employee ሁለቱም ይህን ይጠቀማሉ *****
 //
@@ -72,14 +73,17 @@ class SharedAboutLegalCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             // ስለ አፕልኬሽኑ
-            SettingsTile(
-              icon: Icons.info_outline_rounded,
-              title: isAmharic ? 'ስለ አፕልኬሽኑ' : 'About Application',
-              subtitle: isAmharic ? 'ስሪት 1.0.0' : 'Version 1.0.0',
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _openAboutPage(rootContext);
-              },
+            FutureBuilder<String?>(
+              future: InstalledAppVersion.value,
+              builder: (_, snapshot) => SettingsTile(
+                icon: Icons.info_outline_rounded,
+                title: isAmharic ? 'ስለ አፕልኬሽኑ' : 'About Application',
+                subtitle: InstalledAppVersion.label(snapshot, isAmharic),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _openAboutPage(rootContext);
+                },
+              ),
             ),
             // የግላዊነት ፖሊሲ — employee screen ላይ ነበር
             SettingsTile(
@@ -110,12 +114,15 @@ class SharedAboutLegalCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return MoreSectionCard(
       children: [
-        SettingsTile(
-          icon: Icons.info_outline_rounded,
-          title: isAmharic ? 'ስለ እና ህጋዊ መረጃ' : 'About & Legal',
-          subtitle: isAmharic ? 'ስሪት 1.0.0' : 'Version 1.0.0',
-          showDivider: false,
-          onTap: () => _openSheet(context),
+        FutureBuilder<String?>(
+          future: InstalledAppVersion.value,
+          builder: (_, snapshot) => SettingsTile(
+            icon: Icons.info_outline_rounded,
+            title: isAmharic ? 'ስለ እና ህጋዊ መረጃ' : 'About & Legal',
+            subtitle: InstalledAppVersion.label(snapshot, isAmharic),
+            showDivider: false,
+            onTap: () => _openSheet(context),
+          ),
         ),
       ],
     );

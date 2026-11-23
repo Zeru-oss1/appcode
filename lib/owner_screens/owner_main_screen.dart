@@ -57,6 +57,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   late final int _premiumSessionGeneration;
   late final String _premiumSessionUid;
   bool _isPremium = false;
+  bool _planChecking = true;
 
   // ── Real employees from Firebase (replaced mock data) ─────────
   List<Map<String, dynamic>> _employees = [];
@@ -84,9 +85,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     // employee (one write per install; no-op afterwards).
     unawaited(FirebaseService.ensureOwnerPhoneEntry());
     try {
-      if (_hasCurrentPremiumSession && AppSession.businessId.trim().isNotEmpty) {
-        _entitlementsService.init(AppSession.businessId);
-      }
+      AppSession.ensureOwnerPlanListening();
       _refreshPremium(rebuild: false);
       // Never trust a queued payload: re-read the latest business-scoped value.
       // Keep listening while same-session business recovery is pending.
@@ -216,7 +215,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
               // ✅ FIX: Use data from the connection document instead of fetching from 'users' collection.
               // Firestore rules prevent owners from reading employee user profiles directly.
-              final employeeName = data['employeeName'] as String?;
+              final employeeName = (data['employeeDisplayName'] ??
+                  data['employeeName']) as String?;
               final fullName = employeeName ?? 'Unknown';
               final phoneNumber = employeePhone ?? 'N/A';
 
@@ -224,15 +224,19 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               loadedEmployees.add({
                 'id': employeeUid,
                 'name': fullName,
+                for (final key in const [
+                  'workStartHour', 'workStartMinute', 'workEndHour', 'workEndMinute',
+                ])
+                  if (data[key] is int) key: data[key],
                 'phone': phoneNumber,
                 'role':
                     data['role']
                         as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
                 'isPending': false, // Since status is not pending
                 'isOnline': false, // TODO: Add online status tracking
-                'isPaused': false, // TODO: Add pause functionality
+                'isPaused': data['isPaused'] == true,
                 'permissionType': 'all', // TODO: Load from settings
-                'allowedBanks': ['ቴሌብር', 'CBE'], // TODO: Load from settings
+                'allowedBanks': _readAllowedBanks(data['allowedBanks']),
                 'todayMessageCount': 0, // TODO: Count from messages collection
                 'status': status,
                 'connectionId': connectionDoc.id,
@@ -294,27 +298,44 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     if (!mounted) return;
     try {
       final value = _hasCurrentPremiumSession
-          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          ? AppSession.ownerPlanView.plan
           : Entitlements.free;
-      _applyPremium(value, rebuild: rebuild);
+      _applyPremium(value,
+          checking: !_hasCurrentPremiumSession || AppSession.ownerPlanChecking,
+          rebuild: rebuild);
     } catch (e) {
       debugPrint('[OwnerMainScreen] premium refresh failed: ${e.runtimeType}');
       _applyPremium(Entitlements.free, rebuild: rebuild);
     }
   }
 
-  void _applyPremium(Entitlements value, {bool rebuild = true}) {
+  void _applyPremium(Entitlements value, {bool checking = true, bool rebuild = true}) {
     if (!mounted) return;
-    if (rebuild && _isPremium != value.isPremium) {
-      setState(() => _isPremium = value.isPremium);
-    } else {
+    void update() {
       _isPremium = value.isPremium;
+      _planChecking = checking;
+    }
+    if (rebuild && (_isPremium != value.isPremium || _planChecking != checking)) {
+      setState(update);
+    } else {
+      update();
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _refreshPremium();
+  }
+
+  List<String> _readAllowedBanks(Object? raw) {
+    if (raw is List) {
+      final parsed = [
+        for (final item in raw)
+          if (item is String && item.isNotEmpty) item,
+      ];
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return ['ቴሌብር', 'CBE'];
   }
 
   Future<void> _cancelPremiumSubscription(
@@ -554,6 +575,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       ),
       NotificationsLogPage(
         isAmharic: isAmharic,
+        isActive: _selectedIndex == 2,
         onGoToEmployees: () => _onItemTapped(1),
       ),
       OwnerMorePage(
@@ -638,6 +660,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                     ownerName: displayOwnerName,
                     businessName: displayBusinessName,
                     isPremium: _isPremium,
+                    planChecking: _planChecking,
                     onLogout:
                         () {}, // actual logout is handled inside the drawer tile
                     onGoToPremium: () => _showUpgradeTeaser(context),

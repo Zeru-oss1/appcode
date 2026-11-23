@@ -768,7 +768,9 @@ test('R4 invite: an owner number is refused by the server even when counted', as
 async function seedLimit({ premium = false } = {}) {
   await admin(async db => {
     await setDoc(doc(db, 'businesses/shop5'), { businessId: 'shop5', ownerId: 'owner5', businessName: 'Shop5',
-      ...(premium ? { subscriptionTier: 'premium' } : {}) });
+      // O133: a Premium shop carries the premiumExpiresAt field (null = no end).
+      ...(premium === true ? { subscriptionTier: 'premium', premiumExpiresAt: null }
+        : premium ? { subscriptionTier: 'premium', ...premium } : {}) });
     for (const [n, p] of [[1, '+251961000001'], [2, '+251961000002'], [3, '+251961000003']]) {
       await setDoc(doc(db, `users/emp${n}`), { role: 'pending', phoneNumber: p, fullName: 'E', createdAt: Timestamp.fromMillis(1) });
       await setDoc(doc(db, `connections/inv${n}`), { status: 'pending', ownerUid: 'owner5', employeeUid: null,
@@ -803,6 +805,31 @@ test('limit: a premium shop accepts two; the third is refused', async () => {
   await assertFails(acceptInto(3, 1));
   await assertFails(acceptInto(3, 2));
   await assertFails(acceptInto(3, 3));
+});
+// O133 (owner 2026-11-21): maxEmployeesOf = the app's plan. Tier premium but
+// NO premiumExpiresAt field, a malformed or an expired date = free (1 employee).
+for (const [name, plan] of [
+  ['no premiumExpiresAt field', {}],
+  ['a malformed end date', { premiumExpiresAt: 'next year' }],
+  ['an expired end date', { premiumExpiresAt: Timestamp.fromMillis(Date.now() - 1000) }],
+]) test(`O133 limit: tier premium with ${name} accepts only one employee`, async () => {
+  await seedLimit({ premium: plan });
+  await assertSucceeds(acceptInto(1, 1));
+  await assertFails(acceptInto(2, 2)); // beyond the free limit
+});
+test('O133 limit: tier premium with a future end date accepts two', async () => {
+  await seedLimit({ premium: { premiumExpiresAt: Timestamp.fromMillis(Date.now() + 86400000) } });
+  await assertSucceeds(acceptInto(1, 1));
+  await assertSucceeds(acceptInto(2, 2));
+});
+test('O133 limit: the owner cannot give a legacy employee slot 2 when the end date is missing', async () => {
+  await seedLimit({ premium: {} });
+  await admin(d => updateDoc(doc(d, 'connections/inv1'), { status: 'accepted', employeeUid: 'emp1' })); // legacy, no slot
+  const claim = slot => setDoc(doc(as('owner5', null), `businesses/shop5/employeeSlots/${slot}`),
+    { connectionId: 'inv1', createdAt: serverTimestamp() });
+  await assertFails(claim(2));
+  await admin(d => updateDoc(doc(d, 'businesses/shop5'), { premiumExpiresAt: null }));
+  await assertSucceeds(claim(2));
 });
 test('limit: two employees accepting at the same time cannot both pass', async () => {
   await seedLimit();

@@ -33,7 +33,11 @@ void main() async {
   // Scenario: App crashed after Firestore write but before MethodChannel save
   // Result: businessId exists in Firestore but NOT in EncryptedSharedPreferences
   // Solution: Recover businessId from Firestore on startup
-  await _recoverBusinessIdIfNeeded();
+  if (AppSession.signedOutOnDevice) {
+    _recoveryState = RecoveryState.success;
+  } else {
+    await _recoverBusinessIdIfNeeded();
+  }
 
   // Debug: session state
   final hasSaved = await AppSession.hasSavedUser;
@@ -42,10 +46,11 @@ void main() async {
   debugPrint('  phoneNumber  : "${AppSession.phoneNumber}"');
   debugPrint('  role         : "${AppSession.role}"');
   debugPrint('  businessId   : "${AppSession.businessId}"');
+  debugPrint('  signedOut    : ${AppSession.signedOutOnDevice}');
   debugPrint('──────────────────────────────────');
 
   // Only the business owner's phone reads SMS/bank notifications
-  if (hasSaved && AppSession.role == 'owner') {
+  if (!AppSession.signedOutOnDevice && hasSaved && AppSession.role == 'owner') {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
 
@@ -169,8 +174,14 @@ class PayBirrApp extends StatelessWidget {
     if (currentUser == null) {
       // G1: signed out → make sure no capture scope survived an earlier failed
       // cleanup (retry is safe and idempotent). Capture stays blocked either way.
+      await AppSession.clearSignedOutOnDevice();
       await AppSession.retryNativeScopeCleanup();
       debugPrint('[STARTUP] No Firebase Auth → LoginPage (OTP)');
+      return const LoginPage();
+    }
+
+    if (AppSession.signedOutOnDevice) {
+      debugPrint('[STARTUP] Signed out on device → LoginPage');
       return const LoginPage();
     }
 

@@ -24,6 +24,11 @@ class PaymentInputSection extends StatelessWidget {
   /// lock; a tap only says "contact the owner", never selects.
   final List<String> lockedBanks;
 
+  /// O134 (owner 2026-11-21): the shop's plan is not known yet (no server
+  /// answer, nothing remembered) — these banks show a small hourglass instead
+  /// of the lock; a tap says "checking", never "contact the owner".
+  final List<String> checkingBanks;
+
   /// O67: request is being saved on the server — show progress, block taps.
   final bool isSubmitting;
   final bool isAmharic;
@@ -40,6 +45,7 @@ class PaymentInputSection extends StatelessWidget {
     this.onBankSelected,
     this.rowBanks = const <String>[],
     this.lockedBanks = const <String>[],
+    this.checkingBanks = const <String>[],
   });
 
   /// O95 (owner 2026-11-20): the employee's bank row, always this order.
@@ -68,6 +74,11 @@ class PaymentInputSection extends StatelessWidget {
             : 'To check $label payments, please contact the owner.';
     }
   }
+
+  /// O134: what a tap on a bank says while the plan is still being checked.
+  static String checkingBankMessage(bool isAmharic) => isAmharic
+      ? 'የሱቁ ፕላን እየተረጋገጠ ነው… ትንሽ ቆይተው እንደገና ይንኩ።'
+      : "Checking the shop's plan… tap again in a moment.";
 
   static const double _chipGap = 8;
   static const double _chipHeight = 38;
@@ -280,12 +291,15 @@ class PaymentInputSection extends StatelessWidget {
   Widget _buildBankRow(BuildContext context) {
     final List<String> row = rowBanks.isNotEmpty ? rowBanks : banks;
     final Set<String> locked = lockedBanks.toSet();
+    // O134: a bank is either locked or checking, never both (lock wins).
+    final Set<String> checking = checkingBanks.toSet().difference(locked);
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final double font = sharedChipFontSize(
           row: row,
-          locked: locked,
+          // Same icon room for the hourglass as for the lock.
+          locked: locked.union(checking),
           isAmharic: isAmharic,
           maxWidth: constraints.maxWidth,
           textScaler: scaler,
@@ -296,7 +310,13 @@ class PaymentInputSection extends StatelessWidget {
             for (int i = 0; i < row.length; i++) ...[
               if (i > 0) const SizedBox(width: _chipGap),
               Expanded(
-                child: _bankChip(context, row[i], locked.contains(row[i]), font),
+                child: _bankChip(
+                  context,
+                  row[i],
+                  locked.contains(row[i]),
+                  font,
+                  checking: checking.contains(row[i]),
+                ),
               ),
             ],
           ],
@@ -305,8 +325,14 @@ class PaymentInputSection extends StatelessWidget {
     );
   }
 
-  Widget _bankChip(BuildContext context, String bank, bool locked, double font) {
-    final bool selectable = !locked && banks.contains(bank);
+  Widget _bankChip(
+    BuildContext context,
+    String bank,
+    bool locked,
+    double font, {
+    bool checking = false,
+  }) {
+    final bool selectable = !locked && !checking && banks.contains(bank);
     final bool selected = selectable && selectedBank == bank;
     final bool enabled = !isSubmitting && onBankSelected != null;
     final Color textColor = selected
@@ -315,6 +341,8 @@ class PaymentInputSection extends StatelessWidget {
     VoidCallback? onTap;
     if (locked) {
       onTap = () => _showLockedMessage(context, bank);
+    } else if (checking) {
+      onTap = () => _showCheckingMessage(context);
     } else if (selectable && enabled) {
       onTap = () => onBankSelected!(bank);
     }
@@ -323,7 +351,9 @@ class PaymentInputSection extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: locked ? '${bankLabel(bank, isAmharic)} 🔒' : null,
+      label: locked
+          ? '${bankLabel(bank, isAmharic)} 🔒'
+          : (checking ? '${bankLabel(bank, isAmharic)} …' : null),
       child: Material(
         color: selected ? AppColors.blue.withValues(alpha: 0.15) : AppColors.white,
         shape: RoundedRectangleBorder(
@@ -347,9 +377,11 @@ class PaymentInputSection extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (locked) ...[
-                        const Icon(
-                          Icons.lock_outline_rounded,
+                      if (locked || checking) ...[
+                        Icon(
+                          locked
+                              ? Icons.lock_outline_rounded
+                              : Icons.hourglass_top_rounded,
                           size: _lockSize,
                           color: AppColors.greyMedium,
                         ),
@@ -374,6 +406,18 @@ class PaymentInputSection extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  void _showCheckingMessage(BuildContext context) {
+    try {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text(checkingBankMessage(isAmharic))),
+      );
+    } catch (e) {
+      debugPrint('[PaymentInputSection] checking message failed: ${e.runtimeType}');
+    }
   }
 
   void _showLockedMessage(BuildContext context, String bank) {

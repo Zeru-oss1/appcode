@@ -160,6 +160,7 @@ class _LoginPageState extends State<LoginPage> {
         AppSession.fullName.isNotEmpty &&
         AppSession.phoneNumber.isNotEmpty &&
         AppSession.phoneNumber == fullPhone &&
+        currentUser.phoneNumber == fullPhone &&
         AppSession.authUid.isNotEmpty &&
         AppSession.authUid == currentUser.uid;
 

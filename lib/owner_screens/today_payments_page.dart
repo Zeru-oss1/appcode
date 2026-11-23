@@ -75,27 +75,13 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Entitlements get _scopedEntitlements {
     try {
       return _hasCurrentPremiumSession
-          ? _entitlementsService.currentForBusiness(AppSession.businessId)
+          ? AppSession.ownerPlanView.plan
           : Entitlements.free;
     } catch (e) {
       debugPrint(
         '[TodayPaymentsPage] entitlement read failed: ${e.runtimeType}',
       );
       return Entitlements.free;
-    }
-  }
-
-  void _initScopedEntitlements() {
-    try {
-      final businessId = AppSession.businessId.trim();
-      if (_hasCurrentPremiumSession && businessId.isNotEmpty) {
-        // Starts the shared listener; does not imply the grant has loaded.
-        _entitlementsService.init(businessId);
-      }
-    } catch (e) {
-      debugPrint(
-        '[TodayPaymentsPage] entitlement init failed: ${e.runtimeType}',
-      );
     }
   }
 
@@ -117,7 +103,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-    _initScopedEntitlements();
     try {
       _entitlementSub = _entitlementsService.stream.listen(
         // Ignore queued payloads; render the current session-scoped value.
@@ -258,7 +243,6 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _scheduleMidnightRefresh();
-      _initScopedEntitlements();
       _refreshEntitlements();
       _reloadLedger();
       _listenSharedToday(); // no read while the listener is attached
@@ -497,9 +481,14 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
   void _onAddEmployeeFromHome() {
+    if (AppSession.ownerPlanChecking) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
+      ));
+      return;
+    }
     final int employeeCount = widget.employees.length;
     // O43 / D9: Free 1 · Premium 2 from Entitlements (legacy flag not used here).
-    _initScopedEntitlements();
     final entitlements = _entitlements;
     final bool isPremium = entitlements.isPremium;
     final int employeeLimit = entitlements.maxEmployees;
@@ -535,6 +524,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     // O125 review 4: the pull reloads the local ledger only; the counter
     // comes by itself when it changes (a failed listener is started again).
     _listenSharedToday();
+    if (_hasCurrentPremiumSession && AppSession.businessId.isNotEmpty) {
+      AppSession.ensureOwnerPlanListening();
+      unawaited(_entitlementsService.ensureReady(AppSession.businessId));
+    }
     await _reloadLedger();
   }
 
@@ -608,7 +601,9 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     // ***** 1b. Today's shared payments: N / limit (Task 4 B) *****
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: _buildSharedTodayLine(isAmharic: isAmharic),
+                      child: AppSession.ownerPlanChecking
+                          ? Text(AppSession.ownerPlanCheckingLabel(isAmharic))
+                          : _buildSharedTodayLine(isAmharic: isAmharic),
                     ),
                     const SizedBox(height: 12),
 
@@ -901,6 +896,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                             ),
                             const SizedBox(width: 6),
                             // Premium badge: same gold hue, a little darker and smaller (icon only when premium)
+                            if (!AppSession.ownerPlanChecking)
                             GestureDetector(
                               onTap: widget.onShowUpgradeTeaser,
                               child: AnimatedContainer(

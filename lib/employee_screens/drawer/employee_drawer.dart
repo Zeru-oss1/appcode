@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:paybirr/shared/more/about/installed_app_version.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/account_switch_service.dart';
 import '../../auth_screens/login/login_page.dart';
@@ -361,7 +362,7 @@ class EmployeeDrawer extends StatelessWidget {
                     },
                   ),
 
-                  // O28: Full sign out (real Firebase sign-out, OTP to return)
+                  // O28: Full sign out
                   ListTile(
                     leading: const Icon(
                       Icons.logout_rounded,
@@ -392,8 +393,9 @@ class EmployeeDrawer extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 20),
               child: Center(
-                child: Text(
-                  'PayBirr v1.0.0',
+                child: InstalledAppVersionText(
+                  isAmharic: isAmharic,
+                  withAppName: true,
                   style: const TextStyle(
                     fontSize: 11.5,
                     color: AppColors.greyMedium,

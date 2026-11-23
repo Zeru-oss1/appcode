@@ -19,6 +19,7 @@ import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
 import '../../services/offer_service.dart';
 import '../../services/payment_request_service.dart';
+import '../../services/plan_hint.dart';
 import '../history/transaction_model.dart';
 import '../history/transaction_detail_sheet.dart';
 import '../shared_transaction_service.dart';
@@ -151,17 +152,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Pre-selected only when exactly one bank can be chosen (§3j).
   String? _selectedBank;
 
-  /// Banks the shop's plan allows (fail closed: Free).
-  List<String> get _allowedBanks {
+  /// O134 (owner 2026-11-21): what the bank row shows — the server's answer
+  /// for the bound shop; before it, this employee's last server-confirmed
+  /// plan (display only); otherwise "checking". «ክፍያ ጠብቅ» still waits for
+  /// the server ([_prepareEntitlements]) and the rules check the bank again.
+  EmployeePlanView get _planView {
     try {
-      return _entitlementsService
-          .currentForBusiness(AppSession.businessId)
-          .allowedBanks;
+      final String uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      return _entitlementsService.employeePlanView(
+        uid: uid == AppSession.authUid ? uid : '',
+        boundBusinessId: AppSession.businessId,
+      );
     } catch (e) {
-      debugPrint('[EmployeeHomeTab] bank list read failed: ${e.runtimeType}');
-      return Entitlements.freeBanks;
+      debugPrint('[EmployeeHomeTab] plan view failed: ${e.runtimeType}');
+      return EmployeePlanView.checking;
     }
   }
+
+  bool get _planConfirmed => _planView.state == PlanDisplayState.confirmed;
+
+  /// Banks the shown plan allows (nothing known: Free banks only).
+  List<String> get _allowedBanks => _planView.plan.allowedBanks;
 
   /// §3k R4: banks the shop is entitled to ∩ banks the owner's phone captures.
   /// Only these can be chosen.
@@ -170,8 +181,35 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// O95 (owner 2026-11-20): shown with a small grey lock (plan does not
   /// allow them); a tap only says "contact the owner".
-  List<String> get _lockedBanks =>
-      PaymentInputSection.lockedBanksFor(_allowedBanks);
+  /// O134: while the plan is unknown these show "checking" instead.
+  List<String> get _lockedBanks => _planView.state == PlanDisplayState.checking
+      ? const <String>[]
+      : PaymentInputSection.lockedBanksFor(_allowedBanks);
+
+  /// O134: Premium-only banks while nothing about the plan is known yet.
+  List<String> get _checkingBanks =>
+      _planView.state == PlanDisplayState.checking
+      ? PaymentInputSection.lockedBanksFor(_allowedBanks)
+      : const <String>[];
+
+  // O134 (ለ): a failed plan bind (weak network, offline start) is tried
+  // again a few times and when the internet returns — never polled. Offline
+  // attempts fail before the server (0 reads); a successful bind is kept
+  // and later calls reuse it (0 reads).
+  static const List<Duration> _planRetryDelays = <Duration>[
+    Duration(seconds: 3),
+    Duration(seconds: 10),
+    Duration(seconds: 30),
+  ];
+  static const Duration _planRetryMinGap = Duration(seconds: 5);
+  Timer? _planRetryTimer;
+  int _planRetryStep = 0;
+  bool _planRequestInFlight = false;
+  bool _canRetryPlan = false;
+  bool get _planRetryAllowed => _canRetryPlan && !_planConfirmed &&
+      !AppSession.employeeScopeDenied &&
+      !_entitlementsService.hasTerminalPlanFailureFor(AppSession.businessId);
+  final Stopwatch _planTryWatch = Stopwatch();
 
   String? get _effectiveBank {
     final banks = _shopBanks;
@@ -232,6 +270,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           if (results.any((r) => r != ConnectivityResult.none)) {
             unawaited(_retryServerCancels());
             unawaited(_reconcileKnownOnline());
+            _retryPlanOnReconnect();
           }
         },
         onError: (Object e) =>
@@ -275,7 +314,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       // O125 review 4 (owner): coming back reads nothing — the listener
       // brings the number only when it changed. This only starts it again
       // if it is not attached (failed earlier; no-op otherwise).
-      if (away >= _resumeRefreshAfter) unawaited(_startSharedToday());
+      // O134: a plan still not confirmed is asked again on return too.
+      if (away >= _resumeRefreshAfter && _planConfirmed) {
+        unawaited(_startSharedToday());
+      } else {
+        _retryPlanOnReconnect();
+      }
       unawaited(_resumeClock(generation, away));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
@@ -446,6 +490,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _undoPendingCancels.clear();
     _ticker?.cancel();
     _backgroundPause?.cancel();
+    _planRetryTimer?.cancel();
+    _planRetryTimer = null;
     _offerService.onChanged = null;
     _offerService.stop();
     _offerService.dispose();
@@ -2089,18 +2135,61 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   final Object _counterOwner = Object();
 
   Future<void> _startSharedToday() async {
+    if (_planRequestInFlight || _wasBackgrounded) return;
+    _planRequestInFlight = true;
+    _planRetryTimer?.cancel();
+    _planRetryTimer = null;
+    _planTryWatch
+      ..reset()
+      ..start();
     try {
       final bool ready = await _transactionService.prepareEntitlements();
       if (!mounted) return;
       if (!ready) {
         // No shop bound (removed, signed out, plan not loaded): no listener.
         _transactionService.stopSharedTodayListening(_counterOwner);
+        _canRetryPlan = true;
+        _schedulePlanRetry();
         return;
       }
+      _canRetryPlan = false;
+      _planRetryStep = 0;
       _transactionService.startSharedTodayListening(_counterOwner);
+      // The row may have shown "checking" / the remembered plan.
+      setState(() {});
     } catch (e) {
       debugPrint('[EmployeeHomeTab] daily counter start failed: ${e.runtimeType}');
+    } finally {
+      _planRequestInFlight = false;
     }
+  }
+
+  /// O134: next of at most 3 tries (3 s · 10 s · 30 s) after a failure.
+  void _schedulePlanRetry() {
+    if (!mounted || !_planRetryAllowed ||
+        _planRetryStep >= _planRetryDelays.length) return;
+    final Duration delay = _planRetryDelays[_planRetryStep];
+    _planRetryTimer?.cancel();
+    _planRetryTimer = Timer(delay, () {
+      _planRetryTimer = null;
+      // In the background nothing is asked; the return asks (see resume).
+      if (!mounted || _wasBackgrounded || !_planRetryAllowed ||
+          _planRequestInFlight) return;
+      _planRetryStep++;
+      unawaited(_startSharedToday());
+    });
+  }
+
+  /// O134: the internet came back and the plan is still not confirmed.
+  void _retryPlanOnReconnect() {
+    if (!mounted || _wasBackgrounded || !_planRetryAllowed ||
+        _planRequestInFlight || _planRetryStep >= _planRetryDelays.length) return;
+    // A flapping connection must not start a bind per event.
+    if (_planTryWatch.isRunning && _planTryWatch.elapsed < _planRetryMinGap) {
+      return;
+    }
+    _planRetryStep++;
+    unawaited(_startSharedToday());
   }
 
   void _onSharedTodayChanged() {
@@ -2463,6 +2552,22 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       if (!await _prepareEntitlements()) return;
       if (!mounted) return;
+      // O134: the row may have shown the remembered plan; the server's
+      // answer decides. A bank the confirmed plan does not allow is not sent.
+      if (!_shopBanks.contains(bank)) {
+        setState(() => _selectedBank = null);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                PaymentInputSection.lockedBankMessage(bank, widget.isAmharic),
+              ),
+            ),
+          );
+        return;
+      }
       // ── O125: today's shared payments ──
       // Review 4 (owner 2026-11-18): «ላክ» reads nothing and waits for
       // nothing — the listener already holds the server's last number.
@@ -3037,6 +3142,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               // O95: telebirr · CBE · Abyssinia · Awash always in one row.
               rowBanks: PaymentInputSection.bankRow,
               lockedBanks: _lockedBanks,
+              // O134: plan not known yet → "checking", not the lock.
+              checkingBanks: _checkingBanks,
             ),
 
             // ── Pending Queue ─────────────────────────────────────

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../services/app_session.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/employee_settings_extras.dart';
 
@@ -10,7 +13,7 @@ class EmployeeSettingsPage extends StatefulWidget {
   final List<String> ownerEnabledBanks;
   final bool isPremiumUser;
   final VoidCallback? onGoToMessages;
-  final VoidCallback onUpdated;
+  final VoidCallback? onUpdated;
   final VoidCallback onRemoved;
 
   const EmployeeSettingsPage({
@@ -20,8 +23,8 @@ class EmployeeSettingsPage extends StatefulWidget {
     required this.allEmployees,
     required this.ownerEnabledBanks,
     required this.isPremiumUser,
-    required this.onUpdated,
     required this.onRemoved,
+    this.onUpdated,
     this.onGoToMessages,
   });
 
@@ -33,13 +36,11 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   static const Color primaryColor = Color(0xFF0052CC);
   static const Color successColor = Color(0xFF16A34A);
 
-  // locked banks: key=English name (stored), amharic display name
+  // Premium banks: key=stored name, value=Amharic display name
   static const Map<String, String> _lockedBanksAmharic = {
     'Awash Bank': 'አዋሽ ባንክ',
     'Abyssinia Bank': 'አቢሲኒያ ባንክ',
   };
-
-  // (role suggestions kept as reference for future use)
 
   // Form controllers
   late TextEditingController _nameController;
@@ -50,28 +51,40 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   final FocusNode _roleFocus = FocusNode();
 
   // UI state
-  bool _phoneError = false;
+  bool _saving = false;
   bool _nameError = false;
 
   // Work hours
   TimeOfDay? _startTime;
   TimeOfDay? _endTime;
 
-  // Bank state
+  // Bank & pause state (kept local until server save succeeds)
   late Set<String> _allowedBanks;
+  late bool _isPaused;
 
   bool get isAmharic => widget.isAmharic;
 
   @override
   void initState() {
     super.initState();
-    _allowedBanks = Set<String>.from(widget.employee['allowedBanks'] ?? []);
+    final initialBanks = <String>{
+      for (final bank in (widget.employee['allowedBanks'] as List? ?? const []))
+        if (bank is String && bank.isNotEmpty) bank,
+    };
+    if (!widget.isPremiumUser) {
+      initialBanks.removeWhere((b) => !widget.ownerEnabledBanks.contains(b));
+    }
+    if (initialBanks.isEmpty) {
+      initialBanks.addAll(widget.ownerEnabledBanks);
+    }
+    _allowedBanks = initialBanks;
+    _isPaused = widget.employee['isPaused'] == true;
 
     _nameController = TextEditingController(
       text: widget.employee['name'] ?? '',
     );
 
-    // Pre-fill phone: stored 9-digit → display as 09xxxxxxxx
+    // The verified invitation phone is display-only.
     final rawPhone = widget.employee['phone']?.toString() ?? '';
     _phoneController = TextEditingController(
       text: rawPhone.length == 9 ? '0$rawPhone' : rawPhone,
@@ -86,10 +99,12 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     final startM = widget.employee['workStartMinute'];
     final endH = widget.employee['workEndHour'];
     final endM = widget.employee['workEndMinute'];
-    if (startH != null && startM != null) {
+    if (startH is int && startM is int &&
+        startH >= 0 && startH < 24 && startM >= 0 && startM < 60) {
       _startTime = TimeOfDay(hour: startH, minute: startM);
     }
-    if (endH != null && endM != null) {
+    if (endH is int && endM is int &&
+        endH >= 0 && endH < 24 && endM >= 0 && endM < 60) {
       _endTime = TimeOfDay(hour: endH, minute: endM);
     }
 
@@ -105,76 +120,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     super.dispose();
   }
 
-  // ─── Phone Validation ─────────────────────────────────────────────────────────
-  (bool, String?) _validatePhone(String input) {
-    final digits = input.trim();
-    if (digits.isEmpty) return (true, null);
-    if (digits.startsWith('09') || digits.startsWith('07')) {
-      if (digits.length == 10) return (true, digits.substring(1));
-      return (false, null);
-    } else if (digits.startsWith('9') || digits.startsWith('7')) {
-      if (digits.length == 9) return (true, digits);
-      return (false, null);
-    }
-    return (false, null);
-  }
-
-  // ─── Save ─────────────────────────────────────────────────────────────────────
-  void _onSave() {
-    bool hasError = false;
-
-    if (_nameController.text.trim().isEmpty) {
-      setState(() => _nameError = true);
-      hasError = true;
-    } else {
-      setState(() => _nameError = false);
-    }
-
-    final (phoneValid, storedPhone) = _validatePhone(_phoneController.text);
-    if (!phoneValid) {
-      setState(() => _phoneError = true);
-      hasError = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic
-                ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ'
-                : 'Please enter a valid phone number',
-          ),
-          duration: const Duration(seconds: 2),
-          backgroundColor: const Color(0xFFDC2626),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      );
-    } else {
-      setState(() => _phoneError = false);
-    }
-
-    if (hasError) return;
-
-    widget.employee['name'] = _nameController.text.trim();
-    widget.employee['phone'] = storedPhone;
-    widget.employee['role'] = _roleController.text.trim().isEmpty
-        ? null
-        : _roleController.text.trim();
-    widget.employee['allowedBanks'] = _allowedBanks.toList();
-    if (_startTime != null) {
-      widget.employee['workStartHour'] = _startTime!.hour;
-      widget.employee['workStartMinute'] = _startTime!.minute;
-    }
-    if (_endTime != null) {
-      widget.employee['workEndHour'] = _endTime!.hour;
-      widget.employee['workEndMinute'] = _endTime!.minute;
-    }
-
-    widget.onUpdated();
-    Navigator.pop(context);
-  }
-
-  // ─── Bank helpers ─────────────────────────────────────────────────────────────
+  // ─── Bank & pause helpers ────────────────────────────────────────────────────
   void _toggleBank(String bank, bool value) {
     setState(() {
       if (value) {
@@ -195,8 +141,104 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   }
 
   void _onTogglePause(bool value) {
-    setState(() => widget.employee['isPaused'] = value);
-    widget.onUpdated();
+    setState(() => _isPaused = value);
+  }
+
+  Future<void> _onSave() async {
+    if (_saving) return;
+    final name = _nameController.text.trim();
+    final role = _roleController.text.trim();
+    setState(() => _nameError = name.isEmpty);
+    if (name.isEmpty) return;
+
+    final allowedPool = <String>{
+      ...widget.ownerEnabledBanks,
+      if (widget.isPremiumUser) ..._lockedBanksAmharic.keys,
+    };
+    final selectedBanks = [
+      for (final bank in allowedPool)
+        if (_allowedBanks.contains(bank)) bank,
+    ];
+    if (selectedBanks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic ? 'ቢያንስ አንድ ባንክ ይምረጡ' : 'Select at least one bank',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final id = widget.employee['connectionId'];
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final businessId = AppSession.businessId;
+    final employeeUid = widget.employee['id'];
+    final generation = AppSession.scopeGeneration;
+    bool sameSession() => AppSession.role == 'owner' &&
+        AppSession.scopeGeneration == generation &&
+        AppSession.businessId == businessId &&
+        AppSession.authUid == uid &&
+        FirebaseAuth.instance.currentUser?.uid == uid;
+    final updates = <String, Object?>{
+      'employeeDisplayName': name,
+      'role': role.isEmpty ? null : role,
+      'allowedBanks': selectedBanks,
+      'isPaused': _isPaused,
+      if (_startTime != null) 'workStartHour': _startTime!.hour,
+      if (_startTime != null) 'workStartMinute': _startTime!.minute,
+      if (_endTime != null) 'workEndHour': _endTime!.hour,
+      if (_endTime != null) 'workEndMinute': _endTime!.minute,
+    };
+    setState(() => _saving = true);
+    try {
+      if (id is! String || id.isEmpty || uid == null || businessId.isEmpty ||
+          employeeUid is! String || employeeUid.isEmpty || !sameSession()) {
+        throw StateError('No active owner connection');
+      }
+      final db = FirebaseFirestore.instance;
+      final connection = db.collection('connections').doc(id);
+      // A transaction requires the server. Do not report a queued offline
+      // write as saved or write to an invitation removed while editing.
+      await db.runTransaction<void>((transaction) async {
+        final data = (await transaction.get(connection)).data();
+        if (!sameSession() || data == null || data['status'] != 'accepted' ||
+            data['ownerUid'] != uid || data['ownerBusinessId'] != businessId ||
+            data['employeeUid'] != employeeUid) {
+          throw StateError('Employee connection changed');
+        }
+        transaction.update(connection, updates);
+      });
+      if (!mounted || !sameSession() || ModalRoute.of(context)?.isCurrent != true) return;
+      widget.onUpdated?.call();
+      // The owner's existing connections listener refreshes the list.
+      Navigator.of(context).pop();
+    } on FirebaseException catch (e) {
+      debugPrint('[EmployeeSettings] save failed: FirebaseException(${e.code})');
+      if (!mounted || !sameSession()) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          e.code == 'permission-denied'
+              ? (isAmharic
+                  ? 'ለውጡ አልተፈቀደም። የሱቁን ዕቅድና የFirestore ሕጎችን ያረጋግጡ።'
+                  : 'Save was denied. Check the shop plan and Firestore rules.')
+              : (isAmharic
+                  ? 'ለውጡ አልተቀመጠም። ኢንተርኔትና የሠራተኛውን ግንኙነት ያረጋግጡ።'
+                  : 'Could not save. Check the internet and the employee connection.'),
+        ),
+      ));
+    } catch (e) {
+      debugPrint('[EmployeeSettings] save failed: ${e.runtimeType}');
+      if (!mounted || !sameSession()) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(isAmharic
+            ? 'ለውጡ አልተቀመጠም። ኢንተርኔትና የሠራተኛውን ግንኙነት ያረጋግጡ።'
+            : 'Could not save. Check the internet and the employee connection.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   void _onRemovePressed() {
@@ -301,8 +343,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   );
 
   Widget _bankCheckboxRow(String bankKey, bool checked, {bool locked = false}) {
-    // Display name: if amharic and locked, show amharic name; else use key as-is
-    final displayName = (isAmharic && locked)
+    final displayName = isAmharic
         ? (_lockedBanksAmharic[bankKey] ?? bankKey)
         : bankKey;
 
@@ -356,7 +397,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     );
   }
 
-  // ─── Time Picker ─────────────────────────────────────────────────────────────
   Future<void> _pickTime(bool isStart) async {
     final initial = isStart
         ? (_startTime ?? const TimeOfDay(hour: 8, minute: 0))
@@ -460,6 +500,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   Widget _buildRoleField() {
     return TextField(
       controller: _roleController,
+      inputFormatters: [LengthLimitingTextInputFormatter(100)],
       focusNode: _roleFocus,
       textCapitalization: TextCapitalization.sentences,
       style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
@@ -490,6 +531,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
           // Row 1 — Full Name
           TextField(
             controller: _nameController,
+            inputFormatters: [LengthLimitingTextInputFormatter(100)],
             textCapitalization: TextCapitalization.words,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             onChanged: (_) {
@@ -511,28 +553,13 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
               Expanded(
                 child: TextField(
                   controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
-                  ],
+                  readOnly: true,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
-                  onChanged: (_) {
-                    if (_phoneError) setState(() => _phoneError = false);
-                  },
                   decoration: _fieldDecoration(
                     label: isAmharic ? 'ስልክ ቁጥር' : 'Phone',
-                    hasError: _phoneError,
-                    suffixIcon: _phoneError
-                        ? const Icon(
-                            Icons.error_outline,
-                            color: Color(0xFFDC2626),
-                            size: 18,
-                          )
-                        : null,
                   ),
                 ),
               ),
@@ -635,9 +662,11 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         ),
         actions: [
           TextButton(
-            onPressed: _onSave,
+            onPressed: _saving ? null : _onSave,
             child: Text(
-              isAmharic ? 'አስቀምጥ' : 'Save',
+              _saving
+                  ? (isAmharic ? 'በማስቀመጥ ላይ…' : 'Saving…')
+                  : (isAmharic ? 'አስቀምጥ' : 'Save'),
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,
@@ -692,7 +721,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
 
               PauseEmployeeSwitch(
                 isAmharic: isAmharic,
-                isPaused: widget.employee['isPaused'] == true,
+                isPaused: _isPaused,
                 onChanged: _onTogglePause,
               ),
               const SizedBox(height: 18),
