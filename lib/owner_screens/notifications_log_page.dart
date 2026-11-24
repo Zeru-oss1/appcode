@@ -13,6 +13,7 @@ import 'widgets/messages/message_card.dart';
 import 'widgets/messages/message_detail_sheet.dart';
 import 'widgets/messages/messages_empty_and_loading.dart';
 import 'widgets/messages/messages_day_picker.dart';
+import 'payment_premium_page.dart';
 
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
@@ -615,6 +616,11 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       allowedDays: _entitlements.retentionDays,
       premiumDays: Entitlements.premium().retentionDays,
       selected: _selectedDate,
+      // Retention R2: «አሳድግ» only for this owner's own session and only once
+      // the plan is known (never offered while it is still being checked).
+      onUpgrade: _hasCurrentPremiumSession && !AppSession.ownerPlanChecking
+          ? _openPremiumFromDayPicker
+          : null,
     );
     if (!mounted || picked == null) return;
     if (!_isDayAllowed(picked)) {
@@ -641,6 +647,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     });
     _syncLimitToFilters();
     unawaited(_loadDayTotals());
+  }
+
+  /// Retention R2 (owner 2026-11-24): «አሳድግ» on the day list opens the same
+  /// Premium page as the Home employee-limit sheet. The page closes itself.
+  void _openPremiumFromDayPicker() {
+    if (!mounted) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => PaymentPremiumPage(isAmharic: widget.isAmharic),
+        ),
+      ),
+    );
   }
 
   /// null = the strip's old "today" title (no day picked, or today picked).

@@ -352,6 +352,141 @@ void main() {
     });
   });
 
+  group('Retention R2: plan-length line + upgrade on the day list', () {
+    final int free = Entitlements.free.retentionDays;
+    final int premium = Entitlements.premium().retentionDays;
+
+    test('the line shows the plan length it is given', () {
+      expect(historyRetentionNotice(free, isAmharic: true), 'የ$free ቀን ክፍያዎች');
+      expect(
+        historyRetentionNotice(premium, isAmharic: true),
+        'የ$premium ቀን ክፍያዎች',
+      );
+      expect(
+        historyRetentionNotice(free, isAmharic: false),
+        '$free days of payments',
+      );
+      expect(historyRetentionNotice(1, isAmharic: false), '1 day of payments');
+      expect(historyRetentionNotice(0, isAmharic: true), 'የ1 ቀን ክፍያዎች');
+    });
+
+    test('upgrade only below the Premium length and only with an action', () {
+      expect(
+        historyUpgradeOffered(
+          allowedDays: free,
+          premiumDays: premium,
+          hasUpgradeAction: true,
+        ),
+        free < premium,
+      );
+      expect(
+        historyUpgradeOffered(
+          allowedDays: free,
+          premiumDays: premium,
+          hasUpgradeAction: false,
+        ),
+        isFalse,
+      );
+      expect(
+        historyUpgradeOffered(
+          allowedDays: premium,
+          premiumDays: premium,
+          hasUpgradeAction: true,
+        ),
+        isFalse,
+      );
+    });
+
+    Future<void> openPicker(
+      WidgetTester tester, {
+      required int allowedDays,
+      required bool isAmharic,
+      VoidCallback? onUpgrade,
+      void Function(DateTime? picked)? onClosed,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  final DateTime? picked = await showHistoryDayPicker(
+                    context,
+                    isAmharic: isAmharic,
+                    allowedDays: allowedDays,
+                    premiumDays: premium,
+                    onUpgrade: onUpgrade,
+                  );
+                  onClosed?.call(picked);
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Free shop: line + button; the tap closes the list and '
+        'opens the upgrade once', (tester) async {
+      int upgrades = 0;
+      int closed = 0;
+      DateTime? picked;
+      await openPicker(
+        tester,
+        allowedDays: free,
+        isAmharic: true,
+        onUpgrade: () => upgrades++,
+        onClosed: (d) {
+          closed++;
+          picked = d;
+        },
+      );
+      expect(find.text('የ$free ቀን ክፍያዎች'), findsOneWidget);
+      expect(find.text('አሳድግ'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('messages_day_picker_upgrade')),
+      );
+      await tester.pumpAndSettle();
+      expect(upgrades, 1);
+      expect(closed, 1);
+      expect(picked, isNull); // no day was picked
+      expect(find.byKey(const ValueKey('messages_day_picker')), findsNothing);
+    });
+
+    testWidgets('Premium shop: the line without the button', (tester) async {
+      await openPicker(
+        tester,
+        allowedDays: premium,
+        isAmharic: true,
+        onUpgrade: () {},
+      );
+      expect(find.text('የ$premium ቀን ክፍያዎች'), findsOneWidget);
+      expect(find.text('አሳድግ'), findsNothing);
+    });
+
+    testWidgets('plan still being checked (no action given): no button', (
+      tester,
+    ) async {
+      await openPicker(tester, allowedDays: free, isAmharic: true);
+      expect(find.text('የ$free ቀን ክፍያዎች'), findsOneWidget);
+      expect(find.text('አሳድግ'), findsNothing);
+    });
+
+    testWidgets('English wording', (tester) async {
+      await openPicker(
+        tester,
+        allowedDays: free,
+        isAmharic: false,
+        onUpgrade: () {},
+      );
+      expect(find.text('$free days of payments'), findsOneWidget);
+      expect(find.text('Upgrade'), findsOneWidget);
+    });
+  });
+
   group('local read only: failed read vs empty day', () {
     const channel = MethodChannel('com.example.paybirr/notification_listener');
     TestWidgetsFlutterBinding.ensureInitialized();

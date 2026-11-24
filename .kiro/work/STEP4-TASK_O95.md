@@ -6,7 +6,7 @@
 |---|---|
 | **Step / Task** | Step 4 / SIDE `O95` (BOA ክፍል) + `O128` |
 | **ቀን** | 2026-11-20 |
-| **ሁኔታ** | ⚠️ ኮድ ተጽፏል — Kotlin አልተቀናበረም፣ emulator/ስልክ አልተሞከረም |
+| **ሁኔታ** | ☑ በባለቤቱ ትዕዛዝ ተዘግቷል 2026-11-21 (PR #16 ወደ `main`) — ⚠️ ሙሉ ፈተና ገና ይቀራል፣ በተለይ አዋሽ (ክፍል 14) |
 | **የሰራው** | Claude (Fable 5.2) · ግምገማ፦ ራሴ + GPT-6.1 Sol (ክፍል 11) |
 
 **የባለቤቱ ውሳኔዎች (2026-11-20)፦** የSMS ላኪ ስም = `BOA` · ከፋዩ የሚያየው የደረሰኝ ቁጥር ከሱቁ ጋር አንድ ነው · (1ሀ) ነፃ ሱቅም ቢሆን ስልኩ BOA ክፍያን ይመዘግባል፣ ለሰራተኛ ማረጋገጥ ግን በPremium ብቻ · `O128` በዚሁ ስራ · Dashen ከኮድ ይውጣ · የኮድ ርዝመት ለአሁኑ **2** (3 ማድረግ ለኋላ ቀርቷል) · `flutter analyze` አይሮጥም · ግምገማ በGPT-6.1 Sol።
@@ -220,3 +220,17 @@ BOA የPremium ባንክ ነው (ባለቤቱ 2026-11-03፦ Premium = Telebirr �
 **2026-11-20 — የላኪ ስም (ባለቤቱ)፦ «AWASH BANK» (ካፒታል)።** የላኪ መስመር `"awash bank" to "awash"` (ከ`normalizeSender` በኋላ ትንሽ ፊደል፤ ትክክለኛ እኩልነት ብቻ) + `capturableBanks` += `awash` → Premium ሱቅ ላይ «አዋሽ» ይመረጣል፤ ነፃ ሱቅ 🔒። ፈተናዎች ተስተካከሉ (`o95_bank_row_test`፣ `task2_models_and_entitlements_test`)፣ አልሮጡም። ⚠️ ግኝት 1 (Txn ID ከoffer id መገመት) አሁንም ክፍት → በሙከራ ሱቅ ብቻ፤ ወደ `main`/እውነተኛ ሱቅ ከውሳኔው በኋላ። የቀረ አደጋ፦ ስሙ እንደ contact «AWASH BANK» የተቀመጠ ሰው (ልክ እንደ `O41`)።
 
 **2026-11-20 — ግኝት 1 (ሀ) ተሰራ (`2f572ea`) + ግምገማ 2 (GPT-6.1 Sol `session_3DKieKrm6lF2e9DkJvvmZGyzFNDhSpo9N2yPoHNP`፣ $0.39)፦** በባለቤቱ ስልክ የሚቀመጥ ሚስጥር (`OfferKey.kt`) + HMAC offer id · BOA በአካውንት ቦታ «የደረሰኝ ቁጥር» · Awash የቴሌብርን `preferUntruncated` ይጠቀማል። ግምገማው፦ (1 HIGH) ቁልፉ ቢጠፋ (reinstall/clear data እና ያው SMS በrecovery እንደገና ሲነበብ፣ ወይም ከ`857e217` build ማሻሻል) ያው ክፍያ በአዲስ id ሁለት ጊዜ ሊላክ ይችላል — ቴሌብር ይህ የለበትም (id ከSMS ብቻ ስለሚወጣ ሰርቨሩ ይይዘዋል) ✅ ትክክል · (2 MEDIUM) `commit()` ሲወድቅ ቁልፉ በmemory ይቀራል ✅ · (3 MEDIUM) ቁልፉ በAndroid backup ይካተታል ✅። **ውሳኔ፦ የ(ሀ) መንገድ ቆሟል፤ አዲስ ዕቅድ (ሐ) ለባለቤቱ ቀርቧል — offer id = SHA-256(ሱቅ | Txn ID | የደረሰኝ ሊንኩ ኮድ)፣ በcapture ጊዜ በrow ይቀመጣል፤ ሚስጥር ፋይል የለም።** እስከ ፈቃድ `2f572ea` በባለቤት ስልክ ላይ አይጠቀም/merge አይደረግም።
+
+## 14. መዝጊያ (ባለቤቱ 2026-11-21፦ «ይዘጋ፤ ግን በደንብ መፈተሽ እንዳለበት ማስታወሻ ይኑረው»)
+
+**O95 ተዘግቷል (2026-11-21፣ PR #16 «Merge o95-awash into main»)** — በባለቤቱ ትዕዛዝ፣ ሙሉ ፈተና **ሳይጠናቀቅ**።
+
+| | |
+|---|---|
+| ✅ በስልክ የታየ (ባለቤቱ) | አቢሲኒያ (BOA) ክፍያ ሰርቷል |
+| ⚠️ ያልተፈተነ — አዋሽ | §13 የስልክ ደረጃዎች 1–6 ሁሉም ይደገሙ (Premium ሱቅ 3,500 → ኮድ · 20 ብር አንድ ንክኪ · የባለቤት/የሰራተኛ ዝርዝር «Txn ID» · «You have sent» ገቢ አይሆንም · ነፃ ሱቅ 🔒) |
+| ⚠️ ያልተፈተነ — አዋሽ ተጨማሪ | ረጅም የአዋሽ SMS notification ላይ ተቆርጦ (ሊንኩ ሳይታይ) ሲመጣ፦ ክፍያው ከሙሉ ጽሁፉ ይነበባል ወይስ ይቀራል? ያው SMS ሁለት ጊዜ (notification ቢደገም) → አንድ ክፍያ ብቻ |
+| 📋 ያልሮጡ ፈተናዎች | Kotlin አልተቀናበረም · `BoaSmsTest` (20) · `AwashSmsTest` · rules `O95:` (9) · O128 (3) · `test/o95_bank_row_test.dart` · `test/o95_awash_display_test.dart` |
+| ቀሪዎች (የራሳቸው ረድፍ) | `O132` · `O133` · `O134` (→ [STEP4-TASK_O134](STEP4-TASK_O134.md)) · `O135` |
+
+**አዋሽ ተመሳሳይ ክፍያ ሁለት ጊዜ እንዳይቆጠር (ለማስታወስ)፦** ሪፈረንሱ የደረሰኝ ሊንኩ ኮድ ነው (`AwashSms.receiptCode`፦ `-2KK4XAE17L-6KYL1M` → `2KK4XAE17L6KYL1M`)፤ offer id = SHA-256(ሱቅ | ሪፈረንስ)። Txn ID ለሰራተኛው ኮድ ብቻ (`****1937`)። ሙሉ ሊንክ የሌለው SMS ክፍያ አይደለም።

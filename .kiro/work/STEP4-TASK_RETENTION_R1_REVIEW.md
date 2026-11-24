@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| **ቀን** | 2026-11-24 (ዙር 3፤ በዚያው ቀን ተጨማሪ ንባብ — §16.6) |
-| **ሁኔታ** | ✅ የ review ጥያቄ ተዘጋጅቷል · 📋 review **ገና አልተደረገም** · ኮድ **አልተነካም** |
+| **ቀን** | 2026-11-24 (ዙር 3፤ በዚያው ቀን ተጨማሪ ንባብ — §16.6፤ ዙር 4 review + ማስተካከያ — §16.7፤ ዙር 5 የባለቤቱ ውሳኔዎች — §16.7.5–16.7.7) |
+| **ሁኔታ** | ✅ review ተደርጓል (ዙር 4፣ §16.7 — በባለቤቱ ትዕዛዝ በ Langdock ውስጥ፤ የተለየ የውጭ reviewer አይደለም) · ✏️ F1 / F2 / F4(ለ) Kotlin branch ላይ ነው (`e1496f4`)፤ F3 (Dart) በ `retention-r2.patch` · 📋 አልተኮምፓይልም፣ አልተሞከረም · ባለቤቱ: «አሁን ይዋሃድ» (§16.7.7) |
 | **የሰራው** | Claude (Langdock) |
 | **Branch / commit** | `retention-7-14` — R1 ኮድ = commit `adf95e5` (በ `e7cbbce` ላይ ያለው፤ ከ `main` `9a46d37` ጋር አንድ አይነት ኮድ) |
 | **Reviewer** | አንድ የውጭ ዙር — ዳታ የሚሰርዝ ኮድ ስለሆነ ግዴታ ነው (AGENTS: ገንዘብ/ደህንነት ደንብ) |
@@ -127,7 +127,7 @@
 
 **ባለቤቱን የሚጠብቁ ውሳኔዎች (ከ review መልስ ጋር አብረው):** (ሀ) F1 — «የአገልጋይ ሰዓት ንባብ ከሌለ አትሰርዝ» የሚለው ጥብቅ ህግ ይግባ? (offline ስልክ ያኔ አያጸዳም፣ ረድፎቹ ይጠብቃሉ) (ለ) F3 — በጥርጣሬ ወደ ነፃ ሲወድቅ የቀን ብዛቱ አይላክ?
 
-**`PROGRESS.md` ረድፍ (መጨረሻ ላይ የሚጨመር — append-only):**
+**`PROGRESS.md` ረድፍ (መጨረሻ ላይ የሚጨመር — append-only):** ✅ ገብቷል (ዙር 4፣ §16.7)
 
 ```
 | 2026-11-24 | Step 4 / retention — R1 external-review request prepared (session 3, documents only) | Review request for R1 written: [STEP4-TASK_RETENTION_R1_REVIEW](work/STEP4-TASK_RETENTION_R1_REVIEW.md) (= §16 of the work doc; separate file because the GitHub write tool replaces whole files): ready-to-paste request, file list in copy order, 12 questions. The author's own read-only pre-review found 7 points for the reviewer (F1 clock trust falls back to «automatic time on» whenever no server reading is cached — the usual case on app open; F3 Dart also sends the Free length after a fail-closed fallback; resurrection gaps; cleanup + VACUUM under the match lock; …). No app code changed. | branch heads read on GitHub (`main` `9a46d37`, `retention-7-14` `e7cbbce`) · read copies of the 3 documents and 4 Kotlin files identical to the branch (git blob SHA) · symbols R1 uses exist with matching signatures (read only) | Nothing compiled or run; F1–F7 come from reading only; external review NOT done | Owner: request + files to the reviewer → answer back → fixes on `retention-7-14` with owner approval → owner tests → R2 |
@@ -145,9 +145,72 @@
 | `LedgerSignal` | `OfferStatusWatch.kt` መጨረሻ: `internal object LedgerSignal { fun send(context: Context) }` | R1 የሚጠራው ስም እና ፊርማ ይገጥማል |
 | ID ቆጠራ | `QUICK_TASKS.md` ከፍተኛው `O129`፣ `SIDE_TASKS.md` ከፍተኛው `O140` | ቀጣዩ ነፃ ID `O141` መሆኑ ተረጋግጧል |
 
-**ከ R1 ውጪ የተገኘ (ለባለቤቱ ተነግሯል፤ ረድፉ ተዘጋጅቷል — `SIDE_TASKS.md` ትልቅ ስለሆነ የተዘጋጀውን ቅጂ ባለቤቱ ይጭናል):**
+**ከ R1 ውጪ የተገኘ (ለባለቤቱ ተነግሯል፤ ረድፉ ተዘጋጅቷል — `SIDE_TASKS.md` ትልቅ ስለሆነ የተዘጋጀውን ቅጂ ባለቤቱ ይጭናል):** ✅ `O141` ገብቷል (ዙር 4፣ §16.7)
 
 ```
 - [ ] **O141** 🟢 | Order: 141 | Found in: Step 4 / retention R1 pre-review (code read of `OfferStatusWatch.kt`) | Date: 2026-11-24
       `OfferStatusWatch.kt:44` `LOOKBACK_MS = 14L * 24L * 60L * 60_000L` (comment "≥ any retention") writes the longest history length as a number in Kotlin instead of taking it from `Entitlements` (Rule 13). Harmless today: it only bounds which OPEN offers the owner screen re-checks (newest first, ≤ 10), and R1 deletes rows older than the plan length anyway. If the Premium length ever grows beyond 14 days, older open offers would no longer be re-checked. Fix idea (not done): use the longest length R1 already stores (`RetentionStore.longestDays`) or drop the time bound (the query is bounded by LIMIT). Not changed; existed before R1. Note: → [STEP4-TASK_RETENTION_R1_REVIEW](STEP4-TASK_RETENTION_R1_REVIEW.md) §16.6
 ```
+
+---
+
+## 16.7 Review ውጤት እና ማስተካከያ (2026-11-24፣ ዙር 4 — Fable 5.2 / Langdock)
+
+### 16.7.1 ማን ገመገመ
+
+ባለቤቱ (2026-11-24): «ወደ ሌላ AI አትላከኝ — አንተው ገምግመህ አስተካክል፤ ሰነድ ሳይሆን ኮድ፣ ከ test ጋር»። ስለዚህ review የተደረገው **በዚሁ Langdock ውስጥ** ነው። ⚠️ ይህ **የተለየ የውጭ reviewer አይደለም** — «አንድ የውጭ ዙር» (AGENTS) በዚህ መንገድ እንዲተካ የወሰነው ባለቤቱ ነው። Q6–Q12 አንድ በአንድ አልተመለሱም።
+
+### 16.7.2 ግኝቶች እና የተደረገው
+
+| # | ውሳኔ | የተደረገው (`r1-fix-v2.patch`) |
+|---|---|---|
+| **F1** | ✅ ተስተካክሏል | መሰረዝ የሚቻለው **የአገልጋይ ሰዓት ንባብ ኖሮ** ከስልኩ ሰዓት ጋር በ10 ደቂቃ ውስጥ ሲስማማ ብቻ ነው። መሰረዣው ራሱ አንድ ንባብ ይወስዳል (`PaymentMatchRunner.serverOffsetMs` — አንድ ID-token ማደስ፣ Firestore ንባብ የለም)። ንባብ የለም (offline) → `CLOCK_UNTRUSTED`፣ ምንም አይሰረዝም። «automatic time በርቷል» የሚለው አማራጭ **ተወግዷል**። cutoff የሚሰላው ከሰዓት ፍተሻው **በኋላ** ነው። |
+| **F2** | ✅ ተስተካክሏል | ባንኩ ያተመው ሰዓት (`bank_event_time`) ገና በሚቀመጡት ቀናት ውስጥ ከሆነ ረድፉ **አይሰረዝም** (`RetentionPolicy.shouldDelete`)። ዋናው ህግ `created_at` ሆኖ ይቀጥላል፤ ባንኩ ሰዓት ካላተመ (CBE…) `created_at` ብቻ ይወስናል። `deleteExpiredBatch` መጀመሪያ ይመርጣል፣ ከዚያ በዚያው transaction በ id ይሰርዛል። |
+| **F3** | ✅ ተስተካክሏል | Dart የቀን ብዛቱን የሚልከው snapshot **ግልጽ ሲሆን ብቻ** ነው (`confirmedRetentionDaysFromSnapshot`)፦ tier የለም + ማብቂያ የለም = ነፃ · tier `free` = ነፃ · tier `premium` + `premiumExpiresAt` መስኩ አለ (null ወይም ወደፊት) = Premium። ሌላ ማንኛውም (የተበላሸ መስክ፣ tier ያለ ማብቂያ መስክ፣ ማብቂያ ያለ tier፣ በስልኩ ሰዓት «አልፏል» የተባለ Premium) → **ምንም አይላክም**፣ የመጨረሻው የተረጋገጠ ቁጥር ይቆያል። |
+| **F4** | (ለ) ✅ · (ሀ) አልተነካም | (ለ) የ dedup marker ሰዓት = የ SMSው ሰዓት (ካለ፣ ከአሁን አይበልጥም) → ዘግይቶ የተቀመጠ ረድፍ ከተሰረዘ በኋላ ዳግም ቢታይ ጥበቃው ይይዘዋል። (ሀ) ማጣቀሻ የሌለው ረድፍ marker የለውም — የታወቀ ገደብ (§14.4)። |
+| **F5** | አልተነካም | ⚠️ አዲስ ማስታወሻ: F1 የአገልጋይ ሰዓቱን የሚያነበው የ matcher lock ይዞ ነው → መሰረዣው በሚሮጥበት ጊዜ (በ6 ሰዓት አንዴ) ኔትወርክ ደካማ ከሆነ የክፍያ ማዛመድ **እስከ ~15 ሰከንድ** ሊጠብቅ ይችላል። ክፍያ አይጠፋም። |
+| **F6** | አልተነካም | ትንሽ ነው፤ የባለቤቱ ውሳኔ ከተፈለገ ለብቻው። |
+| **F7** | አልተነካም | `OfferPublisher` እና የ Dart ዝርዝር አሁንም አልተነበቡም። |
+
+### 16.7.3 📁 patch የነካቸው ፋይሎች (5)
+
+| ፋይል | ለውጥ |
+|---|---|
+| `android/.../RetentionWorker.kt` | `phoneClockTrusted(serverOffsetMs, maxSkewMs)` (አገልጋይ ንባብ ግዴታ) · አዲስ `shouldDelete` · `runOnce` አሁን `suspend` |
+| `android/.../NativePaymentDatabase.kt` | marker ሰዓት · `deleteExpiredBatch` (ምረጥ → በ id ሰርዝ፣ የባንክ ሰዓት ጥበቃ) |
+| `android/app/src/test/.../RetentionCutoffTest.kt` | `onlyServerVerifiedClockMayDelete` (የቀድሞውን ተክቷል) · `newerBankTimeProtectsAnOldCreatedAtRow` → 10 tests |
+| `lib/services/entitlements_service.dart` | `confirmedRetentionDaysFromSnapshot` · `_sendRetentionDays(businessId, days)` |
+| `test/premium_scope_and_expiry_test.dart` | 2 አዲስ tests (ግልጽ snapshot · tier የሌለው ተራ ነፃ ሱቅ) |
+
+**አልተነኩም:** `firestore.rules`፣ DB schema / version፣ `MainActivity.kt`፣ `PaymentMatchRunner.kt`፣ matching፣ `getOwnerTotals`፣ UI። 7/14 በ Kotlin አልተጻፈም።
+
+### 16.7.4 `r1-fix.patch` (v1) — አይጠቀሙ
+
+v1 ውስጥ ስህተት ነበር፦ `firestore.rules` አፑ `subscriptionTier` እንዳይጽፍ ይከለክላል፣ ስለዚህ **ተራ ነፃ ሱቅ ያ መስክ የለውም**። v1 ይህን «አጠራጣሪ» ብሎ ስለቆጠረ ለነፃ ሱቆች የቀን ብዛቱ በፍጹም አይላክም ነበር → መሰረዣው ለእነሱ አይሰራም ነበር (ክፍያ አይጠፋም፣ ግን R1 ስራ አይሰራም)። v2 አስተካክሎታል።
+
+### 16.7.5 ✅ / 📋
+
+| | |
+|---|---|
+| ✅ የተረጋገጠ | 5ቱ መነሻ ፋይሎች ከ `retention-7-14` `28e86a8` ጋር አንድ ናቸው (git blob SHA) · `git apply --check` በንጹህ base እና በ CRLF (Windows) ቅጂ ላይ · `git diff --check` · `firestore.rules` ተነቧል |
+| 📋 ያልተረጋገጠ | Kotlin **አልተኮምፓይልም** · `RetentionCutoffTest` (10) · `flutter test test/premium_scope_and_expiry_test.dart` · `flutter analyze` · የስልክ ሙከራ — **AI አላሄዳቸውም**፤ የባለቤቱ ውጤት አልተነገረም |
+| 🔄 ዙር 5 (2026-11-24) | ባለቤቱ `e1496f4` ገፍቷል — በውስጡ ያሉት **3ቱ Kotlin ፋይሎች ብቻ** ናቸው (ከ patch ጋር በ git blob SHA አንድ)። **የ Dart ክፍል (F3 — 2 ፋይል) branch ላይ አልገባም** → በ `retention-r2.patch` ውስጥ ዳግም ተሰጥቷል (ከ R2 ጋር)። |
+
+### 16.7.6 የባለቤቱ ውሳኔ እና የቀሩ ገደቦች
+
+1. **ጊዜው ያለፈ Premium፦** የ Premium ማብቂያ በስልኩ ሰዓት «አልፏል» ሲባል ቁጥሩ አይላክም → ስልኩ የመጨረሻውን የተረጋገጠ (Premium) ርዝመት ይይዛል፣ አገልጋዩ ሰነዱን `free` እስኪል ድረስ። በአዲስ ስልክ ላይ (የተረጋገጠ ቁጥር ስለሌለ) ለዚያ ሱቅ ምንም አይጸዳም። ክፍያ አይጠፋም፤ ግን ማጽዳቱ ይዘገያል። ✅ **የባለቤቱ ውሳኔ (2026-11-24):** ለ R1 እንዲሁ ይቆይ፤ በኋላ **በራሱ እንዲሰራ** ይሁን → `O143` (🟠፣ የራሱ ዕቅድ + review — የሚሰረዘውን ስለሚቀይር)።
+2. ማጣቀሻ የሌለው ክፍያ አሁንም ዳግም ሊገባ ይችላል (§14.4)።
+3. ሰዓቱ ተሳስቶ በነበረ ጊዜ የተያዘ **እና** የባንክ ሰዓት የሌለው ረድፍ ሊለይ አይችልም።
+4. Offline የሆነ ስልክ አያጸዳም (ረድፎቹ ይጠብቃሉ) — F1 ሆን ተብሎ።
+
+### 16.7.7 ➡️ R1ን የሚዘጋው (በቅደም ተከተል)
+
+⚠️ **ባለቤቱ 2026-11-24 (ዙር 5): «አሁን ይዋሃድ»** — `retention-7-14` ከስልክ ሙከራው **በፊት** ወደ `main` ይገባል (የሚያዋህደው ባለቤቱ ብቻ ነው)። ስለዚህ ቅደም ተከተሉ፦
+
+1. ባለቤቱ: `retention-r2.patch` (F3 Dart + R2 + ሰነዶች) → `flutter analyze` → `flutter test test/premium_scope_and_expiry_test.dart test/task10_step2_history_days_test.dart` → Kotlin `RetentionCutoffTest` → `retention-7-14` ላይ commit / push።
+2. ባለቤቱ: `retention-7-14` → `main` (branch 0 ወደ ኋላ ነው → fast-forward)። `main` እስካሁን ያልተስተካከለውን R1 ስለያዘ ይህ merge አስፈላጊ ነው።
+3. ባለቤቱ: የሙከራ APK **በሙከራ ስልክ ብቻ** → [`STEP4-TASK_RETENTION.md`](STEP4-TASK_RETENTION.md) §14.6 ደረጃዎች (③–⑦)። ⑥ ተቀይሯል: internet ጠፍቶ ሲከፈት → `skipped=CLOCK_UNTRUSTED`፣ ምንም አይጠፋም። ⚠️ §14.6 እስኪያልፍ ይህን build እውነተኛ ክፍያ ባለበት ስልክ ላይ አይጫኑ።
+4. ውጤቱ ለ AI → የመዝጊያ ሰነድ (PROGRESS ረድፍ፣ §11 ✅)።
+5. ቀጣዩ: **R3** ([`STEP4-TASK_RETENTION.md`](STEP4-TASK_RETENTION.md) §17.9)።
+
+`PROGRESS.md` (ዙር 3 + 4 + 5 ረድፎች) እና `SIDE_TASKS.md` (`O141`–`O144`) በ `retention-r2.patch` ውስጥ ናቸው።

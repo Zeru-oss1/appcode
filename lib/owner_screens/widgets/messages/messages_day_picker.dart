@@ -66,19 +66,50 @@ Duration untilNextLocalMidnight(DateTime now) {
   return d < const Duration(seconds: 1) ? const Duration(seconds: 1) : d;
 }
 
+/// Retention R2 (owner 2026-11-24, D-R4): the line at the top of the day list —
+/// "የ{n} ቀን ክፍያዎች" / "{n} days of payments". [days] comes from
+/// `Entitlements.retentionDays` (Rule 13 — never a number written here).
+String historyRetentionNotice(int days, {required bool isAmharic}) {
+  final int n = days < 1 ? 1 : days;
+  if (isAmharic) return 'የ$n ቀን ክፍያዎች';
+  return n == 1 ? '1 day of payments' : '$n days of payments';
+}
+
+/// Retention R2: «አሳድግ» is offered only to a shop whose plan keeps fewer days
+/// than Premium, and only when the page gave a way to open the upgrade flow
+/// (it gives none while the plan is still being checked).
+bool historyUpgradeOffered({
+  required int allowedDays,
+  required int premiumDays,
+  required bool hasUpgradeAction,
+}) => hasUpgradeAction && allowedDays < premiumDays;
+
+// Same dark gold as the «ያሳድጉ» pill in the owner Home header
+// (today_payments_page.dart `_darkGold`), so both upgrade buttons look alike.
+const Color _upgradePillColor = Color(0xFF8A5906);
+
 /// Bottom sheet listing the days. Returns the picked day, or null.
+/// Retention R2: the first line says how many days the plan keeps; [onUpgrade]
+/// (null = no button) is called after the sheet closed when «አሳድግ» is tapped.
 Future<DateTime?> showHistoryDayPicker(
   BuildContext context, {
   required bool isAmharic,
   required int allowedDays,
   required int premiumDays,
   DateTime? selected,
+  VoidCallback? onUpgrade,
 }) {
   final now = DateTime.now();
   final options = historyDayOptions(
     now,
     allowedDays: allowedDays,
     premiumDays: premiumDays,
+  );
+  final VoidCallback? upgrade = onUpgrade;
+  final bool offerUpgrade = historyUpgradeOffered(
+    allowedDays: allowedDays,
+    premiumDays: premiumDays,
+    hasUpgradeAction: upgrade != null,
   );
   return showModalBottomSheet<DateTime>(
     context: context,
@@ -104,6 +135,73 @@ Future<DateTime?> showHistoryDayPicker(
                     fontWeight: FontWeight.bold,
                     color: AppColors.black,
                   ),
+                ),
+              ),
+              // Retention R2: how many days this plan keeps + «አሳድግ».
+              Padding(
+                key: const ValueKey('messages_day_picker_retention_notice'),
+                padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.history_rounded,
+                      size: 16,
+                      color: AppColors.greyMedium,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        historyRetentionNotice(
+                          allowedDays,
+                          isAmharic: isAmharic,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.black,
+                        ),
+                      ),
+                    ),
+                    if (offerUpgrade)
+                      Material(
+                        color: _upgradePillColor,
+                        borderRadius: BorderRadius.circular(999),
+                        child: InkWell(
+                          key: const ValueKey('messages_day_picker_upgrade'),
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            // Close the list first, then open the upgrade flow.
+                            Navigator.of(sheetContext).pop();
+                            upgrade?.call();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.star_rounded,
+                                  color: AppColors.white,
+                                  size: 13,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  isAmharic ? 'አሳድግ' : 'Upgrade',
+                                  style: const TextStyle(
+                                    color: AppColors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               for (final o in options)

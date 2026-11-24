@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paybirr/models/entitlements.dart';
 import 'package:paybirr/owner_screens/more/widgets/premium_status_card.dart';
 import 'package:paybirr/services/entitlements_service.dart';
 
@@ -274,5 +275,110 @@ void main() {
     );
     expect(find.text('Plan Active'), findsNothing);
     expect(find.text('395 days remaining'), findsNothing);
+  });
+
+  test('retention handoff requires an unambiguous plan snapshot', () {
+    expect(
+      confirmedRetentionDaysFromSnapshot(null, now: clock.now),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        {'subscriptionTier': 'premium'},
+        now: clock.now,
+      ),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        {'subscriptionTier': 'premium', 'premiumExpiresAt': 'bad'},
+        now: clock.now,
+      ),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        _premium(clock.now.subtract(const Duration(seconds: 1))),
+        now: clock.now,
+      ),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        {'subscriptionTier': 'free', 'premiumExpiresAt': null},
+        now: clock.now,
+      ),
+      Entitlements.free.retentionDays,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        {'subscriptionTier': 'premium', 'premiumExpiresAt': null},
+        now: clock.now,
+      ),
+      Entitlements.premium().retentionDays,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        _premium(clock.now.add(const Duration(days: 1))),
+        now: clock.now,
+      ),
+      Entitlements.premium().retentionDays,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        {'subscriptionTier': 'unknown', 'premiumExpiresAt': null},
+        now: clock.now,
+      ),
+      isNull,
+    );
+  });
+
+  test('ordinary Free shop without a tier field still gets the Free length', () {
+    // Clients can never write subscriptionTier, so a normal Free shop has no tier field.
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{'name': 'Shop'},
+        now: clock.now,
+      ),
+      Entitlements.free.retentionDays,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{'premiumExpiresAt': null},
+        now: clock.now,
+      ),
+      Entitlements.free.retentionDays,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{'subscriptionTier': 'free'},
+        now: clock.now,
+      ),
+      Entitlements.free.retentionDays,
+    );
+    // Doubtful: an expiry without a tier, or a tier that is not text -> keep the last value.
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{
+          'premiumExpiresAt': clock.now.add(const Duration(days: 1)),
+        },
+        now: clock.now,
+      ),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{'subscriptionTier': 7, 'premiumExpiresAt': null},
+        now: clock.now,
+      ),
+      isNull,
+    );
+    expect(
+      confirmedRetentionDaysFromSnapshot(
+        <String, dynamic>{'subscriptionTier': null},
+        now: clock.now,
+      ),
+      isNull,
+    );
   });
 }

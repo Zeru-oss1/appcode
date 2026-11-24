@@ -6,6 +6,57 @@ import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
 import 'plan_hint.dart';
 
+/// Return retention days only when a server snapshot states a complete, unambiguous plan.
+///
+/// Free: clients can never write `subscriptionTier` (firestore.rules), so an ordinary Free
+/// shop has no tier field at all. No tier and no expiry is therefore a clear Free plan.
+/// Premium: needs the tier AND a present `premiumExpiresAt` (null = no end, or a future time),
+/// exactly like the server rule.
+/// Anything else (malformed field, tier without expiry, expiry without tier, or a premium
+/// expiry judged expired by the local clock) returns null so the last confirmed native value
+/// stays; replacing it with Free could delete the extra history.
+@visibleForTesting
+int? confirmedRetentionDaysFromSnapshot(
+  Map<String, dynamic>? data, {
+  DateTime? now,
+}) {
+  if (data == null) return null;
+  try {
+    final hasExpiry = data.containsKey('premiumExpiresAt');
+    final rawExpiry = data['premiumExpiresAt'];
+
+    if (!data.containsKey('subscriptionTier')) {
+      return rawExpiry == null ? Entitlements.free.retentionDays : null;
+    }
+
+    final rawTier = data['subscriptionTier'];
+    if (rawTier is! String) return null;
+
+    switch (rawTier.trim().toLowerCase()) {
+      case 'free':
+        return Entitlements.free.retentionDays;
+      case 'premium':
+        if (!hasExpiry) return null;
+        if (rawExpiry == null) return Entitlements.premium().retentionDays;
+        final DateTime expiry;
+        if (rawExpiry is Timestamp) {
+          expiry = rawExpiry.toDate();
+        } else if (rawExpiry is DateTime) {
+          expiry = rawExpiry;
+        } else {
+          return null;
+        }
+        if (!expiry.isAfter(now ?? DateTime.now())) return null;
+        return Entitlements.premium().retentionDays;
+      default:
+        return null;
+    }
+  } catch (e) {
+    debugPrint('[EntitlementsService] retention snapshot invalid: ${e.runtimeType}');
+    return null;
+  }
+}
+
 /// Singleton service providing real-time business [Entitlements] (`PREMIUM_SPEC.md` §2.3, §4.1).
 ///
 /// Lifecycle contract (`RUNTIME_DATA_POLICY.md` §10.1):
@@ -202,14 +253,14 @@ class EntitlementsService with WidgetsBindingObserver {
     'com.example.paybirr/notification_listener',
   );
 
-  void _sendRetentionDays(String businessId) {
+  void _sendRetentionDays(String businessId, int days) {
     if (!_persistHints) return; // tests: no platform channel
     try {
       unawaited(
         _nativeChannel
             .invokeMethod<bool>('setRetentionDays', <String, dynamic>{
               'businessId': businessId,
-              'days': _current.retentionDays,
+              'days': days,
               'longestDays': Entitlements.premium().retentionDays,
             })
             .then<void>((_) {})
@@ -424,11 +475,17 @@ class EntitlementsService with WidgetsBindingObserver {
           if (capturedGeneration != _generation) return;
           try {
             _publishMap(data);
+            final retentionDays = confirmedRetentionDaysFromSnapshot(
+              data,
+              now: _now(),
+            );
             _terminalPlanFailure = data == null;
             _resolveReadiness(data != null);
             if (data != null) {
               _rememberConfirmed(trimmed);
-              _sendRetentionDays(trimmed);
+              if (retentionDays != null) {
+                _sendRetentionDays(trimmed, retentionDays);
+              }
             } else if (_rememberForOwner) {
               _clearOwnerHint();
             } else {
