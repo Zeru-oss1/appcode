@@ -177,6 +177,8 @@
 
 - [ ] **O136** 🟠 | Order: 136 | Found in: Premium checkout / owner copy fixes | Date: 2026-11-21
       **Release blocker: Premium checkout uses mock prices and pay-to accounts; tapping Send does not upload the receipt screenshot, create a verification record or notify the owner of the result.** Replace the mock prices and accounts with approved values, implement receipt submission and verified outcomes, and test the flow on a phone before release. Note: `premium_models.dart` and `payment_premium_page.dart`; the current verification dialog is UI only.
+- [ ] **O138** 🟠 | Order: 138 | Found in: Step 4 / retention plan (code read of employee history) | Date: 2026-11-24
+      Employee history total is added up as `double` (`fold<double>` over `t.amount`) — breaks Rule 5 (money = integer minor units); rounding can show a wrong birr total. Fix = sum integer minor units, format only for display. Not changed. Planned in retention **R4** (owner Q4: the 4 employee-history findings together). Note: → [STEP4-TASK_RETENTION](STEP4-TASK_RETENTION.md) §4 R4 · §10
 
 ## 🟡 Low
 
@@ -237,6 +239,8 @@
       Employee offer listener lists at most 10 offers (rules list limit) of the last 20 min; at 10 results `mayOverflow` turns EVERY open card into "📞 call owner" (fail closed). In a busy shop (1 offer every 2 min for one employee) this blocks normal verification. Not made terminal in §7i (it is temporary). Fix idea: narrow the listener (e.g. `candidateRequestIds array-contains-any` the open request ids, ≤ 10) so 10 results really means overflow for THESE requests — needs a rules + index change → owner decision. Note: → [STEP4-TASK6](STEP4-TASK6.md) §7i
       **Status 2026-11-01 — partly done in [STEP4-TASK6 §7l](STEP4-TASK6.md):** "may be cut off" is now judged per request: complete when the oldest listed offer is older than the request (an offer can only name a request that already exists), so cards no longer all say "call owner" just because 10 offers exist. A request created before the 10th offer still says "📋 many payments · call owner" (fail closed); a paged/second query is not built.
       **Status 2026-11-03 — owner phone test (owner-stated, [STEP4-TASK6 §7r](STEP4-TASK6.md)):** the per-request part works — with more than 10 payments a card that may be cut off says "call owner" (fail closed). Still open: in a busy shop a request made before the 10th payment cannot be verified by the employee (no paging / narrower listener). Kept open for that part only.
+- [ ] **O137** 🟡 | Order: 137 | Found in: Step 4 / retention plan (code read of employee history) | Date: 2026-11-24
+      Employee history day choice is not tied to `Entitlements.retentionDays`: it offers today / yesterday / week / month and a Gregorian date picker up to 1 year back, while payments older than the plan length do not exist (Rule 13). Fix = reuse `historyDayOptions(now, allowedDays, premiumDays)` from `messages_day_picker.dart` (Ethiopian days, Premium days 🔒, like the owner Messages page). Not changed. Planned in retention **R4**. Note: → [STEP4-TASK_RETENTION](STEP4-TASK_RETENTION.md) §4 R4 · §10
 
 ## 🟢 Minor
 
@@ -259,6 +263,10 @@
 - [ ] **O70** 🟢 | Order: 70 | Found in: review of `698ebb9` (O61 code) | Date: 2026-10-21
       `employee_main_screen.dart` `_showRemovedNotice`: `_noticeOpen` is reset only after `showDialog` returns; if it throws, the flag stays true and no removal notice shows again in that session (no try/finally). Low risk — rules still deny every request of a removed employee. Not started · `O61`
       **Status 2026-10-21 — code written (batch 2, not tested):** `_noticeOpen` reset in `finally`; dialog error logged by type → [work doc](STEP4-TASK_O52_PART2.md) §12
+- [ ] **O139** 🟢 | Order: 139 | Found in: Step 4 / retention plan (code read of employee history) | Date: 2026-11-24
+      Employee history card title always says «የዛሬ ጠቅላላ ገቢ» ("today's total income"), even when another day is picked. Fix = title follows the picked day (e.g. «የትናንት ጠቅላላ ገቢ»). Not changed. Planned in retention **R4**. Note: → [STEP4-TASK_RETENTION](STEP4-TASK_RETENTION.md) §4 R4 · §10
+- [ ] **O140** 🟢 | Order: 140 | Found in: Step 4 / retention plan (code read of employee history) | Date: 2026-11-24
+      English words for one state do not match: the filter says "Failed", the card says "Expired"; the code enum names are confusing (`pending` → `expired`). **The Amharic is correct and stays.** Fix = one English word; enum names unchanged (no refactor) — a comment only. Not changed. Planned in retention **R4**. Note: → [STEP4-TASK_RETENTION](STEP4-TASK_RETENTION.md) §4 R4 · §10 (earlier claim "Amharic swapped" was wrong — corrected there)
 
 ## ⏸️ Waiting
 
