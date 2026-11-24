@@ -101,18 +101,25 @@ class RetentionCutoffTest {
         assertTrue(RetentionPolicy.isDue(now, now + day, six))
     }
 
-    @Test fun onlyATrustedPhoneClockMayDelete() {
+    @Test fun onlyServerVerifiedClockMayDelete() {
         val tenMin = 10L * 60L * 1000L
-        // Server reading cached: the phone clock must agree with it.
-        assertTrue(RetentionPolicy.phoneClockTrusted(0L, false, tenMin))
-        assertTrue(RetentionPolicy.phoneClockTrusted(-tenMin, false, tenMin))
-        assertFalse(RetentionPolicy.phoneClockTrusted(tenMin + 1, true, tenMin))
-        // A phone set years back (or forward) by hand deletes nothing, even with automatic time on.
-        assertFalse(RetentionPolicy.phoneClockTrusted(8L * 365L * day, true, tenMin))
-        assertFalse(RetentionPolicy.phoneClockTrusted(-3L * day, true, tenMin))
-        // No server reading: only the network-set clock counts.
-        assertTrue(RetentionPolicy.phoneClockTrusted(null, true, tenMin))
-        assertFalse(RetentionPolicy.phoneClockTrusted(null, false, tenMin))
+        assertTrue(RetentionPolicy.phoneClockTrusted(0L, tenMin))
+        assertTrue(RetentionPolicy.phoneClockTrusted(-tenMin, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(tenMin + 1, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(8L * 365L * day, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(-3L * day, tenMin))
+        // No server reading is always fail-closed, even when automatic time is enabled.
+        assertFalse(RetentionPolicy.phoneClockTrusted(null, tenMin))
+        // Avoid abs(Long.MIN_VALUE) overflow accidentally accepting a broken clock offset.
+        assertFalse(RetentionPolicy.phoneClockTrusted(Long.MIN_VALUE, tenMin))
+    }
+
+    @Test fun newerBankTimeProtectsAnOldCreatedAtRow() {
+        val cutoff = at(addis, 2026, Calendar.NOVEMBER, 18)
+        assertFalse(RetentionPolicy.shouldDelete(cutoff - day, cutoff + hour, cutoff))
+        assertTrue(RetentionPolicy.shouldDelete(cutoff - day, cutoff - day, cutoff))
+        assertTrue(RetentionPolicy.shouldDelete(cutoff - day, null, cutoff))
+        assertFalse(RetentionPolicy.shouldDelete(cutoff, null, cutoff))
     }
 
     @Test fun deletedPaymentIsNotStoredAgain() {

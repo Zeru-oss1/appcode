@@ -2,7 +2,6 @@ package com.example.paybirr
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.provider.Settings
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -18,7 +17,6 @@ import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 /**
  * Step 4 / retention R1 (RDP-41 / RDP-44, owner 2026-11-24): payment messages older than the
@@ -67,13 +65,20 @@ internal object RetentionPolicy {
         lastRunMs <= 0L || nowMs < lastRunMs || nowMs - lastRunMs >= intervalMs
 
     /**
-     * The phone clock may decide what is deleted only when it agrees with the server clock
-     * ([serverOffsetMs] = server minus phone) or, when no server reading is cached, when it is
-     * the network-set clock ([autoTimeUsable]). created_at is phone time, so the cut-off is
-     * taken on the phone clock — a hand-set wrong clock must never delete fresh payments.
+     * Deletion requires a server-clock sample that agrees with the phone. The automatic-time
+     * setting alone cannot prove the clock is correct; no sample means no deletion.
      */
-    fun phoneClockTrusted(serverOffsetMs: Long?, autoTimeUsable: Boolean, maxSkewMs: Long): Boolean =
-        if (serverOffsetMs != null) abs(serverOffsetMs) <= maxSkewMs else autoTimeUsable
+    fun phoneClockTrusted(serverOffsetMs: Long?, maxSkewMs: Long): Boolean =
+        serverOffsetMs != null && maxSkewMs >= 0L &&
+            serverOffsetMs >= -maxSkewMs && serverOffsetMs <= maxSkewMs
+
+    /**
+     * created_at is the primary age rule. A newer bank-printed payment time is contradictory
+     * evidence of a bad capture clock, so keep that row rather than risk deleting it early.
+     */
+    fun shouldDelete(createdAtMs: Long?, bankEventTimeMs: Long?, cutoffMs: Long): Boolean =
+        cutoffMs > 0L && createdAtMs != null && createdAtMs < cutoffMs &&
+            (bankEventTimeMs == null || bankEventTimeMs < cutoffMs)
 
     /**
      * Resurrection guard (RDP-44): a reference whose dedup marker exists but whose payment row
@@ -200,9 +205,9 @@ internal object RetentionRunner {
     private const val VACUUM_AFTER_ROWS = 1_000 // PREMIUM_SPEC §10.3
     private const val ROW_WARN_LIMIT = 10_000L // RDP-45: warning only, never an early delete
 
-    fun runOnce(context: Context, isStopped: () -> Boolean) {
-        val phoneNow = System.currentTimeMillis()
-        if (!RetentionPolicy.isDue(phoneNow, RetentionStore.lastRunMs(context), RUN_INTERVAL_MS)) {
+    suspend fun runOnce(context: Context, isStopped: () -> Boolean) {
+        val dueCheckNow = System.currentTimeMillis()
+        if (!RetentionPolicy.isDue(dueCheckNow, RetentionStore.lastRunMs(context), RUN_INTERVAL_MS)) {
             return skipped("NOT_DUE")
         }
         // Same scope rule as matching (G1 / O12): only the signed-in owner's own phone.
@@ -210,7 +215,9 @@ internal object RetentionRunner {
         if (uid.isNullOrBlank()) return skipped("NO_AUTH")
         val businessId = EncryptedPrefsManager.getScopedBusinessId(context, uid)
         if (businessId.isNullOrBlank()) return skipped("NO_SCOPE")
-        if (!phoneClockTrusted(context, uid, phoneNow)) return skipped("CLOCK_UNTRUSTED")
+        if (!phoneClockTrusted(uid)) return skipped("CLOCK_UNTRUSTED")
+        // Take the cutoff time after the server-clock check, not before a possible token refresh.
+        val phoneNow = System.currentTimeMillis()
 
         val zone = TimeZone.getDefault()
         // D-R1: this shop's rows go only by its server-confirmed history length.
@@ -285,15 +292,13 @@ internal object RetentionRunner {
         Log.i(TAG, "RETENTION_DONE deleted=0 skipped=$reason")
     }
 
-    /** Same sources as the capture-time check (O104): cached server reading, else automatic time. */
-    private fun phoneClockTrusted(context: Context, uid: String, phoneNow: Long): Boolean {
-        val offset = PaymentMatchRunner.cachedServerOffsetMs(uid)
-        val autoTime = Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, 0) == 1
-        return RetentionPolicy.phoneClockTrusted(
-            offset,
-            BankEventTime.phoneClockUsable(autoTime, phoneNow),
-            MAX_CLOCK_SKEW_MS,
-        )
+    /** A missing or disagreeing server reading is a strict no-delete outcome. */
+    private suspend fun phoneClockTrusted(uid: String): Boolean {
+        // Ensure a server sample exists, then compare it with the wall clock at this instant.
+        // This catches a clock jump during the token refresh as well as an old cached sample.
+        PaymentMatchRunner.serverOffsetMs(uid) ?: return false
+        val currentOffset = PaymentMatchRunner.cachedServerOffsetMs(uid) ?: return false
+        return RetentionPolicy.phoneClockTrusted(currentOffset, MAX_CLOCK_SKEW_MS)
     }
 }
 

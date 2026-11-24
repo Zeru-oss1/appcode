@@ -512,10 +512,15 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             var markerExisted = false
             if (txnId != null) {
                 try {
+                    // Keep the SMS/event time as the marker's age when it is available. If a
+                    // row was recovered days late and later deleted, a replay with newer time
+                    // evidence still compares against the original event, not the recovery time.
+                    val markerTs = sourceEventTimeMs.takeIf { it > 0L }
+                        ?.coerceAtMost(System.currentTimeMillis()) ?: System.currentTimeMillis()
                     db.insertOrThrow(TABLE_DEDUP, null, ContentValues().apply {
                         put(COL_DEDUP_TXN, txnId)
                         put(COL_DEDUP_BUSINESS_ID, businessId)
-                        put(COL_DEDUP_TS, System.currentTimeMillis())
+                        put(COL_DEDUP_TS, markerTs)
                     })
                 } catch (e: SQLiteConstraintException) {
                     markerExisted = true
@@ -1603,19 +1608,40 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             val db = writableDatabase
             db.beginTransaction()
             try {
-                val count = db.delete(
+                val eligibleIds = ArrayList<String>(safeLimit)
+                db.query(
                     TABLE_EVENTS,
-                    "$COL_ID IN (SELECT $COL_ID FROM $TABLE_EVENTS WHERE $scope AND $COL_CREATED_AT < ? " +
+                    arrayOf(COL_ID, COL_CREATED_AT, COL_BANK_TIME),
+                    "$scope AND $COL_CREATED_AT < ? AND ($COL_BANK_TIME IS NULL OR $COL_BANK_TIME < ?) " +
                         "AND ($COL_SYNC_STATUS IS NULL OR $COL_SYNC_STATUS != ? " +
-                        "OR $COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?) " +
-                        "ORDER BY $COL_CREATED_AT ASC LIMIT $safeLimit)",
+                        "OR $COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?)",
                     arrayOf(
                         businessId,
                         cutoffMs.toString(),
+                        cutoffMs.toString(),
                         STATUS_PROCESSING,
                         (nowMs - PROCESSING_LEASE_MS).toString(),
-                    )
-                )
+                    ),
+                    null,
+                    null,
+                    "$COL_CREATED_AT ASC",
+                    safeLimit.toString(),
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val createdAt = if (cursor.isNull(1)) null else cursor.getLong(1)
+                        val bankTime = if (cursor.isNull(2)) null else cursor.getLong(2)
+                        if (RetentionPolicy.shouldDelete(createdAt, bankTime, cutoffMs)) {
+                            val id = cursor.getString(0)
+                            if (!id.isNullOrBlank()) eligibleIds += id
+                        }
+                    }
+                }
+                val count = if (eligibleIds.isEmpty()) {
+                    0
+                } else {
+                    val placeholders = eligibleIds.joinToString(",") { "?" }
+                    db.delete(TABLE_EVENTS, "$COL_ID IN ($placeholders)", eligibleIds.toTypedArray())
+                }
                 db.setTransactionSuccessful()
                 deleted = count
             } finally {
