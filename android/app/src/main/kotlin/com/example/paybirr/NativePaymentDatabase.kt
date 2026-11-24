@@ -453,9 +453,11 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
      * neither does, and the in-memory cache is updated only after the commit. A failed save
      * therefore leaves nothing (DB or cache) that would block a retry.
      *
-     * DUPLICATE is returned only when the payment row is confirmed to exist. A marker with no
-     * payment row can only come from the old two-step code (events are never deleted), so the
-     * row is stored and the marker kept. Any other constraint, lock or error → LOCKED / FAILED.
+     * DUPLICATE is returned only when the payment row is confirmed to exist — or, since the
+     * age cleanup (retention R1), when the row was removed by that cleanup ([removedByRetention]):
+     * a deleted payment must never come back as a new one (RDP-44). Any other marker with no
+     * payment row can only come from the old two-step code, so the row is stored and the
+     * marker kept. Any other constraint, lock or error → LOCKED / FAILED.
      *
      * [recovered] = written by the O8 recovery scan, possibly hours after the SMS arrived; see
      * [eventValues] for how its arrival time is kept.
@@ -522,6 +524,11 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
 
             if (markerExisted && txnId != null && rowExists(db, TABLE_EVENTS, COL_TXN_ID, txnId)) {
                 outcome = StoreOutcome.DUPLICATE
+            } else if (markerExisted && txnId != null && removedByRetention(db, txnId, sourceEventTimeMs)) {
+                // Retention R1: this payment was deleted by age. The same SMS seen again
+                // (recovery scan, re-posted notification) is not a new payment.
+                outcome = StoreOutcome.DUPLICATE
+                Log.i(TAG, "STORE_SKIPPED reason=RETENTION_EXPIRED")
             } else {
                 try {
                     db.insertOrThrow(
@@ -567,6 +574,22 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
 
     private fun rowExists(db: SQLiteDatabase, table: String, column: String, value: String): Boolean =
         db.rawQuery("SELECT 1 FROM $table WHERE $column = ? LIMIT 1", arrayOf(value)).use { it.moveToFirst() }
+
+    /**
+     * Retention R1 (RDP-44): the dedup marker of [txnId] exists but its payment row does not.
+     * True when the age cleanup removed that row: the marker (kept on purpose) or the SMS
+     * itself is older than the latest cut-off a cleanup on this phone used. No cleanup ran
+     * yet → false, and the stale-marker repair works exactly as before.
+     */
+    private fun removedByRetention(db: SQLiteDatabase, txnId: String, sourceEventTimeMs: Long): Boolean {
+        val highWater = RetentionStore.highWaterCutoffMs(context)
+        if (highWater <= 0L) return false
+        val markerTs = db.rawQuery(
+            "SELECT $COL_DEDUP_TS FROM $TABLE_DEDUP WHERE $COL_DEDUP_TXN = ? LIMIT 1",
+            arrayOf(txnId)
+        ).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+        return RetentionPolicy.expiredAtCapture(markerTs, sourceEventTimeMs, highWater)
+    }
 
     /**
      * Same columns and values as [insertPaymentEventWithAuth] writes, except for a [recovered]
@@ -1548,6 +1571,83 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
         }
+    }
+
+    /**
+     * Retention R1 (RDP-41 / RDP-44, owner 2026-11-24): really deletes at most [limit] payment
+     * rows captured before [cutoffMs] (created_at) — every state, shared or not, oldest first.
+     * [otherBusinesses] = false: rows of [businessId] only. true: rows of every OTHER shop on
+     * this phone (D-R2). A row a live run holds (processing lease not yet over, RDP-37) is
+     * left for a later pass. Dedup markers are kept on purpose: with them a deleted payment
+     * can never be stored again (see [storeCapturedPayment]).
+     *
+     * Bounded (Rule 9) and one transaction per call. Background only — never the UI thread.
+     * Returns the number of rows deleted, or -1 when nothing was deleted because of an error.
+     */
+    fun deleteExpiredBatch(
+        businessId: String,
+        cutoffMs: Long,
+        otherBusinesses: Boolean,
+        nowMs: Long,
+        limit: Int,
+    ): Int {
+        if (businessId.isBlank() || cutoffMs <= 0L) return -1
+        val safeLimit = limit.coerceIn(1, 400)
+        val scope = if (otherBusinesses) {
+            "($COL_BUSINESS_ID IS NULL OR $COL_BUSINESS_ID != ?)"
+        } else {
+            "$COL_BUSINESS_ID = ?"
+        }
+        var deleted = -1
+        try {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val count = db.delete(
+                    TABLE_EVENTS,
+                    "$COL_ID IN (SELECT $COL_ID FROM $TABLE_EVENTS WHERE $scope AND $COL_CREATED_AT < ? " +
+                        "AND ($COL_SYNC_STATUS IS NULL OR $COL_SYNC_STATUS != ? " +
+                        "OR $COL_LAST_SYNC IS NULL OR $COL_LAST_SYNC < ?) " +
+                        "ORDER BY $COL_CREATED_AT ASC LIMIT $safeLimit)",
+                    arrayOf(
+                        businessId,
+                        cutoffMs.toString(),
+                        STATUS_PROCESSING,
+                        (nowMs - PROCESSING_LEASE_MS).toString(),
+                    )
+                )
+                db.setTransactionSuccessful()
+                deleted = count
+            } finally {
+                db.endTransaction()
+            }
+        } catch (e: Exception) {
+            // Thrown before or at the commit: the transaction rolled back, nothing was deleted.
+            Log.e(TAG, "RETENTION_DELETE_FAILED error=${e.javaClass.simpleName}")
+            deleted = -1
+        }
+        return deleted
+    }
+
+    /** Retention R1 (RDP-45c): total payment rows on this phone, or -1 when unreadable. */
+    fun countPaymentRows(): Long = try {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_EVENTS", null)
+            .use { if (it.moveToFirst()) it.getLong(0) else -1L }
+    } catch (e: Exception) {
+        Log.w(TAG, "RETENTION_COUNT_FAILED error=${e.javaClass.simpleName}")
+        -1L
+    }
+
+    /**
+     * Retention R1 (RDP-45a, PREMIUM_SPEC §10.3): gives the space of deleted rows back to the
+     * phone. Background only. A busy database simply fails here and is tried another time.
+     */
+    fun vacuum(): Boolean = try {
+        writableDatabase.execSQL("VACUUM")
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "RETENTION_VACUUM_FAILED error=${e.javaClass.simpleName}")
+        false
     }
 
     /**

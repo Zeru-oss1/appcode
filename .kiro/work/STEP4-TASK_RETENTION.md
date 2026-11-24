@@ -1,0 +1,307 @@
+# STEP 4 / TASK RETENTION — የክፍያ መልዕክቶች ከ7/14 ቀን በኋላ ከስልኩ መሰረዝ (+ Task 10 Step 3 + የሰራተኛ ታሪክ)
+
+| | |
+|---|---|
+| **Step / Task** | Step 4 / MASTER_GUIDE §5.5.1 Task 2 (retention prerequisite) + Task 10 Step 3 + `O87` (a, c) + `O137`–`O140` |
+| **ቀን** | 2026-11-24 |
+| **ሁኔታ** | 🔄 **R1 ኮድ ተጽፏል** (2026-11-24፣ ባለቤቱ «አዎ፣ ጀምር») — አልተኮምፓይልም፣ አልተሞከረም፣ የውጭ review ገና ነው (§14)። R2–R4 አልተጀመሩም። |
+| **የሰራው** | Claude (Langdock) |
+| **Branch** | `retention-7-14` (ከ `main` `c01c2e9`) — **አንድ branch፣ ለሁሉም ደረጃዎች** (ባለቤቱ 2026-11-24) |
+
+---
+
+## 0. 🤖 ለሚቀጥለው AI — እንዴት እንደሚቀጥል (መጀመሪያ ይህን አንብብ)
+
+1. `AGENTS.md` / `CLAUDE.md` ደንቦች ይሰራሉ: አንድ ስራ በአንድ ጊዜ · ከኮድ በፊት በአማርኛ (ችግሩ · ምን እንደምሰራ · አሁን→በኋላ ሰንጠረዥ · የማይቀየረው) · `flutter test/analyze/build` እና Gradle **አታሂድ** · refactor እና አዲስ library የለም · ገንዘብ = integer minor units · ሁሉም query LIMIT + pagination · 7/14/20/50 በኮድ አትጻፍ (RDP-43/48) — `Entitlements.retentionDays` አንብብ።
+2. ይህ branch ላይ ብቻ push አድርግ። **`main` ላይ በፍጹም አትግፋ።**
+3. ደረጃዎቹ §4 ላይ ናቸው: **R1 → R2 → R3 → R4**። እያንዳንዱ ደረጃ = አንድ commit + የባለቤቱ ፈቃድ። ከአንዱ ደረጃ በኋላ **ቁም**፣ ለባለቤቱ በአማርኛ አስረዳ፣ ፈቃድ ጠብቅ።
+4. የትኛው ደረጃ እንዳለቀ ለማወቅ: §11 «የደረጃዎች ሁኔታ» ሰንጠረዥን እና የ `PROGRESS.md` የመጨረሻ ረድፍን አንብብ። ደረጃ ሲያልቅ §11 ን አዘምን።
+5. §5 ላይ ያሉት ውሳኔዎች (`D-R1`…`D-R6`) ባለቤቱ ካልመለሰ R1 ኮድ አይጀመርም።
+6. R1 ዳታ ይሰርዛል → **አንድ የውጭ review ዙር ግዴታ** (ገንዘብ/ደህንነት ደንብ)።
+
+---
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+ዛሬ ስልኩ የተቀበለውን **ማንኛውንም የክፍያ መልዕክት ለዘላለም ያስቀምጣል** — ምንም አይሰረዝም። ፖሊሲው (RDP-41/44) ግን «ነፃ ሱቅ 7 ቀን፣ Premium 14 ቀን፣ ከዚያ ይጠፋል» ይላል። ይህ ዕቅድ:
+
+- **R1** — ቀኑ ሲደርስ የድሮ ክፍያዎች ከስልኩ በራሳቸው ይጠፋሉ (በጀርባ፣ ስልኩን ሳያቀዘቅዝ)።
+- **R2** — የክፍያ መልዕክቶች ገጽ ላይ «ከ{n} ቀን በኋላ ይጠፋሉ» የሚል ቋሚ ማስጠንቀቂያ።
+- **R3** — Task 10 Step 3: የቀን ዝርዝሩ በ`created_at` (ስልኩ የተቀበለበት ሰዓት) በገጽ በገጽ (15 በ15) ይነበባል፤ ዝርዝሩና ጠቅላላው አንድ ይሆናሉ።
+- **R4** — የሰራተኛ ታሪክ ስልኩ ሲዘጋ አይጠፋም (`O87`)፣ ቀኑ በኢትዮጵያ ቀን ዝርዝር፣ ገንዘብ በ integer፣ ርዕሱ ትክክል (`O137`–`O140`)።
+
+## 2. ለምን አስፈለገ
+
+- ፖሊሲ: RDP-41/44 (የዕድሜ መሰረዣ ለሁሉም ሁኔታ)፣ RDP-45 (10,000 ረድፍ ገደብ — ማስጠንቀቂያ ብቻ)፣ RDP-45a/b (በጀርባ ብቻ፣ LIMIT)፣ RDP §8.6 (ቋሚ AM/EN ማስጠንቀቂያ)፣ PREMIUM_SPEC §10.3 (VACUUM፣ ከመነሻ 30 ሰከንድ በኋላ ወይም ወደ ጀርባ ሲሄድ)።
+- MASTER_GUIDE §5.5.1 Task 2 (መስመር ~547): retention የ Task 10 ቅድመ ሁኔታ ነው።
+- የባለቤቱ ውሳኔዎች (2026-11-24):
+  - Q1 = **«መ»** — መጀመሪያ የ7/14 ቀን መሰረዣ + ማስጠንቀቂያ። «7/14 ቀን» = ቀኑ ሲደርስ ክፍያው ከስልኩ ይጠፋል።
+  - Q2 = **`created_at`** — ዝርዝሩና ጠቅላላው በትክክል እንዲገጥሙ።
+  - Q3 = `o95-awash` እና `o95-boa-premium-bank` ተዋህደዋል፤ **አንድ branch**፣ ዕቅዱ branch ላይ።
+  - Q4 = 4ቱ የሰራተኛ-ታሪክ ግኝቶች **አብረው** ይሰራሉ።
+
+## 3. 📁 የሚነኩ ፋይሎች (ዕቅድ — አልተነኩም)
+
+### 🆕 አዲስ (በዚህ commit)
+- `.kiro/work/STEP4-TASK_RETENTION.md` — ይህ ሰነድ (Rule 15)።
+
+### ✏️ ተዘጋጅተው ባለቤቱ የሚጭናቸው (ሰነድ ብቻ — በዚህ commit አልገቡም)
+- `.kiro/work/SIDE_TASKS.md` — `O137`–`O140` (§10)።
+- `.kiro/PROGRESS.md` — አንድ ረድፍ (ዕቅዱ የት እንዳለ)።
+
+### 📋 በኋላ የሚነኩ (በደረጃ፣ በፈቃድ)
+| ደረጃ | ፋይል | ምን |
+|---|---|---|
+| R1 | `android/.../NativePaymentDatabase.kt` | የተገደበ (bounded) መሰረዣ፣ የ resurrection ጥበቃ በ `storeCapturedPayment`፣ ቆጠራ |
+| R1 | አዲስ `RetentionWorker.kt` ✅ | one-time unique WorkManager ስራ፣ 30 ሰከንድ መዘግየት + ንጹህ ህጎች (`RetentionPolicy`) + ትንሽ ማስታወሻ (`RetentionStore`) |
+| R1 | `MainActivity.kt` | አዲስ channel method `setRetentionDays(businessId, days)`፣ `onResume` ላይ ስራውን መመዝገብ |
+| R1 | ~~`EncryptedPrefsManager.kt`~~ **አልተነካም** (§14.3 ልዩነት 1) | የተረጋገጠ `retentionDays` በ `RetentionStore` (በ `RetentionWorker.kt` ውስጥ) ይቀመጣል |
+| R1 | Dart: entitlements service | ከአገልጋይ የተረጋገጠ ንባብ በኋላ `retentionDays` ወደ Kotlin መላክ |
+| R1 | `android/app/src/test/.../RetentionCutoffTest.kt` | pure-function JUnit (ተጽፎ፣ አይሄድም) |
+| R2 | የክፍያ መልዕክቶች ገጽ (Dart) + የትርጉም ፋይሎች | ቋሚ ማስጠንቀቂያ |
+| R3 | `NativePaymentDatabase.kt`፣ `MainActivity.kt`፣ `owner_local_ledger_service.dart`፣ የመልዕክቶች ገጽ | `getOwnerIncomingRange` + cursor |
+| R4 | `shared_transaction_service.dart`፣ `employee_history_page.dart`፣ `messages_day_picker.dart` (ዳግም መጠቀም ብቻ) | ቋሚ የሰራተኛ ታሪክ + `O137`–`O140` |
+
+---
+
+## 4. ደረጃዎቹ — አሁን → በኋላ
+
+### R1 — ከስልኩ መሰረዝ (Kotlin) 🔴 review ዙር ግዴታ
+
+**ዛሬ ኮዱ ውስጥ ያለው (main `c01c2e9`፣ ተነቦ የተረጋገጠ):**
+- `NativePaymentDatabase.kt` (DB v12፣ ሰንጠረዥ `payment_events`): retention DELETE የለም፣ VACUUM የለም፣ ገደብ (cap) የለም። ብቸኛው delete `deleteEvent(id)` ነው — ማንም አይጠራውም።
+- Indexes: `idx_created(created_at DESC)`፣ `idx_business`፣ `idx_auth`፣ `idx_sync`፣ `idx_match`፣ `idx_offer`።
+- **የመመለስ (resurrection) አደጋ:** `storeCapturedPayment` «dedup marker አለ ግን ረድፍ የለም» ሲያገኝ እንደ የድሮ ኮድ ቅሪት ቆጥሮ ረድፉን **እንደገና ያስገባል** (comment: "events are never deleted")። ከተሰረዘ በኋላ የድሮ SMS እንደገና ቢታይ (recovery / notification ዳግም ማሳየት) ክፍያው ይመለሳል።
+- Worker updates ሁሉ `WHERE id=? AND state=?` ናቸው → የተሰረዘ ረድፍ ላይ ዘግይቶ የሚመጣ callback 0 ረድፍ ይቀይራል፣ ረድፉን መፍጠር አይችልም። **ብቸኛው የመመለሻ መንገድ insert ነው።**
+- `created_at` = የስልኩ ሰዓት። recovered ረድፎች `created_at` = postTime።
+- `PROCESSING_LEASE_MS` 15 ደቂቃ፤ `OfferPublisher` `GIVE_UP_AFTER_MS` 24 ሰዓት → 7 ቀን ያለፈው ረድፍ ህያው ስራ አይደለም። ከ part C ወዲህ ሁሉም `local_only` ወይም `dead_letter` — ወደ `paymentEvents` ምንም አይጫንም።
+- **Kotlin entitlements አያውቅም** — `retentionDays` በ Dart ብቻ (`lib/models/entitlements.dart`: Free 7 / Premium 14፣ fail-closed ወደ Free)።
+- የታመነ ሰዓት ዘዴ አለ (`O104`): `PaymentMatchRunner.cachedServerOffsetMs(authUid)` ወይም AUTO_TIME በርቷል።
+- `PaymentMatchWorker`: one-time unique ስራዎች ብቻ (`paybirr_payment_match_now` / `_recheck`)፤ periodic work አይፈቀድም (CONSTRAINT 3)።
+
+| | አሁን | በኋላ |
+|---|---|---|
+| የድሮ ክፍያዎች | ለዘላለም ይቀመጣሉ | ከ cutoff በፊት የገቡት (`created_at` < cutoff) ይጠፋሉ — **ሁሉም ሁኔታ** (የተጋራ፣ ያልተጋራ፣ dead_letter…) RDP-44 |
+| Cutoff | — | የዛሬ − (`retentionDays` − 1) ቀን **የአካባቢ እኩለ ሌሊት** → ስልኩ በቀን ዝርዝሩ ላይ የሚታዩትን ቀናት በትክክል ያስቀምጣል (ነፃ: ዛሬ + 6 ቀን) |
+| የቀን ብዛት ምንጭ | — | Dart ከአገልጋይ የተረጋገጠ ንባብ በኋላ `retentionDays`ን ይልካል → Kotlin በሱቅ ያስቀምጣል (EncryptedPrefs)። **ያልታወቀ → ምንም አይሰረዝም** (D-R1) |
+| ሰዓት | — | የታመነ ሰዓት ብቻ (cached server offset ወይም AUTO_TIME)። ያልታመነ → ይዘለላል፣ ሌላ ጊዜ |
+| መቼ | — | one-time unique WorkManager `paybirr_retention`፣ `KEEP`፣ 30 ሰከንድ መዘግየት፣ መተግበሪያ ሲከፈት (`onResume`) ይመዘገባል፣ በ N ሰዓት (ሀሳብ 6) አንድ ጊዜ ብቻ። UI thread ላይ ወይም startup ላይ በፍጹም |
+| መጠን | — | በ batch: LIMIT 200 id × እስከ 10 batch በአንድ ሩጫ (2,000)፤ የቀረው በሚቀጥለው ሩጫ |
+| ከ matching ጋር | — | match ሩጫ ከያዘው lock ጋር አንድ ላይ አይሮጥም (lock የት እንዳለ ኮድ ሲጻፍ አረጋግጥ — `MatchKick`/`PaymentMatchRunner`)፤ `state = processing` ሆኖ lease ያልጨረሰ ረድፍ አይሰረዝም |
+| የመመለስ ጥበቃ | marker አለ + ረድፍ የለም → ይገባል | marker ይቀመጣል (`processed_transactions` አይሰረዝም)። marker ከ cutoff በፊት ከሆነ እና ረድፍ ከሌለ → `DUPLICATE` (አይገባም)። schema አይቀየርም |
+| VACUUM | የለም | ከ ≥1,000 ጠቅላላ መሰረዣ በኋላ አንድ ጊዜ፣ በጀርባ (PREMIUM_SPEC §10.3) |
+| 10,000 ገደብ | የለም | **ቆጠራ + ማስጠንቀቂያ log ብቻ** — ጊዜው ያልደረሰ ረድፍ አስቀድሞ አይሰረዝም (RDP-45) |
+| Logs | — | ቁጥሮች ብቻ: `RETENTION_DONE deleted=N remaining=M skipped=reason` — ስም፣ ገንዘብ፣ ማጣቀሻ የለም |
+| Tests | — | pure-function `cutoffMs(nowMs, days, zone)` JUnit: እኩለ ሌሊት፣ ጳጉሜ፣ timezone መቀየር (ተጽፎ፣ **አይሄድም**) |
+
+### R2 — ቋሚ ማስጠንቀቂያ (የክፍያ መልዕክቶች ገጽ)
+
+| | አሁን | በኋላ |
+|---|---|---|
+| ማስጠንቀቂያ | የለም | ገጹ ላይ ሁልጊዜ የሚታይ ትንሽ ሳጥን (RDP §8.6)። `{n}` = `Entitlements.retentionDays`። **D-R4 (ባለቤቱ 2026-11-24):** ጽሑፉ «የ{n} ቀን ክፍያዎች»፣ አጠገቡ «አሳድግ» — መነሻ (Home) ገጽ ላይ ባለው የ Premium ቀለም/ቁልፍ። Premium ሱቅ ላይ «አሳድግ» አይታይም (ሀሳብ — R2 ሲጀመር ይረጋገጥ) |
+| አማርኛ | — | «የ{n} ቀን ክፍያዎች» **[አሳድግ]** (ባለቤቱ D-R4)። ~~የቀድሞ ረቂቅ: «የክፍያ መልዕክቶች ከ{n} ቀን በኋላ ከዚህ ስልክ ይጠፋሉ…»~~ |
+| English (draft) | — | "{n} days of payments" **[Upgrade]** — ቃሉ R2 ሲጀመር ከባለቤቱ ጋር ይረጋገጥ |
+
+### R3 — Task 10 Step 3: በቀን + በገጽ ንባብ (`created_at`)
+
+| | አሁን | በኋላ |
+|---|---|---|
+| ዝርዝር | `getOwnerIncoming(limit)`: `created_at DESC`፣ 1..200፣ የቀን ክልል ወይም cursor የለም | አዲስ `getOwnerIncomingRange(fromMs, toMs, limit, cursorCreatedAt, cursorId)`፣ ገጽ = 15፣ `(created_at, id)` cursor |
+| ጠቅላላ | `getOwnerTotals(fromMs, toMs)` በ `created_at` | **አይቀየርም** — ዝርዝሩ አሁን በተመሳሳይ መሰረት ስለሚነበብ ይገጥማሉ |
+| Index | `idx_created` አለ | ያው — migration የለም |
+| የሚታየው ሰዓት | የባንክ ሰዓት | **አይቀየርም** (D-R3) — መቧደኑ ብቻ በ `created_at` |
+| ገደብ | — | ቀኖች ከ `retentionDays` ውጪ አይጠየቁም (Premium ቀናት 🔒 እንደ ዛሬው) |
+
+### R4 — የሰራተኛ ታሪክ (`O87` a + c፣ `O137`–`O140`)
+
+| | አሁን | በኋላ |
+|---|---|---|
+| ማስቀመጫ | `_transactions` RAM ብቻ — መተግበሪያው ሲዘጋ ወይም uid ሲቀየር ይጠፋል | SharedPreferences JSON በ `uid + businessId` ቁልፍ |
+| ገደብ | — | ከ cutoff (ያው የ R1 ቀመር) በፊት ያሉ ይሰረዛሉ፤ ብዛቱ ≤ `retentionDays × dailyPaymentLimit` (ከ Entitlements፣ በኮድ ቁጥር አይጻፍም) |
+| ገንዘብ (`O138`) | `fold<double>` + `t.amount` | integer minor units (Rule 5) |
+| የቀን ምርጫ (`O137`) | ዛሬ/ትናንት/ሳምንት/ወር/የፈረንጅ ቀን እስከ 1 ዓመት | `historyDayOptions(now, allowedDays, premiumDays)` — የኢትዮጵያ ቀን፣ Premium ቀናት 🔒 (እንደ ባለቤቱ ገጽ) |
+| የካርድ ርዕስ (`O139`) | ሁልጊዜ «የዛሬ ጠቅላላ ገቢ» | የተመረጠውን ቀን ይከተላል (ለምሳሌ «የትናንት ጠቅላላ ገቢ») |
+| የእንግሊዝኛ ስም (`O140`) | filter "Failed"፣ ካርድ "Expired" | አንድ ቃል። **አማርኛው ትክክል ነው** — አይቀየርም። enum ስሞቹ አይቀየሩም (refactor የለም) — comment ብቻ |
+| ስም (`O87` c) | server confirm ላይ senderName አይዘምንም | ይዘምናል |
+| ሲወጡ (sign-out) | ይጠፋል (RAM) | **D-R5 (ባለቤቱ 2026-11-24):** አይጠፋም። ያው ሰው በዚያው ስልክ ሲገባ ይታያል (እንደ ዛሬው የመግቢያ አሰራር)፤ በዚያ ስልክ **ሌላ** መለያ ከገባ የቀደመው ታሪክ ይጠፋል፤ ሌላ ስልክ ላይ አይታይም (በስልኩ ብቻ ስለሚቀመጥ) |
+
+### በኋላ — በዚህ branch አይደለም
+- **Firestore cleanup** (RDP-42 / §7.3 / `O86`): `offers`፣ `offerSecrets`፣ `offerReceipts` (ሙሉ የከፋይ ስም + ማጣቀሻ)፣ `offerHints`፣ `offerIndex`፣ `dailyCounters`፣ `paymentRequests` ለዘላለም ይቀመጣሉ። ይህ rules ለውጥ + የታመነ server timestamp ይፈልጋል → **የራሱ task፣ የራሱ review**።
+- Task 10 Step 4።
+
+---
+
+## 5. ❓ የባለቤቱ ውሳኔዎች (ከ R1 ኮድ በፊት)
+
+| ID | ጥያቄ | ምክሬ |
+|---|---|---|
+| **D-R1** | ስልኩ ሱቁ ነፃ ወይም Premium መሆኑን ከአገልጋይ ማረጋገጥ ካልቻለ? | **ምንም አትሰርዝ** — ቀጣዩ የተረጋገጠ ንባብ ድረስ ጠብቅ። (Premium ባለቤት offline ሆኖ በስህተት ወደ 7 ቀን ወርዶ ቀን 8–14 እንዳይጠፋ) |
+| **D-R2** | በዚህ ስልክ ላይ የሌላ መለያ (account) ረድፎች (`O19`) ካሉ? | የዚያ ሱቅ የተረጋገጠ ቀን ብዛት ከሌለ — **Premium ርዝመት (14)** ተጠቀም፣ ከዚያ በኋላ ሰርዝ (ለዘላለም እንዳይቀመጡ) |
+| **D-R3** | መቧደን በ `created_at`፣ ካርዱ ላይ የሚታየው ሰዓት የባንክ ሰዓት ሆኖ ይቀጥል? | አዎ — እኩለ ሌሊት አካባቢ ያለ ክፍያ ብቻ ሊለያይ ይችላል |
+| **D-R4** | የማስጠንቀቂያው ጽሑፍ (R2) ትክክል ነው? | ረቂቁን ይቀበሉ ወይም ያስተካክሉ |
+| **D-R5** | ሰራተኛ ሲወጣ (sign-out) ታሪኩ ይቀመጥ ወይስ ይጥፋ? | **ይጥፋ** — የከፋይ ስሞች ስላሉበት፣ ስልኩ የሌላ ሰው ሊሆን ይችላል |
+| **D-R6** ⚠️ | **የመጀመሪያው ሩጫ ከ7/14 ቀን በላይ የሆኑትን የድሮ የሙከራ ክፍያዎች ሁሉ ለዘላለም ይሰርዛል** (እስካሁን ምንም ተሰርዞ ስለማያውቅ)። ይስማማሉ? | የሙከራ ስልኩ ላይ የሚፈልጉት የድሮ ክፍያ ካለ አስቀድመው ፎቶ ያንሱ |
+
+### የባለቤቱ መልሶች (2026-11-24)
+
+| ID | መልስ |
+|---|---|
+| **D-R1** | ✅ ምክሩ ተቀብሏል — ካልተረጋገጠ **ምንም አይሰረዝም** |
+| **D-R2** | ✅ ምክሩ ተቀብሏል — የሌላ መለያ ረድፎች በ **Premium ርዝመት** ይሰረዛሉ |
+| **D-R3** | ✅ አዎ — መቧደን በ `created_at`፣ ካርዱ ላይ የባንክ ሰዓት። (የ `STEP5-TASK10.md` §3 «list grouped by `source_event_time`» ውሳኔን ይተካል — R3 ሲሰራ እዚያ ማስታወሻ ይጨመር) |
+| **D-R4** | ✏️ ተቀይሯል — «የ{n} ቀን ክፍያዎች» + አጠገቡ «አሳድግ» በ Home የ Premium ቀለም (§4 R2) |
+| **D-R5** | ✏️ ተቀይሯል — ሲወጣ አይጠፋም፤ ያው ሰው በዚያው ስልክ ሲገባ ይታያል፤ ሌላ መለያ/ሌላ ስልክ → አይታይም (§4 R4) |
+| **D-R6** | ✅ ተስማምተዋል — የመጀመሪያው ሩጫ የድሮ የሙከራ ክፍያዎችን ይሰርዛል |
+
+- «sign-out ካደረጉ በኋላ በዚያው ስልክ ሲገቡ OTP አይጠየቅም» — ባለቤቱ (2026-11-24): **ይህ ሆን ተብሎ የተሰራ ነው፣ ችግር አይደለም**፤ ለ D-R5 እንደ ምሳሌ ነው የቀረበው። **አልተመዘገበም።**
+- Awash (`o95-awash`): GitHub ላይ ተረጋግጧል — ከ `main` ጋር ሲነጻጸር 0 አዲስ commit፣ 20 ወደ ኋላ → ሙሉ በሙሉ `main` ውስጥ ገብቷል። የሚዋሃድ የለም።
+
+## 6. ⚠️ አደጋዎች
+
+- **የተሳሳተ/በእጅ የተቀየረ ሰዓት** → የታመነ ሰዓት ከሌለ አይሰረዝም።
+- **Premium ሲያልቅ** → ቀን 8–14 ይጠፋሉ (ፖሊሲው ይህ ነው፤ R2 ማስጠንቀቂያው ይነግራል)።
+- **Offline Premium ባለቤት** ወደ Free ቢወድቅ → D-R1 ይከላከላል።
+- **እኩለ ሌሊት፣ ጳጉሜ፣ timezone** → pure-function tests።
+- **10,000 ገደብ** → ማስጠንቀቂያ ብቻ፤ የእውነት ገደብ አያያዝ ሌላ ውሳኔ።
+- **የመመለስ (resurrection)** → marker ይቀመጣል + `DUPLICATE` ጥበቃ።
+
+## 7. 🚫 የማይቀየረው
+
+- የጠቅላላ ገቢ ስሌት (`getOwnerTotals`)፣ matching፣ የ SMS መያዝ (capture)፣ Firestore / rules፣ entitlements ሎጂክ፣ የመነሻ (Home) ገጽ።
+- **በአገልጋዩ (Firestore) ላይ ምንም አይሰረዝም።**
+- DB schema / version (v12) አይቀየርም።
+
+## 8. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
+
+| ✅ ተነቦ የተረጋገጠ (main `c01c2e9`) | 📋 ገና ያልተረጋገጠ |
+|---|---|
+| ምንም retention DELETE የለም | ~~match lock በትክክል የት እንዳለ~~ → ✅ `PaymentMatchRunner.withRunLock` (`runLock` Mutex) |
+| `storeCapturedPayment` የመመለስ መንገድ | ~~`processed_transactions` marker ላይ timestamp አምድ መኖሩ~~ → ✅ **አለ** (`timestamp INTEGER NOT NULL`፣ `NativePaymentDatabase.kt` `COL_DEDUP_TS`) |
+| updates ሁሉ `WHERE id=? AND state=?` | `CompletedTransaction.amount` አይነት (R4 ሲጻፍ) |
+| `retentionDays` በ Dart ብቻ | ምንም ኮድ አልተሰራም፣ አልተሞከረም |
+
+## 9. 💎 Premium እና 🔴 ደህንነት ማረጋገጫ
+
+- 7/14 በኮድ አይጻፍም — `Entitlements.retentionDays` ብቻ (RDP-43/48)።
+- Fail-closed: ያልታወቀ = አይሰረዝም (መሰረዝ የማይመለስ ስለሆነ ከ "Free" fail-closed ይለያል — D-R1)።
+- ክራሽ: worker ሁሉ `try/catch`፣ ስህተት = `success()` + log (እንደ `PaymentMatchWorker`)፤ UI thread ላይ ምንም የለም።
+- R1 → አንድ የውጭ review ዙር።
+
+## 10. 🐛 የተገኘ ግን ያልተነካ (የተመዘገበ)
+
+| ID | ከባድነት | ምን |
+|---|---|---|
+| `O137` | 🟡 | የሰራተኛ የቀን ምርጫ ከ `retentionDays` ጋር አልተያያዘም (የፈረንጅ ቀን፣ እስከ 1 ዓመት) |
+| `O138` | 🟠 | የሰራተኛ ጠቅላላ በ `double` ይደመራል (Rule 5) |
+| `O139` | 🟢 | የሰራተኛ ካርድ ርዕስ ሁልጊዜ «የዛሬ ጠቅላላ ገቢ» |
+| `O140` | 🟢 | እንግሊዝኛ "Failed"/"Expired" አይገጥሙም፤ enum ስሞች ግራ ያጋባሉ — **አማርኛው ትክክል ነው** |
+
+> 🤖 **ለሚቀጥለው AI:** እነዚህ 4 ረድፎች በ `SIDE_TASKS.md` ቅርጸት ተዘጋጅተዋል (`O138` → «🟠 Next» መጨረሻ፣ `O137` → «🟡 Low» መጨረሻ፣ `O139`/`O140` → «🟢 Minor» መጨረሻ)፣ እና አንድ `PROGRESS.md` ረድፍም ተዘጋጅቷል። ፋይሎቹ ትልቅ ስለሆኑ (~147 KB / ~159 KB) በዚህ commit አልገቡም — ባለቤቱ ራሱ ይጭናቸዋል። **`SIDE_TASKS.md` ላይ `O137` ከሌለ አስገባቸው**፤ ቀጣዩ ነፃ ID ከዚያ በኋላ `O141` ነው።
+
+**እርማት (ለባለቤቱ):** ቀደም ብዬ «የአማርኛ ስሞቹ ተገለባብጠዋል» ብዬ ነበር — ስህተት ነበር። አማርኛው ትክክል ነው፤ ግራ የሚያጋቡት የኮዱ ውስጥ ስሞች (`pending` → `expired`) እና የእንግሊዝኛው ቃላት ናቸው።
+
+## 11. 📊 የደረጃዎች ሁኔታ (ለሚቀጥለው AI — ደረጃ ሲያልቅ አዘምን)
+
+| ደረጃ | ሁኔታ | Commit | ማስታወሻ |
+|---|---|---|---|
+| ዕቅድ | ✅ ተጽፏል | (ከ R1 ጋር በአንድ commit) | ውሳኔዎች D-R1…D-R6 ተመልሰዋል (§5) |
+| R1 | 🔄 ኮድ ተጽፏል — 📋 አልተኮምፓይልም፣ አልተሞከረም | (ባለቤቱ patch ሲጭን) | **የውጭ review ዙር ገና** → ከዚያ የባለቤቱ tests + የስልክ ሙከራ (§14) |
+| R2 | ⏳ | — | |
+| R3 | ⏳ | — | |
+| R4 | ⏳ | — | |
+
+## 12. ➡️ ቀጣዩ ስራ
+
+ባለቤቱ D-R1…D-R6 ይመልሳል → R1 ዝርዝር (ችግሩ · ምን · አሁን→በኋላ · የማይቀየረው) በአማርኛ → ፈቃድ → ኮድ → review → የስልክ ሙከራ።
+
+**የስልክ ሙከራ (R1፣ ለባለቤቱ):** ሰዓቱን በእጅ አይቀይሩ (ያኔ ሰዓቱ «ያልታመነ» ይሆንና ምንም አይሰረዝም)። ስልኩ ላይ የድሮ (ከ7 ቀን በላይ) የሙከራ ክፍያዎች ስላሉ፣ አዲሱን ስሪት ጭነው ከከፈቱ ከ ~30 ሰከንድ በኋላ log ላይ `RETENTION_DONE deleted=N` ይታያል።
+
+## 13. 📚 ትምህርት (ለባለቤቱ)
+
+- **Cutoff** = «ከዚህ ሰዓት በፊት የገባ ይጠፋል» የሚል መስመር።
+- **Resurrection** = የተሰረዘ ነገር በስህተት ተመልሶ መምጣት — እዚህ የድሮ SMS ዳግም ቢታይ።
+- **Batch** = ስልኩ እንዳይቀዘቅዝ በትንሽ በትንሽ (200 በ200) መስራት።
+- **VACUUM** = ከተሰረዘ በኋላ ባዶውን ቦታ ለስልኩ መመለስ።
+
+---
+
+## 14. R1 — የተሰራው (2026-11-24፣ Claude / Langdock)
+
+### 14.1 በቀላል ቋንቋ
+
+የባለቤቱ ስልክ አሁን የድሮ የክፍያ መልዕክቶችን **በራሱ ይሰርዛል**፦ ነፃ ሱቅ ዛሬን + ያለፉትን 6 ቀናት፣ Premium ዛሬን + ያለፉትን 13 ቀናት ያስቀምጣል (ቁጥሮቹ ከ `Entitlements.retentionDays` ይመጣሉ — ኮዱ ውስጥ 7/14 የለም)። ስራው በጀርባ ነው፦ መተግበሪያው ከተከፈተ ከ30 ሰከንድ በኋላ፣ 200 በ200፣ በአንድ ሩጫ እስከ 2,000። የተሰረዘ ክፍያ ያው SMS ዳግም ቢታይ **ተመልሶ አይገባም**። ጥርጣሬ ካለ (የቀን ብዛቱ ከአገልጋይ አልተረጋገጠም፣ የስልኩ ሰዓት አይታመንም፣ ባለቤቱ አልገባም፣ ስህተት) **ምንም አይሰረዝም**።
+
+### 14.2 አሁን → በኋላ
+
+| | አሁን | በኋላ |
+|---|---|---|
+| የድሮ ክፍያዎች | ለዘላለም ይቀመጣሉ | `created_at` < cutoff የሆኑ ሁሉ ይጠፋሉ (ሁሉም ሁኔታ፣ RDP-44) |
+| Cutoff | — | የስልኩ ዛሬ − (`retentionDays` − 1) ቀን፣ የአካባቢ እኩለ ሌሊት = የቀን ዝርዝሩ የሚያሳያቸው ቀናት በትክክል |
+| የቀን ብዛት | Dart ብቻ ያውቃል | Dart ከ**አገልጋይ የተረጋገጠ** snapshot በኋላ ብቻ ይልካል (`setRetentionDays`)፤ Kotlin የሚቀበለው ለዚሁ ስልክ የባለቤት scope ብቻ ነው፤ ያልታወቀ → አይሰረዝም (D-R1) |
+| የሌላ መለያ ረድፎች | ለዘላለም | በረጅሙ ዕቅድ ርዝመት (`Entitlements.premium().retentionDays`) ይሰረዛሉ (D-R2) |
+| መቼ | — | `paybirr_retention` (one-time unique፣ `KEEP`፣ 30 ሰከንድ)፤ `onResume` እና የቀን ብዛቱ ሲደርስ ይመዘገባል፤ ሙሉ ሩጫ በ6 ሰዓት አንዴ፤ ያላለቀ ሩጫ በሚቀጥለው መክፈቻ ይቀጥላል |
+| ከ matching ጋር | — | በ `PaymentMatchRunner.withRunLock` ውስጥ ይሮጣል፤ lease ያልጨረሰ `processing` ረድፍ አይሰረዝም |
+| የመመለስ ጥበቃ | marker አለ + ረድፍ የለም → ይገባል | marker ወይም SMSው ከመጨረሻው cutoff በፊት ከሆነ → `DUPLICATE` (`STORE_SKIPPED reason=RETENTION_EXPIRED`)። markers አይሰረዙም፤ schema አልተቀየረም |
+| VACUUM | የለም | ከ ≥1,000 መሰረዣ በኋላ አንዴ፣ በጀርባ |
+| 10,000 ገደብ | የለም | ቆጠራ + `RETENTION_ROW_LIMIT_WARNING` ብቻ |
+| Logs | — | `RETENTION_DONE deleted=N remaining=M more=… failed=… vacuum=… skipped=reason` — ቁጥርና ቋሚ ቃላት ብቻ |
+
+### 14.3 ከዕቅዱ የተለዩ (ለባለቤቱና ለ reviewer)
+
+1. **`EncryptedPrefsManager.kt` አልተነካም።** ዕቅዱ የቀን ብዛቱን እዚያ አስቀምጥ ይል ነበር። ያ ፋይል የ G1 (መግቢያ/መውጫ) ደህንነት ፋይል ስለሆነ አልነካሁትም፤ ቁጥሮቹ በተለየ ትንሽ ማስቀመጫ (`RetentionStore`፣ `paybirr_retention`) ናቸው — ቁጥር ብቻ፣ የሱቅ መለያው በ hash።
+2. **ሰዓት፦** cutoff የሚሰላው **በስልኩ ሰዓት** ነው (ምክንያቱም `created_at` የስልኩ ሰዓት ነው)፤ ግን የሚሰረዘው የስልኩ ሰዓት ከአገልጋዩ ሰዓት ጋር በ10 ደቂቃ ውስጥ ሲስማማ፣ ወይም የአገልጋይ ንባብ ከሌለ «automatic time» ሲበራ ብቻ ነው። በእጅ የተሳሳተ ሰዓት (ለምሳሌ ዓመቱ በኢትዮጵያ አቆጣጠር የተሞላ ስልክ) → **ምንም አይሰረዝም**። (የአገልጋይ ሰዓትን በቀጥታ መጠቀም ሰዓቱ ወደ ኋላ በተሞላ ስልክ ላይ የዛሬ ክፍያዎችን ይሰርዝ ነበር።)
+3. **የመመለስ ጥበቃ** በአንድ የስልክ-አቀፍ «የመጨረሻ cutoff» (high-water) ነው፣ ከመጀመሪያው ረድፍ መሰረዝ **በፊት** ይቀመጣል (ካልተቀመጠ አይሰረዝም)። ከ marker ሰዓት በተጨማሪ የ SMSው ሰዓትም ይታያል (ዘግይቶ recover የተደረገ ረድፍ)።
+4. **D-R2፦** የሌላ መለያ ረድፎች ሁልጊዜ በረጅሙ ዕቅድ ርዝመት ይሰረዛሉ (የዚያ ሱቅ የራሱ ቁጥር ቢታወቅም) — ቀላል እና ከማንኛውም ዕቅድ ቀድሞ አይሰርዝም።
+5. **ማን ይልካል፦** Dart ከማንኛውም የተረጋገጠ snapshot በኋላ ይልካል፤ «ባለቤት ነው?» የሚለውን Kotlin ራሱ (`resolveOwnerScope`) ይወስናል — የሰራተኛ ስልክ ላይ ውድቅ ይሆናል።
+
+### 14.4 የታወቁ ገደቦች (አልተነኩም)
+
+- ማጣቀሻ (txn id) **የሌላቸው** ረድፎች (በአብዛኛው ያልተተነተኑ `dead_letter`) marker ስለሌላቸው ጥበቃው አይሸፍናቸውም፤ ከተሰረዙ በኋላ recovery ዳግም ቢያገኛቸው በድሮ ቀናቸው ይገባሉ እና በሚቀጥለው ሩጫ እንደገና ይጠፋሉ። ገቢ ተብለው አይቆጠሩም።
+- ስልኩ ሰዓቱ ተሳስቶ በነበረ ጊዜ የተያዙ ክፍያዎች `created_at`ቸው የተሳሳተ ስለሆነ ቀድመው ወይም ዘግይተው ሊጠፉ ይችላሉ (የቀን ዝርዝሩም በዚያው ቀን ነው የሚያሳያቸው)።
+- ነፃ ሱቅ Premium ገዝቶ ስልኩ ገና ከአገልጋይ ካላረጋገጠ (offline)፣ ስልኩ የመጨረሻውን የተረጋገጠ ቁጥር (ነፃ) ይጠቀማል።
+- VACUUM ከ matching ጋር በአንድ lock ውስጥ ነው፤ DB ከተያዘ ይወድቃል እና ሌላ ጊዜ ይሞከራል።
+- የ 10,000 ገደብ እውነተኛ አያያዝ (RDP-45) አልተሰራም — ማስጠንቀቂያ ብቻ።
+
+### 14.5 📁 የተነኩ ፋይሎች
+
+| | ፋይል | ምን |
+|---|---|---|
+| 🆕 | `android/app/src/main/kotlin/com/example/paybirr/RetentionWorker.kt` | `RetentionPolicy` (ንጹህ ህጎች) · `RetentionStore` · `RetentionRunner` · `RetentionWorker` |
+| 🆕 | `android/app/src/test/kotlin/com/example/paybirr/RetentionCutoffTest.kt` | 9 JUnit tests: እኩለ ሌሊት፣ ጳጉሜ/ወር/ዓመት፣ timezone፣ DST፣ የማይጠቅም ግቤት፣ 6 ሰዓት፣ የታመነ ሰዓት፣ የመመለስ ጥበቃ |
+| ✏️ | `android/app/src/main/kotlin/com/example/paybirr/NativePaymentDatabase.kt` | `deleteExpiredBatch` · `countPaymentRows` · `vacuum` · `removedByRetention` + በ `storeCapturedPayment` አንድ `else if` |
+| ✏️ | `android/app/src/main/kotlin/com/example/paybirr/MainActivity.kt` | channel method `setRetentionDays` · `onResume` ላይ `RetentionWorker.schedule` |
+| ✏️ | `lib/services/entitlements_service.dart` | ከተረጋገጠ snapshot በኋላ `_sendRetentionDays` |
+| 🆕 | `.kiro/work/STEP4-TASK_RETENTION.md` | ይህ ሰነድ (branch ላይ ለመጀመሪያ ጊዜ) |
+
+**አልተነኩም:** `firestore.rules`፣ Firestore ዳታ፣ DB schema/version (v12)፣ `getOwnerTotals`፣ matching፣ SMS መያዝ (ከአንዱ `else if` በስተቀር)፣ `EncryptedPrefsManager.kt`፣ Home ገጽ፣ የክፍያ መልዕክቶች ገጽ፣ የሰራተኛ ገጾች።
+
+### 14.6 ✅ / 📋 / 🧪
+
+| | |
+|---|---|
+| ✅ የተረጋገጠ | ነባር ፋይሎቹ ከ branch ጋር byte-ለ-byte አንድ መሆናቸው (git blob SHA) · ለውጦቹ በፕሮግራም ተደርገዋል (እያንዳንዱ መልሕቅ በትክክል አንዴ) · `git diff --check` · `git apply --check` በንጹህ base ላይ · የ DELETE ትዕዛዙ በእውነተኛ SQLite ላይ በ10 ረድፍ ተሞክሯል (የቆየ ይጠፋል፣ ጠርዝ/አዲስ/ህያው-lease ይቀራል፣ `idx_created` ይጠቀማል) · የ test የሚጠበቁ ቀኖች በተለየ ስሌት (Python) |
+| 📋 የተጻፈ ብቻ | Kotlin **አልተኮምፓይልም** · `RetentionCutoffTest` (9) አልሄደም · `dart format`/`flutter analyze`/`flutter test` አልሄዱም (AGENTS rule 14) · ስልክ ላይ አልተሞከረም · **የውጭ review ዙር ገና** |
+| 🧪 የባለቤቱ ሙከራ | ① tests: Kotlin unit tests → `flutter analyze` → `flutter test` ② የባለቤት APK ጭነው ይክፈቱ (internet በርቶ፣ ሰዓቱን በእጅ **ሳይቀይሩ**) ③ ከ ~30–40 ሰከንድ በኋላ log ላይ `RETENTION_DAYS_SAVED committed=true` ከዚያ `RETENTION_DONE deleted=N …` ④ የክፍያ መልዕክቶች ገጽ: ከ7 (ነፃ) / 14 (Premium) ቀን በላይ የሆኑ አይታዩም፣ የዛሬ ጠቅላላ አልተቀየረም ⑤ መተግበሪያውን ዘግተው ወዲያው ይክፈቱ → `skipped=NOT_DUE` ⑥ ሰዓቱን በእጅ ወደ ኋላ ቀይረው ይክፈቱ → `skipped=CLOCK_UNTRUSTED` ወይም `NOT_DUE`፣ ምንም አይጠፋም ⑦ የሰራተኛ ስልክ: `RETENTION_DAYS_REJECTED reason=SCOPE`፣ ምንም አይቀየርም |
+
+### 14.7 📋 ለውጭ review የሚቀዱ ፋይሎች
+
+1. `android/app/src/main/kotlin/com/example/paybirr/RetentionWorker.kt`
+2. `android/app/src/main/kotlin/com/example/paybirr/NativePaymentDatabase.kt` (`storeCapturedPayment`፣ `removedByRetention`፣ `deleteExpiredBatch`)
+3. `android/app/src/main/kotlin/com/example/paybirr/MainActivity.kt` (`setRetentionDays`፣ `onResume`)
+4. `lib/services/entitlements_service.dart` (`_sendRetentionDays`)
+5. `android/app/src/test/kotlin/com/example/paybirr/RetentionCutoffTest.kt`
+6. ይህ ሰነድ
+
+**ለ reviewer ጥያቄዎች:** (ሀ) የተሰረዘ ክፍያ ተመልሶ የሚገባበት መንገድ ቀርቷል? (ለ) ገና ያልደረሰ ክፍያ የሚሰረዝበት መንገድ አለ (ሰዓት፣ timezone፣ የቀን ብዛት)? (ሐ) ከ matching/publish ጋር ውድድር (race)? (መ) UI thread ላይ ከባድ ስራ አለ?
+
+### 14.8 `PROGRESS.md` ረድፍ (ተዘጋጅቷል — **ገና አልገባም**)
+
+`PROGRESS.md` ~155 KB ስለሆነ በዚህ patch አልተነካም (የመጨረሻ ረድፉ ከ branch ጋር አንድ መሆኑ አልተረጋገጠም)። ቀጣዩ AI ወይም ባለቤቱ ይህን አንድ ረድፍ መጨረሻ ላይ ይጨምር፦
+
+```
+| 2026-11-24 | Step 4 / retention R1 (owner «አዎ፣ ጀምር» + D-R1…D-R6; branch `retention-7-14`; base `main` `c01c2e9`; no rules / schema change) | Owner phone deletes payment rows older than `Entitlements.retentionDays` (all states, RDP-44): one-time unique background work 30 s after app open, 200 × ≤10 per run, under the match lock; days handed over by Dart only from a server snapshot (unknown → no delete, D-R1); other accounts' rows at the longest plan length (D-R2); phone clock must be trusted; deleted payment never stored again (dedup marker kept + high-water cut-off); VACUUM after ≥1,000; 10,000 = warning only. Plan + owner answers D-R1…D-R6 in the work doc. `O137`–`O140` still to be added to SIDE_TASKS. → [STEP4-TASK_RETENTION §14](work/STEP4-TASK_RETENTION.md) | file identity by git blob SHA · scripted edits · `git diff --check` · `git apply --check` on a clean base · DELETE statement run on real SQLite (10 rows) · test dates recomputed in Python | Kotlin not compiled; `RetentionCutoffTest` (9), `flutter analyze`/`test`, phone: not run; external review round NOT done | Owner: apply patch on `retention-7-14` → external review of R1 → Kotlin tests → analyze/test → owner APK → phone steps §14.6. Then R2 (owner approval) |
+```
+
+### 14.9 ➡️ ቀጣዩ
+
+R1 የውጭ review → ግኝቶች ካሉ እዚሁ branch ላይ ይስተካከላሉ → የባለቤቱ tests + የስልክ ሙከራ → ከዚያ ብቻ **R2** (ማስጠንቀቂያ፣ D-R4) በባለቤቱ ፈቃድ። ቀጣዩ AI: `SIDE_TASKS.md` ላይ `O137`–`O140` ከሌሉ ከ §10 አስገባ፤ ቀጣዩ ነፃ ID `O141` ነው።

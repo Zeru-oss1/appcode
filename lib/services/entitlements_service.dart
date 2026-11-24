@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
 import 'plan_hint.dart';
@@ -188,6 +189,40 @@ class EntitlementsService with WidgetsBindingObserver {
     }
     if (_persistHints) {
       unawaited(PlanHintStore.save(next, forOwner: _rememberForOwner));
+    }
+  }
+
+  // ─── Retention R1: history length for the native cleanup ───────────────
+  // The owner's phone deletes old payments in Kotlin, which does not know the
+  // plan. The length is handed over ONLY from a server snapshot (owner D-R1) —
+  // never from the synthetic Free of init() / stop() / _failClosed() — so an
+  // offline phone keeps the last confirmed value. Kotlin accepts it only for
+  // this phone's own owner scope; an employee's phone is refused there.
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'com.example.paybirr/notification_listener',
+  );
+
+  void _sendRetentionDays(String businessId) {
+    if (!_persistHints) return; // tests: no platform channel
+    try {
+      unawaited(
+        _nativeChannel
+            .invokeMethod<bool>('setRetentionDays', <String, dynamic>{
+              'businessId': businessId,
+              'days': _current.retentionDays,
+              'longestDays': Entitlements.premium().retentionDays,
+            })
+            .then<void>((_) {})
+            .catchError((Object e) {
+              debugPrint(
+                '[EntitlementsService] retention days not sent: ${e.runtimeType}',
+              );
+            }),
+      );
+    } catch (e) {
+      debugPrint(
+        '[EntitlementsService] retention days failed: ${e.runtimeType}',
+      );
     }
   }
 
@@ -393,6 +428,7 @@ class EntitlementsService with WidgetsBindingObserver {
             _resolveReadiness(data != null);
             if (data != null) {
               _rememberConfirmed(trimmed);
+              _sendRetentionDays(trimmed);
             } else if (_rememberForOwner) {
               _clearOwnerHint();
             } else {

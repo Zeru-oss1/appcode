@@ -1,0 +1,132 @@
+package com.example.paybirr
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.TimeZone
+
+/**
+ * Retention R1: the pure rules behind the age cleanup. Plain JVM, no Android.
+ * The day counts used here are test inputs only — the app reads them from Entitlements.
+ */
+class RetentionCutoffTest {
+    private val addis = TimeZone.getTimeZone("Africa/Addis_Ababa")
+    private val berlin = TimeZone.getTimeZone("Europe/Berlin")
+    private val hour = 60L * 60L * 1000L
+    private val day = 24L * hour
+
+    private fun at(zone: TimeZone, y: Int, month: Int, d: Int, h: Int = 0, min: Int = 0): Long {
+        val cal = GregorianCalendar(zone)
+        cal.clear()
+        cal.set(y, month, d, h, min, 0)
+        return cal.timeInMillis
+    }
+
+    @Test fun keepsTodayAndTheDaysBeforeIt() {
+        val now = at(addis, 2026, Calendar.NOVEMBER, 24, 15, 30)
+        // 7 days shown = 24, 23, 22, 21, 20, 19, 18 → everything before the 18th goes.
+        assertEquals(at(addis, 2026, Calendar.NOVEMBER, 18), RetentionPolicy.cutoffMs(now, 7, addis))
+        assertEquals(at(addis, 2026, Calendar.NOVEMBER, 11), RetentionPolicy.cutoffMs(now, 14, addis))
+        // 1 day = today only.
+        assertEquals(at(addis, 2026, Calendar.NOVEMBER, 24), RetentionPolicy.cutoffMs(now, 1, addis))
+    }
+
+    @Test fun sameCutoffAllDayAndOneDayLaterAfterMidnight() {
+        val justAfterMidnight = at(addis, 2026, Calendar.NOVEMBER, 24, 0, 0)
+        val justBeforeMidnight = at(addis, 2026, Calendar.NOVEMBER, 24, 23, 59)
+        val nextDay = at(addis, 2026, Calendar.NOVEMBER, 25, 0, 0)
+        val expected = at(addis, 2026, Calendar.NOVEMBER, 18)
+        assertEquals(expected, RetentionPolicy.cutoffMs(justAfterMidnight, 7, addis))
+        assertEquals(expected, RetentionPolicy.cutoffMs(justBeforeMidnight, 7, addis))
+        assertEquals(expected + day, RetentionPolicy.cutoffMs(nextDay, 7, addis))
+    }
+
+    @Test fun crossesMonthYearAndPagumeBoundaries() {
+        // Ethiopian new year (Meskerem 1) falls on 11 September 2026; the days before are Pagume.
+        assertEquals(
+            at(addis, 2026, Calendar.SEPTEMBER, 5),
+            RetentionPolicy.cutoffMs(at(addis, 2026, Calendar.SEPTEMBER, 11, 9, 0), 7, addis),
+        )
+        assertEquals(
+            at(addis, 2026, Calendar.AUGUST, 29),
+            RetentionPolicy.cutoffMs(at(addis, 2026, Calendar.SEPTEMBER, 11, 9, 0), 14, addis),
+        )
+        assertEquals(
+            at(addis, 2026, Calendar.DECEMBER, 27),
+            RetentionPolicy.cutoffMs(at(addis, 2027, Calendar.JANUARY, 2, 12, 0), 7, addis),
+        )
+        // Leap day.
+        assertEquals(
+            at(addis, 2028, Calendar.FEBRUARY, 26),
+            RetentionPolicy.cutoffMs(at(addis, 2028, Calendar.MARCH, 3, 12, 0), 7, addis),
+        )
+    }
+
+    @Test fun cutoffIsLocalMidnightOfThePhonesTimezone() {
+        // One instant, two timezones: 24 Nov 01:00 in Addis is still 23 Nov 23:00 in Berlin.
+        val now = at(addis, 2026, Calendar.NOVEMBER, 24, 1, 0)
+        assertEquals(at(addis, 2026, Calendar.NOVEMBER, 18), RetentionPolicy.cutoffMs(now, 7, addis))
+        assertEquals(at(berlin, 2026, Calendar.NOVEMBER, 17), RetentionPolicy.cutoffMs(now, 7, berlin))
+    }
+
+    @Test fun daylightSavingStillLandsOnMidnight() {
+        // Berlin moved its clocks forward on 29 March 2026: that day has 23 hours.
+        val now = at(berlin, 2026, Calendar.MARCH, 31, 10, 0)
+        assertEquals(at(berlin, 2026, Calendar.MARCH, 25), RetentionPolicy.cutoffMs(now, 7, berlin))
+    }
+
+    @Test fun unusableInputsGiveNoCutoff() {
+        val now = at(addis, 2026, Calendar.NOVEMBER, 24, 12, 0)
+        assertNull(RetentionPolicy.cutoffMs(now, 0, addis))
+        assertNull(RetentionPolicy.cutoffMs(now, -3, addis))
+        assertNull(RetentionPolicy.cutoffMs(now, RetentionPolicy.MAX_DAYS + 1, addis))
+        assertNull(RetentionPolicy.cutoffMs(0L, 7, addis))
+        assertNull(RetentionPolicy.validDays(null))
+        assertNull(RetentionPolicy.validDays(0))
+        assertEquals(7, RetentionPolicy.validDays(7))
+        assertEquals(RetentionPolicy.MAX_DAYS, RetentionPolicy.validDays(RetentionPolicy.MAX_DAYS))
+    }
+
+    @Test fun fullRunAtMostOncePerInterval() {
+        val now = at(addis, 2026, Calendar.NOVEMBER, 24, 12, 0)
+        val six = 6L * hour
+        assertTrue(RetentionPolicy.isDue(now, 0L, six)) // never ran
+        assertFalse(RetentionPolicy.isDue(now, now - hour, six))
+        assertTrue(RetentionPolicy.isDue(now, now - six, six))
+        // Phone clock moved back since the last run: never blocked for good.
+        assertTrue(RetentionPolicy.isDue(now, now + day, six))
+    }
+
+    @Test fun onlyATrustedPhoneClockMayDelete() {
+        val tenMin = 10L * 60L * 1000L
+        // Server reading cached: the phone clock must agree with it.
+        assertTrue(RetentionPolicy.phoneClockTrusted(0L, false, tenMin))
+        assertTrue(RetentionPolicy.phoneClockTrusted(-tenMin, false, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(tenMin + 1, true, tenMin))
+        // A phone set years back (or forward) by hand deletes nothing, even with automatic time on.
+        assertFalse(RetentionPolicy.phoneClockTrusted(8L * 365L * day, true, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(-3L * day, true, tenMin))
+        // No server reading: only the network-set clock counts.
+        assertTrue(RetentionPolicy.phoneClockTrusted(null, true, tenMin))
+        assertFalse(RetentionPolicy.phoneClockTrusted(null, false, tenMin))
+    }
+
+    @Test fun deletedPaymentIsNotStoredAgain() {
+        val cutoff = at(addis, 2026, Calendar.NOVEMBER, 18)
+        // No cleanup ever ran: the old repair path stays exactly as it was.
+        assertFalse(RetentionPolicy.expiredAtCapture(cutoff - day, cutoff - day, 0L))
+        // Marker older than the cut-off, row gone → it was deleted by age: never stored again.
+        assertTrue(RetentionPolicy.expiredAtCapture(cutoff - 1, cutoff + hour, cutoff))
+        // Recovered late: the marker is younger than the cut-off but the SMS itself is older.
+        assertTrue(RetentionPolicy.expiredAtCapture(cutoff + hour, cutoff - hour, cutoff))
+        // Both inside the kept days: a stale marker is still repaired (payment stored).
+        assertFalse(RetentionPolicy.expiredAtCapture(cutoff, cutoff, cutoff))
+        assertFalse(RetentionPolicy.expiredAtCapture(cutoff + hour, cutoff + hour, cutoff))
+        assertFalse(RetentionPolicy.expiredAtCapture(null, cutoff + hour, cutoff))
+        assertFalse(RetentionPolicy.expiredAtCapture(null, 0L, cutoff))
+    }
+}

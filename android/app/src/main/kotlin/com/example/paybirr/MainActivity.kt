@@ -282,6 +282,30 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                // Retention R1 (owner D-R1, 2026-11-24): the plan's history length. Dart sends it
+                // only after a server-confirmed read; Kotlin never guesses it. Accepted only for
+                // this phone's own owner scope (resolved natively), so an employee's phone or a
+                // foreign shop id changes nothing. Then the background cleanup is queued.
+                "setRetentionDays" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val businessId = call.argument<String>("businessId")
+                        val days = call.argument<Number>("days")?.toInt()
+                        val longestDays = call.argument<Number>("longestDays")?.toInt()
+                        if (scope == null || businessId.isNullOrBlank() || businessId != scope.first) {
+                            Log.i(TAG, "RETENTION_DAYS_REJECTED reason=SCOPE")
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val saved = RetentionStore.saveConfirmedDays(applicationContext, businessId, days, longestDays)
+                        if (saved) RetentionWorker.schedule(applicationContext)
+                        result.success(saved)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "RETENTION_DAYS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+
                 // Explicitly persist business_id from Flutter Auth session
                 // ✅ SINGLE SOURCE OF TRUTH: This is the ONLY method that should save businessId
                 // Then schedules matching for this owner (part C: no paymentEvents upload)
@@ -514,6 +538,14 @@ class MainActivity : FlutterActivity() {
             OfferStatusWatch.onResume(applicationContext)
         } catch (e: Exception) {
             Log.w(TAG, "OFFER_WATCH_RESUME_FAILED error=${e.javaClass.simpleName}")
+        }
+        // Retention R1: old payments are deleted by one-time background work that starts 30 s
+        // from now at the earliest and does a full pass at most once per interval. Nothing is
+        // read or deleted here on the UI thread.
+        try {
+            RetentionWorker.schedule(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "RETENTION_SCHEDULE_FAILED error=${e.javaClass.simpleName}")
         }
     }
 
