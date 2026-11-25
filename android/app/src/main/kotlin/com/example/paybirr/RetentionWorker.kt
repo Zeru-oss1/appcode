@@ -27,6 +27,9 @@ import java.util.concurrent.TimeUnit
  * - D-R1: the history length is only what the server confirmed (handed over by Dart). Not
  *   known → nothing of this shop is deleted.
  * - D-R2: rows of another account on this phone are deleted at the LONGEST plan length.
+ * - O143: 0-hour grace period — once the SERVER-VERIFIED clock passes `premiumExpiresAtMs`,
+ *   retention automatically steps down from Premium to Free without waiting for a manual
+ *   `subscriptionTier: "free"` edit in Firestore. The phone clock alone never triggers pruning.
  * - Deleting is irreversible, so every doubt (no sign-in, no shop, phone clock not trusted,
  *   guard not saved, any error) ends the run without deleting.
  *
@@ -42,6 +45,56 @@ internal object RetentionPolicy {
     const val MAX_DAYS = 366
 
     fun validDays(days: Int?): Int? = if (days != null && days in MIN_DAYS..MAX_DAYS) days else null
+
+    /**
+     * O143: Effective retention length evaluated strictly against a SERVER-VERIFIED timestamp.
+     * - Free plan (`isPremium == false`): keeps [days].
+     * - Premium without expiry (`premiumExpiresAtMs == null`): keeps [days].
+     * - Premium with expiry (`premiumExpiresAtMs > 0`): keeps [days] while
+     *   `serverNowMs < premiumExpiresAtMs`, and immediately steps down to [freeDays] once
+     *   `serverNowMs >= premiumExpiresAtMs` (0-hour grace period).
+     * Fail-closed: invalid inputs return null so nothing is deleted on doubt.
+     */
+    fun effectiveDays(
+        days: Int?,
+        freeDays: Int?,
+        isPremium: Boolean,
+        premiumExpiresAtMs: Long?,
+        serverNowMs: Long,
+    ): Int? {
+        val valid = validDays(days) ?: return null
+        if (!isPremium) return valid
+        if (premiumExpiresAtMs == null) return valid
+        if (premiumExpiresAtMs <= 0L || serverNowMs <= 0L) return null
+        if (serverNowMs < premiumExpiresAtMs) return valid
+        val validFree = validDays(freeDays) ?: return null
+        return if (validFree <= valid) validFree else valid
+    }
+
+    /**
+     * O143: True when the stored Premium plan's expiry has passed on [nowMs] and the last
+     * completed cleanup still ran with a longer retention length than [freeDays], or when an
+     * explicit plan downgrade shrank [storedDays] below [lastAppliedDays].
+     * This only allows the runner to proceed to the server-clock check; it NEVER deletes
+     * without server-clock verification.
+     */
+    fun isStepDownPending(
+        nowMs: Long,
+        storedDays: Int?,
+        freeDays: Int?,
+        isPremium: Boolean,
+        premiumExpiresAtMs: Long?,
+        lastAppliedDays: Int?,
+    ): Boolean {
+        val applied = validDays(lastAppliedDays) ?: return false
+        val validStored = validDays(storedDays) ?: return false
+        if (!isPremium) {
+            return validStored < applied
+        }
+        if (premiumExpiresAtMs == null || premiumExpiresAtMs <= 0L || nowMs <= 0L) return false
+        val validFree = validDays(freeDays) ?: return false
+        return nowMs >= premiumExpiresAtMs && validFree < applied
+    }
 
     /**
      * Rows captured before the returned moment are expired. It is the local midnight that
@@ -102,6 +155,10 @@ internal object RetentionStore {
     private const val TAG = "PaybirrRetention"
     private const val PREFS = "paybirr_retention"
     private const val KEY_DAYS_PREFIX = "days_"
+    private const val KEY_IS_PREMIUM_PREFIX = "is_premium_"
+    private const val KEY_EXPIRES_AT_PREFIX = "expires_at_"
+    private const val KEY_APPLIED_DAYS_PREFIX = "applied_days_"
+    private const val KEY_FREE_DAYS = "free_days"
     private const val KEY_LONGEST_DAYS = "longest_days"
     private const val KEY_HIGH_WATER = "high_water_cutoff_ms"
     private const val KEY_LAST_RUN = "last_run_ms"
@@ -110,20 +167,68 @@ internal object RetentionStore {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun daysKey(businessId: String): String {
+    private fun shopHash(businessId: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(businessId.toByteArray(Charsets.UTF_8))
-        return KEY_DAYS_PREFIX + digest.joinToString("") { "%02x".format(it) }.take(32)
+        return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
 
-    /** Server-confirmed history length of [businessId] (+ the longest plan length). */
-    fun saveConfirmedDays(context: Context, businessId: String, days: Int?, longestDays: Int?): Boolean {
+    private fun daysKey(businessId: String): String = KEY_DAYS_PREFIX + shopHash(businessId)
+    private fun isPremiumKey(businessId: String): String = KEY_IS_PREMIUM_PREFIX + shopHash(businessId)
+    private fun expiresAtKey(businessId: String): String = KEY_EXPIRES_AT_PREFIX + shopHash(businessId)
+    private fun appliedDaysKey(businessId: String): String = KEY_APPLIED_DAYS_PREFIX + shopHash(businessId)
+
+    /** Backward-compatible entry point (saves days without expiry metadata). */
+    fun saveConfirmedDays(context: Context, businessId: String, days: Int?, longestDays: Int?): Boolean =
+        saveConfirmedPlan(
+            context = context,
+            businessId = businessId,
+            days = days,
+            freeDays = null,
+            longestDays = longestDays,
+            isPremium = null,
+            premiumExpiresAtMs = null,
+        )
+
+    /**
+     * O143: Saves the server-confirmed retention plan for [businessId].
+     * All plan day counts arrive from Dart (`Entitlements`); Kotlin never hardcodes them.
+     * Updating [premiumExpiresAtMs] (e.g. manual extension in Console) overwrites the stored
+     * timestamp immediately.
+     */
+    fun saveConfirmedPlan(
+        context: Context,
+        businessId: String,
+        days: Int?,
+        freeDays: Int?,
+        longestDays: Int?,
+        isPremium: Boolean?,
+        premiumExpiresAtMs: Long?,
+    ): Boolean {
         return try {
             val valid = RetentionPolicy.validDays(days)
             if (businessId.isBlank() || valid == null) {
                 Log.w(TAG, "RETENTION_DAYS_REJECTED reason=INVALID")
                 return false
             }
+            val validFree = RetentionPolicy.validDays(freeDays)
+            if (isPremium == true && premiumExpiresAtMs != null) {
+                if (premiumExpiresAtMs <= 0L || validFree == null || validFree > valid) {
+                    Log.w(TAG, "RETENTION_DAYS_REJECTED reason=INVALID_PLAN")
+                    return false
+                }
+            }
             val editor = prefs(context).edit().putInt(daysKey(businessId), valid)
+            if (validFree != null) {
+                editor.putInt(KEY_FREE_DAYS, validFree)
+            }
+            if (isPremium != null) {
+                editor.putBoolean(isPremiumKey(businessId), isPremium)
+                if (isPremium && premiumExpiresAtMs != null) {
+                    editor.putLong(expiresAtKey(businessId), premiumExpiresAtMs)
+                } else {
+                    editor.remove(expiresAtKey(businessId))
+                }
+            }
             val longest = RetentionPolicy.validDays(longestDays)
             if (longest != null && longest >= valid) editor.putInt(KEY_LONGEST_DAYS, longest)
             val committed = editor.commit()
@@ -140,6 +245,79 @@ internal object RetentionStore {
     } catch (e: Exception) {
         Log.w(TAG, "RETENTION_DAYS_READ_FAILED error=${e.javaClass.simpleName}")
         null
+    }
+
+    /**
+     * O143: Effective retention days for [businessId] at a SERVER-VERIFIED timestamp [serverNowMs].
+     * Falls back cleanly to legacy `days_<hash>` when an older install has not yet received
+     * plan expiry metadata from Dart.
+     */
+    fun effectiveConfirmedDays(context: Context, businessId: String, serverNowMs: Long): Int? = try {
+        if (businessId.isBlank()) {
+            null
+        } else {
+            val p = prefs(context)
+            val storedDays = RetentionPolicy.validDays(p.getInt(daysKey(businessId), 0))
+            if (storedDays == null) {
+                null
+            } else if (!p.contains(isPremiumKey(businessId))) {
+                storedDays
+            } else {
+                val isPremium = p.getBoolean(isPremiumKey(businessId), false)
+                val expKey = expiresAtKey(businessId)
+                val expiresAtMs = if (p.contains(expKey)) p.getLong(expKey, 0L) else null
+                val freeDays = RetentionPolicy.validDays(p.getInt(KEY_FREE_DAYS, 0))
+                RetentionPolicy.effectiveDays(
+                    days = storedDays,
+                    freeDays = freeDays,
+                    isPremium = isPremium,
+                    premiumExpiresAtMs = expiresAtMs,
+                    serverNowMs = serverNowMs,
+                )
+            }
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "RETENTION_DAYS_READ_FAILED error=${e.javaClass.simpleName}")
+        null
+    }
+
+    fun isStepDownPending(context: Context, businessId: String, nowMs: Long): Boolean = try {
+        if (businessId.isBlank()) {
+            false
+        } else {
+            val p = prefs(context)
+            val storedDays = RetentionPolicy.validDays(p.getInt(daysKey(businessId), 0))
+            val appliedDays = RetentionPolicy.validDays(p.getInt(appliedDaysKey(businessId), 0))
+            if (storedDays == null || appliedDays == null) {
+                false
+            } else {
+                val isPremium = p.contains(isPremiumKey(businessId)) &&
+                    p.getBoolean(isPremiumKey(businessId), false)
+                val expKey = expiresAtKey(businessId)
+                val expiresAtMs = if (p.contains(expKey)) p.getLong(expKey, 0L) else null
+                val freeDays = RetentionPolicy.validDays(p.getInt(KEY_FREE_DAYS, 0))
+                RetentionPolicy.isStepDownPending(
+                    nowMs = nowMs,
+                    storedDays = storedDays,
+                    freeDays = freeDays,
+                    isPremium = isPremium,
+                    premiumExpiresAtMs = expiresAtMs,
+                    lastAppliedDays = appliedDays,
+                )
+            }
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    fun setLastAppliedDays(context: Context, businessId: String, days: Int) {
+        try {
+            val valid = RetentionPolicy.validDays(days) ?: return
+            if (businessId.isBlank()) return
+            prefs(context).edit().putInt(appliedDaysKey(businessId), valid).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "RETENTION_STATE_SAVE_FAILED error=${e.javaClass.simpleName}")
+        }
     }
 
     fun longestDays(context: Context): Int? = try {
@@ -206,26 +384,31 @@ internal object RetentionRunner {
     private const val ROW_WARN_LIMIT = 10_000L // RDP-45: warning only, never an early delete
 
     suspend fun runOnce(context: Context, isStopped: () -> Boolean) {
-        val dueCheckNow = System.currentTimeMillis()
-        if (!RetentionPolicy.isDue(dueCheckNow, RetentionStore.lastRunMs(context), RUN_INTERVAL_MS)) {
-            return skipped("NOT_DUE")
-        }
         // Same scope rule as matching (G1 / O12): only the signed-in owner's own phone.
         val uid = FirebaseAuth.getInstance().currentUser?.uid
         if (uid.isNullOrBlank()) return skipped("NO_AUTH")
         val businessId = EncryptedPrefsManager.getScopedBusinessId(context, uid)
         if (businessId.isNullOrBlank()) return skipped("NO_SCOPE")
-        if (!phoneClockTrusted(uid)) return skipped("CLOCK_UNTRUSTED")
-        // Take the cutoff time after the server-clock check, not before a possible token refresh.
+
+        val dueCheckNow = System.currentTimeMillis()
+        val due = RetentionPolicy.isDue(dueCheckNow, RetentionStore.lastRunMs(context), RUN_INTERVAL_MS)
+        val stepDownPending = !due && RetentionStore.isStepDownPending(context, businessId, dueCheckNow)
+        if (!due && !stepDownPending) {
+            return skipped("NOT_DUE")
+        }
+
+        // O143: Only a server-verified clock may compute expiry step-down or delete rows.
+        val serverNow = verifiedServerNowMs(uid) ?: return skipped("CLOCK_UNTRUSTED")
+        // Take phone wall clock after server verification for interval bookkeeping.
         val phoneNow = System.currentTimeMillis()
 
         val zone = TimeZone.getDefault()
-        // D-R1: this shop's rows go only by its server-confirmed history length.
-        val ownCutoff = RetentionStore.confirmedDays(context, businessId)
-            ?.let { RetentionPolicy.cutoffMs(phoneNow, it, zone) }
+        // D-R1 + O143: this shop's rows go by its server-confirmed plan evaluated at serverNow.
+        val ownDays = RetentionStore.effectiveConfirmedDays(context, businessId, serverNow)
+        val ownCutoff = ownDays?.let { RetentionPolicy.cutoffMs(serverNow, it, zone) }
         // D-R2: rows of any other account on this phone go by the longest plan length.
         val otherCutoff = RetentionStore.longestDays(context)
-            ?.let { RetentionPolicy.cutoffMs(phoneNow, it, zone) }
+            ?.let { RetentionPolicy.cutoffMs(serverNow, it, zone) }
         if (ownCutoff == null && otherCutoff == null) return skipped("DAYS_UNKNOWN")
 
         // The guard that stops a deleted payment from coming back (storeCapturedPayment) must
@@ -270,7 +453,10 @@ internal object RetentionRunner {
             }
             RetentionStore.setDeletedSinceVacuum(context, sinceVacuum)
             // An unfinished or failed run is not "done": the next app open continues it.
-            if (!more && !failed) RetentionStore.setLastRunMs(context, phoneNow)
+            if (!more && !failed) {
+                RetentionStore.setLastRunMs(context, phoneNow)
+                if (ownDays != null) RetentionStore.setLastAppliedDays(context, businessId, ownDays)
+            }
 
             Log.i(
                 TAG,
@@ -292,13 +478,18 @@ internal object RetentionRunner {
         Log.i(TAG, "RETENTION_DONE deleted=0 skipped=$reason")
     }
 
-    /** A missing or disagreeing server reading is a strict no-delete outcome. */
-    private suspend fun phoneClockTrusted(uid: String): Boolean {
+    /**
+     * Returns server-verified epoch ms when a fresh/cached server sample agrees with the phone
+     * clock within [MAX_CLOCK_SKEW_MS]. Missing or disagreeing sample returns null (no delete).
+     */
+    private suspend fun verifiedServerNowMs(uid: String): Long? {
         // Ensure a server sample exists, then compare it with the wall clock at this instant.
         // This catches a clock jump during the token refresh as well as an old cached sample.
-        PaymentMatchRunner.serverOffsetMs(uid) ?: return false
-        val currentOffset = PaymentMatchRunner.cachedServerOffsetMs(uid) ?: return false
-        return RetentionPolicy.phoneClockTrusted(currentOffset, MAX_CLOCK_SKEW_MS)
+        PaymentMatchRunner.serverOffsetMs(uid) ?: return null
+        val currentOffset = PaymentMatchRunner.cachedServerOffsetMs(uid) ?: return null
+        if (!RetentionPolicy.phoneClockTrusted(currentOffset, MAX_CLOCK_SKEW_MS)) return null
+        val serverNow = System.currentTimeMillis() + currentOffset
+        return if (serverNow > 0L) serverNow else null
     }
 }
 
