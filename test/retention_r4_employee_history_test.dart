@@ -23,7 +23,7 @@ class _Disk implements EmployeeHistoryDisk {
   Future<String?> read(EmployeeHistoryScope scope) async {
     reads++;
     if (owner != (scope.uid, scope.shop)) {
-      await erase();
+      if (scope.verified) await erase();
       return null;
     }
     return bytes;
@@ -283,5 +283,85 @@ void main() {
     expect(formatBirr(employeeIncomeMinor(today)), '0.30');
     expect(formatBirr(105), '1.05');
     expect(TransactionStatus.failed.label(false), 'Expired');
+  });
+
+  test('offline cached scope shows saved history, blocks writes, and upgrades without re-reading disk', () async {
+    bind(scope);
+    expect(await history.recordConfirmation(scope, _payment(scope, 'saved', minor: 2500)), isTrue);
+    final savedBytes = disk.bytes;
+    history.detach();
+
+    final offline = EmployeeHistoryScope(scope.uid, scope.shop, 2, verified: false);
+    history.bindOffline(offline, authorized: () => authorized);
+    await history.refresh();
+    expect(history.entries.single.payment.id, 'saved');
+    expect(history.isVerified, isFalse);
+    expect(history.verifiedScope, isNull);
+    final readsBeforeUpgrade = disk.reads;
+    expect(await history.recordConfirmation(offline, _payment(offline, 'offline-write')), isFalse);
+    expect(disk.bytes, savedBytes);
+
+    final verified = EmployeeHistoryScope(scope.uid, scope.shop, 2, verified: true);
+    bind(verified);
+    await history.refresh();
+    expect(history.isVerified, isTrue);
+    expect(history.entries.single.payment.id, 'saved');
+    expect(disk.reads, readsBeforeUpgrade);
+
+    // Offline mismatch never erases the file on disk.
+    history.detach();
+    final wrongOffline = EmployeeHistoryScope(scope.uid, 'other-shop', 3, verified: false);
+    history.bindOffline(wrongOffline, authorized: () => true);
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, savedBytes);
+  });
+
+  test('employee history filters cover all statuses and banks and exclude phone from search', () {
+    TransactionModel row(
+      String id, {
+      required Bank bank,
+      required TransactionStatus status,
+      String name = 'Abebe',
+      String phone = '0911223344',
+      int minor = 120050,
+    }) => TransactionModel(
+      id: id,
+      senderName: name,
+      senderPhone: phone,
+      amount: minor / 100.0,
+      amountMinor: minor,
+      bank: bank,
+      refNumber: 'FT1234',
+      status: status,
+      dateTime: _noon,
+      cashierName: 'Cashier',
+    );
+
+    expect(bankFromTag('Awash'), Bank.awash);
+    expect(bankFromTag('Abyssinia'), Bank.boa);
+    expect(bankFromTag('BoA'), Bank.boa);
+    expect(bankFromTag('አቢሲኒያ'), Bank.boa);
+    expect(employeeBankBadgeLabel(Bank.boa), 'Abyssinia');
+
+    final rows = [
+      row('tb', bank: Bank.telebirr, status: TransactionStatus.success, name: 'Selam', minor: 120000),
+      row('cbe', bank: Bank.cbe, status: TransactionStatus.expired, name: 'Dawit', minor: 50000),
+      row('aw', bank: Bank.awash, status: TransactionStatus.success, name: 'Hana', minor: 3010),
+      row('boa', bank: Bank.boa, status: TransactionStatus.failed, name: 'Yonas', minor: 7500),
+    ];
+
+    expect(filterEmployeeTransactions(rows, filter: 'all').length, 4);
+    expect(filterEmployeeTransactions(rows, filter: 'success').map((r) => r.id), ['tb', 'aw']);
+    expect(filterEmployeeTransactions(rows, filter: 'pending').map((r) => r.id), ['cbe']);
+    expect(filterEmployeeTransactions(rows, filter: 'expired').map((r) => r.id), ['boa']);
+    expect(filterEmployeeTransactions(rows, filter: 'Telebirr').map((r) => r.id), ['tb']);
+    expect(filterEmployeeTransactions(rows, filter: 'CBE').map((r) => r.id), ['cbe']);
+    expect(filterEmployeeTransactions(rows, filter: 'Awash').map((r) => r.id), ['aw']);
+    expect(filterEmployeeTransactions(rows, filter: 'Abyssinia').map((r) => r.id), ['boa']);
+    expect(filterEmployeeTransactions(rows, filter: 'all', query: '1200').map((r) => r.id), ['tb']);
+    expect(filterEmployeeTransactions(rows, filter: 'all', query: '30.10').map((r) => r.id), ['aw']);
+    expect(filterEmployeeTransactions(rows, filter: 'all', query: 'hana').map((r) => r.id), ['aw']);
+    expect(filterEmployeeTransactions(rows, filter: 'all', query: '0911223344'), isEmpty);
   });
 }

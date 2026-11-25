@@ -619,10 +619,12 @@ class MainActivity : FlutterActivity() {
                             true
                         } else {
                             val shop = call.argument<String>("shop")
+                            val verified = call.argument<Boolean>("verified") ?: true
                             require(!uid.isNullOrBlank() && uid == firebase.currentUser?.uid && !shop.isNullOrBlank())
                             val file = if (method.endsWith("Recovery")) recovery else history
-                            if (method == "read" || method == "readRecovery") file.read(uid, shop)
-                            else {
+                            if (method == "read" || method == "readRecovery") {
+                                file.read(uid, shop, eraseOnMismatch = verified)
+                            } else {
                                 file.write(uid, shop, requireNotNull(call.argument<String>("rows")))
                                 true
                             }

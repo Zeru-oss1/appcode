@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import '../../services/local_history_range.dart';
+import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 
 enum Bank { telebirr, cbe, awash, abyssinia, boa, dashen }
 
@@ -65,9 +66,9 @@ extension StatusInfo on TransactionStatus {
       case TransactionStatus.success:
         return isAmharic ? 'ተሳክቷል' : 'Success';
       case TransactionStatus.failed:
-        return isAmharic ? 'አልተሳካም' : 'Expired';
+        return isAmharic ? 'ጊዜው ያለፈበት' : 'Expired';
       case TransactionStatus.expired:
-        return isAmharic ? 'ጊዜ ያለፈ' : 'Pending';
+        return isAmharic ? 'በመጠባበቅ' : 'Pending';
     }
   }
 
@@ -122,6 +123,96 @@ List<TransactionModel> employeeTransactionsForDay(Iterable<TransactionModel> row
 int employeeIncomeMinor(Iterable<TransactionModel> rows) => rows.fold<int>(
   0, (total, t) => t.status == TransactionStatus.success ? total + t.amountMinor : total,
 );
+
+/// Maps any persisted or displayed bank tag to [Bank] without losing Awash or BOA/Abyssinia.
+Bank bankFromTag(String bankTag) {
+  final lower = bankTag.toLowerCase();
+  if (lower.contains('tele') || bankTag.contains('ቴሌብር')) {
+    return Bank.telebirr;
+  }
+  if (lower.contains('cbe') || bankTag.contains('ሲቢኢ') || bankTag.contains('ንግድ ባንክ')) {
+    return Bank.cbe;
+  }
+  if (lower.contains('boa') || lower.contains('abyssinia') || bankTag.contains('አቢሲኒያ')) {
+    return Bank.boa;
+  }
+  if (lower.contains('awash') || bankTag.contains('አዋሽ')) {
+    return Bank.awash;
+  }
+  if (lower.contains('dashen') || bankTag.contains('ዳሸን') || bankTag.contains('ዳሽን')) {
+    return Bank.dashen;
+  }
+  return Bank.telebirr;
+}
+
+/// Owner-aligned bank badge text on payment cards.
+String employeeBankBadgeLabel(Bank bank) {
+  switch (bank) {
+    case Bank.telebirr:
+      return 'Telebirr';
+    case Bank.cbe:
+      return 'CBE';
+    case Bank.awash:
+      return 'Awash';
+    case Bank.abyssinia:
+    case Bank.boa:
+      return 'Abyssinia';
+    case Bank.dashen:
+      return 'Dashen';
+  }
+}
+
+/// Matches [bank] against a filter key from BankFilterService ('Telebirr', 'CBE', 'Awash', 'Abyssinia').
+bool transactionMatchesBankFilter(Bank bank, String bankKey) {
+  switch (bankKey) {
+    case 'Telebirr':
+      return bank == Bank.telebirr;
+    case 'CBE':
+      return bank == Bank.cbe;
+    case 'Awash':
+      return bank == Bank.awash;
+    case 'Abyssinia':
+      return bank == Bank.abyssinia || bank == Bank.boa;
+    case 'Dashen':
+      return bank == Bank.dashen;
+    default:
+      return false;
+  }
+}
+
+/// Search employee history by sender name or amount (never phone number).
+bool employeeTransactionMatchesQuery(TransactionModel t, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  if (t.senderName.toLowerCase().contains(q)) return true;
+  final compactQuery = q.replaceAll(',', '');
+  final formatted = formatBirr(t.amountMinor).toLowerCase();
+  final fixed = '${t.amountMinor ~/ 100}.${(t.amountMinor % 100).toString().padLeft(2, '0')}';
+  return formatted.contains(q) ||
+      formatted.replaceAll(',', '').contains(compactQuery) ||
+      fixed.contains(compactQuery);
+}
+
+/// Single-filter + text search for employee History ('all', 'success', 'pending', 'expired', or bank key).
+List<TransactionModel> filterEmployeeTransactions(
+  Iterable<TransactionModel> rows, {
+  required String filter,
+  String query = '',
+}) {
+  return rows.where((t) {
+    if (filter == 'success' && t.status != TransactionStatus.success) return false;
+    if (filter == 'pending' && t.status != TransactionStatus.expired) return false;
+    if (filter == 'expired' && t.status != TransactionStatus.failed) return false;
+    if (filter != 'all' &&
+        filter != 'success' &&
+        filter != 'pending' &&
+        filter != 'expired' &&
+        !transactionMatchesBankFilter(t.bank, filter)) {
+      return false;
+    }
+    return employeeTransactionMatchesQuery(t, query);
+  }).toList();
+}
 
 List<TransactionModel> generateMockTransactions() {
   final now = DateTime.now();

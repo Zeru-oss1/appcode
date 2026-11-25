@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
 import '../../models/entitlements.dart';
 import '../../owner_screens/widgets/messages/messages_day_picker.dart';
 import '../../services/app_session.dart';
+import '../../services/bank_filter_service.dart';
 import '../../services/employee_confirmed_history.dart';
+import '../../services/entitlements_service.dart';
 import '../../services/local_history_range.dart';
+import '../../services/plan_hint.dart';
 import '../shared_transaction_service.dart';
+import '../employee_main_screen/employee_payment_card.dart';
 import '../employee_main_screen/offer_dialog.dart' show formatBirr;
+import '../employee_main_screen/payment_input_section.dart';
 import 'transaction_model.dart';
 import 'transaction_detail_sheet.dart';
 
@@ -30,9 +34,12 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final _transactionService = SharedTransactionService();
+  final _bankService = BankFilterService();
+  final _entitlementsService = EntitlementsService();
   final _history = EmployeeConfirmedHistory.instance;
   late final String _screenUid;
   late final int _screenGeneration;
+  StreamSubscription<Entitlements>? _entitlementSub;
   Timer? _midnight;
   bool _retrying = false;
 
@@ -44,27 +51,47 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   bool _amountVisible = true;
 
   String _searchQuery = '';
-  Bank? _selectedBank;
-  TransactionStatus? _selectedStatus;
+  String _selectedFilter = 'all';
   DateTime? _selectedDay; // null follows Today across midnight
   int _visibleCount = 20;
 
   bool get isAmharic => widget.isAmharic;
+
+  static bool _isStateFilter(String filter) =>
+      filter == 'all' ||
+      filter == 'success' ||
+      filter == 'pending' ||
+      filter == 'expired';
+
+  EmployeePlanView get _planView => _transactionService.historyPlanView;
 
   @override
   void initState() {
     super.initState();
     _screenUid = AppSession.authUid;
     _screenGeneration = AppSession.scopeGeneration;
+    AppSession.ensureCachedEmployeeHistory();
     WidgetsBinding.instance.addObserver(this);
     _scheduleMidnight();
     _scrollController.addListener(_onScroll);
     _transactionService.revision.addListener(_onTransactionsChanged);
+    // Reuse the existing in-memory EntitlementsService broadcast stream (0 extra Firestore reads).
+    _entitlementSub = _entitlementsService.stream.listen(
+      (_) => _onTransactionsChanged(),
+      onError: (Object e) => debugPrint(
+        '[EmployeeHistoryScreen] entitlement stream failed: ${e.runtimeType}',
+      ),
+    );
   }
 
   void _onTransactionsChanged() {
     if (!mounted) return;
     setState(() {
+      final plan = _transactionService.historyDisplayPlan;
+      if (!_isStateFilter(_selectedFilter) && !plan.isBankAllowed(_selectedFilter)) {
+        _selectedFilter = 'all';
+        _visibleCount = 20;
+      }
       final picked = _selectedDay;
       if (picked != null && !_allowedRange(DateTime.now()).contains(LocalHistoryRange.day(picked).start)) {
         _selectedDay = null;
@@ -102,6 +129,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _midnight?.cancel();
+    unawaited(_entitlementSub?.cancel());
     _transactionService.revision.removeListener(_onTransactionsChanged);
     _scrollController.dispose();
     _searchController.dispose();
@@ -113,8 +141,11 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
         _screenGeneration != AppSession.scopeGeneration) return;
     setState(() => _retrying = true);
     try {
+      AppSession.ensureCachedEmployeeHistory();
       // Same existing invitation check, not a read of payment history.
-      if (_scope == null) await AppSession.ensureEmployeeEntitlementScope();
+      if (_scope == null || !_scope!.verified) {
+        await AppSession.ensureEmployeeEntitlementScope();
+      }
       if (mounted && _scope != null) await _history.refresh();
     } catch (e) {
       debugPrint('[EmployeeHistoryScreen] refresh failed: ${e.runtimeType}');
@@ -136,16 +167,12 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
       ? const []
       : employeeTransactionsForDay(_transactionService.toTransactionModels(isAmharic: isAmharic), day);
 
-  List<TransactionModel> _filteredTransactions(List<TransactionModel> day) {
-    final q = _searchQuery.trim().toLowerCase();
-    return day.where((t) {
-      if (_selectedBank != null && t.bank != _selectedBank) return false;
-      if (_selectedStatus != null && t.status != _selectedStatus) return false;
-      return q.isEmpty || t.senderName.toLowerCase().contains(q) ||
-          t.senderPhone.contains(q) || formatBirr(t.amountMinor).contains(q) ||
-          t.refNumber.toLowerCase().contains(q);
-    }).toList();
-  }
+  List<TransactionModel> _filteredTransactions(List<TransactionModel> day) =>
+      filterEmployeeTransactions(
+        day,
+        filter: _selectedFilter,
+        query: _searchQuery,
+      );
 
   void _onScroll() {
     final pos = _scrollController.position;
@@ -197,28 +224,45 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     TransactionDetailSheet.show(
       context, transaction, isAmharic,
       changes: _transactionService.revision,
-      current: () => _history.isCurrent(scope)
+      current: () => _history.sameOwnerScope(scope)
           ? _transactionService.toTransactionModels(isAmharic: isAmharic)
               .where((t) => t.id == transaction.id).firstOrNull
           : null,
     );
   }
 
-  String _bankName(Bank bank) {
-    switch (bank) {
-      case Bank.telebirr:
-        return isAmharic ? 'ቴሌብር' : 'Telebirr';
-      case Bank.cbe:
-        return isAmharic ? 'ሲቢኢ' : 'CBE';
-      case Bank.awash:
-        return isAmharic ? 'አዋሽ' : 'Awash';
-      case Bank.abyssinia:
-        return isAmharic ? 'አቢሲኒያ' : 'Abyssinia';
-      case Bank.boa:
-        return isAmharic ? 'ቦአ' : 'BOA';
-      case Bank.dashen:
-        return isAmharic ? 'ዳሸን' : 'Dashen';
+  void _selectFilter(String filter) {
+    if (_selectedFilter == filter) return;
+    setState(() {
+      _selectedFilter = filter;
+      _visibleCount = 20;
+    });
+  }
+
+  void _onBankFilterTap(String bankKey, bool isFree) {
+    if (isFree) {
+      _selectFilter(bankKey);
+      return;
     }
+    final view = _planView;
+    if (view.state == PlanDisplayState.checking) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(PaymentInputSection.checkingBankMessage(isAmharic))),
+        );
+      return;
+    }
+    if (!view.plan.isBankAllowed(bankKey)) {
+      final code = bankKey == 'Abyssinia' ? 'boa' : bankKey.toLowerCase();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(PaymentInputSection.lockedBankMessage(code, isAmharic))),
+        );
+      return;
+    }
+    _selectFilter(bankKey);
   }
 
   @override
@@ -238,7 +282,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             _buildAppBar(),
-            if (_retrying || (_scope != null && _history.loading))
+            if ((_retrying && _scope == null) || (_scope != null && _history.loading))
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
@@ -269,7 +313,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
                       : 'History changes have not been saved'),
                   trailing: TextButton(
                     onPressed: _onRefresh,
-                    child: Text(isAmharic ? 'ዳግሚ ሞክር' : 'Retry'),
+                    child: Text(isAmharic ? 'ድጋሚ ሞክር' : 'Retry'),
                   ),
                 )),
               SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, dayRows.length)),
@@ -496,90 +540,71 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   }
 
   Widget _buildSearchBar() {
-    bool hasText = _searchController.text.isNotEmpty;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      height: 50,
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.greyLight, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.black.withValues(alpha: 0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          const SizedBox(width: 16),
-          const Icon(
-            Icons.search_rounded,
-            color: AppColors.greyMedium,
-            size: 22,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _searchController,
-              onChanged: (v) => setState(() {
-                _searchQuery = v;
-                _visibleCount = 20;
-              }),
-              style: const TextStyle(
-                fontSize: 14,
-                color: AppColors.black,
-                fontWeight: FontWeight.w500,
-              ),
-              decoration: InputDecoration(
-                hintText: isAmharic
-                    ? 'በስም፣ በመጠን ወይም በስልክ ይፈልጉ'
-                    : 'Search by name, amount or phone',
-                hintStyle: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.greyMedium,
-                  fontWeight: FontWeight.w400,
-                ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.greyLight),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.black.withValues(alpha: 0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: TextField(
+          controller: _searchController,
+          onChanged: (v) => setState(() {
+            _searchQuery = v;
+            _visibleCount = 20;
+          }),
+          style: const TextStyle(fontSize: 14, color: AppColors.black),
+          decoration: InputDecoration(
+            hintText: isAmharic
+                ? 'በስም ወይም በመጠን ይፈልጉ'
+                : 'Search by name or amount',
+            hintStyle: const TextStyle(
+              color: AppColors.greyMedium,
+              fontSize: 13.5,
+            ),
+            prefixIcon: const Icon(
+              Icons.search_rounded,
+              color: AppColors.blue,
+              size: 20,
+            ),
+            suffixIcon: _searchController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: AppColors.greyMedium,
+                      size: 18,
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() {
+                        _searchQuery = '';
+                        _visibleCount = 20;
+                      });
+                    },
+                  )
+                : null,
+            border: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(
+              vertical: 13,
+              horizontal: 4,
             ),
           ),
-          if (hasText)
-            GestureDetector(
-              onTap: () {
-                _searchController.clear();
-                setState(() {
-                  _searchQuery = '';
-                  _visibleCount = 20;
-                });
-              },
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 12),
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: AppColors.greyLight,
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: AppColors.greyDark,
-                ),
-              ),
-            )
-          else
-            const SizedBox(width: 16),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildStickyFilterChips() {
+    final planView = _planView;
+    final bankFilters = _bankService.banks;
     return SliverAppBar(
       pinned: true,
       floating: false,
@@ -588,78 +613,50 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
       elevation: 0,
       scrolledUnderElevation: 1,
       shadowColor: AppColors.black.withValues(alpha: 0.05),
-      backgroundColor: AppColors.greyBackground,
-      surfaceTintColor: AppColors.greyBackground,
+      backgroundColor: AppColors.white,
+      surfaceTintColor: AppColors.white,
       flexibleSpace: Container(
-        color: AppColors.greyBackground,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          children: [
-            _buildFilterChip(
-              label: isAmharic ? 'ሁሉም' : 'All',
-              isSelected: _selectedStatus == null && _selectedBank == null,
-              onTap: () => setState(() {
-                _selectedStatus = null;
-                _selectedBank = null;
-                _visibleCount = 20;
-              }),
-            ),
-            const SizedBox(width: 8),
-            _buildFilterChip(
-              label: isAmharic ? 'ተሳክቷል' : 'Success',
-              isSelected: _selectedStatus == TransactionStatus.success,
-              onTap: () => setState(() {
-                _selectedStatus = _selectedStatus == TransactionStatus.success
-                    ? null
-                    : TransactionStatus.success;
-                _visibleCount = 20;
-              }),
-            ),
-            const SizedBox(width: 8),
-            _buildFilterChip(
-              label: isAmharic ? 'በመጠባበቅ' : 'Pending',
-              isSelected: _selectedStatus == TransactionStatus.expired,
-              onTap: () => setState(() {
-                _selectedStatus = _selectedStatus == TransactionStatus.expired
-                    ? null
-                    : TransactionStatus.expired;
-                _visibleCount = 20;
-              }),
-            ),
-            const SizedBox(width: 8),
-            _buildFilterChip(
-              label: isAmharic ? 'ጊዜው ያለፈበት' : TransactionStatus.failed.label(false),
-              isSelected: _selectedStatus == TransactionStatus.failed,
-              onTap: () => setState(() {
-                _selectedStatus = _selectedStatus == TransactionStatus.failed
-                    ? null
-                    : TransactionStatus.failed;
-                _visibleCount = 20;
-              }),
-            ),
-            const SizedBox(width: 8),
-            _buildFilterChip(
-              label: 'Telebirr',
-              isSelected: _selectedBank == Bank.telebirr,
-              onTap: () => setState(() {
-                _selectedBank = _selectedBank == Bank.telebirr
-                    ? null
-                    : Bank.telebirr;
-                _visibleCount = 20;
-              }),
-            ),
-            const SizedBox(width: 8),
-            _buildFilterChip(
-              label: 'CBE',
-              isSelected: _selectedBank == Bank.cbe,
-              onTap: () => setState(() {
-                _selectedBank = _selectedBank == Bank.cbe ? null : Bank.cbe;
-                _visibleCount = 20;
-              }),
-            ),
-          ],
+        color: AppColors.white,
+        alignment: Alignment.center,
+        child: SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: [
+              _buildFilterChip(
+                label: isAmharic ? 'ሁሉም' : 'All',
+                isSelected: _selectedFilter == 'all',
+                onTap: () => _selectFilter('all'),
+              ),
+              _buildFilterChip(
+                label: isAmharic ? 'ተሳክቷል' : 'Success',
+                isSelected: _selectedFilter == 'success',
+                onTap: () => _selectFilter('success'),
+              ),
+              _buildFilterChip(
+                label: isAmharic ? 'በመጠባበቅ' : 'Pending',
+                isSelected: _selectedFilter == 'pending',
+                onTap: () => _selectFilter('pending'),
+              ),
+              _buildFilterChip(
+                label: isAmharic
+                    ? 'ጊዜው ያለፈበት'
+                    : TransactionStatus.failed.label(false),
+                isSelected: _selectedFilter == 'expired',
+                onTap: () => _selectFilter('expired'),
+              ),
+              for (final bank in bankFilters)
+                _buildBankFilterChip(
+                  bankKey: bank['key'] as String,
+                  displayName: isAmharic
+                      ? (bank['am'] as String? ?? bank['key'] as String)
+                      : (bank['en'] as String? ?? bank['key'] as String),
+                  isFree: bank['free'] == true || bank['isFree'] == true,
+                  planView: planView,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -672,34 +669,80 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   }) {
     return GestureDetector(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.blue : AppColors.white,
-          borderRadius: BorderRadius.circular(14),
+          color: isSelected ? AppColors.blue : AppColors.greyBackground,
+          borderRadius: BorderRadius.circular(20),
           border: Border.all(
             color: isSelected ? AppColors.blue : AppColors.greyLight,
-            width: 1.5,
+            width: 1,
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: AppColors.blue.withValues(alpha: 0.25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : [],
         ),
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-            color: isSelected ? AppColors.white : AppColors.blue,
-            letterSpacing: -0.1,
+            color: isSelected ? AppColors.white : AppColors.greyDark,
+            fontWeight: FontWeight.w600,
+            fontSize: 12.5,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBankFilterChip({
+    required String bankKey,
+    required String displayName,
+    required bool isFree,
+    required EmployeePlanView planView,
+  }) {
+    final isSelected = _selectedFilter == bankKey;
+    final isChecking = !isFree && planView.state == PlanDisplayState.checking;
+    final isLocked = !isFree &&
+        !isChecking &&
+        !planView.plan.isBankAllowed(bankKey);
+
+    return GestureDetector(
+      onTap: () => _onBankFilterTap(bankKey, isFree),
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.blue : AppColors.greyBackground,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? AppColors.blue : AppColors.greyLight,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isLocked || isChecking) ...[
+              Icon(
+                isLocked ? Icons.lock_rounded : Icons.hourglass_top_rounded,
+                size: 11,
+                color: isSelected ? AppColors.white : AppColors.greyDark,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              displayName,
+              style: TextStyle(
+                color: isSelected
+                    ? AppColors.white
+                    : ((isLocked || isChecking)
+                          ? AppColors.greyDark
+                          : AppColors.blue),
+                fontWeight: FontWeight.w600,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -735,171 +778,17 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   }
 
   Widget _buildTransactionCard(TransactionModel t) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Material(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(20),
-        child: InkWell(
-          onTap: () => _openDetail(t),
-          borderRadius: BorderRadius.circular(20),
-          splashColor: AppColors.blue.withValues(alpha: 0.08),
-          highlightColor: AppColors.blue.withValues(alpha: 0.04),
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppColors.greyLight, width: 1.2),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.black.withValues(alpha: 0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Column(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.blue.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: AppColors.blue.withValues(alpha: 0.25),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          t.bank.shortCode,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.blue,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _bankName(t.bank),
-                      style: const TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.blue,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t.senderName,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.black,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        t.refNumber,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.greyMedium,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '${formatBirr(t.amountMinor)} ${isAmharic ? "ብር" : "ETB"}',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.blue,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      DateFormat('hh:mm a').format(t.dateTime),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppColors.greyMedium,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    _buildStatusChip(t.status),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatusChip(TransactionStatus status) {
-    Color chipColor;
-    String label;
-    switch (status) {
-      case TransactionStatus.success:
-        chipColor = AppColors.blue;
-        label = isAmharic ? 'ተሳክቷል' : 'Success';
-        break;
-      case TransactionStatus.expired:
-        chipColor = AppColors.pending;
-        label = isAmharic ? 'በመጠባበቅ' : 'Pending';
-        break;
-      case TransactionStatus.failed:
-        chipColor = AppColors.error;
-        label = isAmharic ? 'ጊዜ ያለፈ' : status.label(false);
-        break;
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: chipColor.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: chipColor.withValues(alpha: 0.25)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(color: chipColor, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: chipColor,
-            ),
-          ),
-        ],
-      ),
+    return EmployeePaymentCard(
+      senderName: t.senderName,
+      refNumber: t.refNumber,
+      amount: t.amount,
+      amountMinor: t.amountMinor,
+      time: formatEmployeeCardTime(t.dateTime, isAmharic: isAmharic),
+      bankType: employeeBankBadgeLabel(t.bank),
+      isAmharic: isAmharic,
+      status: t.status,
+      horizontalMargin: 16,
+      onTap: () => _openDetail(t),
     );
   }
 

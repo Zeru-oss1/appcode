@@ -133,6 +133,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       return;
     }
     if (result.isValid) {
+      final wasUiLocked = AppSession.uiLocked;
       final resumed = await AppSession.finishTrustedExitAfterPin(signedInUser.uid);
       if (!mounted) return;
       if (!resumed) {
@@ -209,9 +210,16 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // If 403/deactivated → show dialog and redirect
       final currentUser = FirebaseAuth.instance.currentUser;
       if (currentUser != null) {
-        // Fire-and-forget (no await). The root navigator outlives this
-        // screen (removed by the navigation above).
-        _performBackgroundValidation(currentUser.uid, Navigator.of(context));
+        // Skip repeat users/{uid} read when unlocking an already live-verified
+        // locked employee session (its invitation listener stayed attached).
+        final reuseLiveEmployeeScope = wasUiLocked &&
+            AppSession.role == 'employee' &&
+            AppSession.employeeScopeIsLive;
+        if (!reuseLiveEmployeeScope) {
+          // Fire-and-forget (no await). The root navigator outlives this
+          // screen (removed by the navigation above).
+          _performBackgroundValidation(currentUser.uid, Navigator.of(context));
+        }
         // O14: a PIN change not proven on the server is settled now (no
         // cost unless one is pending; never throws).
         unawaited(PinSecurityService.reconcileWithLocalPin(pin));

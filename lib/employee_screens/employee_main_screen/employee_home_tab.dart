@@ -122,7 +122,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       AppSession.authUid == _homeUid &&
       FirebaseAuth.instance.currentUser?.uid == _homeUid;
 
-  EmployeeHistoryScope? get _historyScope => _historySessionCurrent ? _history.scope : null;
+  EmployeeHistoryScope? get _historyScope =>
+      _historySessionCurrent ? _history.verifiedScope : null;
+  EmployeeHistoryScope? get _displayHistoryScope =>
+      _historySessionCurrent ? _history.scope : null;
+  static String _lockRestoreScope = '';
+  static bool _hadOpenRequestsBeforeLock = false;
 
   void _learnHistoryClock() {
     final scope = _historyScope;
@@ -304,6 +309,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           if (results.any((r) => r != ConnectivityResult.none)) {
             unawaited(_retryServerCancels());
             unawaited(_reconcileKnownOnline());
+            if (!AppSession.employeeScopeIsLive && !AppSession.employeeScopeDenied) {
+              _planRetryStep = 0;
+            }
             _retryPlanOnReconnect();
           }
         },
@@ -520,6 +528,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   @override
   void dispose() {
+    if (AppSession.uiLocked && AppSession.employeeScopeIsLive) {
+      final now = _clock.now();
+      _lockRestoreScope =
+          '$_homeUid|$_homeGeneration|${AppSession.businessId.trim()}';
+      _hadOpenRequestsBeforeLock =
+          _pendingQueue.any((p) => _isOpenRequest(p, now));
+    }
     WidgetsBinding.instance.removeObserver(this);
     _history.revision.removeListener(_onHistoryChanged);
     // Undo is gone with the screen: free the server slots now.
@@ -1535,6 +1550,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       bool canRestore() => mounted && _outcomeIsCurrent(businessId, historyScope) &&
           AppSession.employeeOwnerContact?['connectionId'] == connectionId;
       if (!canRestore()) return;
+      final lockScopeKey = '$uid|$generation|$businessId';
+      final skipRestoreAfterLock = _lockRestoreScope == lockScopeKey &&
+          !_hadOpenRequestsBeforeLock &&
+          AppSession.employeeScopeIsLive;
+      if (_lockRestoreScope == lockScopeKey) {
+        _lockRestoreScope = '';
+        _hadOpenRequestsBeforeLock = false;
+      }
+      if (skipRestoreAfterLock) return;
       final restored = await _requestService.loadActive(
         businessId: businessId,
         now: _clock.now,
@@ -2233,6 +2257,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!ready) {
         // No shop bound (removed, signed out, plan not loaded): no listener.
         _transactionService.stopSharedTodayListening(_counterOwner);
+        if (AppSession.employeeScopeDenied) {
+          widget.onConnectionCheck?.call();
+        }
         _canRetryPlan = true;
         _schedulePlanRetry();
         return;
@@ -3055,25 +3082,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   // ══════════════════════════════════════════════════════════════
   // Helpers
   // ══════════════════════════════════════════════════════════════
-  String _formatTime(DateTime dt) {
-    final minute = dt.minute.toString().padLeft(2, '0');
-    final isAM = dt.hour < 12;
-    int hour12 = dt.hour % 12;
-    if (hour12 == 0) hour12 = 12;
-    final period = widget.isAmharic
-        ? (isAM ? 'ጠዋት' : 'ከሰዓት')
-        : (isAM ? 'AM' : 'PM');
-    return '$hour12:$minute $period';
-  }
-
   void _showHistoryDetail(CompletedTransaction payment) {
-    final scope = _historyScope;
+    final scope = _displayHistoryScope;
     if (scope == null) return;
     TransactionDetailSheet.show(
       context, _toTransactionModel(payment), widget.isAmharic,
       changes: _transactionService.revision,
       current: () {
-        if (!_history.isCurrent(scope)) return null;
+        if (!_history.sameOwnerScope(scope)) return null;
         final row = _transactionService.successTransactions.where((t) => t.id == payment.id).firstOrNull;
         return row == null ? null : _toTransactionModel(row);
       },
@@ -3085,24 +3101,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       : t.senderName;
 
   TransactionModel _toTransactionModel(CompletedTransaction t) {
-    Bank bank;
-    if (t.bankTag.toLowerCase().contains('tele') ||
-        t.bankTag.contains('ቴሌብር')) {
-      bank = Bank.telebirr;
-    } else if (t.bankTag.toLowerCase().contains('cbe') ||
-        t.bankTag.contains('ሲቢኢ')) {
-      bank = Bank.cbe;
-    } else if (t.bankTag.toLowerCase().contains('boa') ||
-        t.bankTag.contains('አቢሲኒያ')) {
-      // O95: a BOA payment must not show as Telebirr in the detail sheet.
-      bank = Bank.boa;
-    } else if (t.bankTag.toLowerCase().contains('awash') ||
-        t.bankTag.contains('አዋሽ')) {
-      // O95: an Awash payment shows as Awash (Txn ID row) in History.
-      bank = Bank.awash;
-    } else {
-      bank = Bank.telebirr;
-    }
+    final bank = bankFromTag(t.bankTag);
 
     TransactionStatus status;
     if (t.status == 'success') {
@@ -3372,7 +3371,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                       senderName: _historySenderName(t),
                       refNumber: t.refNumber.isEmpty ? '—' : t.refNumber,
                       amount: t.amount,
-                      time: _formatTime(t.time),
+                      amountMinor: t.amountMinor,
+                      time: formatEmployeeCardTime(t.time, isAmharic: widget.isAmharic),
                       bankType: t.bankTag,
                       isAmharic: widget.isAmharic,
                       onTap: () => _showHistoryDetail(t),

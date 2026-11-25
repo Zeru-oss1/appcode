@@ -53,7 +53,15 @@ class AppSession {
   static const keyIsPremium = 'is_premium';
   static const keyShopSetupOpen = 'shop_setup_open';
   static const keySignedOutOnDevice = 'signed_out_on_device';
+  static const keyEmployeeConfirmedUid = 'employee_confirmed_uid';
+  static const keyEmployeeConfirmedShop = 'employee_confirmed_shop';
+  static const keyEmployeePhoneSynced = 'employee_phone_synced_v1';
   static bool _trustedExitInProgress = false;
+  /// True while UI is behind PIN from [lockApp] (not sign-out).
+  static bool uiLocked = false;
+  static String _employeeConfirmedUid = '';
+  static String _employeeConfirmedShop = '';
+  static String _employeePhoneSynced = '';
 
   // ─── In-memory session values ──────────────────────────────────────────────
   static String language = 'English';
@@ -106,10 +114,77 @@ class AppSession {
   static bool get employeeScopeDenied =>
       _employeeScopeDeniedGeneration == scopeGeneration;
 
+  static void _rememberEmployeeConfirmedShop(String uid, String shop) {
+    if (uid.isEmpty || shop.isEmpty) return;
+    if (_employeeConfirmedUid == uid && _employeeConfirmedShop == shop) return;
+    _employeeConfirmedUid = uid;
+    _employeeConfirmedShop = shop;
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) async {
+        await prefs.setString(keyEmployeeConfirmedUid, uid);
+        await prefs.setString(keyEmployeeConfirmedShop, shop);
+      }).catchError((Object e) {
+        debugPrint('[AppSession] confirmed shop save failed: ${e.runtimeType}');
+      }),
+    );
+  }
+
+  static void _clearEmployeeConfirmedShop() {
+    _employeeConfirmedUid = '';
+    _employeeConfirmedShop = '';
+    _employeePhoneSynced = '';
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) async {
+        await prefs.remove(keyEmployeeConfirmedUid);
+        await prefs.remove(keyEmployeeConfirmedShop);
+        await prefs.remove(keyEmployeePhoneSynced);
+      }).catchError((Object e) {
+        debugPrint('[AppSession] confirmed shop clear failed: ${e.runtimeType}');
+      }),
+    );
+  }
+
+  static String _cachedEmployeeShopFor(String uid) {
+    if (uid.isEmpty) return '';
+    if (_employeeConfirmedUid == uid && _employeeConfirmedShop.isNotEmpty) {
+      return _employeeConfirmedShop;
+    }
+    return EntitlementsService().rememberedEmployeeBusinessId(uid) ?? '';
+  }
+
+  /// Opens the employee's device-local confirmed history offline (read-only)
+  /// for their last server-confirmed shop while online shop verification is
+  /// unavailable or still running. Never grants requests or writes.
+  static void ensureCachedEmployeeHistory() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null ||
+        !_isCurrentEmployee(uid) ||
+        uiLocked ||
+        employeeScopeDenied ||
+        employeeScopeIsLive) {
+      return;
+    }
+    final shop = _cachedEmployeeShopFor(uid);
+    if (shop.isEmpty) return;
+    final plans = EntitlementsService();
+    if (plans.hasTerminalPlanFailureFor(shop)) return;
+    _employeeHistory.bindOffline(
+      EmployeeHistoryScope(uid, shop, scopeGeneration, verified: false),
+      authorized: () =>
+          _isCurrentEmployee(uid) &&
+          !uiLocked &&
+          !employeeScopeDenied &&
+          !plans.hasTerminalPlanFailureFor(shop),
+    );
+  }
+
   static void _denyEmployeeScope({bool revoked = false}) {
     _employeeScopeDeniedGeneration = scopeGeneration;
     EntitlementsService().forgetEmployeeHint();
-    if (revoked) unawaited(_employeeHistory.eraseDeviceHistory());
+    if (revoked) {
+      _clearEmployeeConfirmedShop();
+      unawaited(_employeeHistory.eraseDeviceHistory());
+    }
   }
 
   /// O131: bumped when the live invitation listener says this employee's
@@ -198,7 +273,10 @@ class AppSession {
         _employeeScopeRetryWatch..reset()..start();
       }
     }
-    if (revoked) unawaited(_employeeHistory.eraseDeviceHistory());
+    if (revoked) {
+      _clearEmployeeConfirmedShop();
+      unawaited(_employeeHistory.eraseDeviceHistory());
+    }
     EntitlementsService().stop();
     // O134: the invitation ended — its remembered plan must not show again.
     EntitlementsService().forgetEmployeeHint();
@@ -356,6 +434,7 @@ class AppSession {
       _employeeScopeDeniedGeneration = null;
       _employeeScopeBusinessId = scope.businessId;
       businessId = scope.businessId;
+      _rememberEmployeeConfirmedShop(uid, scope.businessId);
       // Memory-only: a restart must re-confirm the invitation, not trust prefs.
       _employeeScopeSubscription = doc.reference
           .snapshots(includeMetadataChanges: true)
@@ -402,7 +481,7 @@ class AppSession {
       _employeeHistory.bind(
         EmployeeHistoryScope(uid, scope.businessId, scopeGeneration),
         authorized: () => isCurrent() && employeeScopeIsLive &&
-            businessId == scope.businessId && !signedOutOnDevice &&
+            businessId == scope.businessId && !signedOutOnDevice && !uiLocked &&
             !plans.hasTerminalPlanFailureFor(scope.businessId),
         retentionPlan: () => plans.employeeHistoryRetentionPlan(uid, scope.businessId),
       );
@@ -439,21 +518,27 @@ class AppSession {
     bool Function() isCurrent,
   ) async {
     if (phone.isEmpty) return;
+    final syncKey = '${scope.ownerUid}|${scope.connectionId}|$phone';
+    if (_employeePhoneSynced == syncKey) return;
     try {
       final entryRef = db.collection('employeePhones').doc(phone);
       final entry = await entryRef
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent() || entry.data()?['connectionId'] == scope.connectionId) {
-        return;
+      if (!isCurrent()) return;
+      if (entry.data()?['connectionId'] != scope.connectionId) {
+        await entryRef
+            .set({
+              'ownerUid': scope.ownerUid,
+              'connectionId': scope.connectionId,
+              'updatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_scopeRecoveryTimeout);
       }
-      await entryRef
-          .set({
-            'ownerUid': scope.ownerUid,
-            'connectionId': scope.connectionId,
-            'updatedAt': FieldValue.serverTimestamp(),
-          })
-          .timeout(_scopeRecoveryTimeout);
+      if (!isCurrent()) return;
+      _employeePhoneSynced = syncKey;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(keyEmployeePhoneSynced, syncKey);
     } catch (e) {
       debugPrint('[AppSession] phone entry backfill failed: ${e.runtimeType}');
     }
@@ -483,6 +568,9 @@ class AppSession {
     businessId = prefs.getString(keyBusinessId) ?? '';
     shopSetupOpen = prefs.getBool(keyShopSetupOpen) ?? false;
     signedOutOnDevice = prefs.getBool(keySignedOutOnDevice) ?? false;
+    _employeeConfirmedUid = prefs.getString(keyEmployeeConfirmedUid) ?? '';
+    _employeeConfirmedShop = prefs.getString(keyEmployeeConfirmedShop) ?? '';
+    _employeePhoneSynced = prefs.getString(keyEmployeePhoneSynced) ?? '';
     employeeName = prefs.getString(keyEmployeeName) ?? '';
     isPremium = prefs.getBool(keyIsPremium) ?? isPremium;
     // O134: the last server-confirmed employee plan (display only; checked
@@ -830,6 +918,7 @@ class AppSession {
       if (!isCurrent()) return false;
       await prefs.setBool(keySignedOutOnDevice, true);
       signedOutOnDevice = true;
+      uiLocked = false;
       scopeGeneration++;
       _stopPaymentListeners('signOutToPin()');
       // Same account/shop display hints are deliberately kept.
@@ -862,6 +951,10 @@ class AppSession {
         await prefs.setBool(keySignedOutOnDevice, false);
         signedOutOnDevice = false;
       }
+      if (uiLocked) {
+        uiLocked = false;
+        _employeeHistory.notifyAccessChanged();
+      }
       return signedIn();
     } catch (e) {
       debugPrint('[AppSession] trusted exit resume failed: ${e.runtimeType}');
@@ -887,6 +980,10 @@ class AppSession {
       debugPrint('[AppSession] capture watermark clear failed: ${e.runtimeType}');
     }
     signedOutOnDevice = false;
+    if (uiLocked) {
+      uiLocked = false;
+      _employeeHistory.notifyAccessChanged();
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(keySignedOutOnDevice);
@@ -900,6 +997,15 @@ class AppSession {
   /// native capture, SQLite queue and sync worker all stay active. Only the UI
   /// Firestore listener stops; the PIN screen is shown next.
   static Future<void> lockApp() async {
+    uiLocked = true;
+    if (role == 'employee' && employeeScopeIsLive) {
+      // Keep the employee's live invitation & plan listeners attached and
+      // history loaded (hidden while uiLocked) so PIN unlock needs no repeat
+      // server reads; revocation still arrives immediately on the listener.
+      _employeeHistory.notifyAccessChanged();
+      debugPrint('[AppSession.lockApp()] Employee UI locked — live scope kept');
+      return;
+    }
     _stopPaymentListeners('lockApp()');
     debugPrint('[AppSession.lockApp()] UI locked — session and capture kept');
   }
@@ -909,8 +1015,10 @@ class AppSession {
   /// rows stay; shop scope is dropped and the role becomes 'pending' so the
   /// next screen (and next login) is role selection (owner 2026-11-07).
   static Future<void> leaveRemovedBusiness() async {
+    uiLocked = false;
     scopeGeneration++;
     _stopPaymentListeners('leaveRemovedBusiness()');
+    _clearEmployeeConfirmedShop();
     final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
     role = 'pending';
@@ -949,9 +1057,11 @@ class AppSession {
       );
     }
 
+    uiLocked = false;
     scopeGeneration++;
     // Clear shared premium state before waiting for native cleanup.
     _stopPaymentListeners('signOutFully()');
+    _clearEmployeeConfirmedShop();
     EntitlementsService().forgetHint();
     final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
 
@@ -1001,7 +1111,9 @@ class AppSession {
   ///       when Firebase is connected.
   static Future<void> deleteAccount() async {
     // የአሮጌው ንግድ listener መጀመሪያ ይቆም — ከዚያ local data ይሰረዝ (§4.1 "መለያ መሰረዝ")
+    uiLocked = false;
     _stopPaymentListeners('deleteAccount()');
+    _clearEmployeeConfirmedShop();
     final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
 
@@ -1068,7 +1180,9 @@ class AppSession {
   static Future<void> clearAccountScopedLocalState() async {
     // አዲስ Firebase account ገብቷል — የአሮጌው account listener ወዲያው ይቆም
     // (§4.1 "መለያ መቀየር")። የአሮጌው ንግድ ክፍያ ወደ አዲሱ session አይገባም።
+    uiLocked = false;
     _stopPaymentListeners('clearAccountScopedLocalState()');
+    _clearEmployeeConfirmedShop();
     final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
 
@@ -1132,6 +1246,7 @@ class AppSession {
   static Future<void> clearSession() async {
     // 🔴 G18 — መጀመሪያ listener ይቆም፣ ከዚያ session ይጠረግ (RDP-25 ④ · RDP-29 ②)።
     // ቅደም ተከተል አስፈላጊ ነው፦ ግማሽ የተጠረገ ማንነት ላይ callback መድረስ የለበትም።
+    uiLocked = false;
     _stopPaymentListeners('clearSession() — logout');
 
     final prefs = await SharedPreferences.getInstance();

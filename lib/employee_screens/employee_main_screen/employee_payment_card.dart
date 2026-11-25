@@ -1,61 +1,100 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
+import '../history/transaction_model.dart';
 import 'offer_dialog.dart' show formatBirr;
 
-/// PayBirr - Completed Transaction Card
+/// Matches the owner's payment card timestamp style (ጠዋት/ከሰዓት in Amharic).
+String formatEmployeeCardTime(DateTime dt, {required bool isAmharic}) {
+  final local = dt.toLocal();
+  if (!isAmharic) return DateFormat('hh:mm a').format(local);
+  final h = local.hour;
+  final m = local.minute.toString().padLeft(2, '0');
+  final period = h < 12 ? 'ጠዋት' : 'ከሰዓት';
+  final hour12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
+  return '$hour12:$m $period';
+}
+
+/// PayBirr - Employee Payment Card (outer design matches owner MessageCard).
 class EmployeePaymentCard extends StatelessWidget {
   final String senderName;
-  final String refNumber; // Added
+  final String refNumber;
   final double amount;
+  final int? amountMinor;
   final String time;
   final String bankType;
   final bool isAmharic;
-  final VoidCallback? onTap; // Added for navigation
+  final TransactionStatus status;
+  final VoidCallback? onTap;
+  final double horizontalMargin;
 
   const EmployeePaymentCard({
     super.key,
     required this.senderName,
-    required this.refNumber, // Added
+    required this.refNumber,
     required this.amount,
+    this.amountMinor,
     required this.time,
     required this.bankType,
     required this.isAmharic,
-    this.onTap, // Added
+    this.status = TransactionStatus.success,
+    this.onTap,
+    this.horizontalMargin = 0,
   });
 
-  String _getBankShortCode(String bankType) {
-    final lower = bankType.toLowerCase();
-    if (lower.contains('tele') || lower.contains('ቴሌብር')) {
-      return 'TB';
-    } else if (lower.contains('cbe') || lower.contains('ሲቢኢ')) {
-      return 'CBE';
-    } else if (lower.contains('boa') || lower.contains('አቢሲኒያ')) {
-      return 'BOA'; // O95
+  int get _effectiveAmountMinor => amountMinor ?? (amount * 100).round();
+
+  String _statusText() {
+    switch (status) {
+      case TransactionStatus.success:
+        return isAmharic ? '✅ ተረጋግጧል' : '✅ Confirmed';
+      case TransactionStatus.expired:
+        return isAmharic ? '⏳ በመጠባበቅ' : '⏳ Pending';
+      case TransactionStatus.failed:
+        return isAmharic ? 'ጊዜው ያለፈበት' : 'Expired';
     }
-    return bankType.length > 3
-        ? bankType.substring(0, 3).toUpperCase()
-        : bankType.toUpperCase();
+  }
+
+  Color _statusFg() {
+    switch (status) {
+      case TransactionStatus.success:
+        return AppColors.blue.withValues(alpha: 0.78);
+      case TransactionStatus.expired:
+        return AppColors.pending.withValues(alpha: 0.9);
+      case TransactionStatus.failed:
+        return AppColors.error.withValues(alpha: 0.85);
+    }
+  }
+
+  Color _statusBg() {
+    switch (status) {
+      case TransactionStatus.success:
+        return AppColors.blue.withValues(alpha: 0.06);
+      case TransactionStatus.expired:
+        return AppColors.pending.withValues(alpha: 0.08);
+      case TransactionStatus.failed:
+        return AppColors.error.withValues(alpha: 0.08);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final shortCode = _getBankShortCode(bankType);
+    final bankLabel = employeeBankBadgeLabel(bankFromTag(bankType));
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: horizontalMargin, vertical: 5),
       child: Material(
         color: AppColors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(20),
-          splashColor: AppColors.blue.withValues(alpha: 0.08),
-          highlightColor: AppColors.blue.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(16),
           child: Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppColors.greyLight, width: 1.2),
+              color: AppColors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.greyLight),
               boxShadow: [
                 BoxShadow(
                   color: AppColors.black.withValues(alpha: 0.04),
@@ -65,43 +104,8 @@ class EmployeePaymentCard extends StatelessWidget {
               ],
             ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: AppColors.blue.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: AppColors.blue.withValues(alpha: 0.25),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Center(
-                        child: Text(
-                          shortCode,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.blue,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      bankType,
-                      style: const TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.blue,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -109,37 +113,49 @@ class EmployeePaymentCard extends StatelessWidget {
                       Text(
                         senderName,
                         style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14.5,
                           color: AppColors.black,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        refNumber,
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: AppColors.greyMedium,
-                          fontWeight: FontWeight.w500,
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _statusBg(),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            _statusText(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: _statusFg(),
+                            ),
+                          ),
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 12),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${formatBirr((amount * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
+                      '${formatBirr(_effectiveAmountMinor)} ${isAmharic ? 'ብር' : 'ETB'}',
                       style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.blue,
-                        letterSpacing: -0.3,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.black,
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -148,7 +164,6 @@ class EmployeePaymentCard extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 11,
                         color: AppColors.greyMedium,
-                        fontWeight: FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -158,33 +173,17 @@ class EmployeePaymentCard extends StatelessWidget {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.blue.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: AppColors.blue.withValues(alpha: 0.25),
-                        ),
+                        color: AppColors.greyBackground,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.greyLight),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: const BoxDecoration(
-                              color: AppColors.blue,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            isAmharic ? 'ተሳክቷል' : 'Success',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.blue,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        bankLabel,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.greyDark,
+                        ),
                       ),
                     ),
                   ],

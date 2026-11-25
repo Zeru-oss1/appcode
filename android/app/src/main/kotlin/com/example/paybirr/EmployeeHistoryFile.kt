@@ -31,12 +31,12 @@ internal class EmployeeHistoryFile(context: Context, recovery: Boolean = false) 
     private val base = File(context.noBackupFilesDir, "$keyAlias.bin")
     private val file = AtomicFile(base)
 
-    fun read(uid: String, shop: String): String? {
+    fun read(uid: String, shop: String, eraseOnMismatch: Boolean = true): String? {
         val data = readEnvelope() ?: return null
         if (data.getString("uid") != uid || data.getString("shop") != shop) {
-            // Called only for a newly verified employee scope. Never hand a
-            // previous account/shop's rows to the Dart caller.
-            erase()
+            // Never hand another account/shop's rows to Dart. Only a server-verified
+            // scope mismatch erases the file; an offline cached read fails closed.
+            if (eraseOnMismatch) erase()
             return null
         }
         return data.getJSONArray("rows").toString()

@@ -63,6 +63,7 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     _shopName = widget.businessName;
     WidgetsBinding.instance.addObserver(this);
     AppSession.employeeScopeLost.addListener(_onEmployeeScopeLost);
+    AppSession.ensureCachedEmployeeHistory();
     unawaited(_checkConnection());
   }
 

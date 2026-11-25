@@ -179,6 +179,13 @@ class EntitlementsService with WidgetsBindingObserver {
         trimmed == _currentBusinessId;
   }
 
+  /// Last server-confirmed shop ID remembered for [uid] (local display/cache only).
+  String? rememberedEmployeeBusinessId(String uid) {
+    final hint = _hint;
+    if (uid.isEmpty || hint == null || hint.uid != uid) return null;
+    return hint.businessId;
+  }
+
   /// Called once from AppSession.load() with the stored value (no extra I/O).
   void restoreHint(String? raw, {String? ownerRaw}) {
     _hint = PlanHint.decode(raw);

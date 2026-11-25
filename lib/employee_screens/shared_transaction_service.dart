@@ -7,6 +7,7 @@ import '../services/app_session.dart';
 import '../services/employee_confirmed_history.dart';
 import '../services/entitlements_service.dart';
 import '../services/local_history_range.dart';
+import '../services/plan_hint.dart';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
 import '../services/payment_limit_service.dart';
@@ -72,7 +73,15 @@ class SharedTransactionService {
       SharedTransactionService._internal();
   factory SharedTransactionService() => _instance;
   SharedTransactionService._internal() {
-    _confirmedHistory.revision.addListener(() => revision.value++);
+    _confirmedHistory.revision.addListener(() {
+      if (_sharedTodaySub != null &&
+          _sharedTodaySubScope != _sharedTodayCurrentScope) {
+        _sharedTodayOwner = null;
+        _cancelSharedTodaySub();
+        _forgetSharedToday();
+      }
+      revision.value++;
+    });
   }
 
   final _confirmedHistory = EmployeeConfirmedHistory.instance;
@@ -121,11 +130,16 @@ class SharedTransactionService {
   Future<bool> prepareEntitlements() => _limitService.prepareEntitlements();
 
   // ─── Getters ───────────────────────────────────────────────────
-  Entitlements get historyDisplayPlan {
+  EmployeePlanView get historyPlanView {
     final scope = _confirmedHistory.scope;
-    if (scope == null) return Entitlements.free;
-    return _entitlementsService.employeePlanView(uid: scope.uid, boundBusinessId: scope.shop).plan;
+    if (scope == null) return EmployeePlanView.checking;
+    return _entitlementsService.employeePlanView(
+      uid: scope.uid,
+      boundBusinessId: scope.shop,
+    );
   }
+
+  Entitlements get historyDisplayPlan => historyPlanView.plan;
 
   List<CompletedTransaction> get allTransactions {
     final range = LocalHistoryRange.retained(DateTime.now(), historyDisplayPlan.retentionDays);
@@ -314,6 +328,7 @@ class SharedTransactionService {
   void stopSharedTodayListening(Object owner, {bool notify = true}) {
     if (!identical(_sharedTodayOwner, owner)) return;
     _sharedTodayOwner = null;
+    if (AppSession.uiLocked && AppSession.employeeScopeIsLive) return;
     _cancelSharedTodaySub();
     _forgetSharedToday(notify: notify);
   }
@@ -512,24 +527,7 @@ class SharedTransactionService {
   // ─────────────────────────────────────────────────────────────
   List<TransactionModel> toTransactionModels({bool isAmharic = false}) {
     return allTransactions.map((t) {
-      Bank bank;
-      if (t.bankTag.toLowerCase().contains('tele') ||
-          t.bankTag.contains('ቴሌብር')) {
-        bank = Bank.telebirr;
-      } else if (t.bankTag.toLowerCase().contains('cbe') ||
-          t.bankTag.contains('ሲቢኢ')) {
-        bank = Bank.cbe;
-      } else if (t.bankTag.toLowerCase().contains('boa') ||
-          t.bankTag.contains('አቢሲኒያ')) {
-        // O95: a BOA payment must not show as Telebirr in History.
-        bank = Bank.boa;
-      } else if (t.bankTag.toLowerCase().contains('awash') ||
-          t.bankTag.contains('አዋሽ')) {
-        // O95: an Awash payment shows as Awash (Txn ID row) in History.
-        bank = Bank.awash;
-      } else {
-        bank = Bank.telebirr;
-      }
+      final bank = bankFromTag(t.bankTag);
 
       TransactionStatus status;
       if (t.status == 'success') {

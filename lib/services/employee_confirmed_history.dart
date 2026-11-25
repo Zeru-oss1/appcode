@@ -8,13 +8,20 @@ import '../employee_screens/employee_main_screen/completed_transaction.dart';
 import '../models/entitlements.dart';
 import 'local_history_range.dart';
 
-/// One server-accepted invitation binding. Object identity also invalidates
-/// callbacks on a rebind of the same UID/shop within one AppSession generation.
+/// One employee shop binding ([verified] = server-accepted invitation;
+/// false = offline read-only view of the last server-confirmed shop).
+/// Object identity also invalidates callbacks on a rebind of the same UID/shop.
 class EmployeeHistoryScope {
-  const EmployeeHistoryScope(this.uid, this.shop, this.generation);
+  const EmployeeHistoryScope(
+    this.uid,
+    this.shop,
+    this.generation, {
+    this.verified = true,
+  });
   final String uid;
   final String shop;
   final int generation;
+  final bool verified;
 }
 
 typedef EmployeeHistoryEntry = ({
@@ -33,7 +40,11 @@ class _AndroidHistoryDisk implements EmployeeHistoryDisk {
 
   @override
   Future<String?> read(EmployeeHistoryScope scope) =>
-      _channel.invokeMethod<String>('read', {'uid': scope.uid, 'shop': scope.shop});
+      _channel.invokeMethod<String>('read', {
+        'uid': scope.uid,
+        'shop': scope.shop,
+        'verified': scope.verified,
+      });
 
   @override
   Future<void> write(EmployeeHistoryScope scope, String rows) async {
@@ -84,7 +95,22 @@ class EmployeeConfirmedHistory {
   DateTime? _serverTime;
 
   EmployeeHistoryScope? get scope => _authorized?.call() == true ? _scope : null;
+  bool get isVerified => scope?.verified == true;
+  EmployeeHistoryScope? get verifiedScope {
+    final current = scope;
+    return current != null && current.verified ? current : null;
+  }
+
   bool isCurrent(EmployeeHistoryScope scope) => identical(scope, this.scope);
+
+  bool sameOwnerScope(EmployeeHistoryScope other) {
+    final current = scope;
+    return current != null &&
+        current.uid == other.uid &&
+        current.shop == other.shop &&
+        current.generation == other.generation;
+  }
+
   bool get loading => scope != null && !_loaded && !_loadFailed;
   bool get loadFailed => scope != null && _loadFailed;
   bool get writeFailed => scope != null && _writeFailed;
@@ -92,11 +118,60 @@ class EmployeeConfirmedHistory {
       ? const []
       : List.unmodifiable(_entries.values);
 
+  void notifyAccessChanged() {
+    if (_scope != null) revision.value++;
+  }
+
+  /// Offline read-only binding for the last server-confirmed (uid, shop).
+  /// Never downgrades an active verified scope and never writes or prunes disk.
+  void bindOffline(
+    EmployeeHistoryScope scope, {
+    required bool Function() authorized,
+  }) {
+    if (scope.verified) return;
+    final current = _scope;
+    final sameOwner = current != null &&
+        current.uid == scope.uid &&
+        current.shop == scope.shop &&
+        current.generation == scope.generation;
+    if (sameOwner && current.verified && _authorized?.call() == true) return;
+    if (sameOwner && !current.verified) {
+      _authorized = authorized;
+      if (!_loaded || _loadFailed) unawaited(refresh());
+      return;
+    }
+    detach();
+    _scope = scope;
+    _authorized = authorized;
+    _retentionPlan = () => null;
+    revision.value++;
+    unawaited(refresh());
+  }
+
   void bind(
     EmployeeHistoryScope scope, {
     required bool Function() authorized,
     required Entitlements? Function() retentionPlan,
   }) {
+    final current = _scope;
+    // Seamless upgrade from an already-loaded offline view of the exact same
+    // (uid, shop, generation): avoids flicker and a duplicate disk read.
+    if (scope.verified &&
+        current != null &&
+        !current.verified &&
+        current.uid == scope.uid &&
+        current.shop == scope.shop &&
+        current.generation == scope.generation &&
+        _loaded &&
+        !_loadFailed &&
+        !_erasePending) {
+      _scope = scope;
+      _authorized = authorized;
+      _retentionPlan = retentionPlan;
+      revision.value++;
+      unawaited(refresh());
+      return;
+    }
     detach();
     _scope = scope;
     _authorized = authorized;
@@ -168,7 +243,7 @@ class EmployeeConfirmedHistory {
     CompletedTransaction payment, {
     String? offerId,
   }) => _serialize(false, () async {
-    if (payment.status != 'success' || !_validId(payment.id) ||
+    if (!scope.verified || payment.status != 'success' || !_validId(payment.id) ||
         payment.cashierId != scope.uid || payment.amountMinor <= 0 ||
         _date(payment.time.millisecondsSinceEpoch) == null || !await _load(scope)) return false;
     final old = _unwritten[payment.id] ?? _entries[payment.id];
@@ -197,7 +272,7 @@ class EmployeeConfirmedHistory {
     String? reference,
     String? maskedAccount,
   }) => _serialize(false, () async {
-    if (!await _load(scope)) return false;
+    if (!scope.verified || !await _load(scope)) return false;
     final old = _unwritten[requestId] ?? _entries[requestId];
     if (old == null || old.pendingOfferId != offerId) return false;
     final next = _enrich(old.payment, name: name, reference: reference, account: maskedAccount);
@@ -211,7 +286,7 @@ class EmployeeConfirmedHistory {
   /// displayed as History, and cannot resurrect rows from a restored backup.
   Future<List<dynamic>?> readRecovery(EmployeeHistoryScope scope) =>
       _serialize<List<dynamic>?>(null, () async {
-        if (!isCurrent(scope)) return null;
+        if (!scope.verified || !isCurrent(scope)) return null;
         await _eraseBeforeRead();
         if (!isCurrent(scope)) return null;
         final raw = await _AndroidHistoryDisk._channel.invokeMethod<String>(
@@ -226,7 +301,7 @@ class EmployeeConfirmedHistory {
 
   Future<bool> writeRecovery(EmployeeHistoryScope scope, List<Map<String, Object>> rows) =>
       _serialize(false, () async {
-        if (!isCurrent(scope)) return false;
+        if (!scope.verified || !isCurrent(scope)) return false;
         await _eraseBeforeRead();
         if (!isCurrent(scope)) return false;
         final written = await _AndroidHistoryDisk._channel.invokeMethod<bool>(
@@ -286,6 +361,7 @@ class EmployeeConfirmedHistory {
 
   Future<bool> _flush(EmployeeHistoryScope scope) async {
     if (!isCurrent(scope)) return false;
+    if (!scope.verified) return true;
     final rows = _bounded({..._entries, ..._unwritten});
     if (_unwritten.isEmpty && rows.length == _entries.length) {
       // A previously failed prune can become unnecessary (plan re-check).
