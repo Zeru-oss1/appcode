@@ -307,6 +307,7 @@ internal object RetentionStore {
             }
         }
     } catch (e: Exception) {
+        Log.w(TAG, "RETENTION_STEPDOWN_CHECK_FAILED error=${e.javaClass.simpleName}")
         false
     }
 

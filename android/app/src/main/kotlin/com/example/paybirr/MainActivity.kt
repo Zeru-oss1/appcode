@@ -318,13 +318,24 @@ class MainActivity : FlutterActivity() {
                         val scope = resolveOwnerScope()
                         val businessId = call.argument<String>("businessId")
                         val days = call.argument<Number>("days")?.toInt()
+                        val freeDays = call.argument<Number>("freeDays")?.toInt()
                         val longestDays = call.argument<Number>("longestDays")?.toInt()
+                        val isPremium = call.argument<Boolean>("isPremium")
+                        val premiumExpiresAtMs = call.argument<Number>("premiumExpiresAtMs")?.toLong()
                         if (scope == null || businessId.isNullOrBlank() || businessId != scope.first) {
                             Log.i(TAG, "RETENTION_DAYS_REJECTED reason=SCOPE")
                             result.success(false)
                             return@setMethodCallHandler
                         }
-                        val saved = RetentionStore.saveConfirmedDays(applicationContext, businessId, days, longestDays)
+                        val saved = RetentionStore.saveConfirmedPlan(
+                            context = applicationContext,
+                            businessId = businessId,
+                            days = days,
+                            freeDays = freeDays,
+                            longestDays = longestDays,
+                            isPremium = isPremium,
+                            premiumExpiresAtMs = premiumExpiresAtMs,
+                        )
                         if (saved) RetentionWorker.schedule(applicationContext)
                         result.success(saved)
                     } catch (e: Exception) {

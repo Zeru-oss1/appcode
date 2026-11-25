@@ -2,7 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/models/entitlements.dart';
+import 'package:paybirr/owner_screens/more/widgets/payment_sources_card.dart';
 import 'package:paybirr/owner_screens/more/widgets/premium_status_card.dart';
+import 'package:paybirr/services/bank_filter_service.dart';
 import 'package:paybirr/services/entitlements_service.dart';
 
 class _Clock {
@@ -380,5 +382,151 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test('O143 confirmedRetentionPlanFromSnapshot preserves expiry for server-clock step-down', () {
+    final futureExp = clock.now.add(const Duration(days: 5));
+    final pastExp = clock.now.subtract(const Duration(hours: 2));
+    final extendedExp = clock.now.add(const Duration(days: 30));
+
+    // Active Premium -> carries days, freeDays, longestDays, isPremium, expiryMs.
+    final active = confirmedRetentionPlanFromSnapshot(_premium(futureExp));
+    expect(active, isNotNull);
+    expect(active!.isPremium, isTrue);
+    expect(active.days, Entitlements.premium().retentionDays);
+    expect(active.freeDays, Entitlements.free.retentionDays);
+    expect(active.longestDays, Entitlements.premium().retentionDays);
+    expect(active.premiumExpiresAtMs, futureExp.toUtc().millisecondsSinceEpoch);
+
+    // Expired Premium (by phone clock) still hands over plan + expiryMs so
+    // Kotlin / employee history / O54 can verify against SERVER clock.
+    final expired = confirmedRetentionPlanFromSnapshot(_premium(pastExp));
+    expect(expired, isNotNull);
+    expect(expired!.isPremium, isTrue);
+    expect(expired.premiumExpiresAtMs, pastExp.toUtc().millisecondsSinceEpoch);
+    expect(
+      expired.effectiveRetentionDaysAt(pastExp.subtract(const Duration(seconds: 1))),
+      Entitlements.premium().retentionDays,
+    );
+    expect(
+      expired.effectiveRetentionDaysAt(pastExp),
+      Entitlements.free.retentionDays,
+    );
+
+    // Manual Console extension updates expiryMs immediately.
+    final extended = confirmedRetentionPlanFromSnapshot(_premium(extendedExp));
+    expect(extended, isNotNull);
+    expect(extended!.premiumExpiresAtMs, extendedExp.toUtc().millisecondsSinceEpoch);
+    expect(
+      extended.effectiveRetentionDaysAt(clock.now),
+      Entitlements.premium().retentionDays,
+    );
+
+    // Lifetime Premium (explicit null) never steps down.
+    final lifetime = confirmedRetentionPlanFromSnapshot(
+      {'subscriptionTier': 'premium', 'premiumExpiresAt': null},
+    );
+    expect(lifetime, isNotNull);
+    expect(lifetime!.isPremium, isTrue);
+    expect(lifetime.premiumExpiresAtMs, isNull);
+    expect(
+      lifetime.effectiveRetentionDaysAt(clock.now.add(const Duration(days: 3650))),
+      Entitlements.premium().retentionDays,
+    );
+
+    // Ordinary Free (no tier) and explicit Free.
+    final implicitFree = confirmedRetentionPlanFromSnapshot({'businessName': 'Shop'});
+    expect(implicitFree, isNotNull);
+    expect(implicitFree!.isPremium, isFalse);
+    expect(implicitFree.days, Entitlements.free.retentionDays);
+
+    final explicitFree = confirmedRetentionPlanFromSnapshot({'subscriptionTier': 'free'});
+    expect(explicitFree, isNotNull);
+    expect(explicitFree!.isPremium, isFalse);
+    expect(explicitFree.days, Entitlements.free.retentionDays);
+
+    // O133 fail-safe: missing expiry field or malformed fields return null.
+    expect(confirmedRetentionPlanFromSnapshot({'subscriptionTier': 'premium'}), isNull);
+    expect(
+      confirmedRetentionPlanFromSnapshot({
+        'subscriptionTier': 'premium',
+        'premiumExpiresAt': 'bad',
+      }),
+      isNull,
+    );
+    expect(
+      confirmedRetentionPlanFromSnapshot({'premiumExpiresAt': futureExp}),
+      isNull,
+    );
+    expect(confirmedRetentionPlanFromSnapshot(null), isNull);
+  });
+
+  testWidgets('More page PremiumStatusCard shows remaining days only and Ends today on final day', (
+    tester,
+  ) async {
+    expect(
+      PremiumStatusCard.formatRemainingLabel(isAmharic: true, daysLeft: 5),
+      'ቀሪ 5 ቀናት',
+    );
+    expect(
+      PremiumStatusCard.formatRemainingLabel(isAmharic: true, daysLeft: 1),
+      'ቀሪ 1 ቀን',
+    );
+    expect(
+      PremiumStatusCard.formatRemainingLabel(
+        isAmharic: true,
+        daysLeft: 1,
+        endsToday: true,
+      ),
+      'ዛሬ ያበቃል',
+    );
+    expect(
+      PremiumStatusCard.formatRemainingLabel(isAmharic: true, daysLeft: 0),
+      'ዛሬ ያበቃል',
+    );
+    expect(
+      PremiumStatusCard.formatRemainingLabel(
+        isAmharic: false,
+        daysLeft: 1,
+        endsToday: true,
+      ),
+      'Ends today',
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PremiumStatusCard(
+            isAmharic: true,
+            isPremium: true,
+            daysLeft: 1,
+            endsToday: true,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('ዛሬ ያበቃል'), findsOneWidget);
+    expect(find.text('ቀሪ 0 ቀናት'), findsNothing);
+  });
+
+  testWidgets('PaymentSourcesCard excludes locked premium banks from active count when Free', (
+    tester,
+  ) async {
+    addTearDown(() => BankFilterService().reset());
+    final bankService = BankFilterService();
+    bankService.unlockPremiumBanks();
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PaymentSourcesCard(
+            isAmharic: false,
+            isPremium: false,
+          ),
+        ),
+      ),
+    );
+    final freeCount = Entitlements.free.allowedBanks.length;
+    expect(find.text('$freeCount sources active'), findsOneWidget);
   });
 }

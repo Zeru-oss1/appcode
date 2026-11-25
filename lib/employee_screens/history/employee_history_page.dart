@@ -60,7 +60,6 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   static bool _isStateFilter(String filter) =>
       filter == 'all' ||
       filter == 'success' ||
-      filter == 'pending' ||
       filter == 'expired';
 
   EmployeePlanView get _planView => _transactionService.historyPlanView;
@@ -271,6 +270,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     final dayRows = _transactionsForDay(day);
     final visible = _filteredTransactions(dayRows).take(_visibleCount).toList();
     final totalIncome = employeeIncomeMinor(dayRows);
+    final paidCount = dayRows.where((t) => t.status == TransactionStatus.success).length;
 
     return Scaffold(
       backgroundColor: AppColors.greyBackground,
@@ -316,7 +316,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
                     child: Text(isAmharic ? 'ድጋሚ ሞክር' : 'Retry'),
                   ),
                 )),
-              SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, dayRows.length)),
+              SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, paidCount)),
               SliverToBoxAdapter(child: _buildSearchBar()),
               _buildStickyFilterChips(),
               if (visible.isEmpty)
@@ -633,11 +633,6 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
                 label: isAmharic ? 'ተሳክቷል' : 'Success',
                 isSelected: _selectedFilter == 'success',
                 onTap: () => _selectFilter('success'),
-              ),
-              _buildFilterChip(
-                label: isAmharic ? 'በመጠባበቅ' : 'Pending',
-                isSelected: _selectedFilter == 'pending',
-                onTap: () => _selectFilter('pending'),
               ),
               _buildFilterChip(
                 label: isAmharic

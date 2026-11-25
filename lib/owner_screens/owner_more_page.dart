@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/bank_filter_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
 import '../shared/more/help/shared_help_support_card.dart';
@@ -54,6 +55,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   bool _isPremiumUser = false;
   bool _planChecking = true;
   int? _premiumDaysLeft;
+  bool _premiumEndsToday = false;
   Timer? _countdownTimer;
   bool _premiumForeground = true;
 
@@ -128,14 +130,29 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   void _applyPremium(Entitlements value, {bool rebuild = true}) {
     if (!mounted) return;
     final premium = value.isPremium;
-    final days = _calcDaysLeft(value);
+    final now = DateTime.now();
+    final days = _calcDaysLeft(value, now: now);
+    final endsToday = _calcEndsToday(value, now: now);
     final checking = !_hasCurrentPremiumSession || AppSession.ownerPlanChecking;
-    final changed = premium != _isPremiumUser || days != _premiumDaysLeft ||
+    if (!checking && !premium) {
+      final bankService = BankFilterService();
+      final hasEnabledPremiumBank = bankService.banks.any(
+        (b) => b['free'] != true && b['enabled'] == true,
+      );
+      if (hasEnabledPremiumBank) {
+        bankService.lockPremiumBanks();
+      }
+    }
+    final changed =
+        premium != _isPremiumUser ||
+        days != _premiumDaysLeft ||
+        endsToday != _premiumEndsToday ||
         checking != _planChecking;
     void update() {
       _planChecking = checking;
       _isPremiumUser = premium;
       _premiumDaysLeft = days;
+      _premiumEndsToday = endsToday;
     }
     if (rebuild && changed) {
       setState(update);
@@ -146,12 +163,19 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   }
 
   /// Display only. This count never grants or revokes an entitlement.
-  int? _calcDaysLeft(Entitlements value) {
+  int? _calcDaysLeft(Entitlements value, {DateTime? now}) {
     final expiry = value.premiumExpiresAt;
     if (!value.isPremium || expiry == null) return null;
-    final remaining = expiry.difference(DateTime.now());
+    final remaining = expiry.difference(now ?? DateTime.now());
     if (remaining <= Duration.zero) return 0;
     return (remaining.inMicroseconds / Duration.microsecondsPerDay).ceil();
+  }
+
+  bool _calcEndsToday(Entitlements value, {DateTime? now}) {
+    final expiry = value.premiumExpiresAt;
+    if (!value.isPremium || expiry == null) return false;
+    final remaining = expiry.difference(now ?? DateTime.now());
+    return remaining > Duration.zero && remaining <= const Duration(days: 1);
   }
 
   void _scheduleCountdown(Entitlements value) {
@@ -242,6 +266,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
                   isAmharic: isAmharic,
                   isPremium: _isPremiumUser,
                   daysLeft: _premiumDaysLeft,
+                  endsToday: _premiumEndsToday,
                   onTap: widget.onGoToPremium,
                 ),
               const SizedBox(height: 24),

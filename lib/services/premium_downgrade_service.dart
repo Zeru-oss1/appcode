@@ -6,16 +6,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'entitlements_service.dart';
 
-/// Pure selection result for O54 automatic excess-employee removal on expiry.
+/// Server-clock verification outcome for a confirmed plan snapshot.
+/// Distinguishes [unverified] (offline/error — take no action) from
+/// [activePremium] and [expiredOrFree].
+enum PremiumExpiryVerification {
+  activePremium,
+  expiredOrFree,
+  unverified,
+}
+
+/// Pure selection result for O54 automatic excess-employee / pending-invite
+/// reduction on expiry.
 @immutable
 class ExcessEmployeeSelection {
   final List<Map<String, dynamic>> kept;
   final List<Map<String, dynamic>> excess;
+  final List<Map<String, dynamic>> keptPending;
+  final List<Map<String, dynamic>> excessPending;
 
   const ExcessEmployeeSelection({
     required this.kept,
     required this.excess,
+    this.keptPending = const <Map<String, dynamic>>[],
+    this.excessPending = const <Map<String, dynamic>>[],
   });
+
+  bool get hasExcess => excess.isNotEmpty || excessPending.isNotEmpty;
 }
 
 /// UI model for the dismissible "You are back on the Free plan" card on Home.
@@ -23,14 +39,20 @@ class ExcessEmployeeSelection {
 class PremiumDowngradeNotice {
   final String expiryKey;
   final List<String> removedEmployeeNames;
+  final int cancelledPendingCount;
 
   const PremiumDowngradeNotice({
     required this.expiryKey,
     this.removedEmployeeNames = const <String>[],
+    this.cancelledPendingCount = 0,
   });
 
   bool sameAs(PremiumDowngradeNotice? other) {
-    if (other == null || expiryKey != other.expiryKey) return false;
+    if (other == null ||
+        expiryKey != other.expiryKey ||
+        cancelledPendingCount != other.cancelledPendingCount) {
+      return false;
+    }
     if (removedEmployeeNames.length != other.removedEmployeeNames.length) {
       return false;
     }
@@ -49,8 +71,10 @@ class PremiumDowngradeState {
   final bool wasPremium;
   final int? lastPremiumExpiresAtMs;
   final String? dismissedKey;
+  final String? remindedKey;
   final String? lastRemovedKey;
   final List<String> lastRemovedNames;
+  final int lastCancelledPendingCount;
 
   const PremiumDowngradeState({
     required this.uid,
@@ -58,8 +82,10 @@ class PremiumDowngradeState {
     this.wasPremium = false,
     this.lastPremiumExpiresAtMs,
     this.dismissedKey,
+    this.remindedKey,
     this.lastRemovedKey,
     this.lastRemovedNames = const <String>[],
+    this.lastCancelledPendingCount = 0,
   });
 
   factory PremiumDowngradeState.empty(String uid, String businessId) =>
@@ -68,15 +94,21 @@ class PremiumDowngradeState {
   List<String> removedNamesFor(String expiryKey) =>
       lastRemovedKey == expiryKey ? lastRemovedNames : const <String>[];
 
+  int cancelledPendingFor(String expiryKey) =>
+      lastRemovedKey == expiryKey ? lastCancelledPendingCount : 0;
+
   PremiumDowngradeState copyWith({
     bool? wasPremium,
     int? lastPremiumExpiresAtMs,
     bool clearLastPremiumExpiresAtMs = false,
     String? dismissedKey,
     bool clearDismissedKey = false,
+    String? remindedKey,
+    bool clearRemindedKey = false,
     String? lastRemovedKey,
     bool clearLastRemovedKey = false,
     List<String>? lastRemovedNames,
+    int? lastCancelledPendingCount,
   }) {
     return PremiumDowngradeState(
       uid: uid,
@@ -88,10 +120,15 @@ class PremiumDowngradeState {
       dismissedKey: clearDismissedKey
           ? null
           : (dismissedKey ?? this.dismissedKey),
+      remindedKey: clearRemindedKey
+          ? null
+          : (remindedKey ?? this.remindedKey),
       lastRemovedKey: clearLastRemovedKey
           ? null
           : (lastRemovedKey ?? this.lastRemovedKey),
       lastRemovedNames: lastRemovedNames ?? this.lastRemovedNames,
+      lastCancelledPendingCount:
+          lastCancelledPendingCount ?? this.lastCancelledPendingCount,
     );
   }
 
@@ -102,8 +139,10 @@ class PremiumDowngradeState {
         'wasPremium': wasPremium,
         'lastExpMs': lastPremiumExpiresAtMs,
         'dismissedKey': dismissedKey,
+        'remindedKey': remindedKey,
         'lastRemovedKey': lastRemovedKey,
         'lastRemovedNames': lastRemovedNames,
+        'lastCancelledPendingCount': lastCancelledPendingCount,
       });
 
   static PremiumDowngradeState? decode(
@@ -128,6 +167,11 @@ class PremiumDowngradeState {
           rawDismissed is String && rawDismissed.isNotEmpty
               ? rawDismissed
               : null;
+      final rawReminded = decoded['remindedKey'];
+      final String? remindedKey =
+          rawReminded is String && rawReminded.isNotEmpty
+              ? rawReminded
+              : null;
       final rawRemovedKey = decoded['lastRemovedKey'];
       final String? lastRemovedKey =
           rawRemovedKey is String && rawRemovedKey.isNotEmpty
@@ -139,14 +183,19 @@ class PremiumDowngradeState {
           for (final item in rawNames)
             if (item is String && item.trim().isNotEmpty) item.trim(),
       ];
+      final rawCancelled = decoded['lastCancelledPendingCount'];
+      final int cancelledCount =
+          rawCancelled is int && rawCancelled > 0 ? rawCancelled : 0;
       return PremiumDowngradeState(
         uid: expectedUid,
         businessId: expectedBusinessId,
         wasPremium: wasPremium,
         lastPremiumExpiresAtMs: lastExpMs,
         dismissedKey: dismissedKey,
+        remindedKey: remindedKey,
         lastRemovedKey: lastRemovedKey,
         lastRemovedNames: List<String>.unmodifiable(names),
+        lastCancelledPendingCount: cancelledCount,
       );
     } catch (e) {
       debugPrint('[PremiumDowngradeState] decode failed: ${e.runtimeType}');
@@ -228,6 +277,65 @@ class PremiumDowngradeService {
     );
   }
 
+  /// O54 (owner rule): When stepping down to Free (`maxAllowed`), accepted
+  /// employees always have priority over pending invitations:
+  /// - 1 accepted + 1 pending (max 1) -> pending is cancelled; accepted stays.
+  /// - 2 accepted + 0 pending (max 1) -> 1st accepted stays; 2nd is removed.
+  /// - 0 accepted + 2 pending (max 1) -> oldest pending stays; 2nd is cancelled.
+  static ExcessEmployeeSelection pickExcessConnections(
+    List<Map<String, dynamic>> employees, {
+    required int maxAllowed,
+  }) {
+    final safeLimit = maxAllowed < 0 ? 0 : maxAllowed;
+    final acceptedSelection = pickExcessAcceptedEmployees(
+      employees,
+      maxAllowed: safeLimit,
+    );
+    final pending = <Map<String, dynamic>>[
+      for (final emp in employees)
+        if ((emp['status'] == 'pending' || emp['isPending'] == true) &&
+            emp['status'] != 'accepted' &&
+            emp['connectionId'] is String &&
+            (emp['connectionId'] as String).trim().isNotEmpty)
+          emp,
+    ];
+    pending.sort((a, b) {
+      final qA = _asSortInt(a['requestedAtMs']);
+      final qB = _asSortInt(b['requestedAtMs']);
+      if (qA != qB) return qA.compareTo(qB);
+      final idA = (a['connectionId'] as String).trim();
+      final idB = (b['connectionId'] as String).trim();
+      return idA.compareTo(idB);
+    });
+    final remainingPendingSlots = safeLimit > acceptedSelection.kept.length
+        ? safeLimit - acceptedSelection.kept.length
+        : 0;
+    return ExcessEmployeeSelection(
+      kept: acceptedSelection.kept,
+      excess: acceptedSelection.excess,
+      keptPending: List<Map<String, dynamic>>.unmodifiable(
+        pending.take(remainingPendingSlots),
+      ),
+      excessPending: List<Map<String, dynamic>>.unmodifiable(
+        pending.skip(remainingPendingSlots),
+      ),
+    );
+  }
+
+  /// True when an active timed Premium plan has <= 24 hours left (`0 < left <= 24h`)
+  /// so the owner receives the last-day reminder dialog once for this expiry.
+  static bool isWithinLastDayReminderWindow(
+    ConfirmedRetentionPlan confirmedPlan, {
+    DateTime? now,
+  }) {
+    if (!confirmedPlan.isPremium) return false;
+    final expMs = confirmedPlan.premiumExpiresAtMs;
+    if (expMs == null || expMs <= 0) return false;
+    final nowMs = (now ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    final remainingMs = expMs - nowMs;
+    return remainingMs > 0 && remainingMs <= Duration.millisecondsPerDay;
+  }
+
   static int _asSortInt(Object? raw) {
     if (raw is int && raw >= 0) return raw;
     return _nullSortSentinel;
@@ -284,19 +392,45 @@ class PremiumDowngradeService {
   /// - Premium with `premiumExpiresAtMs`: checks local clock first as a fast
   ///   pre-filter; if local clock >= expiry, verifies with [verifyServerNowUtc]
   ///   and returns `true` ONLY when `serverNowUtc >= premiumExpiresAtMs`.
+  /// Three-state server-clock verification so an offline/failed server clock
+  /// check ([PremiumExpiryVerification.unverified]) neither triggers downgrade
+  /// nor overwrites persisted state as active Premium.
+  static Future<PremiumExpiryVerification> verifyPlanStatus(
+    ConfirmedRetentionPlan confirmedPlan, {
+    DateTime? localNow,
+    Future<DateTime?> Function()? serverClockFetcher,
+  }) async {
+    if (!confirmedPlan.isPremium) {
+      return PremiumExpiryVerification.expiredOrFree;
+    }
+    final expMs = confirmedPlan.premiumExpiresAtMs;
+    if (expMs == null) {
+      return PremiumExpiryVerification.activePremium;
+    }
+    final nowUtcMs = (localNow ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+    if (nowUtcMs < expMs) {
+      return PremiumExpiryVerification.activePremium;
+    }
+    final serverNow = await verifyServerNowUtc(fetcher: serverClockFetcher);
+    if (serverNow == null) {
+      return PremiumExpiryVerification.unverified;
+    }
+    return serverNow.millisecondsSinceEpoch >= expMs
+        ? PremiumExpiryVerification.expiredOrFree
+        : PremiumExpiryVerification.activePremium;
+  }
+
   static Future<bool> isServerVerifiedExpiredOrFree(
     ConfirmedRetentionPlan confirmedPlan, {
     DateTime? localNow,
     Future<DateTime?> Function()? serverClockFetcher,
   }) async {
-    if (!confirmedPlan.isPremium) return true;
-    final expMs = confirmedPlan.premiumExpiresAtMs;
-    if (expMs == null) return false;
-    final nowUtcMs = (localNow ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
-    if (nowUtcMs < expMs) return false;
-    final serverNow = await verifyServerNowUtc(fetcher: serverClockFetcher);
-    if (serverNow == null) return false;
-    return serverNow.millisecondsSinceEpoch >= expMs;
+    final status = await verifyPlanStatus(
+      confirmedPlan,
+      localNow: localNow,
+      serverClockFetcher: serverClockFetcher,
+    );
+    return status == PremiumExpiryVerification.expiredOrFree;
   }
 
   static Future<PremiumDowngradeState> loadState(
@@ -336,64 +470,126 @@ class PremiumDowngradeService {
   }
 
   /// Records that this shop currently has an active Premium subscription.
-  /// Clears any prior dismissal / removed-employee notice so a future expiry
-  /// can notify the owner cleanly.
+  /// Clears prior dismissal / removed-employee state; preserves `remindedKey`
+  /// while the same expiry timestamp is still active so the last-day reminder
+  /// shows only once, and clears `remindedKey` when the plan is renewed/extended.
   static Future<PremiumDowngradeState> recordActivePremium(
     String uid,
     String businessId, {
     int? expiresAtMs,
   }) =>
       _enqueue(() async {
-        final prefs = await SharedPreferences.getInstance();
-        final current = PremiumDowngradeState.decode(
-              prefs.getString(_prefsKey(uid, businessId)),
-              expectedUid: uid,
-              expectedBusinessId: businessId,
-            ) ??
-            PremiumDowngradeState.empty(uid, businessId);
-        final next = current.copyWith(
-          wasPremium: true,
-          lastPremiumExpiresAtMs: expiresAtMs,
-          clearLastPremiumExpiresAtMs: expiresAtMs == null,
-          clearDismissedKey: true,
-          clearLastRemovedKey: true,
-          lastRemovedNames: const <String>[],
-        );
-        await _saveState(next);
-        return next;
+        if (uid.isEmpty || businessId.isEmpty) {
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final current = PremiumDowngradeState.decode(
+                prefs.getString(_prefsKey(uid, businessId)),
+                expectedUid: uid,
+                expectedBusinessId: businessId,
+              ) ??
+              PremiumDowngradeState.empty(uid, businessId);
+          final expiryChanged = expiresAtMs != current.lastPremiumExpiresAtMs;
+          final next = current.copyWith(
+            wasPremium: true,
+            lastPremiumExpiresAtMs: expiresAtMs,
+            clearLastPremiumExpiresAtMs: expiresAtMs == null,
+            clearDismissedKey: true,
+            clearRemindedKey: expiryChanged || expiresAtMs == null,
+            clearLastRemovedKey: true,
+            lastRemovedNames: const <String>[],
+            lastCancelledPendingCount: 0,
+          );
+          await _saveState(next);
+          return next;
+        } catch (e) {
+          debugPrint(
+            '[PremiumDowngradeService] recordActivePremium failed: ${e.runtimeType}',
+          );
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
       });
 
-  /// Persists the name(s) of employee(s) auto-removed for [expiryKey].
+  /// Persists that the last-day reminder dialog was shown for [expiryKey].
+  static Future<PremiumDowngradeState> recordExpiryReminded(
+    String uid,
+    String businessId, {
+    required String expiryKey,
+  }) =>
+      _enqueue(() async {
+        if (uid.isEmpty || businessId.isEmpty) {
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final current = PremiumDowngradeState.decode(
+                prefs.getString(_prefsKey(uid, businessId)),
+                expectedUid: uid,
+                expectedBusinessId: businessId,
+              ) ??
+              PremiumDowngradeState.empty(uid, businessId);
+          final next = current.copyWith(
+            wasPremium: true,
+            remindedKey: expiryKey,
+          );
+          await _saveState(next);
+          return next;
+        } catch (e) {
+          debugPrint(
+            '[PremiumDowngradeService] recordExpiryReminded failed: ${e.runtimeType}',
+          );
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
+      });
+
+  /// Persists the name(s) of employee(s) auto-removed and pending invites
+  /// auto-cancelled for [expiryKey].
   static Future<PremiumDowngradeState> recordRemovedEmployees(
     String uid,
     String businessId, {
     required String expiryKey,
     required List<String> names,
+    int cancelledPendingCount = 0,
   }) =>
       _enqueue(() async {
-        final prefs = await SharedPreferences.getInstance();
-        final current = PremiumDowngradeState.decode(
-              prefs.getString(_prefsKey(uid, businessId)),
-              expectedUid: uid,
-              expectedBusinessId: businessId,
-            ) ??
-            PremiumDowngradeState.empty(uid, businessId);
-        final merged = <String>[
-          ...current.removedNamesFor(expiryKey),
-        ];
-        for (final n in names) {
-          final trimmed = n.trim();
-          if (trimmed.isNotEmpty && !merged.contains(trimmed)) {
-            merged.add(trimmed);
-          }
+        if (uid.isEmpty || businessId.isEmpty) {
+          return PremiumDowngradeState.empty(uid, businessId);
         }
-        final next = current.copyWith(
-          wasPremium: true,
-          lastRemovedKey: expiryKey,
-          lastRemovedNames: List<String>.unmodifiable(merged),
-        );
-        await _saveState(next);
-        return next;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final current = PremiumDowngradeState.decode(
+                prefs.getString(_prefsKey(uid, businessId)),
+                expectedUid: uid,
+                expectedBusinessId: businessId,
+              ) ??
+              PremiumDowngradeState.empty(uid, businessId);
+          final merged = <String>[
+            ...current.removedNamesFor(expiryKey),
+          ];
+          for (final n in names) {
+            final trimmed = n.trim();
+            if (trimmed.isNotEmpty && !merged.contains(trimmed)) {
+              merged.add(trimmed);
+            }
+          }
+          final totalCancelled =
+              current.cancelledPendingFor(expiryKey) +
+              (cancelledPendingCount > 0 ? cancelledPendingCount : 0);
+          final next = current.copyWith(
+            wasPremium: true,
+            lastRemovedKey: expiryKey,
+            lastRemovedNames: List<String>.unmodifiable(merged),
+            lastCancelledPendingCount: totalCancelled,
+          );
+          await _saveState(next);
+          return next;
+        } catch (e) {
+          debugPrint(
+            '[PremiumDowngradeService] recordRemovedEmployees failed: ${e.runtimeType}',
+          );
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
       });
 
   /// Persists dismissal of the "Back on Free plan" card for [expiryKey].
@@ -403,15 +599,25 @@ class PremiumDowngradeService {
     required String expiryKey,
   }) =>
       _enqueue(() async {
-        final prefs = await SharedPreferences.getInstance();
-        final current = PremiumDowngradeState.decode(
-              prefs.getString(_prefsKey(uid, businessId)),
-              expectedUid: uid,
-              expectedBusinessId: businessId,
-            ) ??
-            PremiumDowngradeState.empty(uid, businessId);
-        final next = current.copyWith(dismissedKey: expiryKey);
-        await _saveState(next);
-        return next;
+        if (uid.isEmpty || businessId.isEmpty) {
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          final current = PremiumDowngradeState.decode(
+                prefs.getString(_prefsKey(uid, businessId)),
+                expectedUid: uid,
+                expectedBusinessId: businessId,
+              ) ??
+              PremiumDowngradeState.empty(uid, businessId);
+          final next = current.copyWith(dismissedKey: expiryKey);
+          await _saveState(next);
+          return next;
+        } catch (e) {
+          debugPrint(
+            '[PremiumDowngradeService] dismissNotice failed: ${e.runtimeType}',
+          );
+          return PremiumDowngradeState.empty(uid, businessId);
+        }
       });
 }

@@ -89,18 +89,23 @@ class PendingPaymentCard extends StatelessWidget {
     final card = AnimatedContainer(
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOut,
-      width: 168,
-      margin: const EdgeInsets.only(right: 12),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+      width: 158,
+      margin: const EdgeInsets.only(right: 10),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: bgColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: borderColor, width: 1.2),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: 1.15),
         boxShadow: [
           BoxShadow(
-            color: AppColors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: accentColor.withValues(alpha: 0.07),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+          BoxShadow(
+            color: AppColors.black.withValues(alpha: 0.03),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
           ),
         ],
       ),
@@ -111,12 +116,12 @@ class PendingPaymentCard extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                 decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
+                  color: accentColor.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: accentColor.withValues(alpha: 0.25),
+                    color: accentColor.withValues(alpha: 0.22),
                   ),
                 ),
                 child: Row(
@@ -134,7 +139,7 @@ class PendingPaymentCard extends StatelessWidget {
                     Text(
                       'Queue #${payment.queueNumber.toString().padLeft(2, '0')}',
                       style: TextStyle(
-                        fontSize: 10,
+                        fontSize: 9.5,
                         fontWeight: FontWeight.w700,
                         color: accentColor,
                       ),
@@ -145,49 +150,88 @@ class PendingPaymentCard extends StatelessWidget {
               if (!isCancelling)
                 GestureDetector(
                   onTap: onCancel,
-                  child: const Icon(
-                    Icons.close_rounded,
-                    size: 18,
-                    color: AppColors.greyMedium,
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: const BoxDecoration(
+                      color: AppColors.greyBackground,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 14,
+                      color: AppColors.greyDark,
+                    ),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            '${formatBirr(payment.amountMinor)} ${isAmharic ? "ብር" : "ETB"}'
-            '${payment.bank.isEmpty ? '' : ' · ${PaymentInputSection.bankLabel(payment.bank, isAmharic)}'}',
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: AppColors.black,
-              letterSpacing: -0.3,
+          const SizedBox(height: 7),
+          SizedBox(
+            width: double.infinity,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '${formatBirr(payment.amountMinor)} ${isAmharic ? "ብር" : "ETB"}',
+                maxLines: 1,
+                style: const TextStyle(
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.black,
+                  letterSpacing: -0.3,
+                  height: 1.15,
+                ),
+              ),
             ),
           ),
-          if (payment.note.trim().isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              payment.note,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppColors.greyDark,
-                fontWeight: FontWeight.w500,
+          if (payment.bank.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.greyBackground,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: AppColors.greyLight),
+              ),
+              child: Text(
+                PaymentInputSection.bankLabel(payment.bank, isAmharic),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.greyDark,
+                ),
               ),
             ),
           ],
-          // Status + offer button sit at the bottom of the fixed-height card.
+          if (payment.note.trim().isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              payment.note.trim(),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.greyDark,
+                fontWeight: FontWeight.w500,
+                height: 1.25,
+              ),
+            ),
+          ],
+          // Status + offer button sit at the bottom of the uniform-height card.
           const Spacer(),
           if (isConfirmed)
             Row(
               children: [
-                Icon(Icons.check_circle_rounded, size: 16, color: accentColor),
+                Icon(Icons.check_circle_rounded, size: 15, color: accentColor),
                 const SizedBox(width: 4),
                 Text(
                   isAmharic ? 'ተረጋግጧል' : 'Confirmed',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: accentColor,
                   ),
@@ -198,11 +242,11 @@ class PendingPaymentCard extends StatelessWidget {
             Row(
               children: [
                 const SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 1.8),
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(strokeWidth: 1.7),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     payment.cancelPendingOffline
@@ -211,9 +255,10 @@ class PendingPaymentCard extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: accentColor,
+                      height: 1.2,
                     ),
                   ),
                 ),
@@ -225,9 +270,10 @@ class PendingPaymentCard extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 12.5,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w800,
                 color: AppColors.error,
+                height: 1.2,
               ),
             )
           else if (isExpired)
@@ -236,7 +282,7 @@ class PendingPaymentCard extends StatelessWidget {
               children: [
                 Icon(
                   Icons.hourglass_disabled_rounded,
-                  size: 16,
+                  size: 14,
                   color: accentColor,
                 ),
                 const SizedBox(width: 4),
@@ -248,9 +294,10 @@ class PendingPaymentCard extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
                       color: accentColor,
+                      height: 1.2,
                     ),
                   ),
                 ),
@@ -259,8 +306,8 @@ class PendingPaymentCard extends StatelessWidget {
           else
             Row(
               children: [
-                Icon(Icons.timer_outlined, size: 16, color: accentColor),
-                const SizedBox(width: 4),
+                Icon(Icons.timer_outlined, size: 14, color: accentColor),
+                const SizedBox(width: 3),
                 Expanded(
                   child: Text(
                     verifyLeft != null && !now.isBefore(payment.expiresAt)
@@ -269,7 +316,7 @@ class PendingPaymentCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: accentColor,
                     ),
@@ -279,14 +326,14 @@ class PendingPaymentCard extends StatelessWidget {
               ],
             ),
           if (isFailed) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             _buildCallOwnerButton(AppColors.error),
           ] else if (!isConfirmed && !isCancelling && offerHint != OfferCardHint.none) ...[
             // A payment made in time may still arrive during the grace: verify it.
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             _buildOfferButton(),
           ] else if (isExpired && !isConfirmed && !isCancelling) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             _buildCallOwnerButton(AppColors.error),
           ],
         ],
@@ -315,10 +362,10 @@ class PendingPaymentCard extends StatelessWidget {
       onTap: onOffer,
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
         decoration: BoxDecoration(
           color: color,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(color: color.withValues(alpha: 0.5)),
         ),
         child: FittedBox(
@@ -326,7 +373,7 @@ class PendingPaymentCard extends StatelessWidget {
           child: Text(
             isAmharic ? '🔒 ያልተረጋገጠ · ለማረጋገጥ ይጫኑ' : '🔒 Unverified · Tap to verify',
             style: const TextStyle(
-              fontSize: 11.5,
+              fontSize: 11,
               fontWeight: FontWeight.w800,
               color: AppColors.white,
             ),
@@ -353,10 +400,10 @@ class PendingPaymentCard extends StatelessWidget {
       onTap: onOffer,
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(9),
           border: Border.all(color: color.withValues(alpha: 0.5)),
         ),
         child: FittedBox(
@@ -364,7 +411,7 @@ class PendingPaymentCard extends StatelessWidget {
           child: Text(
             label ?? (isAmharic ? '📞 ለባለቤቱ ይደውሉ' : '📞 Call the owner'),
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 11,
               fontWeight: FontWeight.w800,
               color: color,
             ),
@@ -384,10 +431,10 @@ class PendingPaymentCard extends StatelessWidget {
       child: Opacity(
         opacity: enabled ? 1.0 : 0.4,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: color.withValues(alpha: 0.35)),
           ),
           child: Row(
@@ -398,17 +445,17 @@ class PendingPaymentCard extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 3),
                   child: SizedBox(
                     key: ValueKey('extend_wait_busy_${payment.id}'),
-                    width: 11,
-                    height: 11,
+                    width: 10,
+                    height: 10,
                     child: CircularProgressIndicator(strokeWidth: 1.6, color: color),
                   ),
                 )
               else
-                Icon(Icons.add_rounded, size: 13, color: color),
+                Icon(Icons.add_rounded, size: 12, color: color),
               Text(
                 isAmharic ? '5 ደቂቃ' : '5 min',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                   color: color,
                 ),

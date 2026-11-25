@@ -110,7 +110,9 @@ class TransactionDetailSheet extends StatelessWidget {
               const SizedBox(height: 20),
               const Divider(color: AppColors.greyLight),
               _DetailRow(
-                label: isAmharic ? 'ከ (ላኪ)' : 'From (Sender)',
+                label: transaction.status == TransactionStatus.failed
+                    ? (isAmharic ? 'ጥያቄ' : 'Request')
+                    : (isAmharic ? 'ከ (ላኪ)' : 'From (Sender)'),
                 value: transaction.senderName,
               ),
               // O95 (owner 2026-11-20): Awash keeps its Txn ID like a masked account

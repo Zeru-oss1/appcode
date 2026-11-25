@@ -11,6 +11,7 @@ import '../../../models/entitlements.dart';
 class FreePlanDowngradeCard extends StatelessWidget {
   final bool isAmharic;
   final List<String> removedEmployeeNames;
+  final int cancelledPendingCount;
   final VoidCallback? onRenew;
   final VoidCallback? onDismiss;
 
@@ -18,6 +19,7 @@ class FreePlanDowngradeCard extends StatelessWidget {
     super.key,
     required this.isAmharic,
     this.removedEmployeeNames = const <String>[],
+    this.cancelledPendingCount = 0,
     this.onRenew,
     this.onDismiss,
   });
@@ -110,8 +112,8 @@ class FreePlanDowngradeCard extends StatelessWidget {
             ],
           ),
 
-          // ── Auto-removed employee notice (if any) ──
-          if (removedNames.isNotEmpty) ...[
+          // ── Auto-removed employee / cancelled pending invite notice ──
+          if (removedNames.isNotEmpty || cancelledPendingCount > 0) ...[
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -134,7 +136,11 @@ class FreePlanDowngradeCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _removedEmployeeText(removedNames, free.maxEmployees),
+                      _reductionNoticeText(
+                        removedNames,
+                        cancelledPendingCount,
+                        free.maxEmployees,
+                      ),
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -254,13 +260,46 @@ class FreePlanDowngradeCard extends StatelessWidget {
     );
   }
 
-  String _removedEmployeeText(List<String> names, int freeMaxEmployees) {
-    final joined = names.join(', ');
-    if (isAmharic) {
-      return 'በነፃው ዕቅድ ገደብ ($freeMaxEmployees ሰራተኛ) ምክንያት $joined በራስ-ሰር ከሱቁ ተነስቷል። ፕሪሚየም ሲያድሱ እንደገና መጋበዝ ይችላሉ።';
+  String _reductionNoticeText(
+    List<String> names,
+    int pendingCancelled,
+    int freeMaxEmployees,
+  ) {
+    final parts = <String>[];
+    if (names.isNotEmpty) {
+      final joined = names.join(', ');
+      if (isAmharic) {
+        parts.add(
+          'በነፃው ዕቅድ ገደብ ($freeMaxEmployees ሰራተኛ) ምክንያት $joined በራስ-ሰር ከሱቁ ተነስቷል።',
+        );
+      } else {
+        final verb = names.length == 1 ? 'was' : 'were';
+        parts.add(
+          '$joined $verb automatically removed due to the Free plan limit ($freeMaxEmployees).',
+        );
+      }
     }
-    final verb = names.length == 1 ? 'was' : 'were';
-    return '$joined $verb automatically removed due to the Free plan limit ($freeMaxEmployees). You can re-invite after renewing Premium.';
+    if (pendingCancelled > 0) {
+      if (isAmharic) {
+        parts.add(
+          pendingCancelled == 1
+              ? 'በነፃው ዕቅድ ገደብ ($freeMaxEmployees ሰራተኛ) ምክንያት 1 በመጠባበቅ ላይ የነበረ ግብዣ ተሰርዟል።'
+              : 'በነፃው ዕቅድ ገደብ ($freeMaxEmployees ሰራተኛ) ምክንያት $pendingCancelled በመጠባበቅ ላይ የነበሩ ግብዣዎች ተሰርዘዋል።',
+        );
+      } else {
+        parts.add(
+          pendingCancelled == 1
+              ? '1 pending invitation was automatically cancelled due to the Free plan limit ($freeMaxEmployees).'
+              : '$pendingCancelled pending invitations were automatically cancelled due to the Free plan limit ($freeMaxEmployees).',
+        );
+      }
+    }
+    parts.add(
+      isAmharic
+          ? 'ፕሪሚየም ሲያድሱ እንደገና መጋበዝ ይችላሉ።'
+          : 'You can re-invite after renewing Premium.',
+    );
+    return parts.join(' ');
   }
 }
 

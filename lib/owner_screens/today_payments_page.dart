@@ -18,10 +18,12 @@ import 'widgets/home/quick_actions_row.dart';
 import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
+import 'widgets/home/free_plan_downgrade_card.dart';
 import '../services/app_session.dart';
 import '../services/ethiopian_date_formatter.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
+import '../services/premium_downgrade_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -36,6 +38,8 @@ class TodayPaymentsPage extends StatefulWidget {
   final VoidCallback? onShowAnnouncements;
   final VoidCallback? onShowUpgradeTeaser;
   final VoidCallback? onOpenDrawer;
+  final PremiumDowngradeNotice? downgradeNotice;
+  final VoidCallback? onDismissDowngradeNotice;
 
   const TodayPaymentsPage({
     super.key,
@@ -51,6 +55,8 @@ class TodayPaymentsPage extends StatefulWidget {
     this.onShowAnnouncements,
     this.onShowUpgradeTeaser,
     this.onOpenDrawer,
+    this.downgradeNotice,
+    this.onDismissDowngradeNotice,
   });
 
   @override
@@ -597,6 +603,26 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                           _openHealthSettings('openBatterySettings'),
                     ),
                     const SizedBox(height: 12),
+
+                    // ***** 1a. O54: Back-on-Free downgrade card (dismissible) *****
+                    if (widget.downgradeNotice != null &&
+                        !_entitlements.isPremium &&
+                        !AppSession.ownerPlanChecking) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: FreePlanDowngradeCard(
+                          key: const ValueKey('home_free_plan_downgrade_card'),
+                          isAmharic: isAmharic,
+                          removedEmployeeNames:
+                              widget.downgradeNotice!.removedEmployeeNames,
+                          cancelledPendingCount:
+                              widget.downgradeNotice!.cancelledPendingCount,
+                          onRenew: widget.onGoToPremium,
+                          onDismiss: widget.onDismissDowngradeNotice,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
                     // ***** 1b. Today's shared payments: N / limit (Task 4 B) *****
                     Padding(

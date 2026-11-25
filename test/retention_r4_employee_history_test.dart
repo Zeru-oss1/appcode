@@ -7,6 +7,7 @@ import 'package:paybirr/employee_screens/employee_main_screen/offer_dialog.dart'
 import 'package:paybirr/employee_screens/history/transaction_model.dart';
 import 'package:paybirr/models/entitlements.dart';
 import 'package:paybirr/services/employee_confirmed_history.dart';
+import 'package:paybirr/services/entitlements_service.dart';
 import 'package:paybirr/services/local_history_range.dart';
 
 class _Disk implements EmployeeHistoryDisk {
@@ -346,14 +347,13 @@ void main() {
 
     final rows = [
       row('tb', bank: Bank.telebirr, status: TransactionStatus.success, name: 'Selam', minor: 120000),
-      row('cbe', bank: Bank.cbe, status: TransactionStatus.expired, name: 'Dawit', minor: 50000),
+      row('cbe', bank: Bank.cbe, status: TransactionStatus.success, name: 'Dawit', minor: 50000),
       row('aw', bank: Bank.awash, status: TransactionStatus.success, name: 'Hana', minor: 3010),
       row('boa', bank: Bank.boa, status: TransactionStatus.failed, name: 'Yonas', minor: 7500),
     ];
 
     expect(filterEmployeeTransactions(rows, filter: 'all').length, 4);
-    expect(filterEmployeeTransactions(rows, filter: 'success').map((r) => r.id), ['tb', 'aw']);
-    expect(filterEmployeeTransactions(rows, filter: 'pending').map((r) => r.id), ['cbe']);
+    expect(filterEmployeeTransactions(rows, filter: 'success').map((r) => r.id), ['tb', 'cbe', 'aw']);
     expect(filterEmployeeTransactions(rows, filter: 'expired').map((r) => r.id), ['boa']);
     expect(filterEmployeeTransactions(rows, filter: 'Telebirr').map((r) => r.id), ['tb']);
     expect(filterEmployeeTransactions(rows, filter: 'CBE').map((r) => r.id), ['cbe']);
@@ -363,5 +363,109 @@ void main() {
     expect(filterEmployeeTransactions(rows, filter: 'all', query: '30.10').map((r) => r.id), ['aw']);
     expect(filterEmployeeTransactions(rows, filter: 'all', query: 'hana').map((r) => r.id), ['aw']);
     expect(filterEmployeeTransactions(rows, filter: 'all', query: '0911223344'), isEmpty);
+  });
+
+  test('local expired rows stay shop-isolated, auto-prune by retention, and never displace confirmed payments', () async {
+    CompletedTransaction expiredRow(
+      EmployeeHistoryScope s,
+      String id, {
+      int minor = 50000,
+      DateTime? time,
+    }) => CompletedTransaction.expired(
+      id: id,
+      senderName: 'Shoes',
+      bankTag: 'telebirr',
+      amountMinor: minor,
+      time: time ?? _noon,
+      cashierId: s.uid,
+      cashierName: 'Cashier',
+    );
+
+    plan = Entitlements.free;
+    bind(scope);
+    history.learnServerTime(scope, _noon);
+
+    final freeStart = LocalHistoryRange.retained(_noon, Entitlements.free.retentionDays).start;
+    final tooOld = freeStart.subtract(const Duration(milliseconds: 1));
+    expect(await history.recordExpired(scope, expiredRow(scope, 'exp-keep', time: _noon)), isTrue);
+    expect(await history.recordExpired(scope, expiredRow(scope, 'exp-old', time: tooOld)), isTrue);
+    expect(history.entries.map((e) => e.payment.id), ['exp-keep']);
+    expect(history.entries.single.payment.status, 'expired');
+    expect(history.entries.single.payment.amountMinor, 50000);
+
+    // Late server confirmation upgrades expired -> success without duplicating.
+    expect(await history.recordConfirmation(scope, _payment(scope, 'exp-keep', minor: 50000)), isTrue);
+    expect(history.entries.length, 1);
+    expect(history.entries.single.payment.status, 'success');
+
+    // recordExpired never overwrites a confirmed payment.
+    expect(await history.recordExpired(scope, expiredRow(scope, 'exp-keep', minor: 50000)), isTrue);
+    expect(history.entries.single.payment.status, 'success');
+
+    // Switching to another shop erases expired rows along with the shop file.
+    expect(await history.recordExpired(scope, expiredRow(scope, 'exp-shop1')), isTrue);
+    const otherShop = EmployeeHistoryScope('employee', 'other-shop', 2);
+    bind(otherShop);
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, isNull);
+  });
+
+  test('O143 employee history steps down from Premium to Free on server clock and preserves on extension', () async {
+    final freeDays = Entitlements.free.retentionDays;
+    final premiumDays = Entitlements.premium().retentionDays;
+    final expiryUtc = _noon.toUtc();
+    var confirmedPlan = ConfirmedRetentionPlan(
+      days: premiumDays,
+      freeDays: freeDays,
+      longestDays: premiumDays,
+      isPremium: true,
+      premiumExpiresAtMs: expiryUtc.millisecondsSinceEpoch,
+    );
+
+    history.bind(
+      scope,
+      authorized: () => authorized,
+      retentionPlan: () => null,
+      confirmedRetentionPlan: () => confirmedPlan,
+    );
+
+    final freeStart = LocalHistoryRange.retained(_noon, freeDays).start;
+    final day8Row = freeStart.subtract(const Duration(hours: 2));
+    await history.recordConfirmation(scope, _payment(scope, 'day8', time: day8Row));
+    await history.recordConfirmation(scope, _payment(scope, 'recent', time: freeStart));
+
+    // Offline / no server clock yet -> never prunes day 8-14 rows.
+    await history.refresh();
+    expect(history.entries.length, 2);
+
+    // Server clock 1 minute BEFORE expiry -> still Premium, keeps day 8-14 rows.
+    history.learnServerTime(scope, expiryUtc.subtract(const Duration(minutes: 1)));
+    await history.refresh();
+    expect(history.entries.length, 2);
+
+    // Manual Console extension before expiry -> keeps day 8-14 rows.
+    confirmedPlan = ConfirmedRetentionPlan(
+      days: premiumDays,
+      freeDays: freeDays,
+      longestDays: premiumDays,
+      isPremium: true,
+      premiumExpiresAtMs: expiryUtc.add(const Duration(days: 30)).millisecondsSinceEpoch,
+    );
+    history.learnServerTime(scope, expiryUtc.add(const Duration(minutes: 1)));
+    await history.refresh(planChanged: true);
+    expect(history.entries.length, 2);
+
+    // Expiry passes on server clock (0-hour grace) -> steps down to Free and prunes day 8 row.
+    confirmedPlan = ConfirmedRetentionPlan(
+      days: premiumDays,
+      freeDays: freeDays,
+      longestDays: premiumDays,
+      isPremium: true,
+      premiumExpiresAtMs: expiryUtc.millisecondsSinceEpoch,
+    );
+    history.learnServerTime(scope, expiryUtc);
+    await history.refresh(planChanged: true);
+    expect(history.entries.map((e) => e.payment.id), ['recent']);
   });
 }
