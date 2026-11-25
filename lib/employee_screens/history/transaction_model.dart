@@ -1,4 +1,5 @@
 ﻿import 'package:flutter/material.dart';
+import '../../services/local_history_range.dart';
 
 enum Bank { telebirr, cbe, awash, abyssinia, boa, dashen }
 
@@ -55,6 +56,7 @@ extension BankInfo on Bank {
   }
 }
 
+// Legacy names: employee History renders `expired` as Pending and `failed` as Expired.
 enum TransactionStatus { success, failed, expired }
 
 extension StatusInfo on TransactionStatus {
@@ -63,9 +65,9 @@ extension StatusInfo on TransactionStatus {
       case TransactionStatus.success:
         return isAmharic ? 'ተሳክቷል' : 'Success';
       case TransactionStatus.failed:
-        return isAmharic ? 'አልተሳካም' : 'Failed';
+        return isAmharic ? 'አልተሳካም' : 'Expired';
       case TransactionStatus.expired:
-        return isAmharic ? 'ጊዜ ያለፈ' : 'Expired';
+        return isAmharic ? 'ጊዜ ያለፈ' : 'Pending';
     }
   }
 
@@ -86,6 +88,8 @@ class TransactionModel {
   final String senderName;
   final String senderPhone;
   final double amount;
+  final int? _amountMinor;
+  int get amountMinor => _amountMinor ?? (amount * 100).round();
   final Bank bank;
   final String refNumber;
   final TransactionStatus status;
@@ -100,14 +104,24 @@ class TransactionModel {
     required this.senderName,
     required this.senderPhone,
     required this.amount,
+    int? amountMinor,
     required this.bank,
     required this.refNumber,
     required this.status,
     required this.dateTime,
     required this.cashierName,
     this.paidAt,
-  });
+  }) : _amountMinor = amountMinor;
 }
+
+List<TransactionModel> employeeTransactionsForDay(Iterable<TransactionModel> rows, DateTime day) {
+  final range = LocalHistoryRange.day(day);
+  return rows.where((t) => range.contains(t.dateTime)).toList();
+}
+
+int employeeIncomeMinor(Iterable<TransactionModel> rows) => rows.fold<int>(
+  0, (total, t) => t.status == TransactionStatus.success ? total + t.amountMinor : total,
+);
 
 List<TransactionModel> generateMockTransactions() {
   final now = DateTime.now();

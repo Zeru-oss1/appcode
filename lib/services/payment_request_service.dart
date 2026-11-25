@@ -267,34 +267,27 @@ class PaymentRequestService {
           .get(const GetOptions(source: Source.server))
           .timeout(_timeout);
       final data = snap.data();
+      if (snap.metadata.isFromCache || snap.metadata.hasPendingWrites) return null;
       final status = data?['status'];
       if (data == null) {
         return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
       }
       if (status == PaymentRequestStatus.confirmed.value) {
         final matched = data['matchedOfferId'];
+        final matchedAt = data['matchedAt'];
         final amount = data['amountMinor'];
         final bank = data['bank'];
         return PaymentRequestCancelAnswer(
           PaymentRequestCancelResult.confirmed,
           matchedOfferId: matched is String ? matched : null,
+          confirmedAt: matchedAt is Timestamp ? matchedAt.toDate() : null,
           amountMinor: amount is int ? amount : null,
           bank: bank is String ? bank : '',
         );
       }
       if (status == PaymentRequestStatus.pending.value) {
-        // Still "pending" in the document but past expiry + grace: dead — nothing
-        // can confirm it any more (phone clock, +2 min margin).
-        final created = data['createdAt'];
-        final ext = data['extensions'];
-        if (created is Timestamp &&
-            DateTime.now().isAfter(
-              PaymentRequest.expiryFor(created.toDate(), ext is int ? ext : 0)
-                  .add(PaymentRequest.expiryGrace)
-                  .add(const Duration(minutes: 2)),
-            )) {
-          return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.closed);
-        }
+        // A hidden/expired UI card is not a settled server outcome. The
+        // same request may still be verified, so retain its recovery marker.
         return const PaymentRequestCancelAnswer(PaymentRequestCancelResult.pending);
       }
       if (status == PaymentRequestStatus.cancelled.value) {
@@ -340,11 +333,13 @@ class PaymentRequestService {
               }
               if (status == PaymentRequestStatus.confirmed.value) {
                 final matched = data?['matchedOfferId'];
+                final matchedAt = data?['matchedAt'];
                 final amount = data?['amountMinor'];
                 final bank = data?['bank'];
                 return PaymentRequestCancelAnswer(
                   PaymentRequestCancelResult.confirmed,
                   matchedOfferId: matched is String ? matched : null,
+                  confirmedAt: matchedAt is Timestamp ? matchedAt.toDate() : null,
                   amountMinor: amount is int ? amount : null,
                   bank: bank is String ? bank : '',
                 );
@@ -487,9 +482,11 @@ class PaymentRequestService {
           .limit(_restoreLimit)
           .get(const GetOptions(source: Source.server))
           .timeout(_timeout);
+      if (snapshot.metadata.isFromCache) return const [];
       final at = now?.call() ?? DateTime.now().add(clockOffset);
       final active = <PaymentRequest>[];
       for (final doc in snapshot.docs) {
+        if (doc.metadata.hasPendingWrites) continue;
         final request = PaymentRequest.fromFirestoreMap(doc.id, doc.data());
         if (request == null) {
           debugPrint('[PaymentRequestService] skipped unparsable request');
@@ -520,6 +517,7 @@ class PaymentRequestCancelAnswer {
   const PaymentRequestCancelAnswer(
     this.result, {
     this.matchedOfferId,
+    this.confirmedAt,
     this.amountMinor,
     this.bank = '',
   });
@@ -529,6 +527,7 @@ class PaymentRequestCancelAnswer {
   /// Only for [PaymentRequestCancelResult.confirmed]: what was paid, so a
   /// confirmation found after a restart (no card any more) is not lost.
   final String? matchedOfferId;
+  final DateTime? confirmedAt;
   final int? amountMinor;
   final String bank;
 }

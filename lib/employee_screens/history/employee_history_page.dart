@@ -1,12 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../core/core/app_colors.dart';
+import '../../models/entitlements.dart';
+import '../../owner_screens/widgets/messages/messages_day_picker.dart';
+import '../../services/app_session.dart';
+import '../../services/employee_confirmed_history.dart';
+import '../../services/local_history_range.dart';
 import '../shared_transaction_service.dart';
 import '../employee_main_screen/offer_dialog.dart' show formatBirr;
 import 'transaction_model.dart';
 import 'transaction_detail_sheet.dart';
-
-enum _DateRangeType { today, yesterday, thisWeek, thisMonth, custom }
 
 class EmployeeHistoryScreen extends StatefulWidget {
   final bool isAmharic;
@@ -20,20 +25,28 @@ class EmployeeHistoryScreen extends StatefulWidget {
   State<EmployeeHistoryScreen> createState() => _EmployeeHistoryScreenState();
 }
 
-class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
+class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
+    with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final _transactionService = SharedTransactionService();
-  List<TransactionModel> _allTransactions = [];
-  bool _isLoading = true;
-  bool _isLoadingMore = false;
+  final _history = EmployeeConfirmedHistory.instance;
+  late final String _screenUid;
+  late final int _screenGeneration;
+  Timer? _midnight;
+  bool _retrying = false;
+
+  EmployeeHistoryScope? get _scope {
+    final scope = _history.scope;
+    return scope != null && scope.uid == _screenUid && scope.generation == _screenGeneration
+        ? scope : null;
+  }
   bool _amountVisible = true;
 
   String _searchQuery = '';
   Bank? _selectedBank;
   TransactionStatus? _selectedStatus;
-  _DateRangeType _rangeType = _DateRangeType.today;
-  DateTimeRange? _customRange;
+  DateTime? _selectedDay; // null follows Today across midnight
   int _visibleCount = 20;
 
   bool get isAmharic => widget.isAmharic;
@@ -41,174 +54,154 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _screenUid = AppSession.authUid;
+    _screenGeneration = AppSession.scopeGeneration;
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnight();
     _scrollController.addListener(_onScroll);
     _transactionService.revision.addListener(_onTransactionsChanged);
   }
 
-  // A confirmation while History is on screen shows at once (2026-11-01).
   void _onTransactionsChanged() {
-    if (widget.isActive) _loadData();
+    if (!mounted) return;
+    setState(() {
+      final picked = _selectedDay;
+      if (picked != null && !_allowedRange(DateTime.now()).contains(LocalHistoryRange.day(picked).start)) {
+        _selectedDay = null;
+        _visibleCount = 20;
+      }
+    });
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    _midnight = Timer(untilNextLocalMidnight(DateTime.now()), _onDateChanged);
+  }
+
+  void _onDateChanged() {
+    if (!mounted) return;
+    _scheduleMidnight();
+    _onTransactionsChanged();
+    if (_scope != null) unawaited(_history.refresh());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _onDateChanged();
   }
 
   @override
   void didUpdateWidget(covariant EmployeeHistoryScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive) _loadData();
+    if (widget.isActive && !oldWidget.isActive && _scope != null) {
+      unawaited(_history.refresh());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnight?.cancel();
     _transactionService.revision.removeListener(_onTransactionsChanged);
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
-  // O87(b) (2026-11-01): no fake 0.5 s wait — the list is in memory.
-  Future<void> _loadData() async {
-    if (!mounted) return;
+  Future<void> _onRefresh() async {
+    if (_retrying || _screenUid != AppSession.authUid ||
+        _screenGeneration != AppSession.scopeGeneration) return;
+    setState(() => _retrying = true);
+    try {
+      // Same existing invitation check, not a read of payment history.
+      if (_scope == null) await AppSession.ensureEmployeeEntitlementScope();
+      if (mounted && _scope != null) await _history.refresh();
+    } catch (e) {
+      debugPrint('[EmployeeHistoryScreen] refresh failed: ${e.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _retrying = false);
+    }
+  }
+
+  LocalHistoryRange _allowedRange(DateTime now) => LocalHistoryRange.retained(
+    now, _transactionService.historyDisplayPlan.retentionDays,
+  );
+
+  DateTime _activeDay(DateTime now) {
+    final picked = _selectedDay;
+    return picked != null && _allowedRange(now).contains(LocalHistoryRange.day(picked).start) ? picked : now;
+  }
+
+  List<TransactionModel> _transactionsForDay(DateTime day) => _scope == null
+      ? const []
+      : employeeTransactionsForDay(_transactionService.toTransactionModels(isAmharic: isAmharic), day);
+
+  List<TransactionModel> _filteredTransactions(List<TransactionModel> day) {
+    final q = _searchQuery.trim().toLowerCase();
+    return day.where((t) {
+      if (_selectedBank != null && t.bank != _selectedBank) return false;
+      if (_selectedStatus != null && t.status != _selectedStatus) return false;
+      return q.isEmpty || t.senderName.toLowerCase().contains(q) ||
+          t.senderPhone.contains(q) || formatBirr(t.amountMinor).contains(q) ||
+          t.refNumber.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  void _onScroll() {
+    final pos = _scrollController.position;
+    if (pos.pixels < pos.maxScrollExtent - 200) return;
+    final day = _transactionsForDay(_activeDay(DateTime.now()));
+    if (_visibleCount < _filteredTransactions(day).length) {
+      setState(() => _visibleCount += 20);
+    }
+  }
+
+  Future<void> _openDatePicker() async {
+    final scope = _scope;
+    if (scope == null) return;
+    final selected = await showHistoryDayPicker(
+      context,
+      isAmharic: isAmharic,
+      allowedDays: _transactionService.historyDisplayPlan.retentionDays,
+      premiumDays: Entitlements.premium().retentionDays,
+      selected: _activeDay(DateTime.now()),
+    );
+    if (!mounted || !_history.isCurrent(scope) || selected == null) return;
+    final now = DateTime.now();
+    if (!_allowedRange(now).contains(selected)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        isAmharic ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
+            : 'This day is no longer available; please pick again',
+      )));
+      return;
+    }
     setState(() {
-      _allTransactions = _transactionService.toTransactionModels();
-      _isLoading = false;
+      _selectedDay = LocalHistoryRange.day(now).contains(selected) ? null : selected;
       _visibleCount = 20;
     });
   }
 
-  Future<void> _onRefresh() => _loadData();
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 200) {
-      _loadMore();
-    }
-  }
-
-  void _loadMore() {
-    final filtered = _filteredTransactions();
-    if (_isLoadingMore || _visibleCount >= filtered.length) return;
-    setState(() => _isLoadingMore = true);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      if (!mounted) return;
-      setState(() {
-        _visibleCount += 20;
-        _isLoadingMore = false;
-      });
-    });
-  }
-
-  bool _isInSelectedRange(DateTime date) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    switch (_rangeType) {
-      case _DateRangeType.today:
-        return date.year == today.year &&
-            date.month == today.month &&
-            date.day == today.day;
-      case _DateRangeType.yesterday:
-        final y = today.subtract(const Duration(days: 1));
-        return date.year == y.year &&
-            date.month == y.month &&
-            date.day == y.day;
-      case _DateRangeType.thisWeek:
-        final start = today.subtract(Duration(days: today.weekday % 7));
-        return !date.isBefore(start);
-      case _DateRangeType.thisMonth:
-        return date.year == today.year && date.month == today.month;
-      case _DateRangeType.custom:
-        if (_customRange == null) return true;
-        final d = DateTime(date.year, date.month, date.day);
-        return !d.isBefore(_customRange!.start) &&
-            !d.isAfter(_customRange!.end);
-    }
-  }
-
-  List<TransactionModel> _filteredTransactions() {
-    return _allTransactions.where((t) {
-      if (!_isInSelectedRange(t.dateTime)) return false;
-      if (_selectedBank != null && t.bank != _selectedBank) return false;
-      if (_selectedStatus != null && t.status != _selectedStatus) return false;
-      if (_searchQuery.isNotEmpty) {
-        final q = _searchQuery.toLowerCase();
-        return t.senderName.toLowerCase().contains(q) ||
-            t.senderPhone.contains(q) ||
-            formatBirr((t.amount * 100).round()).contains(q) ||
-            t.refNumber.toLowerCase().contains(q);
-      }
-      return true;
-    }).toList();
-  }
-
-  String _dateGroupLabel(DateTime date) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final d = DateTime(date.year, date.month, date.day);
-    final diff = today.difference(d).inDays;
-    if (diff == 0) return isAmharic ? 'ዛሬ' : 'Today';
-    if (diff == 1) return isAmharic ? 'ትላንት' : 'Yesterday';
-    if (diff <= 7) return isAmharic ? 'ያለፈው ሳምንት' : 'Last Week';
-    return '${date.day}/${date.month}/${date.year}';
-  }
-
-  Future<void> _openDatePicker() async {
-    final selected = await showModalBottomSheet<_DateRangeType>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (_) =>
-          _DateFilterSheet(current: _rangeType, isAmharic: isAmharic),
-    );
-    if (selected == null || !mounted) return;
-    if (selected == _DateRangeType.custom) {
-      final now = DateTime.now();
-      if (!mounted) return;
-      final pickedDate = await showDatePicker(
-        context: context,
-        initialDate: now,
-        firstDate: DateTime(now.year - 1),
-        lastDate: now,
-        builder: (context, child) {
-          return Theme(
-            data: ThemeData.light().copyWith(
-              colorScheme: const ColorScheme.light(
-                primary: AppColors.blue,
-                onPrimary: AppColors.white,
-              ),
-            ),
-            child: child!,
-          );
-        },
-      );
-      if (pickedDate == null || !mounted) return;
-      setState(() {
-        _rangeType = _DateRangeType.custom;
-        _customRange = DateTimeRange(start: pickedDate, end: pickedDate);
-        _visibleCount = 20;
-      });
-    } else {
-      setState(() {
-        _rangeType = selected;
-        _visibleCount = 20;
-      });
-    }
-  }
-
   String _activeDateLabel() {
-    switch (_rangeType) {
-      case _DateRangeType.today:
-        return isAmharic ? 'ዛሬ' : 'Today';
-      case _DateRangeType.yesterday:
-        return isAmharic ? 'ትላንት' : 'Yesterday';
-      case _DateRangeType.thisWeek:
-        return isAmharic ? 'ይህ ሳምንት' : 'This Week';
-      case _DateRangeType.thisMonth:
-        return isAmharic ? 'ይህ ወር' : 'This Month';
-      case _DateRangeType.custom:
-        if (_customRange != null) {
-          final d = _customRange!.start;
-          return '${d.day}/${d.month}/${d.year}';
-        }
-        return isAmharic ? 'ልዩ ቀን' : 'Custom';
-    }
+    final now = DateTime.now();
+    return historyDayShortLabel(_activeDay(now), now, isAmharic: isAmharic);
+  }
+
+  String _incomeTitle() {
+    final day = _activeDateLabel();
+    return isAmharic ? 'የ$day ጠቅላላ ገቢ' : "$day's Total Income";
+  }
+
+  void _openDetail(TransactionModel transaction) {
+    final scope = _scope;
+    if (scope == null) return;
+    TransactionDetailSheet.show(
+      context, transaction, isAmharic,
+      changes: _transactionService.revision,
+      current: () => _history.isCurrent(scope)
+          ? _transactionService.toTransactionModels(isAmharic: isAmharic)
+              .where((t) => t.id == transaction.id).firstOrNull
+          : null,
+    );
   }
 
   String _bankName(Bank bank) {
@@ -230,22 +223,10 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _filteredTransactions();
-    final visible = filtered.take(_visibleCount).toList();
-    final Map<String, List<TransactionModel>> grouped = {};
-    for (final t in visible) {
-      grouped.putIfAbsent(_dateGroupLabel(t.dateTime), () => []).add(t);
-    }
-    final List<dynamic> displayItems = [];
-    grouped.forEach((label, items) {
-      displayItems.add(label);
-      displayItems.addAll(items);
-    });
-    final successful = filtered
-        .where((t) => t.status == TransactionStatus.success)
-        .toList();
-    final totalIncome = successful.fold<double>(0, (s, t) => s + t.amount);
-    final paymentCount = filtered.length;
+    final day = _activeDay(DateTime.now());
+    final dayRows = _transactionsForDay(day);
+    final visible = _filteredTransactions(dayRows).take(_visibleCount).toList();
+    final totalIncome = employeeIncomeMinor(dayRows);
 
     return Scaffold(
       backgroundColor: AppColors.greyBackground,
@@ -257,8 +238,9 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             _buildAppBar(),
-            if (_isLoading)
-              SliverFillRemaining(
+            if (_retrying || (_scope != null && _history.loading))
+              const SliverFillRemaining(
+                hasScrollBody: false,
                 child: Center(
                   child: CircularProgressIndicator(
                     color: AppColors.blue,
@@ -266,41 +248,46 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
                   ),
                 ),
               )
+            else if (_scope == null || _history.loadFailed)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_scope == null
+                        ? (isAmharic ? 'ታሪክን ለማየት የመደብር መግቢያዎን ያረጋግጡ' : 'Verify your shop to see history')
+                        : (isAmharic ? 'ታሪክን ማግኘት አልተቻለም' : 'Could not load history')),
+                    TextButton(onPressed: _onRefresh, child: Text(isAmharic ? 'ድጋሚ ሞክር' : 'Retry')),
+                  ],
+                )),
+              )
             else ...[
-              SliverToBoxAdapter(
-                child: _buildSummaryCard(
-                  totalIncome,
-                  paymentCount,
-                  successful.length,
-                ),
-              ),
+              if (_history.writeFailed)
+                SliverToBoxAdapter(child: ListTile(
+                  title: Text(isAmharic
+                      ? 'የታሪክ ለውጡ ገና አልተቀመጠም'
+                      : 'History changes have not been saved'),
+                  trailing: TextButton(
+                    onPressed: _onRefresh,
+                    child: Text(isAmharic ? 'ዳግሚ ሞክር' : 'Retry'),
+                  ),
+                )),
+              SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, dayRows.length)),
               SliverToBoxAdapter(child: _buildSearchBar()),
               _buildStickyFilterChips(),
               if (visible.isEmpty)
                 SliverFillRemaining(child: _buildEmptyState())
-              else
+              else ...[
+                SliverToBoxAdapter(child: _buildSectionHeader(historyDayLabel(
+                  day, DateTime.now(), isAmharic: isAmharic,
+                ))),
                 SliverList(
-                  delegate: SliverChildBuilderDelegate((context, index) {
-                    final item = displayItems[index];
-                    if (item is String) {
-                      return _buildSectionHeader(item);
-                    }
-                    final t = item as TransactionModel;
-                    return _buildTransactionCard(t);
-                  }, childCount: displayItems.length),
-                ),
-              if (_isLoadingMore)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.blue,
-                        strokeWidth: 2.5,
-                      ),
-                    ),
+                  delegate: SliverChildBuilderDelegate(
+                    (_, index) => _buildTransactionCard(visible[index]),
+                    childCount: visible.length,
                   ),
                 ),
+              ],
               const SliverToBoxAdapter(child: SizedBox(height: 32)),
             ],
           ],
@@ -330,7 +317,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
       ),
       actions: [
         GestureDetector(
-          onTap: _openDatePicker,
+          onTap: _scope == null ? null : _openDatePicker,
           child: Container(
             margin: const EdgeInsets.only(right: 16),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -370,7 +357,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
     );
   }
 
-  Widget _buildSummaryCard(double total, int count, int successCount) {
+  Widget _buildSummaryCard(int totalMinor, int count) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 12),
       decoration: BoxDecoration(
@@ -421,15 +408,17 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
               children: [
                 Row(
                   children: [
-                    Text(
-                      isAmharic ? 'የዛሬ ጠቅላላ ገቢ' : 'Today\'s Total Income',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.white.withValues(alpha: 0.85),
-                        fontWeight: FontWeight.w500,
+                    Expanded(
+                      child: Text(
+                        _incomeTitle(),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.white.withValues(alpha: 0.85),
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () =>
                           setState(() => _amountVisible = !_amountVisible),
@@ -459,7 +448,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
                   },
                   child: _amountVisible
                       ? Text(
-                          '${formatBirr((total * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
+                          '${formatBirr(totalMinor)} ${isAmharic ? "ብር" : "ETB"}',
                           key: const ValueKey('visible'),
                           style: const TextStyle(
                             fontSize: 32,
@@ -641,7 +630,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
             ),
             const SizedBox(width: 8),
             _buildFilterChip(
-              label: isAmharic ? 'ጊዜው ያለፈበት' : 'Failed',
+              label: isAmharic ? 'ጊዜው ያለፈበት' : TransactionStatus.failed.label(false),
               isSelected: _selectedStatus == TransactionStatus.failed,
               onTap: () => setState(() {
                 _selectedStatus = _selectedStatus == TransactionStatus.failed
@@ -752,7 +741,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
         color: AppColors.white,
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
-          onTap: () => TransactionDetailSheet.show(context, t, isAmharic),
+          onTap: () => _openDetail(t),
           borderRadius: BorderRadius.circular(20),
           splashColor: AppColors.blue.withValues(alpha: 0.08),
           highlightColor: AppColors.blue.withValues(alpha: 0.04),
@@ -839,7 +828,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${formatBirr((t.amount * 100).round())} ${isAmharic ? "ብር" : "ETB"}',
+                      '${formatBirr(t.amountMinor)} ${isAmharic ? "ብር" : "ETB"}',
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -882,7 +871,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
         break;
       case TransactionStatus.failed:
         chipColor = AppColors.error;
-        label = isAmharic ? 'ጊዜ ያለፈ' : 'Expired';
+        label = isAmharic ? 'ጊዜ ያለፈ' : status.label(false);
         break;
     }
     return Container(
@@ -951,151 +940,5 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen> {
         ],
       ),
     );
-  }
-}
-
-class _DateFilterSheet extends StatelessWidget {
-  final _DateRangeType current;
-  final bool isAmharic;
-  const _DateFilterSheet({required this.current, required this.isAmharic});
-
-  @override
-  Widget build(BuildContext context) {
-    final options = {
-      _DateRangeType.today: isAmharic ? 'ዛሬ' : 'Today',
-      _DateRangeType.yesterday: isAmharic ? 'ትላንት' : 'Yesterday',
-      _DateRangeType.thisWeek: isAmharic ? 'ይህ ሳምንት' : 'This Week',
-      _DateRangeType.thisMonth: isAmharic ? 'ይህ ወር' : 'This Month',
-      _DateRangeType.custom: isAmharic ? 'ልዩ ቀን' : 'Custom Date',
-    };
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      decoration: const BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.greyLight,
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: AppColors.blue.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    Icons.calendar_month_rounded,
-                    color: AppColors.blue,
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  isAmharic ? 'ቀን ይምረጡ' : 'Select Date Range',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.black,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            ...options.entries.map((e) {
-              final isSelected = e.key == current;
-              return Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: () => Navigator.pop(context, e.key),
-                  borderRadius: BorderRadius.circular(12),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? AppColors.blue.withValues(alpha: 0.08)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _iconFor(e.key),
-                          size: 18,
-                          color: isSelected
-                              ? AppColors.blue
-                              : AppColors.greyMedium,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            e.value,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: isSelected
-                                  ? AppColors.blue
-                                  : AppColors.black,
-                              fontWeight: isSelected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        if (isSelected)
-                          Container(
-                            width: 20,
-                            height: 20,
-                            decoration: const BoxDecoration(
-                              color: AppColors.blue,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.check,
-                              color: AppColors.white,
-                              size: 12,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  IconData _iconFor(_DateRangeType type) {
-    switch (type) {
-      case _DateRangeType.today:
-        return Icons.today_rounded;
-      case _DateRangeType.yesterday:
-        return Icons.history_rounded;
-      case _DateRangeType.thisWeek:
-        return Icons.view_week_rounded;
-      case _DateRangeType.thisMonth:
-        return Icons.calendar_view_month_rounded;
-      case _DateRangeType.custom:
-        return Icons.date_range_rounded;
-    }
   }
 }

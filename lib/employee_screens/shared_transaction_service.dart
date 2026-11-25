@@ -4,7 +4,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/entitlements.dart';
 import '../services/app_session.dart';
+import '../services/employee_confirmed_history.dart';
 import '../services/entitlements_service.dart';
+import '../services/local_history_range.dart';
 import 'history/transaction_model.dart';
 import 'employee_main_screen/completed_transaction.dart';
 import '../services/payment_limit_service.dart';
@@ -69,13 +71,15 @@ class SharedTransactionService {
   static final SharedTransactionService _instance =
       SharedTransactionService._internal();
   factory SharedTransactionService() => _instance;
-  SharedTransactionService._internal();
+  SharedTransactionService._internal() {
+    _confirmedHistory.revision.addListener(() => revision.value++);
+  }
+
+  final _confirmedHistory = EmployeeConfirmedHistory.instance;
 
   final List<CompletedTransaction> _transactions = [];
 
-  // Owner 2026-10-31 (§7k): the list holds payer first names — another
-  // account signing in on this phone must never see them. Still memory
-  // only (durable per uid + shop = O87 / Task 10).
+  // The legacy, in-memory list is never written to confirmed history.
   String? _scopeUid;
 
   /// Bumped on every change: a visible History refreshes at once (2026-11-01).
@@ -117,11 +121,25 @@ class SharedTransactionService {
   Future<bool> prepareEntitlements() => _limitService.prepareEntitlements();
 
   // ─── Getters ───────────────────────────────────────────────────
-  List<CompletedTransaction> get allTransactions =>
-      List.unmodifiable(_transactions);
+  Entitlements get historyDisplayPlan {
+    final scope = _confirmedHistory.scope;
+    if (scope == null) return Entitlements.free;
+    return _entitlementsService.employeePlanView(uid: scope.uid, boundBusinessId: scope.shop).plan;
+  }
+
+  List<CompletedTransaction> get allTransactions {
+    final range = LocalHistoryRange.retained(DateTime.now(), historyDisplayPlan.retentionDays);
+    final confirmed = _confirmedHistory.entries.where((e) => range.contains(e.payment.time));
+    if (confirmed.isEmpty) return List.unmodifiable(_transactions);
+    final ids = {for (final entry in confirmed) entry.payment.id};
+    return List.unmodifiable([
+      for (final entry in confirmed) entry.payment,
+      ..._transactions.where((t) => !ids.contains(t.id)),
+    ]);
+  }
 
   List<CompletedTransaction> get successTransactions =>
-      _transactions.where((t) => t.status == 'success').toList();
+      allTransactions.where((t) => t.status == 'success').toList();
 
   List<CompletedTransaction> get pendingTransactions =>
       _transactions.where((t) => t.status == 'pending').toList();
@@ -457,6 +475,7 @@ class SharedTransactionService {
       refNumber: refNumber ?? t.refNumber,
       bankTag: t.bankTag,
       amount: t.amount,
+      amountMinor: t.amountMinor,
       time: t.time,
       paidAt: t.paidAt,
       payerAccount: payerAccount ?? t.payerAccount,
@@ -491,8 +510,8 @@ class SharedTransactionService {
   // ─────────────────────────────────────────────────────────────
   /// TransactionModel ለ History page — UI mapping
   // ─────────────────────────────────────────────────────────────
-  List<TransactionModel> toTransactionModels() {
-    return _transactions.map((t) {
+  List<TransactionModel> toTransactionModels({bool isAmharic = false}) {
+    return allTransactions.map((t) {
       Bank bank;
       if (t.bankTag.toLowerCase().contains('tele') ||
           t.bankTag.contains('ቴሌብር')) {
@@ -523,9 +542,10 @@ class SharedTransactionService {
 
       return TransactionModel(
         id: t.id,
-        senderName: t.senderName,
+        senderName: t.senderName.isEmpty ? (isAmharic ? 'ደንበኛ' : 'Customer') : t.senderName,
         senderPhone: t.payerAccount ?? '', // masked (O85), only after the claim
         amount: t.amount,
+        amountMinor: t.amountMinor,
         dateTime: t.time,
         paidAt: t.paidAt,
         refNumber: t.refNumber,

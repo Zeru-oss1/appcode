@@ -5,6 +5,10 @@ class CompletedTransaction {
   final String refNumber; // Added
   final String bankTag; // ቴሌብር / CBE / ...
   final double amount;
+  final int? _amountMinor;
+  // Legacy display-only callers may still supply a double. Server confirmations
+  // use the named constructor and keep the original integer through History.
+  int get amountMinor => _amountMinor ?? (amount * 100).round();
   final DateTime time;
 
   /// Owner 2026-11-01: when the customer paid (bank SMS time on the owner
@@ -28,11 +32,27 @@ class CompletedTransaction {
     required this.refNumber, // Added
     required this.bankTag,
     required this.amount,
+    int? amountMinor,
     required this.time,
     this.paidAt,
     this.payerAccount,
     required this.cashierId,
     required this.cashierName,
     this.status = 'success',
-  });
+  }) : _amountMinor = amountMinor;
+
+  CompletedTransaction.confirmed({
+    required this.id,
+    required this.senderName,
+    required this.refNumber,
+    required this.bankTag,
+    required int amountMinor,
+    required this.time,
+    this.paidAt,
+    this.payerAccount,
+    required this.cashierId,
+    required this.cashierName,
+  }) : amount = amountMinor / 100.0,
+       _amountMinor = amountMinor,
+       status = 'success';
 }

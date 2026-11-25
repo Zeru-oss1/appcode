@@ -1399,6 +1399,15 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         get() = "$COL_AMOUNT IS NOT NULL AND $COL_AMOUNT > 0 AND " +
             "NOT ($COL_SYNC_STATUS = '$STATUS_DEAD_LETTER' AND $COL_DEAD_REASON = 'Permanent parse failure')"
 
+    private val ownerIncomingColumns = arrayOf(
+        COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
+        COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS,
+        // Part C (owner D5b): the owner screen shows the real Task 6 state.
+        COL_MATCH_STATUS, COL_OFFER_STATE,
+        // §7t: which employee(s) it was offered to / who confirmed it (names on screen).
+        COL_MATCH_CANDIDATES, COL_OFFER_CLAIMED_BY,
+    )
+
     /**
      * Incoming payments captured on THIS phone for ONE business + ONE auth user (Rule 18).
      * Bounded by LIMIT (Rule 9). No raw SMS is selected (Rule 11).
@@ -1409,19 +1418,46 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val cursor = db.query(
             TABLE_EVENTS,
-            arrayOf(
-                COL_ID, COL_PROVIDER, COL_AMOUNT, COL_SENDER, COL_SENDER_ACCOUNT, COL_TXN_ID,
-                COL_SOURCE_TIME, COL_CREATED_AT, COL_SYNC_STATUS,
-                // Part C (owner D5b): the owner screen shows the real Task 6 state.
-                COL_MATCH_STATUS, COL_OFFER_STATE,
-                // §7t: which employee(s) it was offered to / who confirmed it (names on screen).
-                COL_MATCH_CANDIDATES, COL_OFFER_CLAIMED_BY,
-            ),
+            ownerIncomingColumns,
             "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $incomingOnlyClause",
             arrayOf(businessId, authUid),
             null, null,
             "$COL_CREATED_AT DESC",
             safeLimit.toString()
+        )
+        return cursorToMapList(cursor)
+    }
+
+    /**
+     * Retention R3: same scope, incoming predicate and [fromMs, toMs) clock as
+     * getOwnerTotals. An id breaks ties between rows captured in the same ms.
+     * Read one extra row to distinguish a full last page from a next page.
+     */
+    fun getOwnerIncomingRange(
+        businessId: String,
+        authUid: String,
+        fromMs: Long,
+        toMs: Long,
+        limit: Int,
+        cursorCreatedAt: Long?,
+        cursorId: String?,
+    ): List<Map<String, Any?>> {
+        require(businessId.isNotBlank() && authUid.isNotBlank() && fromMs < toMs)
+        require((cursorCreatedAt == null && cursorId == null) ||
+            (cursorCreatedAt != null && cursorCreatedAt >= fromMs &&
+                cursorCreatedAt < toMs && !cursorId.isNullOrBlank()))
+        val args = mutableListOf(businessId, authUid, fromMs.toString(), toMs.toString())
+        var where = "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? " +
+            "AND $COL_CREATED_AT >= ? AND $COL_CREATED_AT < ? AND $incomingOnlyClause"
+        if (cursorCreatedAt != null && cursorId != null) {
+            where += " AND ($COL_CREATED_AT < ? OR ($COL_CREATED_AT = ? AND $COL_ID < ?))"
+            args.add(cursorCreatedAt.toString())
+            args.add(cursorCreatedAt.toString())
+            args.add(cursorId)
+        }
+        val cursor = readableDatabase.query(
+            TABLE_EVENTS, ownerIncomingColumns, where, args.toTypedArray(), null, null,
+            "$COL_CREATED_AT DESC, $COL_ID DESC", (limit.coerceIn(1, 15) + 1).toString()
         )
         return cursorToMapList(cursor)
     }
@@ -1440,6 +1476,7 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
         val cursor = db.rawQuery(
             "SELECT $COL_MATCH_STATUS AS match_status, $COL_OFFER_STATE AS offer_state, " +
                 "CASE WHEN $COL_CREATED_AT >= ? THEN 1 ELSE 0 END AS young, COUNT(*) AS item_count, " +
+                "MIN($COL_CREATED_AT) AS earliest_capture_ms, " +
                 "COALESCE(SUM($COL_AMOUNT), 0) AS sum_minor " +
                 "FROM $TABLE_EVENTS " +
                 "WHERE $COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? " +

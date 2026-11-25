@@ -4,12 +4,14 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'employee_entitlement_scope.dart';
+import 'employee_confirmed_history.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'entitlements_service.dart';
 import 'firebase_service.dart' as fb;
 import 'payment_limit_service.dart';
+import '../models/entitlements.dart';
 import 'payment_messages_service.dart';
 import 'pin_service.dart';
 import 'plan_hint.dart';
@@ -86,18 +88,28 @@ class AppSession {
   static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
   _employeeScopeSubscription;
   static Future<bool>? _employeeScopeBinding;
+  static final _employeeScopeRetryWatch = Stopwatch();
+  static const _employeeScopeRetryGap = Duration(seconds: 3);
+  static const _employeeScopeLossGap = Duration(seconds: 30);
+  static final _employeeScopeLossWatch = Stopwatch();
+  static (String, int)? _employeeScopeLossKey;
+  static fb.EmployeeConnectionCheck? _employeeConnectionResult;
+  static Map<String, String>? _employeeOwnerContact;
   static String? _employeeScopeUid;
   static int _employeeScopeToken = 0;
   static String? _employeeScopeBusinessId;
   static int? _employeeScopeGeneration;
   static int? _employeeScopeDeniedGeneration;
+  static final _employeeHistory = EmployeeConfirmedHistory.instance;
+  static StreamSubscription<Entitlements>? _employeeHistoryPlanSubscription;
 
   static bool get employeeScopeDenied =>
       _employeeScopeDeniedGeneration == scopeGeneration;
 
-  static void _denyEmployeeScope() {
+  static void _denyEmployeeScope({bool revoked = false}) {
     _employeeScopeDeniedGeneration = scopeGeneration;
     EntitlementsService().forgetEmployeeHint();
+    if (revoked) unawaited(_employeeHistory.eraseDeviceHistory());
   }
 
   /// O131: bumped when the live invitation listener says this employee's
@@ -106,6 +118,46 @@ class AppSession {
   /// server once and shows the notice — so a pull-to-refresh need not ask.
   static final ValueNotifier<int> employeeScopeLost = ValueNotifier<int>(0);
 
+  /// Contact is derived from the same verified invitation as the employee
+  /// scope; it is not a second cache or an authorization decision.
+  static Map<String, String>? get employeeOwnerContact =>
+      employeeScopeIsLive ? _employeeOwnerContact : null;
+
+  static Future<fb.EmployeeConnectionCheck?> checkEmployeeConnection(String uid) async {
+    if (!_isCurrentEmployee(uid)) return null;
+    final pending = ensureEmployeeEntitlementScope();
+    final token = _employeeScopeToken;
+    await pending;
+    return token == _employeeScopeToken && _isCurrentEmployee(uid)
+        ? _employeeConnectionResult : null;
+  }
+
+  static bool _isCurrentEmployee(String uid) => uid.isNotEmpty &&
+      !signedOutOnDevice && role == 'employee' && authUid == uid &&
+      FirebaseAuth.instance.currentUser?.uid == uid;
+
+  static void _publishEmployeeContact(
+    EmployeeEntitlementScope scope,
+    Map<String, dynamic> data,
+  ) {
+    String text(String key) => data[key] is String ? (data[key] as String).trim() : '';
+    final contact = fb.EmployeeConnectionCheck(
+      fb.EmployeeConnectionState.connected,
+      ownerName: text('ownerName'),
+      ownerPhoneNumber: text('ownerPhoneNumber'),
+      ownerBusinessName: text('ownerBusinessName'),
+    );
+    _employeeConnectionResult = contact;
+    _employeeOwnerContact = Map.unmodifiable({
+      'ownerName': contact.ownerName,
+      'ownerPhoneNumber': contact.ownerPhoneNumber,
+      'ownerBusinessName': contact.ownerBusinessName,
+      'connectionId': scope.connectionId,
+      'ownerUid': scope.ownerUid,
+      'ownerBusinessId': scope.businessId,
+    });
+  }
+
   /// O131: true while the invitation listener of the signed-in employee and
   /// his bound shop is attached. Only then is a removal told without a read.
   static bool get employeeScopeIsLive {
@@ -113,7 +165,7 @@ class AppSession {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       return role == 'employee' &&
           uid != null &&
-          uid == authUid &&
+          _isCurrentEmployee(uid) &&
           _employeeScopeSubscription != null &&
           _employeeScopeUid == uid &&
           _employeeScopeGeneration == scopeGeneration &&
@@ -127,8 +179,26 @@ class AppSession {
 
   // The live invitation ended: stop first (so [employeeScopeIsLive] is
   // already false), then tell the employee screen.
-  static void _employeeScopeEnded() {
+  static void _employeeScopeEnded({bool revoked = false}) {
+    final uid = _employeeScopeUid;
+    final lossKey = uid == null ? null : (uid, scopeGeneration);
+    final repeatedUncertainLoss = !revoked && lossKey != null &&
+        lossKey == _employeeScopeLossKey && _employeeScopeLossWatch.isRunning &&
+        _employeeScopeLossWatch.elapsed < _employeeScopeLossGap;
     _stopEmployeeEntitlementScope();
+    if (!revoked && lossKey != null) {
+      _employeeScopeLossKey = lossKey;
+      _employeeScopeLossWatch..reset()..start();
+      if (repeatedUncertainLoss) {
+        // If a server query succeeds but attaching the live watch keeps
+        // failing, an automatic check must not start another read loop.
+        _employeeScopeUid = lossKey.$1;
+        _employeeScopeGeneration = lossKey.$2;
+        _employeeScopeBinding = Future<bool>.value(false);
+        _employeeScopeRetryWatch..reset()..start();
+      }
+    }
+    if (revoked) unawaited(_employeeHistory.eraseDeviceHistory());
     EntitlementsService().stop();
     // O134: the invitation ended — its remembered plan must not show again.
     EntitlementsService().forgetEmployeeHint();
@@ -138,11 +208,18 @@ class AppSession {
   static void _stopEmployeeEntitlementScope() {
     ++_employeeScopeToken;
     _employeeScopeBinding = null;
+    _employeeScopeRetryWatch..stop()..reset();
+    _employeeConnectionResult = null;
+    _employeeOwnerContact = null;
     _employeeScopeUid = null;
     _employeeScopeBusinessId = null;
     _employeeScopeGeneration = null;
     final subscription = _employeeScopeSubscription;
     _employeeScopeSubscription = null;
+    _employeeHistory.detach();
+    final planSubscription = _employeeHistoryPlanSubscription;
+    _employeeHistoryPlanSubscription = null;
+    if (planSubscription != null) unawaited(_cancelEmployeeScopeSubscription(planSubscription));
     if (role == 'employee') businessId = '';
     if (subscription != null) {
       unawaited(_cancelEmployeeScopeSubscription(subscription));
@@ -150,7 +227,7 @@ class AppSession {
   }
 
   static Future<void> _cancelEmployeeScopeSubscription(
-    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>> subscription,
+    StreamSubscription<dynamic> subscription,
   ) async {
     try {
       await subscription.cancel();
@@ -163,17 +240,18 @@ class AppSession {
   /// At most one bind is in flight; no payment polling or repeated profile writes.
   static Future<bool> ensureEmployeeEntitlementScope() {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null || role != 'employee' || authUid != user.uid) {
+    if (user == null || !_isCurrentEmployee(user.uid)) {
       return Future.value(false);
     }
     if (_employeeScopeUid == user.uid &&
         _employeeScopeGeneration == scopeGeneration) {
       final pending = _employeeScopeBinding;
-      if (pending != null) return pending;
-      if (_employeeScopeSubscription != null &&
-          _employeeScopeBusinessId == businessId &&
-          businessId.isNotEmpty) {
-        return Future.value(true);
+      if (employeeScopeIsLive) return Future.value(true);
+      // Concurrent callers share the in-flight answer. After failure, an
+      // immediate second caller also gets that answer, not another server read.
+      if (pending != null && (!_employeeScopeRetryWatch.isRunning ||
+          _employeeScopeRetryWatch.elapsed < _employeeScopeRetryGap)) {
+        return pending;
       }
     }
     _stopEmployeeEntitlementScope();
@@ -186,15 +264,18 @@ class AppSession {
     bool isCurrent() =>
         token == _employeeScopeToken &&
         generation == scopeGeneration &&
-        role == 'employee' &&
-        authUid == uid &&
-        FirebaseAuth.instance.currentUser?.uid == uid;
+        _isCurrentEmployee(uid);
     final pending = _bindEmployeeEntitlementScope(uid, phone, isCurrent);
     _employeeScopeBinding = pending;
     // The implementation contains its failures; this continuation cannot throw.
     unawaited(
-      pending.then((_) {
-        if (token == _employeeScopeToken) _employeeScopeBinding = null;
+      pending.then((ready) {
+        if (token != _employeeScopeToken) return;
+        if (ready) {
+          _employeeScopeBinding = null;
+        } else {
+          _employeeScopeRetryWatch..reset()..start();
+        }
       }),
     );
     return pending;
@@ -214,15 +295,35 @@ class AppSession {
           .limit(2)
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent()) return false;
+      if (!isCurrent() || invitations.metadata.isFromCache ||
+          invitations.metadata.hasPendingWrites) return false;
+      final profileRef = db.collection('users').doc(uid);
+      if (invitations.docs.isEmpty) {
+        // A successful server answer with no accepted invitation is evidence
+        // of no access. Keep the existing removed-vs-never-connected notice.
+        _denyEmployeeScope(revoked: true);
+        final profile = await profileRef
+            .get(const GetOptions(source: Source.server))
+            .timeout(_scopeRecoveryTimeout);
+        if (!isCurrent() || profile.metadata.isFromCache ||
+            profile.metadata.hasPendingWrites) return false;
+        final owner = profile.data()?['connectedOwnerUid'];
+        _employeeConnectionResult = fb.EmployeeConnectionCheck(
+          owner is String && owner.trim().isNotEmpty
+              ? fb.EmployeeConnectionState.removed
+              : fb.EmployeeConnectionState.notConnected,
+        );
+        return false;
+      }
       if (invitations.docs.length != 1) {
         _denyEmployeeScope();
         return false;
       }
       final doc = invitations.docs.single;
+      final data = doc.data();
       final scope = EmployeeEntitlementScope.fromConnection(
         connectionId: doc.id,
-        data: doc.data(),
+        data: data,
         authUid: uid,
         verifiedPhone: phone,
       );
@@ -232,13 +333,15 @@ class AppSession {
       }
       // Only a selector. Rules independently validate the live connection,
       // authenticated UID, OTP phone, business ID and actual business owner.
-      final profileRef = db.collection('users').doc(uid);
       final profile = await profileRef
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent()) return false;
-      if (profile.data()?['role'] != 'employee') {
-        _denyEmployeeScope();
+      if (!isCurrent() || profile.metadata.isFromCache ||
+          profile.metadata.hasPendingWrites) return false;
+      final serverRole = profile.data()?['role'];
+      if (serverRole != 'employee') {
+        _denyEmployeeScope(revoked: !profile.exists ||
+            serverRole == 'owner' || serverRole == 'pending');
         return false;
       }
       if (profile.data()?['entitlementConnectionId'] != scope.connectionId) {
@@ -258,17 +361,26 @@ class AppSession {
           .snapshots(includeMetadataChanges: true)
           .listen(
             (snapshot) {
-              if (!isCurrent() || snapshot.metadata.isFromCache) return;
+              if (!isCurrent() || snapshot.metadata.isFromCache ||
+                  snapshot.metadata.hasPendingWrites) return;
+              final liveData = snapshot.data();
               final current = EmployeeEntitlementScope.fromConnection(
                 connectionId: snapshot.id,
-                data: snapshot.data(),
+                data: liveData,
                 authUid: uid,
                 verifiedPhone: phone,
               );
               if (current == null ||
                   current.businessId != scope.businessId ||
                   current.ownerUid != scope.ownerUid) {
-                _employeeScopeEnded();
+                final status = liveData?['status'];
+                // A failed or malformed check hides history. Only a clear
+                // server result (ended invitation or changed shop) can erase it.
+                _employeeScopeEnded(revoked: !snapshot.exists ||
+                    status == 'removed' || status == 'cancelled' ||
+                    status == 'rejected' || status == 'declined' || current != null);
+              } else if (liveData != null) {
+                _publishEmployeeContact(current, liveData);
               }
             },
             onError: (Object e) {
@@ -276,23 +388,41 @@ class AppSession {
               debugPrint(
                 '[AppSession] employee scope listener failed: ${e.runtimeType}',
               );
-              _employeeScopeEnded();
+              _employeeScopeEnded(); // A refused read is not proof of revocation.
             },
             onDone: () {
               if (!isCurrent()) return;
               _employeeScopeEnded();
             },
           );
+      _publishEmployeeContact(scope, data);
       // O134: this employee's server answers become the next open's hint.
-      EntitlementsService().init(scope.businessId, rememberForUid: uid);
+      final plans = EntitlementsService();
+      plans.init(scope.businessId, rememberForUid: uid);
+      _employeeHistory.bind(
+        EmployeeHistoryScope(uid, scope.businessId, scopeGeneration),
+        authorized: () => isCurrent() && employeeScopeIsLive &&
+            businessId == scope.businessId && !signedOutOnDevice &&
+            !plans.hasTerminalPlanFailureFor(scope.businessId),
+        retentionPlan: () => plans.employeeHistoryRetentionPlan(uid, scope.businessId),
+      );
+      _employeeHistoryPlanSubscription = plans.stream.listen(
+        (_) {
+          if (isCurrent()) unawaited(_employeeHistory.refresh(planChanged: true));
+        },
+        onError: (Object e) =>
+            debugPrint('[AppSession] history plan signal failed: ${e.runtimeType}'),
+      );
       return isCurrent();
     } catch (e) {
       debugPrint('[AppSession] employee scope bind failed: ${e.runtimeType}');
       if (isCurrent()) {
-        _stopEmployeeEntitlementScope();
-        EntitlementsService().stop();
-        if (e is FirebaseException && e.code == 'permission-denied') {
-          _denyEmployeeScope();
+        if (_employeeScopeSubscription != null) {
+          // Unwind a partially installed binding without recursively retrying it.
+          _stopEmployeeEntitlementScope();
+          EntitlementsService().stop();
+        } else if (e is FirebaseException && e.code == 'permission-denied') {
+          _denyEmployeeScope(); // Keep the encrypted file on an ambiguous error.
         }
       }
       return false;
@@ -426,6 +556,8 @@ class AppSession {
   /// try/catch ግዴታ ነው፦ listener teardown ቢወድቅ logout መቆም የለበትም።
   /// ባዶ catch የተከለከለ — ሁሌም log (Rule 8)። log ላይ payload/raw SMS አይገባም።
   static void _stopPaymentListeners(String reason) {
+    _employeeScopeLossKey = null;
+    _employeeScopeLossWatch..stop()..reset();
     _stopEmployeeEntitlementScope();
     try {
       PaymentMessagesService().stop();
@@ -779,10 +911,12 @@ class AppSession {
   static Future<void> leaveRemovedBusiness() async {
     scopeGeneration++;
     _stopPaymentListeners('leaveRemovedBusiness()');
+    final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
     role = 'pending';
     businessId = '';
     businessName = '';
+    await eraseHistory;
     try {
       await save();
     } catch (e) {
@@ -868,11 +1002,13 @@ class AppSession {
   static Future<void> deleteAccount() async {
     // የአሮጌው ንግድ listener መጀመሪያ ይቆም — ከዚያ local data ይሰረዝ (§4.1 "መለያ መሰረዝ")
     _stopPaymentListeners('deleteAccount()');
+    final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
 
     // G1: invalidate in-flight binds, stop native capture scope + sync work.
     scopeGeneration++;
     final nativeCleared = await _clearNativeCaptureScope('deleteAccount()');
+    final historyCleared = await eraseHistory;
     if (!nativeCleared) {
       debugPrint(
         '[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE',
@@ -905,8 +1041,8 @@ class AppSession {
     PaymentLimitService().debugSetPremium(false);
 
     debugPrint(
-      '[AppSession.deleteAccount()] ALL data deleted — '
-      'app returns to fresh install state (FLOW A — LoginPage)',
+      '[AppSession.deleteAccount()] local session reset; '
+      'historyCleared=$historyCleared',
     );
     final hasSaved = await hasSavedUser;
     debugPrint('  hasSavedUser after delete: $hasSaved'); // Should be false
@@ -933,6 +1069,7 @@ class AppSession {
     // አዲስ Firebase account ገብቷል — የአሮጌው account listener ወዲያው ይቆም
     // (§4.1 "መለያ መቀየር")። የአሮጌው ንግድ ክፍያ ወደ አዲሱ session አይገባም።
     _stopPaymentListeners('clearAccountScopedLocalState()');
+    final eraseHistory = _employeeHistory.eraseDeviceHistory();
     EntitlementsService().forgetHint();
 
     // G1: the old account's native capture scope must never serve the new uid.
@@ -947,6 +1084,7 @@ class AppSession {
       );
     }
 
+    await eraseHistory;
     final prefs = await SharedPreferences.getInstance();
 
     await prefs.remove(keyFullName);

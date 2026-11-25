@@ -1,9 +1,109 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/payment_event.dart';
 import 'ethiopian_date_formatter.dart';
+import 'local_history_range.dart';
+
+/// Cursor over raw SQLite rows, never over the rows that happened to match.
+typedef OwnerLedgerCursor = ({int createdAtMs, String id});
+typedef OwnerLedgerPage = ({
+  List<Map<String, dynamic>> rows,
+  OwnerLedgerCursor? next,
+});
+
+const int ownerLedgerPageSize = 15;
+
+/// One successful value and at most one joinable read for the current key.
+/// The caller's scope owns this slot; failures are not remembered as empty data.
+class OwnerLedgerReadMemo<T extends Object> {
+  Object? _key;
+  Object? _token;
+  T? _value;
+  Future<T?>? _pending;
+  DateTime? _readAt;
+  DateTime? _validUntil;
+
+  T? current(Object key, DateTime now) => _key == key &&
+      _readAt != null && !now.isBefore(_readAt!) &&
+      (_validUntil == null || now.isBefore(_validUntil!)) ? _value : null;
+
+  Future<T?> read({
+    required Object key,
+    required DateTime now,
+    required Future<T?> Function() load,
+    DateTime? Function(T)? validUntil,
+  }) {
+    final saved = current(key, now);
+    if (saved != null) return Future<T?>.value(saved);
+    final pending = _pending;
+    if (_key == key && pending != null) return pending;
+    final token = Object();
+    _token = token;
+    _key = key;
+    _value = null;
+    _readAt = now;
+    _validUntil = null;
+    final read = Future<T?>.microtask(load).then((value) {
+      if (value != null && identical(token, _token)) {
+        _validUntil = validUntil?.call(value);
+        _value = value;
+      }
+      return value;
+    }).whenComplete(() {
+      if (identical(token, _token)) _pending = null;
+    });
+    _pending = read;
+    return read;
+  }
+
+  void clear() {
+    _token = null;
+    _key = null;
+    _value = null;
+    _pending = null;
+    _readAt = null;
+    _validUntil = null;
+  }
+}
+
+/// A cache key shares the same day's aggregate, even when Today was picked.
+(int, int, int) ownerDayReadKey(int revision, LocalHistoryRange day) => (
+  revision, day.start.millisecondsSinceEpoch, day.end.millisecondsSinceEpoch,
+);
+
+/// One user action scans a bounded batch. Even a batch without any matches
+/// returns its continuation; a failed read is not an exhausted result.
+Future<OwnerLedgerPage?> scanOwnerLedgerPages({
+  required Future<OwnerLedgerPage?> Function(OwnerLedgerCursor?) read,
+  required bool Function(Map<String, dynamic>) matches,
+  required bool Function() isCurrent,
+  required bool filtered,
+  OwnerLedgerCursor? cursor,
+}) async {
+  final rows = <Map<String, dynamic>>[];
+  final maxPages = filtered ? 4 : 1;
+  for (var i = 0; i < maxPages && isCurrent(); i++) {
+    final page = await read(cursor);
+    if (!isCurrent() || page == null) return null;
+    rows.addAll(page.rows.where(matches));
+    cursor = page.next;
+    if (cursor == null || rows.length >= ownerLedgerPageSize) break;
+  }
+  return isCurrent() ? (rows: rows, next: cursor) : null;
+}
+
+bool ownerLedgerMatchesText(Map<String, dynamic> row, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  final minor = row['amountMinor'] as int? ?? 0;
+  final amount = '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
+  return ((row['customerName'] as String?) ?? '').toLowerCase().contains(q) ||
+      ((row['employeeName'] as String?) ?? '').toLowerCase().contains(q) ||
+      amount.contains(q);
+}
 
 /// Per-day totals of INCOMING payments captured on this phone (local SQLite).
 ///
@@ -42,6 +142,7 @@ class OwnerLedgerTotals {
   final int reviewCount;
   final int noRequestCount; // the owner's own income (no request took it)
   final int totalMinor;
+  final DateTime? nextCheckingChange;
 
   const OwnerLedgerTotals({
     required this.totalCount,
@@ -50,6 +151,7 @@ class OwnerLedgerTotals {
     required this.reviewCount,
     required this.noRequestCount,
     required this.totalMinor,
+    this.nextCheckingChange,
   });
 
   static const OwnerLedgerTotals empty = OwnerLedgerTotals(
@@ -91,7 +193,11 @@ class OwnerLocalLedgerService {
   /// It carries no payment data; screens re-read their scoped local ledger.
   static Stream<void> get changes => _changesController.stream;
 
+  static int _revision = 0;
+  static int get revision => _revision;
+
   static void notifyChanged() {
+    _revision++;
     if (!_changesController.isClosed) _changesController.add(null);
   }
 
@@ -313,9 +419,11 @@ class OwnerLocalLedgerService {
           if (k is String && v is String) names[k] = v;
         });
       }
+      final connected = prefs.getBool(_hasKey(b));
+      if (_namesBusinessId == b && _hasEmployee == connected && mapEquals(_names, names)) return;
       _namesBusinessId = b;
       _names = names;
-      _hasEmployee = prefs.getBool(_hasKey(b));
+      _hasEmployee = connected;
       notifyChanged();
     } catch (e) {
       // ignore: avoid_print
@@ -423,6 +531,7 @@ class OwnerLocalLedgerService {
   /// Local SQLite only — no network.
   Future<List<Map<String, dynamic>>?> recentIncomingOrNull({
     int limit = 20,
+    String? expectedBusinessId,
   }) async {
     // No row, identity, reference, amount or notification payload is logged.
     // ignore: avoid_print
@@ -430,6 +539,7 @@ class OwnerLocalLedgerService {
     try {
       final dynamic raw = await _channel.invokeMethod('getOwnerIncoming', {
         'limit': limit,
+        if (expectedBusinessId != null) 'expectedBusinessId': expectedBusinessId,
       });
       if (raw is! List) {
         // ignore: avoid_print
@@ -443,7 +553,10 @@ class OwnerLocalLedgerService {
       final out = <Map<String, dynamic>>[];
       for (final item in raw) {
         try {
-          out.add(_mapRow(Map<String, dynamic>.from(item as Map)));
+          out.add(_mapRow(
+            Map<String, dynamic>.from(item as Map),
+            expectedBusinessId: expectedBusinessId,
+          ));
         } catch (e) {
           // Skip one bad row; never lose the whole list.
           // ignore: avoid_print
@@ -458,6 +571,45 @@ class OwnerLocalLedgerService {
       print(
         '[PaybirrLedgerDiag] UI_LEDGER_QUERY_FAILED method=recentIncoming error=${e.runtimeType}',
       );
+      return null;
+    }
+  }
+
+  /// A page of capture-time rows for the Messages screen. Bank time remains
+  /// in the display fields. A malformed native page is an error, not empty.
+  Future<OwnerLedgerPage?> incomingPage({
+    required LocalHistoryRange range,
+    required String businessId,
+    OwnerLedgerCursor? cursor,
+  }) async {
+    try {
+      final raw = await _channel.invokeListMethod<Object?>('getOwnerIncomingRange', {
+        'expectedBusinessId': businessId,
+        'fromMs': range.start.millisecondsSinceEpoch,
+        'toMs': range.end.millisecondsSinceEpoch,
+        'limit': ownerLedgerPageSize,
+        if (cursor != null) 'cursorCreatedAt': cursor.createdAtMs,
+        if (cursor != null) 'cursorId': cursor.id,
+      });
+      if (raw == null || raw.length > ownerLedgerPageSize + 1) return null;
+      final rows = <Map<String, dynamic>>[];
+      var last = cursor;
+      for (final item in raw.take(ownerLedgerPageSize)) {
+        final row = Map<String, dynamic>.from(item as Map);
+        final id = row['id'] as String;
+        final at = row['created_at'] as int;
+        if (id.isEmpty || !range.contains(DateTime.fromMillisecondsSinceEpoch(at)) ||
+            (last != null && (at > last.createdAtMs ||
+                (at == last.createdAtMs && id.compareTo(last.id) >= 0)))) {
+          return null;
+        }
+        last = (createdAtMs: at, id: id);
+        rows.add(_mapRow(row, expectedBusinessId: businessId));
+      }
+      return (rows: rows, next: raw.length > ownerLedgerPageSize ? last : null);
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] LEDGER_RANGE_READ_FAILED error=${e.runtimeType}');
       return null;
     }
   }
@@ -567,13 +719,13 @@ class OwnerLocalLedgerService {
   /// picked on the Messages page). Same native query and the same rules as
   /// [todayTotals] (created_at day, suspect not income). null = could not be
   /// read — the caller shows "unknown", never a fake 0. [todayTotals] is unchanged.
-  Future<OwnerLedgerTotals?> dayTotals(DateTime day) async {
+  Future<OwnerLedgerTotals?> dayTotals(DateTime day, {String? expectedBusinessId}) async {
     try {
-      final start = DateTime(day.year, day.month, day.day);
-      final end = DateTime(day.year, day.month, day.day + 1);
-      final dynamic raw = await _channel.invokeMethod('getOwnerTotals', {
-        'fromMs': start.millisecondsSinceEpoch,
-        'toMs': end.millisecondsSinceEpoch,
+      final range = LocalHistoryRange.day(day);
+      final Object? raw = await _channel.invokeMethod<Object?>('getOwnerTotals', {
+        'fromMs': range.start.millisecondsSinceEpoch,
+        'toMs': range.end.millisecondsSinceEpoch,
+        if (expectedBusinessId != null) 'expectedBusinessId': expectedBusinessId,
       });
       if (raw is! List) {
         // ignore: avoid_print
@@ -597,6 +749,7 @@ class OwnerLocalLedgerService {
   static OwnerLedgerTotals totalsFromGroups(List<dynamic> raw) {
     int confirmed = 0, waiting = 0, review = 0, noRequest = 0, minor = 0;
     int notIncome = 0;
+    DateTime? nextCheckingChange;
     for (final item in raw) {
       final row = Map<String, dynamic>.from(item as Map);
       final int count = (row['item_count'] as num?)?.toInt() ?? 0;
@@ -606,11 +759,18 @@ class OwnerLocalLedgerService {
       } else {
         notIncome += count;
       }
-      final state = ownerStateOf(
-        matchStatus: row['match_status'] as String?,
-        offerState: row['offer_state'] as String?,
-        young: ((row['young'] as num?)?.toInt() ?? 0) == 1,
-      );
+      final match = row['match_status'] as String?;
+      final offer = row['offer_state'] as String?;
+      final young = ((row['young'] as num?)?.toInt() ?? 0) == 1;
+      final state = ownerStateOf(matchStatus: match, offerState: offer, young: young);
+      final earliest = row['earliest_capture_ms'];
+      if (young && earliest is int && state !=
+          ownerStateOf(matchStatus: match, offerState: offer, young: false)) {
+        final flip = DateTime.fromMillisecondsSinceEpoch(earliest).add(checkingWindow);
+        if (nextCheckingChange == null || flip.isBefore(nextCheckingChange)) {
+          nextCheckingChange = flip;
+        }
+      }
       switch (state) {
         case OwnerPaymentState.confirmed:
           confirmed += count;
@@ -634,12 +794,13 @@ class OwnerLocalLedgerService {
       reviewCount: review,
       noRequestCount: noRequest,
       totalMinor: minor,
+      nextCheckingChange: nextCheckingChange,
     );
   }
 
   // ── helpers ────────────────────────────────────────────────────────────
 
-  Map<String, dynamic> _mapRow(Map<String, dynamic> row) {
+  Map<String, dynamic> _mapRow(Map<String, dynamic> row, {String? expectedBusinessId}) {
     final int minor = (row['amount_minor'] as num?)?.toInt() ?? 0;
     final int? ms =
         (row['source_event_time'] as num?)?.toInt() ??
@@ -700,12 +861,14 @@ class OwnerLocalLedgerService {
         ignoredIds.contains(id) ? 'ignored' : uiStatusOf(state);
 
     // §7t: who it was offered to / who confirmed it (names from the local cache).
+    final useNames = expectedBusinessId == null || expectedBusinessId == _namesBusinessId;
     final List<String> offeredNames = [
-      for (final uid in candidateEmployees(row['match_candidates'] as String?))
-        employeeName(uid) ?? '',
+      if (useNames)
+        for (final uid in candidateEmployees(row['match_candidates'] as String?))
+          employeeName(uid) ?? '',
     ].where((n) => n.isNotEmpty).toList();
     final String? claimedUid = row['offer_claimed_by'] as String?;
-    final String? confirmedBy = claimedUid == null
+    final String? confirmedBy = !useNames || claimedUid == null
         ? null
         : employeeName(claimedUid);
     String label(bool am) => personalIncome && state != OwnerPaymentState.review
@@ -715,8 +878,8 @@ class OwnerLocalLedgerService {
             isAmharic: am,
             confirmedBy: confirmedBy,
             offeredTo: offeredNames,
-            employeeCount: _connectedCount,
-            hasEmployee: _hasEmployee,
+            employeeCount: useNames ? _connectedCount : 0,
+            hasEmployee: useNames ? _hasEmployee : null,
             skipped: row['match_status'] == 'skipped',
           );
     String reviewDetail(bool am) => state == OwnerPaymentState.review

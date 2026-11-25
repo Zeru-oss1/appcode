@@ -17,16 +17,23 @@ class TransactionDetailSheet extends StatelessWidget {
   static void show(
     BuildContext context,
     TransactionModel transaction,
-    bool isAmharic,
-  ) {
+    bool isAmharic, {
+    Listenable? changes,
+    TransactionModel? Function()? current,
+  }) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => TransactionDetailSheet(
-        transaction: transaction,
-        isAmharic: isAmharic,
-      ),
+      builder: (_) {
+        Widget detail() {
+          final row = current == null ? transaction : current();
+          return row == null ? const SizedBox.shrink()
+              : TransactionDetailSheet(transaction: row, isAmharic: isAmharic);
+        }
+        return changes == null ? detail()
+            : ListenableBuilder(listenable: changes, builder: (_, _) => detail());
+      },
     );
   }
 
@@ -84,7 +91,7 @@ class TransactionDetailSheet extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                '${formatBirr((transaction.amount * 100).round())} ${isAmharic ? 'ብር' : 'ETB'}',
+                '${formatBirr(transaction.amountMinor)} ${isAmharic ? 'ብር' : 'ETB'}',
                 style: const TextStyle(
                   fontSize: 26,
                   fontWeight: FontWeight.w700,

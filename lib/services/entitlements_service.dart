@@ -106,6 +106,18 @@ class EntitlementsService with WidgetsBindingObserver {
   Duration? _validFor;
   bool _observingLifecycle = false;
   bool _snapshotReady = false;
+  int? _serverRetentionDays;
+
+  /// Retention must not inherit a synthetic Free or display-only plan hint.
+  /// Scope/authorization is independently checked by AppSession.
+  Entitlements? employeeHistoryRetentionPlan(String uid, String shop) {
+    final days = _serverRetentionDays;
+    if (days == null || _rememberForOwner || _rememberUid != uid ||
+        !isConfirmedFor(shop)) return null;
+    final premium = Entitlements.premium();
+    if (days == premium.retentionDays) return premium;
+    return days == Entitlements.free.retentionDays ? Entitlements.free : null;
+  }
   Completer<bool>? _readiness;
 
   // O134: a listener that ended with an error never answers again. It is
@@ -319,6 +331,7 @@ class EntitlementsService with WidgetsBindingObserver {
 
   void _resolveReadiness(bool ready) {
     _snapshotReady = ready;
+    if (!ready) _serverRetentionDays = null;
     final pending = _readiness;
     if (pending != null && !pending.isCompleted) pending.complete(ready);
   }
@@ -479,6 +492,7 @@ class EntitlementsService with WidgetsBindingObserver {
               data,
               now: _now(),
             );
+            _serverRetentionDays = retentionDays;
             _terminalPlanFailure = data == null;
             _resolveReadiness(data != null);
             if (data != null) {

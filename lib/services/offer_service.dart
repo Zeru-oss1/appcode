@@ -130,6 +130,13 @@ class OfferService extends ChangeNotifier {
 
   List<Offer> get offers => _offers;
 
+  // Cached and local optimistic snapshots may display a preview but cannot
+  // create a durable employee confirmation.
+  Map<String, DateTime?> _confirmedClaims = const {};
+  bool claimConfirmedByServer(String offerId) => _confirmedClaims.containsKey(offerId);
+  DateTime? serverClaimTime(String offerId) => _confirmedClaims[offerId];
+  static DateTime? _serverTime(Object? value) => value is Timestamp ? value.toDate() : null;
+
   /// 10 results: an offer for this employee may be missing → "call owner".
   bool get mayOverflow => _mayOverflow;
 
@@ -286,6 +293,13 @@ class OfferService extends ChangeNotifier {
         (snap) {
           final fromServer = !snap.metadata.isFromCache;
           if (fromServer && _hasSnapshot) _logArrivals(snap);
+          _confirmedClaims = {
+            if (fromServer)
+              for (final doc in snap.docs)
+                if (!doc.metadata.isFromCache && !doc.metadata.hasPendingWrites &&
+                    doc.data()['status'] == 'claimed')
+                  doc.id: _serverTime(doc.data()['claimedAt']),
+          };
           _offers = snap.docs
               .map((d) => Offer.fromMap(d.id, d.data()))
               .whereType<Offer>()
@@ -347,6 +361,7 @@ class OfferService extends ChangeNotifier {
   void _clear() {
     final hadData = _offers.isNotEmpty || _mayOverflow;
     _offers = const [];
+    _confirmedClaims = const {};
     _mayOverflow = false;
     _oldestListed = null;
     if (hadData) _notify();

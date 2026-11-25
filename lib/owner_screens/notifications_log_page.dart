@@ -17,6 +17,7 @@ import 'payment_premium_page.dart';
 
 import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
+import '../services/local_history_range.dart';
 import '../services/plan_hint.dart';
 import '../services/owner_local_ledger_service.dart';
 import '../services/review_seen_service.dart';
@@ -39,16 +40,27 @@ class NotificationsLogPage extends StatefulWidget {
 }
 
 /// §7t (owner point 3/4): what the page showed last time in THIS session, so
-/// coming back from another tab shows it at once (and refreshes behind it).
+/// reopening shows the same data without re-reading it until invalidated.
 /// Memory only; keyed by account + shop + session generation (sign-out → miss).
 class _LogPageCache {
   _LogPageCache(this.key);
   final String key;
-  List<Map<String, dynamic>> rows = const [];
-  OwnerLedgerTotals today = OwnerLedgerTotals.empty;
-  // Review badge rows (newest _maxRows), independent of the list's limit.
-  List<Map<String, dynamic>> reviewRows = const [];
-  int limit = _NotificationsLogPageState._pageSize;
+  OwnerLedgerPage? page;
+  LocalHistoryRange? range;
+  DateTime? nextCheckingChange;
+  int revision = -1;
+  DateTime? pageReadAt;
+  final today = OwnerLedgerReadMemo<OwnerLedgerTotals>();
+  final pickedDay = OwnerLedgerReadMemo<OwnerLedgerTotals>();
+  // Review badge rows (newest _badgeLimit), independent of the list.
+  final review = OwnerLedgerReadMemo<List<Map<String, dynamic>>>();
+
+  void invalidate() {
+    page = null;
+    today.clear();
+    pickedDay.clear();
+    review.clear();
+  }
   String filter = 'all';
   String search = '';
   DateTime? date;
@@ -57,8 +69,8 @@ class _LogPageCache {
   static String get currentKey =>
       '${AppSession.authUid}|${AppSession.businessId}|${AppSession.scopeGeneration}';
   static _LogPageCache? get current {
-    final c = _last;
-    return (c != null && c.key == currentKey) ? c : null;
+    if (_last?.key != currentKey) _last = null;
+    return _last;
   }
 
   static _LogPageCache obtain() =>
@@ -67,13 +79,11 @@ class _LogPageCache {
 
 class _NotificationsLogPageState extends State<NotificationsLogPage>
     with WidgetsBindingObserver {
-  // §7u (owner 2026-11-04): rows are read 15 at a time (Rule 9); "show more" adds 15, up to
-  // 200. A filter / search / date reads up to 200 so it can see older rows (it only filters
-  // the rows already loaded); clearing them goes back to 15.
-  static const int _pageSize = 15;
-  static const int _maxRows = 200;
+  static const int _badgeLimit = 200;
+  // The live page keeps its scroll position, but a disposed route must not
+  // hold on to an arbitrarily large result list.
+  static const int _maxRememberedRows = 300;
 
-  bool _isLoading = true;
   bool _isAmountHidden = false;
   String _searchQuery = '';
   String _selectedFilter = 'all';
@@ -89,6 +99,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       _premiumSessionUid.isNotEmpty &&
       _premiumSessionGeneration == AppSession.scopeGeneration &&
       AppSession.role == 'owner' &&
+      !AppSession.signedOutOnDevice &&
       AppSession.authUid == _premiumSessionUid &&
       FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
 
@@ -113,30 +124,27 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   Entitlements get _entitlements =>
       _entitlementStreamFailed ? Entitlements.free : _scopedEntitlements;
 
-  void _refreshEntitlements({bool failed = false}) {
+  void _refreshEntitlements({bool failed = false, bool resetList = true}) {
     if (!mounted) return;
-    bool dropped = false;
+    final previousDays = _allowedDays;
+    final previousFilter = _selectedFilter;
+    if (_scopeKey != _LogPageCache.currentKey) {
+      _entitlementStreamFailed = failed;
+      unawaited(_reloadLedger());
+      return;
+    }
     setState(() {
       _entitlementStreamFailed = failed;
+      _allowedDays = _entitlements.retentionDays;
       if (!_isStateFilter(_selectedFilter) &&
           !_entitlements.isBankAllowed(_selectedFilter)) {
         _selectedFilter = 'all';
-        _recompute();
-        _syncLimitToFilters();
-      }
-      // Task 10 Step 2: a day outside the plan's history days (e.g. Premium
-      // ended) is no longer pickable → back to all days.
-      final d = _selectedDate;
-      if (d != null && !_isDayAllowed(d)) {
-        _selectedDate = null;
-        _dayTotals = null;
-        _dayTotalsFailed = false;
-        _dayTotalsSeq++; // a late read of the dropped day is ignored
-        _recompute();
-        dropped = true;
       }
     });
-    if (dropped) _syncLimitToFilters();
+    final dropped = _dropDayIfNotAllowed();
+    if (resetList && (dropped || previousDays != _allowedDays || previousFilter != _selectedFilter)) {
+      unawaited(_resetList());
+    }
     if (failed || !_hasCurrentPremiumSession ||
         AppSession.ownerPlanView.state != PlanDisplayState.confirmed) return;
     final premium = AppSession.ownerPlanView.plan.isPremium;
@@ -214,24 +222,30 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       f == 'pending' ||
       f == 'forwarded';
 
-  /// Task 10 Step 2: days the plan allows = `Entitlements.retentionDays`
-  /// (Rule 13 — read, never hardcoded). Today is day 1.
-  bool _isDayAllowed(DateTime d) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(d.year, d.month, d.day);
-    // Calendar days in UTC so a clock change never shifts the count.
-    final int back = DateTime.utc(
-      today.year,
-      today.month,
-      today.day,
-    ).difference(DateTime.utc(day.year, day.month, day.day)).inDays;
-    return back >= 0 && back < _entitlements.retentionDays;
+  late String _scopeKey;
+  late int _allowedDays;
+
+  bool _isDayAllowed(DateTime day) => LocalHistoryRange.retained(
+    DateTime.now(),
+    _entitlements.retentionDays,
+  ).contains(LocalHistoryRange.day(day).start);
+
+  LocalHistoryRange _listRange() {
+    final day = _selectedDate;
+    return day == null
+        ? LocalHistoryRange.retained(DateTime.now(), _entitlements.retentionDays)
+        : LocalHistoryRange.day(day);
   }
+
+  bool _ownsScope(String key) => mounted &&
+      key == _scopeKey && key == _LogPageCache.currentKey &&
+      _hasCurrentPremiumSession &&
+      AppSession.businessId.isNotEmpty;
 
   /// Task 10 Step 2: totals of the picked day (same rules as today's).
   /// null while no day is picked or while it could not be read.
   OwnerLedgerTotals? _dayTotals;
+  LocalHistoryRange? _dayTotalsRange;
   bool _dayTotalsFailed = false; // owner 2026-11-13: only a real failed read
   int _dayTotalsSeq = 0;
 
@@ -252,24 +266,23 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       untilNextLocalMidnight(DateTime.now()) + const Duration(seconds: 2),
       () {
         if (!mounted) return;
-        _dropDayIfNotAllowed();
-        _reloadLedger();
+        unawaited(_reloadLedger());
       },
     );
   }
 
   /// A picked day the plan no longer allows (day passed, Premium ended) → all days.
-  void _dropDayIfNotAllowed() {
-    final d = _selectedDate;
-    if (d == null || _isDayAllowed(d)) return;
+  bool _dropDayIfNotAllowed() {
+    final day = _selectedDate;
+    if (day == null || _isDayAllowed(day)) return false;
     setState(() {
       _selectedDate = null;
       _dayTotals = null;
+      _dayTotalsRange = null;
       _dayTotalsFailed = false;
-      _dayTotalsSeq++; // a late read of the dropped day is ignored
-      _recompute();
+      _dayTotalsSeq++;
     });
-    _syncLimitToFilters();
+    return true;
   }
 
   Future<void> _loadDayTotals() async {
@@ -279,30 +292,76 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       if (mounted) {
         setState(() {
           _dayTotals = null;
+          _dayTotalsRange = null;
           _dayTotalsFailed = false;
         });
       }
       return;
     }
-    final String key = _LogPageCache.currentKey;
-    final OwnerLedgerTotals? t = await _ledger.dayTotals(day);
+    final key = _scopeKey;
+    if (!_ownsScope(key)) return;
+    final range = LocalHistoryRange.day(day);
+    if (!range.sameBounds(_dayTotalsRange)) {
+      setState(() {
+        _dayTotals = null;
+        _dayTotalsFailed = false;
+        _dayTotalsRange = range;
+      });
+    }
+    final now = DateTime.now();
+    final revision = OwnerLocalLedgerService.revision;
+    final t = await _readDayTotal(day, range, now, revision);
     // A newer pick, a closed page or another account wins.
-    if (!mounted || seq != _dayTotalsSeq || key != _LogPageCache.currentKey) {
+    if (!_ownsScope(key) || seq != _dayTotalsSeq || _selectedDate != day ||
+        revision != OwnerLocalLedgerService.revision) return;
+    if (!_isDayAllowed(day) || !range.sameBounds(LocalHistoryRange.day(day))) {
+      unawaited(_reloadLedger());
       return;
     }
     setState(() {
       _dayTotals = t;
       _dayTotalsFailed = t == null;
     });
+    _scheduleTimers();
+  }
+
+  Future<OwnerLedgerTotals?> _readDayTotal(
+    DateTime day, LocalHistoryRange range, DateTime now, int revision,
+  ) {
+    final cache = _LogPageCache.obtain();
+    final slot = range.sameBounds(LocalHistoryRange.day(now)) ? cache.today : cache.pickedDay;
+    final businessId = AppSession.businessId;
+    return slot.read(
+      key: ownerDayReadKey(revision, range),
+      now: now,
+      load: () => _ledger.dayTotals(day, expectedBusinessId: businessId),
+      validUntil: (total) => total.nextCheckingChange,
+    );
   }
 
   // Owner income = LOCAL ledger (phone SQLite). Zero Firestore reads.
   final OwnerLocalLedgerService _ledger = OwnerLocalLedgerService();
   List<Map<String, dynamic>> _localMessages = const [];
-  OwnerLedgerTotals _today = OwnerLedgerTotals.empty;
-  int _limit = _pageSize;
+  OwnerLedgerTotals? _today;
+  LocalHistoryRange? _todayRange;
+  LocalHistoryRange? _pageRange;
+  DateTime? _nextCheckingChange;
+  int _pageRevision = -1;
+  DateTime? _pageReadAt;
+  OwnerLedgerCursor? _nextCursor;
+  bool _listLoading = true;
+  int _listSeq = 0;
+  int _summarySeq = 0;
+  ({int seq, int revision, LocalHistoryRange range})? _pageScan;
+  Timer? _searchDebounce;
   bool _reloading = false;
   bool _reloadAgain = false;
+  bool _forceReloadAgain = false;
+  final _awayWatch = Stopwatch();
+  DateTime? _awayAt;
+  // If Android held a background change signal, don't trust the old picture
+  // after a long pause. No polling: this check is on returning to the app.
+  static const _unobservedRefreshGap = Duration(minutes: 5);
   StreamSubscription<void>? _ledgerChangeSub;
   // §7t point 2: ONE timer to the moment a "looking for a request" row turns
   // "no request" (no SQLite write happens then), not a reload every minute.
@@ -315,30 +374,60 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   @override
   void initState() {
     super.initState();
+    _scopeKey = _LogPageCache.currentKey;
     _listenToEntitlements();
+    _allowedDays = _entitlements.retentionDays;
+    _scheduleMidnight();
     WidgetsBinding.instance.addObserver(this);
     final cached = _LogPageCache.current;
-    if (cached != null) {
-      _localMessages = cached.rows;
-      _today = cached.today;
-      _reviewRows = cached.reviewRows;
-      _limit = cached.limit;
-      _selectedFilter = cached.filter;
+    if (cached != null && _ownsScope(_scopeKey)) {
+      final now = DateTime.now();
+      final revision = OwnerLocalLedgerService.revision;
+      final today = LocalHistoryRange.day(now);
+      _today = cached.today.current(ownerDayReadKey(revision, today), now);
+      _todayRange = today;
+      _reviewRows = cached.review.current(revision, now) ?? const [];
+      if (_isStateFilter(cached.filter) || _entitlements.isBankAllowed(cached.filter)) {
+        _selectedFilter = cached.filter;
+      }
       _searchQuery = cached.search;
       _searchController.text = cached.search;
-      _selectedDate = cached.date;
-      _isLoading = false;
-      _recompute();
+      final day = cached.date;
+      if (day != null && _isDayAllowed(day)) _selectedDate = day;
+      final picked = _selectedDate;
+      if (picked != null) {
+        final bounds = LocalHistoryRange.day(picked);
+        _dayTotalsRange = bounds;
+        final slot = bounds.sameBounds(today) ? cached.today : cached.pickedDay;
+        _dayTotals = slot.current(ownerDayReadKey(revision, bounds), now);
+      }
+      final range = _listRange();
+      final page = cached.page;
+      final flip = cached.nextCheckingChange;
+      final readAt = cached.pageReadAt;
+      if (cached.revision == revision && range.sameBounds(cached.range) &&
+          cached.filter == _selectedFilter && page != null && readAt != null &&
+          !now.isBefore(readAt) && (flip == null || flip.isAfter(now))) {
+        _localMessages = page.rows;
+        _nextCursor = page.next;
+        _pageRange = range;
+        _pageRevision = revision;
+        _pageReadAt = readAt;
+        _nextCheckingChange = flip;
+        _listLoading = false;
+        _recompute();
+      }
     }
-    _reloadLedger();
-    if (_selectedDate != null) unawaited(_loadDayTotals());
     _ledgerChangeSub = OwnerLocalLedgerService.changes.listen(
-      (_) => _reloadLedger(),
+      (_) {
+        if (widget.isActive && _awayAt == null) unawaited(_reloadLedger());
+      },
       onError: (Object e) {
         // ignore: avoid_print
         print('[NotificationsLogPage] ledger signal error: ${e.runtimeType}');
       },
     );
+    unawaited(_reloadLedger());
     // Part C: no paymentEvents listener any more (payments are not uploaded);
     // the local ledger above is the only source (zero Firestore reads).
   }
@@ -346,39 +435,50 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   @override
   void didUpdateWidget(covariant NotificationsLogPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Date group labels are language-specific.
-    if (oldWidget.isAmharic != widget.isAmharic) _recompute();
+    if (_scopeKey != _LogPageCache.currentKey) {
+      unawaited(_reloadLedger());
+    } else {
+      if (oldWidget.isAmharic != widget.isAmharic) _recompute();
+      if (widget.isActive && !oldWidget.isActive) unawaited(_reloadLedger());
+      if (!widget.isActive && oldWidget.isActive) _scheduleTimers();
+    }
   }
 
-  /// Filter + search + date + grouping, once per change (not on every frame).
+  // The card/detail still show source time; only the list day uses capture time.
   void _recompute() {
     final out = <Object>[];
-    String? lastLabel;
-    for (final m in _filteredMessages) {
-      final String label = widget.isAmharic
-          ? (m['dateLabelAm'] ?? m['dateLabel'] ?? 'ዛሬ')
-          : (m['dateLabelEn'] ?? m['dateLabel'] ?? 'Today');
-      if (label != lastLabel) {
-        out.add(label);
-        lastLabel = label;
+    DateTime? lastDay;
+    final now = DateTime.now();
+    for (final m in _localMessages) {
+      if (!_matchesFilter(m, _selectedFilter)) continue;
+      final at = DateTime.fromMillisecondsSinceEpoch(m['capturedAtMs'] as int);
+      final day = LocalHistoryRange.day(at).start;
+      if (day != lastDay) {
+        out.add(historyDayLabel(day, now, isAmharic: widget.isAmharic));
+        lastDay = day;
       }
       out.add(m);
     }
     _items = out;
-    final c = _LogPageCache.obtain();
-    c.filter = _selectedFilter;
-    c.search = _searchQuery;
-    c.date = _selectedDate;
   }
 
   void _scheduleTimers() {
     _flipTimer?.cancel();
-    final flip = OwnerLocalLedgerService.nextCheckingFlip(
-      _localMessages,
-      DateTime.now(),
-    );
-    if (flip != null) {
-      _flipTimer = Timer(flip + const Duration(seconds: 1), _reloadLedger);
+    _flipTimer = null;
+    if (!widget.isActive || _awayAt != null) {
+      _agoTicker?.cancel();
+      _agoTicker = null;
+      return;
+    }
+    DateTime? flipAt;
+    final summaryFlip = (_selectedDate == null ? _today : _dayTotals)?.nextCheckingChange;
+    for (final t in [_nextCheckingChange, summaryFlip]) {
+      if (t != null && (flipAt == null || t.isBefore(flipAt))) flipAt = t;
+    }
+    if (flipAt != null) {
+      _flipTimer = Timer(
+        flipAt.difference(DateTime.now()) + const Duration(seconds: 1), _reloadLedger,
+      );
     }
     final inProgress = _localMessages.any(
       (m) => m['ownerState'] == 'checking' || m['ownerState'] == 'sent',
@@ -395,137 +495,311 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _refreshEntitlements();
-      _dropDayIfNotAllowed(); // clock / timezone / date changed while away
-      _reloadLedger();
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      if (_awayAt == null) {
+        _awayAt = DateTime.now();
+        _awayWatch..reset()..start();
+        _scheduleTimers();
+      }
+      return;
     }
+    if (state != AppLifecycleState.resumed) return;
+    final now = DateTime.now();
+    final awayAt = _awayAt;
+    final quietTime = awayAt == null ? Duration.zero : now.difference(awayAt);
+    final uncertain = quietTime.isNegative || quietTime >= _unobservedRefreshGap ||
+        _awayWatch.elapsed >= _unobservedRefreshGap ||
+        (quietTime - _awayWatch.elapsed).abs() >= const Duration(minutes: 1);
+    _awayAt = null;
+    _awayWatch..stop()..reset();
+    _refreshEntitlements(resetList: false);
+    // Dialogs and short returns don't discard valid rows or summaries. A
+    // long pause/clock jump is one conservative local pass, never polling.
+    if (uncertain) {
+      _LogPageCache.current?.invalidate();
+      _pageRevision = -1;
+      _listSeq++;
+      _summarySeq++;
+      _dayTotalsSeq++;
+    }
+    if (widget.isActive) unawaited(_reloadLedger(force: uncertain));
   }
 
-  Future<void> _reloadLedger() async {
-    // A signal during a read is not lost: one more read follows (bounded).
+  bool _pageCurrent(DateTime now, int revision) {
+    final readAt = _pageReadAt;
+    final flip = _nextCheckingChange;
+    return _pageRevision == revision && _listRange().sameBounds(_pageRange) &&
+        readAt != null && !now.isBefore(readAt) && (flip == null || flip.isAfter(now));
+  }
+
+  Future<void> _reloadLedger({bool force = false}) async {
+    if (!mounted) return;
+    final key = _LogPageCache.currentKey;
+    if (key != _scopeKey) {
+      _scopeKey = key;
+      _listSeq++;
+      _dayTotalsSeq++;
+      _searchDebounce?.cancel();
+      _flipTimer?.cancel();
+      _agoTicker?.cancel();
+      _agoTicker = null;
+      setState(() {
+        _today = null;
+        _todayRange = null;
+        _todayTotalsFailed = false;
+        _dayTotals = null;
+        _dayTotalsRange = null;
+        _dayTotalsFailed = false;
+        _reviewRows = const [];
+        _reviewSeenIds = const {};
+        _localMessages = const [];
+        _items = const [];
+        _nextCursor = null;
+        _pageRange = null;
+        _pageRevision = -1;
+        _pageReadAt = null;
+        _nextCheckingChange = null;
+        _listLoading = true;
+        _listLoadFailed = false;
+        _searchQuery = '';
+        _searchController.clear();
+        _selectedDate = null;
+        _selectedFilter = 'all';
+        _allowedDays = _entitlements.retentionDays;
+      });
+    }
+    if (!_ownsScope(key)) {
+      if (mounted) setState(() {
+        _listLoading = false;
+        _listLoadFailed = true;
+        _todayTotalsFailed = true;
+      });
+      return;
+    }
+    if ((!widget.isActive || _awayAt != null) && !force) return;
+    // Coalesce local signals. Search and paging never read the summaries.
     if (_reloading) {
       _reloadAgain = true;
+      _forceReloadAgain = _forceReloadAgain || force;
       return;
     }
     _reloading = true;
-    final String key = _LogPageCache.currentKey;
     try {
       do {
+        final refresh = force || _forceReloadAgain;
         _reloadAgain = false;
-        // Review 2026-11-14 (Gemini #1): one snapshot of _limit per read, so a
-        // chip tap during the read cannot mix 15-row and 200-row results.
-        final int limit = _limit;
-        // Review 2026-11-14 (Gemini #3): on the first open the seen list is
-        // read together with the rows, so the badge never flashes 7 → 2.
-        final String businessId = AppSession.businessId;
-        final Future<void>? seenLoad =
-            ReviewSeenService.isLoadedFor(businessId)
-            ? null
-            : ReviewSeenService.load(businessId);
-        final results = await Future.wait<Object>([
-          _ledger
-              .recentIncomingOrNull(limit: limit)
-              .then<Object>((v) => v ?? const _ReadFailed()),
-          _ledger.todayTotalsOrNull().then<Object>(
-            (v) => v ?? const _ReadFailed(),
-          ),
-          // Owner phone test 2026-11-14 (#2): the badge must not depend on how
-          // many rows the list loaded (15 on «ሁሉም», 200 with a chip), so it
-          // always reads the same newest _maxRows rows. Local SQLite only.
-          if (limit < _maxRows)
-            _ledger
-                .recentIncomingOrNull(limit: _maxRows)
-                .then<Object>((v) => v ?? const _ReadFailed()),
-        ]);
-        if (seenLoad != null) await seenLoad;
-        // Rule 4.5: the page or the account may have changed while we waited.
-        if (!mounted || key != _LogPageCache.currentKey) return;
+        _forceReloadAgain = false;
+        force = false;
+        if (refresh) _LogPageCache.current?.invalidate();
         _scheduleMidnight();
-        // Review 2026-11-13: today's totals are judged on their own read; a
-        // failed read is "Could not load", never a fake 0.
-        final Object todayResult = results[1];
-        final bool todayFailed = todayResult is _ReadFailed;
-        // A picked day re-reads its totals on every reload (also on retry
-        // after a failed list read), so it never stays on "…".
-        if (_selectedDate != null) unawaited(_loadDayTotals());
-        if (results[0] is _ReadFailed) {
-          // Owner 2026-11-13: a failed local read says so; old rows are not
-          // shown as if they were current, and nothing shows a fake 0.
-          _flipTimer?.cancel();
-          _flipTimer = null;
-          _agoTicker?.cancel();
-          _agoTicker = null;
-          setState(() {
-            _listLoadFailed = true;
-            _isLoading = false;
-            _localMessages = const [];
-            _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
-            _todayTotalsFailed = todayFailed;
-            if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
-            _recompute();
-          });
-          continue;
-        }
-        final list = results[0] as List<Map<String, dynamic>>;
-        // Badge rows: the full read when the list already has _maxRows, else
-        // the separate read; a failed badge read keeps the last good rows.
-        final Object badgeResult = results.length > 2 ? results[2] : list;
-        final List<Map<String, dynamic>> badgeRows =
-            ReviewSeenService.badgeRowsAfterReload(
-              badgeRead: badgeResult is List<Map<String, dynamic>>
-                  ? badgeResult
-                  : null,
-              listRows: list,
-              previous: _reviewRows,
-            );
-        setState(() {
-          _listLoadFailed = false;
-          _localMessages = list;
-          _reviewRows = badgeRows;
-          _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
-          _todayTotalsFailed = todayFailed;
-          if (!todayFailed) _today = todayResult as OwnerLedgerTotals;
-          _isLoading = false;
-          _recompute();
-        });
-        final c = _LogPageCache.obtain();
-        c.rows = list;
-        c.reviewRows = badgeRows;
-        if (!todayFailed) c.today = todayResult as OwnerLedgerTotals;
-        c.limit = limit;
-        _scheduleTimers();
-      } while (_reloadAgain && mounted);
-    } catch (e) {
-      // ignore: avoid_print
-      print('[NotificationsLogPage] reload error: ${e.runtimeType}');
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _listLoadFailed = true;
-        });
-      }
+        final dropped = _dropDayIfNotAllowed();
+        final now = DateTime.now();
+        final revision = OwnerLocalLedgerService.revision;
+        final scan = _pageScan;
+        final alreadyScanning = scan != null && scan.seq == _listSeq &&
+            scan.revision == revision && _listRange().sameBounds(scan.range);
+        await Future.wait<void>([
+          if (refresh || dropped || (!_pageCurrent(now, revision) &&
+              !alreadyScanning && _searchDebounce?.isActive != true)) _resetList(),
+          _loadSummaries(key),
+          if (_selectedDate != null) _loadDayTotals(),
+        ]);
+      } while (_reloadAgain && _ownsScope(key) && widget.isActive && _awayAt == null);
     } finally {
       _reloading = false;
+      if (_ownsScope(key)) _scheduleTimers();
+      if (_reloadAgain && key != _LogPageCache.currentKey && mounted) {
+        unawaited(_reloadLedger());
+      }
     }
   }
 
-  void _syncLimitToFilters() {
-    final bool active =
-        _selectedFilter != 'all' ||
-        _searchQuery.isNotEmpty ||
-        _selectedDate != null;
-    final int want = active ? _maxRows : _pageSize;
-    if (_limit == want) return;
-    if (!active && _limit <= _pageSize) return;
-    _limit = want;
-    unawaited(_reloadLedger());
+  Future<void> _loadSummaries(String key) async {
+    if (!_ownsScope(key)) return;
+    final seq = ++_summarySeq;
+    final businessId = AppSession.businessId;
+    final now = DateTime.now();
+    final range = LocalHistoryRange.day(now);
+    if (!range.sameBounds(_todayRange)) {
+      setState(() {
+        _today = null;
+        _todayRange = range;
+        _todayTotalsFailed = false;
+      });
+    }
+    final revision = OwnerLocalLedgerService.revision;
+    final cache = _LogPageCache.obtain();
+    final selected = _selectedDate;
+    final showToday = selected == null || range.sameBounds(LocalHistoryRange.day(selected));
+    try {
+      final (today, badge, _) = await (
+        showToday ? _readDayTotal(now, range, now, revision) :
+            Future<OwnerLedgerTotals?>.value(cache.today.current(ownerDayReadKey(revision, range), now)),
+        cache.review.read(key: revision, now: now, load: () => _ledger.recentIncomingOrNull(
+          limit: _badgeLimit, expectedBusinessId: businessId,
+        )),
+        ReviewSeenService.isLoadedFor(businessId)
+            ? Future<void>.value() : ReviewSeenService.load(businessId),
+      ).wait;
+      if (!_ownsScope(key) || seq != _summarySeq ||
+          revision != OwnerLocalLedgerService.revision) return;
+      if (!range.sameBounds(LocalHistoryRange.day(DateTime.now()))) {
+        unawaited(_reloadLedger());
+        return;
+      }
+      setState(() {
+        if (showToday || _selectedDate != null) {
+          _today = today;
+          _todayTotalsFailed = showToday && today == null;
+        }
+        if (badge != null) _reviewRows = badge;
+        _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId);
+      });
+      _scheduleTimers();
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] summary read failed: ${e.runtimeType}');
+      if (_ownsScope(key) && seq == _summarySeq && showToday) {
+        setState(() => _todayTotalsFailed = true);
+      }
+    }
   }
 
-  void _showMore() {
-    if (_limit >= _maxRows) return;
-    _limit = (_limit + _pageSize).clamp(_pageSize, _maxRows);
-    _reloadLedger();
+  Future<void> _resetList({bool debounce = false}) async {
+    if (!mounted) return;
+    _searchDebounce?.cancel();
+    _flipTimer?.cancel();
+    _agoTicker?.cancel();
+    _agoTicker = null;
+    final seq = ++_listSeq;
+    setState(() {
+      _localMessages = const [];
+      _nextCursor = null;
+      _pageRange = null;
+      _pageRevision = -1;
+      _pageReadAt = null;
+      _nextCheckingChange = null;
+      _listLoading = true;
+      _listLoadFailed = false;
+      _recompute();
+    });
+    if (!_ownsScope(_scopeKey)) {
+      setState(() {
+        _listLoading = false;
+        _listLoadFailed = true;
+      });
+      return;
+    }
+    final cache = _LogPageCache.obtain();
+    cache.filter = _selectedFilter;
+    cache.search = _searchQuery;
+    cache.date = _selectedDate;
+    cache.page = null;
+    if (debounce) {
+      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (mounted && widget.isActive && _awayAt == null && seq == _listSeq) {
+          unawaited(_scanList(seq));
+        }
+      });
+    } else {
+      await _scanList(seq);
+    }
+  }
+
+  Future<void> _scanList(int seq) async {
+    final key = _scopeKey;
+    bool currentSequence() => seq == _listSeq && _ownsScope(key);
+    if (!currentSequence()) return;
+    final businessId = AppSession.businessId;
+    final range = _listRange();
+    bool currentBounds() {
+      final day = _selectedDate;
+      return (day == null || _isDayAllowed(day)) && range.sameBounds(_listRange());
+    }
+    if (!currentBounds()) {
+      unawaited(_reloadLedger());
+      return;
+    }
+    final filter = _selectedFilter;
+    final query = _searchQuery;
+    final revision = OwnerLocalLedgerService.revision;
+    final readAt = _pageReadAt ?? DateTime.now();
+    // Never pass a cursor across midnight, a timezone change, retention
+    // changes, or a revision that invalidated the already visible rows.
+    if (_pageRange != null && (!range.sameBounds(_pageRange) || revision != _pageRevision)) {
+      await _resetList();
+      return;
+    }
+    var nextCheckingChange = _nextCheckingChange;
+    final scan = (seq: seq, revision: revision, range: range);
+    _pageScan = scan;
+    OwnerLedgerPage? page;
+    try {
+      page = await scanOwnerLedgerPages(
+        cursor: _nextCursor,
+        read: (cursor) async {
+          final raw = await _ledger.incomingPage(range: range, businessId: businessId, cursor: cursor);
+          if (raw != null) {
+            // Checking rows can become a match for the No request chip, even
+            // when they did not match yet and so are not in the visible list.
+            final now = DateTime.now();
+            final delay = OwnerLocalLedgerService.nextCheckingFlip(raw.rows, now);
+            final at = delay == null ? null : now.add(delay);
+            final previous = nextCheckingChange;
+            if (at != null && (previous == null || at.isBefore(previous))) nextCheckingChange = at;
+          }
+          return raw;
+        },
+        matches: (row) => _matchesFilter(row, filter) && ownerLedgerMatchesText(row, query),
+        isCurrent: () => currentSequence() && currentBounds() &&
+            revision == OwnerLocalLedgerService.revision,
+        filtered: _usesListFilter,
+      );
+    } catch (e) {
+      debugPrint('[NotificationsLogPage] page read failed: ${e.runtimeType}');
+    } finally {
+      if (_pageScan == scan) _pageScan = null;
+    }
+    if (!currentSequence()) return;
+    if (!currentBounds() || revision != OwnerLocalLedgerService.revision) {
+      unawaited(_reloadLedger());
+      return;
+    }
+    final loaded = page;
+    setState(() {
+      _listLoading = false;
+      _listLoadFailed = loaded == null;
+      if (loaded != null) {
+        _localMessages = [..._localMessages, ...loaded.rows];
+        _nextCursor = loaded.next;
+        _pageRange = range;
+        _pageRevision = revision;
+        _pageReadAt = readAt;
+        _nextCheckingChange = nextCheckingChange;
+        _recompute();
+      }
+    });
+    if (loaded != null) {
+      final cache = _LogPageCache.obtain();
+      cache.page = _localMessages.length <= _maxRememberedRows
+          ? (rows: _localMessages, next: _nextCursor) : null;
+      cache.range = range;
+      cache.nextCheckingChange = nextCheckingChange;
+      cache.revision = revision;
+      cache.pageReadAt = readAt;
+      _scheduleTimers();
+    }
+  }
+
+  bool get _usesListFilter => _searchQuery.trim().isNotEmpty || _selectedFilter != 'all';
+
+  Future<void> _showMore() async {
+    if (!_ownsScope(_scopeKey) || _listLoading ||
+        (!_listLoadFailed && _nextCursor == null)) return;
+    setState(() {
+      _listLoading = true;
+      _listLoadFailed = false;
+    });
+    await _scanList(++_listSeq);
   }
 
   @override
@@ -538,55 +812,25 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     _flipTimer?.cancel();
     _agoTicker?.cancel();
     _midnightTimer?.cancel();
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  List<Map<String, dynamic>> get _messages => _localMessages;
+  static bool _matchesFilter(Map<String, dynamic> m, String filter) =>
+      filter == 'all' ||
+      (filter == 'confirmed' && m['ownerState'] == OwnerPaymentState.confirmed.name) ||
+      (filter == 'review' && m['ownerState'] == OwnerPaymentState.review.name) ||
+      (filter == 'noRequest' && m['ownerState'] == OwnerPaymentState.noRequest.name) ||
+      (filter == 'pending' && (m['status'] == 'pending' || m['status'] == 'notforwarded')) ||
+      (filter == 'forwarded' && m['status'] == 'forwarded') ||
+      (!_isStateFilter(filter) && m['bank'] == filter);
 
-  List<Map<String, dynamic>> get _filteredMessages {
-    return _messages.where((m) {
-      final matchesSearch =
-          _searchQuery.isEmpty ||
-          m['customerName'].toString().contains(_searchQuery) ||
-          m['employeeName'].toString().contains(_searchQuery) ||
-          m['amount'].toString().contains(_searchQuery);
-
-      // Task 10 Step 2: owner-state chips. "checking"/"sent" have no chip of
-      // their own; they show under "all" only (owner decision 2026-11-13).
-      final matchesFilter =
-          _selectedFilter == 'all' ||
-          (_selectedFilter == 'confirmed' &&
-              m['ownerState'] == OwnerPaymentState.confirmed.name) ||
-          (_selectedFilter == 'review' &&
-              m['ownerState'] == OwnerPaymentState.review.name) ||
-          (_selectedFilter == 'noRequest' &&
-              m['ownerState'] == OwnerPaymentState.noRequest.name) ||
-          (_selectedFilter == 'pending' &&
-              (m['status'] == 'pending' || m['status'] == 'notforwarded')) ||
-          (_selectedFilter == 'forwarded' && m['status'] == 'forwarded') ||
-          (!_isStateFilter(_selectedFilter) && m['bank'] == _selectedFilter);
-
-      final DateTime? msgDate = m['dateTime'] as DateTime?;
-      final matchesDate =
-          _selectedDate == null ||
-          (msgDate != null &&
-              msgDate.year == _selectedDate!.year &&
-              msgDate.month == _selectedDate!.month &&
-              msgDate.day == _selectedDate!.day);
-
-      return matchesSearch && matchesFilter && matchesDate;
-    }).toList();
-  }
-
-  // Chip badge: everything not yet forwarded (all loaded days).
-  int get _pendingCount => _messages
-      .where((m) => m['status'] == 'pending' || m['status'] == 'notforwarded')
-      .length;
+  int get _pendingCount => _reviewRows.where((m) => _matchesFilter(m, 'pending')).length;
   // Task 10 Step 2: "needs review" chip badge.
   // Review-badge fix (owner 2026-11-14): only review rows not opened yet.
   // Owner phone test 2026-11-14 (#2): counted over [_reviewRows] (always the
-  // newest _maxRows rows), not over the list's current page, so switching
+  // newest _badgeLimit rows), not over the list's current page, so switching
   // chips no longer changes the number.
   List<Map<String, dynamic>> _reviewRows = const [];
   int get _reviewCount =>
@@ -597,7 +841,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   /// Totals the strip shows: the picked day's, or today's (unchanged).
   OwnerLedgerTotals get _stripTotals =>
-      _selectedDate == null ? _today : (_dayTotals ?? OwnerLedgerTotals.empty);
+      (_selectedDate == null ? _today : _dayTotals) ?? OwnerLedgerTotals.empty;
 
   // Strip (today): from the native day totals (all of today, not only the
   // loaded page); SUM stays integer minor units until display (Rule 5).
@@ -610,6 +854,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   /// showDatePicker from 2024). Allowed days = `Entitlements.retentionDays`;
   /// the extra Premium days are listed locked.
   Future<void> _pickDate() async {
+    final key = _scopeKey;
     final DateTime? picked = await showHistoryDayPicker(
       context,
       isAmharic: widget.isAmharic,
@@ -622,7 +867,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
           ? _openPremiumFromDayPicker
           : null,
     );
-    if (!mounted || picked == null) return;
+    if (!_ownsScope(key) || picked == null) return;
     if (!_isDayAllowed(picked)) {
       // Review 2026-11-13: midnight passed or Premium ended while the list was
       // open → say so instead of ignoring the tap, and refresh the labels.
@@ -639,14 +884,27 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       unawaited(_reloadLedger());
       return;
     }
+    _selectDay(picked);
+  }
+
+  void _selectDay(DateTime? day) {
+    final current = _selectedDate;
+    if (day == null && current == null) return;
+    if (day != null && current != null &&
+        LocalHistoryRange.day(day).sameBounds(LocalHistoryRange.day(current))) return;
     setState(() {
-      _selectedDate = picked;
+      _selectedDate = day;
       _dayTotals = null;
+      _dayTotalsRange = null;
       _dayTotalsFailed = false;
-      _recompute();
     });
-    _syncLimitToFilters();
-    unawaited(_loadDayTotals());
+    unawaited(_resetList());
+    if (day == null) {
+      _dayTotalsSeq++;
+      unawaited(_loadSummaries(_scopeKey)); // Today was not needed while a past day was shown.
+    } else {
+      unawaited(_loadDayTotals());
+    }
   }
 
   /// Retention R2 (owner 2026-11-24): «አሳድግ» on the day list opens the same
@@ -708,14 +966,17 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       return;
     }
 
-    setState(() {
-      _selectedFilter = bankKey;
-      _recompute();
-      _syncLimitToFilters();
-    });
+    _selectFilter(bankKey);
+  }
+
+  void _selectFilter(String filter) {
+    if (filter == _selectedFilter) return;
+    _selectedFilter = filter;
+    unawaited(_resetList());
   }
 
   void _onMessageAction(String id, String newStatus) {
+    if (!_ownsScope(_scopeKey)) return;
     final isAmharic = widget.isAmharic;
     if (newStatus == 'forwarded') {
       // Forwarding to an employee is not built yet (Task 6/7).
@@ -738,14 +999,15 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
   }
 
   void _openDetailSheet(Map<String, dynamic> message) {
+    final key = _scopeKey;
+    if (!_ownsScope(key)) return;
     if (ReviewSeenService.isReview(message)) {
       final Object? rawId = message['id'];
       final String id = rawId is String ? rawId : '';
-      final String key = _LogPageCache.currentKey;
       final String businessId = AppSession.businessId;
       unawaited(
         ReviewSeenService.markSeen(businessId, id).then((added) {
-          if (added && mounted && key == _LogPageCache.currentKey) {
+          if (added && _ownsScope(key)) {
             setState(
               () => _reviewSeenIds = ReviewSeenService.seenIdsFor(businessId),
             );
@@ -757,8 +1019,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.white,
-      builder: (context) =>
-          MessageDetailSheet(message: message, isAmharic: widget.isAmharic),
+      builder: (context) => _ownsScope(key)
+          ? MessageDetailSheet(message: message, isAmharic: widget.isAmharic)
+          : const SizedBox.shrink(),
     );
   }
 
@@ -767,21 +1030,22 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
       AppSession.ensureOwnerPlanListening();
       unawaited(_entitlementsService.ensureReady(AppSession.businessId));
     }
-    await _reloadLedger();
+    await _reloadLedger(force: true);
   }
 
   @override
   Widget build(BuildContext context) {
     final isAmharic = widget.isAmharic;
 
-    if (_isLoading) return const MessagesSkeletonLoading();
+    if (_scopeKey != _LogPageCache.currentKey || !_hasCurrentPremiumSession) {
+      return const MessagesSkeletonLoading();
+    }
 
     // §7t E5: no employee connected → one clear hint (unknown → nothing).
     final bool showConnectHint =
         widget.onGoToEmployees != null &&
         OwnerLocalLedgerService.hasConnectedEmployee == false;
-    final bool canShowMore =
-        _localMessages.length >= _limit && _limit < _maxRows;
+    final canShowMore = _nextCursor != null && !_listLoading && !_listLoadFailed;
 
     return RefreshIndicator(
       color: AppColors.blue,
@@ -814,14 +1078,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                       // Date chip (if selected)
                       if (_selectedDate != null)
                         GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _selectedDate = null;
-                              _recompute();
-                            });
-                            _syncLimitToFilters();
-                            unawaited(_loadDayTotals());
-                          },
+                          onTap: () => _selectDay(null),
                           child: Container(
                             margin: const EdgeInsets.only(right: 4),
                             padding: const EdgeInsets.symmetric(
@@ -911,19 +1168,14 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 return MessagesSearchFilterSection(
                   isAmharic: isAmharic,
                   searchController: _searchController,
-                  onSearchChanged: (v) => setState(() {
+                  onSearchChanged: (v) {
                     _searchQuery = v;
-                    _recompute();
-                    _syncLimitToFilters();
-                  }),
+                    unawaited(_resetList(debounce: true));
+                  },
                   selectedFilter: _selectedFilter,
                   pendingCount: _pendingCount,
                   bankFilters: bankFilters,
-                  onFilterSelected: (f) => setState(() {
-                    _selectedFilter = f;
-                    _recompute();
-                    _syncLimitToFilters();
-                  }),
+                  onFilterSelected: _selectFilter,
                   onBankFilterTap: _onBankFilterTap,
                   isPremium: _entitlements.isPremium,
                   ownerStateChips: true,
@@ -954,10 +1206,9 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 incomeTitle: _stripTitle(isAmharic),
                 // Owner 2026-11-13: loading → "…", failed read → "ማግኘት
                 // አልተቻለም"; an empty day is a real 0. Never a fake 0.
-                incomeLoading:
-                    _selectedDate != null &&
-                    _dayTotals == null &&
-                    !_dayTotalsFailed,
+                incomeLoading: _selectedDate == null
+                    ? _today == null && !_todayTotalsFailed
+                    : _dayTotals == null && !_dayTotalsFailed,
                 incomeUnknown: _selectedDate == null
                     ? _todayTotalsFailed
                     : _dayTotalsFailed,
@@ -965,14 +1216,7 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
             ),
           ),
           // ── Payment list ────────────────────────────────────────────────
-          if (_listLoadFailed)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 40),
-                child: _LoadFailed(isAmharic: isAmharic, onRetry: _onRefresh),
-              ),
-            )
-          else if (_items.isEmpty)
+          if (_items.isEmpty && !_listLoading && !_listLoadFailed && !canShowMore)
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.only(top: 50),
@@ -1016,13 +1260,31 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
                 }, childCount: _items.length),
               ),
             ),
-          if (canShowMore && !_listLoadFailed)
+          if (_listLoading)
+            const SliverToBoxAdapter(
+              child: Center(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: CircularProgressIndicator(),
+                ),
+              ),
+            ),
+          if (_listLoadFailed)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: _LoadFailed(isAmharic: isAmharic, onRetry: _showMore),
+              ),
+            ),
+          if (canShowMore)
             SliverToBoxAdapter(
               child: Center(
                 child: TextButton(
                   key: const ValueKey('messages_show_more'),
-                  onPressed: _reloading ? null : _showMore,
-                  child: Text(isAmharic ? 'ተጨማሪ አሳይ' : 'Show more'),
+                  onPressed: _showMore,
+                  child: Text(_usesListFilter
+                      ? (isAmharic ? 'ተጨማሪ ፈልግ' : 'Search more')
+                      : (isAmharic ? 'ተጨማሪ አሳይ' : 'Show more')),
                 ),
               ),
             ),
@@ -1061,11 +1323,6 @@ class _DateDivider extends StatelessWidget {
       ],
     );
   }
-}
-
-/// Marker: the local list read failed (distinct from an empty list).
-class _ReadFailed {
-  const _ReadFailed();
 }
 
 /// Owner 2026-11-13: shown ONLY when the local read really failed.

@@ -13,7 +13,8 @@ import '../../models/entitlements.dart';
 import '../../models/offer.dart';
 import '../../models/payment_request.dart';
 import '../../services/app_session.dart';
-import '../../services/employee_entitlement_scope.dart';
+import '../../services/employee_confirmed_history.dart';
+import '../../services/local_history_range.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/input_validator.dart';
@@ -111,6 +112,36 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   StreamSubscription<Entitlements>? _entitlementsSub;
 
   final _transactionService = SharedTransactionService();
+  final _history = EmployeeConfirmedHistory.instance;
+  late final String _homeUid;
+  late final int _homeGeneration;
+
+  bool get _historySessionCurrent => _homeUid.isNotEmpty &&
+      _homeGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'employee' && !AppSession.signedOutOnDevice &&
+      AppSession.authUid == _homeUid &&
+      FirebaseAuth.instance.currentUser?.uid == _homeUid;
+
+  EmployeeHistoryScope? get _historyScope => _historySessionCurrent ? _history.scope : null;
+
+  void _learnHistoryClock() {
+    final scope = _historyScope;
+    if (scope != null && _clock.hasServerTime) _history.learnServerTime(scope, _clock.now());
+  }
+
+  void _onHistoryChanged() {
+    final scope = _historyScope;
+    if (!identical(scope, _knownScope)) _resetKnownRequests(scope);
+    if (mounted) setState(() {});
+  }
+
+  bool _outcomeIsCurrent(String shop, EmployeeHistoryScope? captured) {
+    if (!_historySessionCurrent) return false;
+    final current = _historyScope;
+    return captured == null
+        ? current == null || current.shop == shop
+        : captured.shop == shop && identical(captured, current);
+  }
   final _entitlementsService = EntitlementsService();
   final _requestService = PaymentRequestService();
   // Task 6 B2-2: offers for this employee's open requests (one listener).
@@ -255,7 +286,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   @override
   void initState() {
     super.initState();
-    _transactionService.bindScope(FirebaseAuth.instance.currentUser?.uid ?? '');
+    _homeUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _homeGeneration = AppSession.scopeGeneration;
+    _transactionService.bindScope(_homeUid);
+    _history.revision.addListener(_onHistoryChanged);
     // Bind the accepted employee invitation; never initialize a cached scope.
     // O125 review 4: then start the one counter listener (read on change only).
     _transactionService.sharedTodayRevision.addListener(_onSharedTodayChanged);
@@ -363,7 +397,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final now = _clock.now();
     // First: the pre-background list stops counting as "nothing came", so no
     // request ends (and stops the listener) before the server has answered.
-    if (away >= _resumeRefreshAfter) _offerService.refreshAfterResume(serverNow: now);
+    if (away >= _resumeRefreshAfter) {
+      _offerService.refreshAfterResume(serverNow: now);
+      unawaited(_reconcileKnownOnline());
+    }
     _syncOffers(now);
     setState(() {});
     _scheduleAutoOpen();
@@ -452,6 +489,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         }
         // Also shifts the boot-clock anchor into the server frame.
         _clock.setServerOffset(offset);
+        _learnHistoryClock();
         if (mounted) setState(() {});
         return true;
       } finally {
@@ -483,6 +521,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _history.revision.removeListener(_onHistoryChanged);
     // Undo is gone with the screen: free the server slots now.
     for (final payment in _undoPendingCancels) {
       unawaited(_cancelOnServer(payment));
@@ -730,12 +769,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   void _onOffersChanged() {
     if (!mounted) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
+    final historyScope = _historyScope;
     if (uid != null) {
       for (final o in _offerService.offers) {
-        if (o.status != OfferStatus.claimed || o.claimedBy != uid) continue;
+        if (o.status != OfferStatus.claimed || o.claimedBy != uid ||
+            !_offerService.claimConfirmedByServer(o.id)) continue;
         for (final p in List.of(_pendingQueue)) {
-          if (p.id == o.claimedRequestId) {
-            unawaited(_applyServerConfirm(p, payerName: o.payerName, offerId: o.id));
+          if (p.id == o.claimedRequestId && p.status != PendingPaymentStatus.confirmed) {
+            unawaited(_applyServerConfirm(
+              p,
+              scope: historyScope,
+              payerName: o.payerName,
+              offerId: o.id,
+              confirmedAt: _offerService.serverClaimTime(o.id),
+            ));
           }
         }
       }
@@ -785,7 +832,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final since = p.pastSince;
       if (since == null || now.difference(since) < p.pastStay) continue;
       final unknown = p.status == PendingPaymentStatus.expired;
-      _removeFromQueue(p, forget: !unknown);
+      _removeFromQueue(p);
       if (unknown) unawaited(_reconcileKnownOnline());
     }
   }
@@ -829,18 +876,16 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final past = _pendingQueue.where((q) => q.isPast).toList()
       ..sort((a, b) => a.pastSince!.compareTo(b.pastSince!));
     for (var i = 0; i < past.length - _pastCardsMax; i++) {
-      _removeFromQueue(past[i], forget: past[i].status != PendingPaymentStatus.expired);
+      _removeFromQueue(past[i]);
     }
   }
 
-  /// Leaves the queue at once, no Undo (used for failed requests).
-  void _removeFromQueue(PendingPayment p, {bool forget = true}) {
+  /// Removes only the visible card. Hiding an expired/failed/cancelling
+  /// card does not settle its server outcome or clear its recovery marker.
+  void _removeFromQueue(PendingPayment p) {
     final index = _pendingQueue.indexOf(p);
     if (index == -1) return;
     _closedRequestIds.add(p.id);
-    // Its outcome is settled. [forget] false: a "time over" card whose server
-    // outcome is unknown (read failed offline) — kept to be read later.
-    if (forget && !p.cancelPendingOffline) _forgetKnownRequest(p.id);
     setState(() => _pendingQueue.removeAt(index));
     _pendingListKey.currentState?.removeItem(
       index,
@@ -953,6 +998,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       return;
     }
     final mine = liveOffersFor(_offerService.offers, payment, _clock.now());
+    final scopeAtOpen = _historyScope;
     _offerDialogOpen = true;
     OfferDialogResult? result;
     try {
@@ -971,7 +1017,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         preferOfferId: preferOfferId,
         onVerificationFailed: _failVerification,
         // Owner 2026-11-02: each confirmation in the pop-up turns its card ✅ now.
-        onConfirmed: (request, offerId) => unawaited(_confirmFromDialog(request, offerId: offerId)),
+        onConfirmed: (request, offerId) => unawaited(_confirmFromDialog(
+          request, scope: scopeAtOpen, offerId: offerId,
+        )),
       );
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] offer dialog failed: ${e.runtimeType}');
@@ -992,7 +1040,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       }
       if (mounted) _scheduleAutoOpen();
     }
-    if (!mounted || result == null) return;
+    if (!mounted || result == null || !_outcomeIsCurrent(payment.businessId, scopeAtOpen)) return;
     if (result.reopen) {
       // ONE_TAP became LAST_FOUR while open — NOT a confirmation: the code
       // box for the same request, that payment first.
@@ -1008,16 +1056,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       await _reconcileRequest(checked ?? payment);
       return;
     }
-    await _confirmFromDialog(payment, offerId: result.offerId, payerName: result.payerName);
+    await _confirmFromDialog(
+      payment, scope: scopeAtOpen, offerId: result.offerId, payerName: result.payerName,
+    );
   }
 
   /// The server confirmed [payment] in the dialog. Without an offer id the
   /// dialog only saw the claim land: it is taken from the live offers.
   Future<void> _confirmFromDialog(
     PendingPayment payment, {
+    required EmployeeHistoryScope? scope,
     String? offerId,
     String? payerName,
   }) async {
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return;
     var id = offerId;
     var name = payerName;
     if (id == null) {
@@ -1027,13 +1079,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             (o) =>
                 o.status == OfferStatus.claimed &&
                 o.claimedRequestId == payment.id &&
-                o.claimedBy == uid,
+                o.claimedBy == uid && _offerService.claimConfirmedByServer(o.id),
           )
           .firstOrNull;
       id = claimed?.id;
       name ??= claimed?.payerName;
     }
-    await _applyServerConfirm(payment, payerName: name, offerId: id);
+    // A dialog can close on an optimistic/cached listener event with no
+    // transaction acknowledgement. That alone must not create History.
+    if (id == null) {
+      await _reconcileRequest(payment);
+      return;
+    }
+    await _applyServerConfirm(
+      payment,
+      scope: scope,
+      payerName: name,
+      offerId: id,
+      confirmedAt: _offerService.serverClaimTime(id),
+    );
   }
 
   /// Owner 2026-11-01 (§7l): what really happened to one request (one read
@@ -1041,12 +1105,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Confirmed → ✅ + listed once; cancelled/closed → the card goes; still
   /// pending → nothing changes; unreadable → nothing is assumed.
   Future<void> _reconcileRequest(PendingPayment payment, {bool quiet = false}) async {
-    if (payment.businessId.isEmpty || payment.status == PendingPaymentStatus.confirmed) return;
+    if (!_historySessionCurrent || payment.businessId.isEmpty ||
+        payment.status == PendingPaymentStatus.confirmed) return;
+    final scopeAtStart = _historyScope;
+    if (!_outcomeIsCurrent(payment.businessId, scopeAtStart)) return;
     final answer = await _requestService.fetchOutcome(
       businessId: payment.businessId,
       requestId: payment.id,
     );
-    if (!mounted || answer == null) return;
+    if (!mounted || answer == null || !_outcomeIsCurrent(payment.businessId, scopeAtStart)) return;
     switch (answer.result) {
       case PaymentRequestCancelResult.confirmed:
         final offer = _offerService.offers
@@ -1054,17 +1121,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             .firstOrNull;
         await _applyServerConfirm(
           payment,
+          scope: scopeAtStart,
           payerName: offer?.payerName,
           offerId: answer.matchedOfferId,
+          confirmedAt: answer.confirmedAt,
         );
       case PaymentRequestCancelResult.cancelled:
       case PaymentRequestCancelResult.closed:
         if (quiet || payment.isTimeUp || payment.verificationFailed) {
-          _forgetKnownRequest(payment.id);
+          if (scopeAtStart != null) _forgetKnownRequest(payment.id, payment.businessId);
           return; // its info card stays until it times out
         }
         _closedRequestIds.add(payment.id);
-        _forgetKnownRequest(payment.id);
+        if (scopeAtStart != null) _forgetKnownRequest(payment.id, payment.businessId);
         _removeFromQueue(payment);
         _showSnack(
           widget.isAmharic ? 'ጥያቄው ተዘግቷል (አልተረጋገጠም)።' : 'The request is closed (not verified).',
@@ -1099,100 +1168,117 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// The SERVER confirmed this request (claim, ONE_TAP ✅ or auto-match) and
   /// already counted it in the 20/50 limit: no local limit check here.
-  Future<void> _applyServerConfirm(
+  Future<bool> _applyServerConfirm(
     PendingPayment payment, {
+    required EmployeeHistoryScope? scope,
     String? payerName,
     String? offerId,
+    DateTime? confirmedAt,
   }) async {
-    if (!mounted ||
-        !_pendingQueue.contains(payment) ||
-        payment.status == PendingPaymentStatus.confirmed ||
-        payment.status == PendingPaymentStatus.cancelled) {
-      return;
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return false;
+    if (mounted && _pendingQueue.contains(payment) &&
+        payment.status != PendingPaymentStatus.confirmed &&
+        payment.status != PendingPaymentStatus.cancelled) {
+      setState(() => payment.status = PendingPaymentStatus.confirmed);
+      _showConfirmedSnackBar(payment);
+      _closedRequestIds.add(payment.id);
+      // D3: this card stays behind the open requests for a little while.
+      _moveToPast(payment);
     }
-    setState(() => payment.status = PendingPaymentStatus.confirmed);
-    _showConfirmedSnackBar(payment);
-    _forgetKnownRequest(payment.id);
-    _closedRequestIds.add(payment.id);
-    unawaited(_recordConfirmed(payment, payerName: payerName, offerId: offerId));
-    // D3: stays 10 min as "✅ ተረጋግጧል" behind the open requests (no slot,
-    // no button, listed once in history).
-    _moveToPast(payment);
+    if (scope == null) return false;
+    return _recordConfirmed(scope, payment, payerName: payerName, offerId: offerId, confirmedAt: confirmedAt);
   }
 
-  /// Confirmed-payments list, once per request (status is set to confirmed
-  /// before this runs, so a listener and the dialog never both add it).
-  /// LAST_FOUR: the payer's first name, read only now — the rules show it
-  /// to the employee who claimed it, never before (owner 2026-10-31).
-  Future<void> _recordConfirmed(
+  final Set<(EmployeeHistoryScope, String)> _receiptReads = {};
+  EmployeeHistoryScope? _recoveredReceiptsFor;
+
+  /// Store amount/id first, without waiting for any receipt lookup. A known
+  /// request can only be forgotten once the on-device write is acknowledged.
+  Future<bool> _recordConfirmed(
+    EmployeeHistoryScope scope,
     PendingPayment payment, {
     String? payerName,
     String? offerId,
+    DateTime? confirmedAt,
   }) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final generation = AppSession.scopeGeneration;
-    final am = widget.isAmharic;
-    if (_transactionService.allTransactions.any((t) => t.id == payment.id)) return;
-    var name = payerName;
-    OfferReceipt? receipt;
-    DateTime? paidAt;
-    if (offerId != null && payment.businessId.isNotEmpty) {
-      paidAt = _offerService.offers.where((o) => o.id == offerId).firstOrNull?.paidAt;
-      // Owner 2026-11-01/11-03 (O85): name, reference and masked account, read
-      // only now (the rules show them to the employee who claimed it, never before).
-      final hintRead = name == null
-          ? _offerService.readHint(businessId: payment.businessId, offerId: offerId)
-          : Future<String?>.value(name);
-      final receiptRead = _offerService.readReceipt(businessId: payment.businessId, offerId: offerId);
-      name = await hintRead;
-      receipt = await receiptRead;
-      name = receipt?.payerName ?? name;
-    }
-    // Signed out / other account meanwhile: never into another list.
-    if (uid != FirebaseAuth.instance.currentUser?.uid ||
-        generation != AppSession.scopeGeneration ||
-        _transactionService.allTransactions.any((t) => t.id == payment.id)) {
-      return;
-    }
-    // Direct insert: addTransaction would re-judge the legacy local limit
-    // and could drop a payment the server confirmed.
-    _transactionService.addTransactionDirect(
-      CompletedTransaction(
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return false;
+    final time = (confirmedAt ?? _clock.now()).toLocal();
+    final offer = _offerService.offers.where((o) => o.id == offerId).firstOrNull;
+    final saved = await _history.recordConfirmation(
+      scope,
+      CompletedTransaction.confirmed(
         id: payment.id,
-        senderName: name ?? (am ? 'ደንበኛ' : 'Customer'),
-        // After the claim: the full reference (newer owner app), else its last 4.
-        refNumber: receipt == null ? '—' : (receipt.reference ?? '…${receipt.refTail}'),
-        payerAccount: receipt?.payerAccount,
-        bankTag: PaymentInputSection.bankLabel(payment.bank, am),
-        amount: payment.amount,
-        time: DateTime.now(),
-        paidAt: paidAt,
-        cashierId: payment.cashierId,
+        senderName: payerName ?? '',
+        refNumber: '',
+        bankTag: PaymentInputSection.bankLabel(payment.bank, false),
+        amountMinor: payment.amountMinor,
+        time: time,
+        paidAt: offer?.paidAt,
+        cashierId: scope.uid,
         cashierName: payment.cashierName,
       ),
+      offerId: offerId,
     );
-    // Review 2026-11-03: unread on 2G (or written a moment late) → ONE more try.
-    if (receipt == null && offerId != null && payment.businessId.isNotEmpty) {
-      unawaited(_fillReceiptLater(payment, offerId, uid, generation));
+    if (!saved || !_history.isCurrent(scope)) return false;
+    _forgetKnownRequest(payment.id, scope.shop);
+    if (offerId != null) unawaited(_fillHistoryReceipt(scope, payment.id, offerId, retry: true));
+    return true;
+  }
+
+  Future<void> _fillHistoryReceipt(
+    EmployeeHistoryScope scope,
+    String requestId,
+    String offerId, {
+    bool retry = false,
+  }) async {
+    final key = (scope, requestId);
+    bool current() => _history.isCurrent(scope) && _history.entries.any(
+      (e) => e.payment.id == requestId && e.pendingOfferId == offerId,
+    );
+    if (!current() || !_receiptReads.add(key)) return;
+    try {
+      final name = _history.entries.firstWhere((e) => e.payment.id == requestId).payment.senderName;
+      final hintRead = name.isEmpty
+          ? _offerService.readHint(businessId: scope.shop, offerId: offerId)
+          : Future<String?>.value(null);
+      var receipt = await _offerService.readReceipt(businessId: scope.shop, offerId: offerId);
+      final hint = await hintRead;
+      if (!current()) return;
+      if (receipt == null && hint != null) {
+        await _history.enrichReceipt(scope, requestId, offerId, name: hint);
+      }
+      if (receipt == null && retry) {
+        await Future<void>.delayed(const Duration(seconds: 15));
+        if (!mounted || !current()) return;
+        receipt = await _offerService.readReceipt(businessId: scope.shop, offerId: offerId);
+      }
+      if (receipt == null || !current()) return;
+      await _history.enrichReceipt(
+        scope, requestId, offerId,
+        name: receipt.payerName ?? hint,
+        reference: receipt.reference ?? '…${receipt.refTail}',
+        maskedAccount: receipt.payerAccount,
+      );
+    } catch (e) {
+      debugPrint('[EmployeeHomeTab] history receipt failed: ${e.runtimeType}');
+    } finally {
+      _receiptReads.remove(key);
     }
   }
 
-  Future<void> _fillReceiptLater(PendingPayment payment, String offerId, String? uid, int generation) async {
-    await Future<void>.delayed(const Duration(seconds: 15));
-    if (!mounted) return;
-    final receipt = await _offerService.readReceipt(businessId: payment.businessId, offerId: offerId);
-    if (receipt == null ||
-        !mounted ||
-        uid != FirebaseAuth.instance.currentUser?.uid ||
-        generation != AppSession.scopeGeneration) {
+  /// A restart during enrichment leaves the base row and a bounded retry.
+  Future<void> _recoverHistoryReceipts(EmployeeHistoryScope scope) async {
+    if (identical(_recoveredReceiptsFor, scope)) return;
+    _recoveredReceiptsFor = scope;
+    await _history.refresh();
+    if (!mounted || !_history.isCurrent(scope)) return;
+    if (_history.loadFailed) {
+      _recoveredReceiptsFor = null;
       return;
     }
-    _transactionService.fillReceipt(
-      payment.id,
-      senderName: receipt.payerName,
-      refNumber: receipt.reference ?? '…${receipt.refTail}',
-      payerAccount: receipt.payerAccount,
-    );
+    for (final entry in _history.entries.where((e) => e.pendingOfferId != null).take(3)) {
+      unawaited(_fillHistoryReceipt(scope, entry.payment.id, entry.pendingOfferId!));
+    }
   }
 
   /// Owner 2026-10-28: every server confirmation (ONE_TAP, LAST_FOUR, late-SMS
@@ -1418,46 +1504,37 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// O52: one bounded server read on open, so requests survive app close,
   /// reboot and background kills. No listener. Also run by pull-to-refresh.
-  Future<void> _restorePendingRequests({bool fromPull = false}) async {
+  Future<void>? _restoringPending;
+
+  Future<void> _restorePendingRequests() => _restoringPending ??=
+      _restorePendingRequestsOnce().whenComplete(() {
+        _restoringPending = null;
+      });
+
+  Future<void> _restorePendingRequestsOnce() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final generation = AppSession.scopeGeneration;
     try {
-      if (uid == null) return;
-      // O131 (owner 2026-11-19): a pull-to-refresh asks the server only for
-      // what is not known yet. With the invitation listener attached the
-      // invitation read in this session is used again (a removal is told by
-      // the listener), and server time is asked only when not known. App
-      // open (fromPull false) reads everything as before.
-      final Map<String, String>? cached = _contactCache;
-      final Map<String, String>? remembered =
-          cached != null && _contactCacheKey == _contactKey(uid)
-          ? Map.of(cached)
-          : null;
-      final plan = employeePullPlan(
-        scopeLive: AppSession.employeeScopeIsLive,
-        invitationKnown: remembered != null,
-        clockTrusted: _clock.hasServerTime,
-      );
-      final bool readInvitation = !fromPull || plan.readInvitation;
-      final bool syncClock = !fromPull || plan.syncClock;
-      // O65: invitation read and server-clock read run in parallel.
-      final results = await Future.wait<Object?>([
-        readInvitation
-            ? FirebaseService.getAcceptedOwnerContact(uid)
-            : Future<Map<String, String>?>.value(remembered),
-        syncClock ? _syncClock() : Future<bool>.value(true),
+      if (uid == null || !_historySessionCurrent) return;
+      // A confirmed binding supplies the same contact to the dashboard and
+      // to History. The existing clock check may run in parallel, once.
+      final results = await Future.wait<bool>([
+        AppSession.ensureEmployeeEntitlementScope(),
+        if (!_clock.hasServerTime) _syncClock(),
       ]);
-      final contact = results.first as Map<String, String>?;
-      if (generation == AppSession.scopeGeneration) _rememberContact(uid, contact);
+      if (!mounted || !_historySessionCurrent || !results.first) return;
+      final contact = AppSession.employeeOwnerContact;
       final businessId = contact?['ownerBusinessId'] ?? '';
-      if (businessId.isEmpty) return;
+      final connectionId = contact?['connectionId'];
+      if (businessId.isEmpty || connectionId == null) return;
       _ownerPhone = contact?['ownerPhoneNumber'] ?? _ownerPhone;
-      // O59: request times stay in server time; [_clock] is in that frame.
       if (!_clock.hasServerTime) {
-        debugPrint(
-          '⚠️ [EmployeeHomeTab] server clock unknown; using phone clock',
-        );
+        debugPrint('[EmployeeHomeTab] server clock unknown; using phone clock');
       }
+      final historyScope = _historyScope;
+      bool canRestore() => mounted && _outcomeIsCurrent(businessId, historyScope) &&
+          AppSession.employeeOwnerContact?['connectionId'] == connectionId;
+      if (!canRestore()) return;
       final restored = await _requestService.loadActive(
         businessId: businessId,
         now: _clock.now,
@@ -1472,17 +1549,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
       final now = _clock.now();
-      await (_knownLoad ??= _loadKnownRequests());
-      for (final k in _knownRequests) {
-        if (k.uid == uid && k.queueNumber > _queueCounter) _queueCounter = k.queueNumber;
+      if (!canRestore()) return;
+      if (historyScope != null) {
+        if (await _ensureKnownRequests(historyScope)) {
+          for (final k in _knownRequests) {
+            if (k.queueNumber > _queueCounter) _queueCounter = k.queueNumber;
+          }
+        }
       }
-      final restoredIds = {for (final r in restored) r.requestId};
-      unawaited(_reconcileKnownRequests(uid, restoredIds));
+      if (!canRestore()) return;
+      if (historyScope != null) {
+        final restoredIds = {for (final r in restored) r.requestId};
+        unawaited(_reconcileKnownRequests(historyScope, restoredIds));
+      }
       for (final request in restored) {
         if (_isKnownRequest(request.requestId)) continue;
         // Owner 2026-11-01: the same number as before a restart (#5 stays #5).
         final known = _knownRequests
-            .where((k) => k.uid == uid && k.requestId == request.requestId)
+            .where((k) => identical(historyScope, _knownScope) &&
+                k.uid == uid && k.businessId == businessId && k.requestId == request.requestId)
             .firstOrNull;
         final number = known?.queueNumber ?? ++_queueCounter;
         final payment = PendingPayment(
@@ -1505,8 +1590,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             .add(_offerLag)
             .add(Offer.verifyWindow);
         if (now.isAfter(lastPossible)) continue;
-        _rememberKnownRequest(payment);
-        _insertActive(payment);
+        await _rememberKnownRequest(payment, historyScope);
+        if (!canRestore()) return;
+        if (!_isKnownRequest(payment.id)) _insertActive(payment);
       }
     } catch (e) {
       debugPrint('⚠️ [EmployeeHomeTab] restore failed: ${e.runtimeType}');
@@ -1534,17 +1620,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       _finishCancelled(payment);
       return;
     }
+    final scope = _historyScope;
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return;
     // Intent first: an app killed during the call still cancels after restart.
     final entry = await _queueServerCancel(payment);
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return;
+    if (scope == null) {
+      if (mounted && !silent) _showCancelling(payment);
+      return;
+    }
     final answer = await _requestService.cancelRequestWithMatch(
       businessId: payment.businessId,
       requestId: payment.id,
     );
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return;
     if (answer.result != PaymentRequestCancelResult.failed) {
-      if (entry != null && _pendingServerCancels.remove(entry)) {
+      final settled = await _afterServerClosed(scope, payment, answer);
+      if (settled && entry != null && _pendingServerCancels.remove(entry)) {
         await _savePendingServerCancels();
       }
-      _afterServerClosed(payment, answer.result, answer.matchedOfferId);
       return;
     }
     debugPrint('⚠️ [EmployeeHomeTab] server cancel failed; queued for retry');
@@ -1565,59 +1659,68 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   /// The server answered a cancel. If a claim won the race the request is
   /// PAID: shown as confirmed, never as cancelled (owner 2026-10-31).
-  void _afterServerClosed(
-    PendingPayment payment,
-    PaymentRequestCancelResult result,
-    String? matchedOfferId,
-  ) {
-    if (!mounted) return;
-    if (result == PaymentRequestCancelResult.confirmed) {
-      final offer = _offerService.offers
-          .where((o) => o.id == matchedOfferId)
-          .firstOrNull;
-      unawaited(
-        _applyServerConfirm(
-          payment,
-          payerName: offer?.payerName,
-          offerId: matchedOfferId,
-        ),
+  Future<bool> _afterServerClosed(
+    EmployeeHistoryScope scope, PendingPayment payment, PaymentRequestCancelAnswer answer,
+  ) async {
+    if (!_outcomeIsCurrent(payment.businessId, scope)) return false;
+    if (answer.result == PaymentRequestCancelResult.confirmed) {
+      final offer = _offerService.offers.where((o) => o.id == answer.matchedOfferId).firstOrNull;
+      return _applyServerConfirm(
+        payment,
+        scope: scope,
+        payerName: offer?.payerName,
+        offerId: answer.matchedOfferId,
+        confirmedAt: answer.confirmedAt,
       );
-      return;
     }
-    _finishCancelled(payment);
+    if (mounted) _finishCancelled(payment);
+    return true;
   }
 
-  void _recordConfirmedWithoutCard(
+  Future<bool> _recordConfirmedWithoutCard(
+    EmployeeHistoryScope scope,
     String requestId,
-    String businessId,
-    PaymentRequestCancelAnswer answer, {
-    int queueNumber = 0,
-  }) {
-    final amountMinor = answer.amountMinor;
-    if (!mounted || amountMinor == null) return;
+    PaymentRequestCancelAnswer answer,
+  ) async {
+    if (answer.result != PaymentRequestCancelResult.confirmed ||
+        !_outcomeIsCurrent(scope.shop, scope) || !await _ensureKnownRequests(scope)) return false;
+    // Legacy offline-cancel metadata can be present in Android backups. It
+    // must not create History on a different phone or after a scope purge.
+    final known = _knownRequests.where((k) => k.requestId == requestId).firstOrNull;
+    if (known == null) return true; // no local recovery marker to preserve
+    final amountMinor = answer.amountMinor ?? known.amountMinor;
     final payment = PendingPayment(
       id: requestId,
-      businessId: businessId,
+      businessId: scope.shop,
       amountMinor: amountMinor,
       note: '',
-      bank: answer.bank,
-      queueNumber: queueNumber,
-      createdAt: _clock.now(),
+      bank: answer.bank.isEmpty ? known.bank : answer.bank,
+      queueNumber: known.queueNumber,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(known.savedAtMs),
       cashierId: widget.employeePhone,
       cashierName: widget.employeeName,
       status: PendingPaymentStatus.confirmed,
     );
-    _showConfirmedSnackBar(payment);
-    unawaited(_recordConfirmed(payment, offerId: answer.matchedOfferId));
+    final alreadyListed = _history.entries.any((e) => e.payment.id == requestId);
+    final saved = await _recordConfirmed(
+      scope, payment,
+      offerId: answer.matchedOfferId,
+      // A legacy outcome without a match time must not look newly paid just
+      // because this phone reopened today.
+      confirmedAt: answer.confirmedAt ?? payment.createdAt,
+    );
+    if (saved && !alreadyListed && _history.isCurrent(scope)) {
+      _showConfirmedSnackBar(payment);
+    }
+    return saved;
   }
 
   /// The server has the cancel (or there was nothing left to cancel): the
   /// card leaves with its animation. A failed card keeps its 5 minutes.
   void _finishCancelled(PendingPayment payment) {
-    _forgetKnownRequest(payment.id);
-    if (payment.status == PendingPaymentStatus.confirmed || payment.verificationFailed) {
-      return;
-    }
+    if (payment.status == PendingPaymentStatus.confirmed) return;
+    _forgetKnownRequest(payment.id, payment.businessId);
+    if (payment.verificationFailed) return;
     payment.cancelByEmployee();
     if (mounted) _removeFromQueue(payment);
   }
@@ -1651,6 +1754,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return null;
     await _pendingCancelsLoad;
+    if (!_historySessionCurrent || uid != _homeUid) return null;
     final entry = _PendingServerCancel(
       uid: uid,
       businessId: payment.businessId,
@@ -1671,20 +1775,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// them any more). Stops at the first network failure (still offline).
   Future<void> _retryServerCancels() async {
     await _pendingCancelsLoad;
-    if (_retryingCancels || _pendingServerCancels.isEmpty) return;
+    final scope = _historyScope;
+    if (!mounted || scope == null || _retryingCancels || _pendingServerCancels.isEmpty) return;
     _retryingCancels = true;
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
       final nowMs = _clock.now().millisecondsSinceEpoch;
       final graceMs = PaymentRequest.expiryGrace.inMilliseconds;
       for (final c in List.of(_pendingServerCancels)) {
-        if (c.uid != uid) {
+        if (!_history.isCurrent(scope)) break;
+        if (c.uid != scope.uid || c.businessId != scope.shop) {
           _pendingServerCancels.remove(c);
           continue;
         }
         // Still inside its 2-second Undo: not sent yet.
         if (_undoPendingCancels.any((p) => p.id == c.requestId)) continue;
-        final card = _pendingQueue.where((p) => p.id == c.requestId).firstOrNull;
+        final card = _pendingQueue.where((p) => p.id == c.requestId && p.businessId == scope.shop).firstOrNull;
         // Undone ([መልስ]) — its card is live again: the intent is stale.
         if (card != null &&
             !card.cancelRequested &&
@@ -1698,6 +1803,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           businessId: c.businessId,
           requestId: c.requestId,
         );
+        if (!_history.isCurrent(scope)) break;
         if (answer.result == PaymentRequestCancelResult.failed) {
           // Past expiry + grace nothing can match it any more: drop it.
           if (expired) {
@@ -1706,14 +1812,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           }
           break;
         }
-        _pendingServerCancels.remove(c);
-        if (card != null) {
-          _afterServerClosed(card, answer.result, answer.matchedOfferId);
-        } else if (answer.result == PaymentRequestCancelResult.confirmed) {
-          // A claim won before the cancel and the card is gone (restart):
-          // it is PAID — tell the employee and list it (owner 2026-10-31).
-          _recordConfirmedWithoutCard(c.requestId, c.businessId, answer);
+        if (answer.result == PaymentRequestCancelResult.confirmed) {
+          final saved = card != null
+              ? await _afterServerClosed(scope, card, answer)
+              : await _recordConfirmedWithoutCard(scope, c.requestId, answer);
+          if (!saved) continue; // keep the intent for a durable History retry
+        } else if (card != null) {
+          await _afterServerClosed(scope, card, answer);
         }
+        _pendingServerCancels.remove(c);
       }
       await _savePendingServerCancels();
     } catch (e) {
@@ -1725,19 +1832,36 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   // ── Owner 2026-11-01 (§7l): requests whose outcome this phone must learn ──
-  // Saved on the phone (ids + amount/bank/number only, no payment data), so
+  // Device-only, separate from History (ids + amount/bank/number only), so
   // a lost answer, offline time or a restart never hides a confirmation: on
   // the next start each one not pending any more is read once, by id.
-  static const String _knownKey = 'paybirr_known_requests_v1';
   static const int _knownMax = 10;
-  static const Duration _knownKeep = Duration(hours: 6);
-  static final List<_KnownRequest> _knownRequests = [];
-  static Future<void>? _knownLoad;
+  final List<_KnownRequest> _knownRequests = [];
+  EmployeeHistoryScope? _knownScope;
+  Future<bool>? _knownLoad;
+  final Stopwatch _knownReconcileWatch = Stopwatch();
 
-  void _rememberKnownRequest(PendingPayment p) {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || p.businessId.isEmpty) return;
-    _knownRequests.removeWhere((k) => k.requestId == p.id);
+  void _resetKnownRequests(EmployeeHistoryScope? scope) {
+    _knownScope = scope;
+    _knownLoad = null;
+    _knownRequests.clear();
+    _knownReconcileWatch..stop()..reset();
+  }
+
+  Future<bool> _ensureKnownRequests(EmployeeHistoryScope scope) async {
+    if (!_history.isCurrent(scope)) return false;
+    if (!identical(scope, _knownScope)) _resetKnownRequests(scope);
+    final load = _knownLoad ??= _loadKnownRequests(scope);
+    final ready = await load;
+    if (!ready && identical(_knownLoad, load)) _knownLoad = null;
+    return ready && _history.isCurrent(scope);
+  }
+
+  Future<void> _rememberKnownRequest(PendingPayment p, EmployeeHistoryScope? scope) async {
+    if (scope == null || !_outcomeIsCurrent(p.businessId, scope) ||
+        !await _ensureKnownRequests(scope)) return;
+    final uid = scope.uid;
+    _knownRequests.removeWhere((k) => k.uid == uid && k.businessId == p.businessId && k.requestId == p.id);
     _knownRequests.add(
       _KnownRequest(
         uid: uid,
@@ -1746,114 +1870,93 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         amountMinor: p.amountMinor,
         bank: p.bank,
         queueNumber: p.queueNumber,
-        savedAtMs: DateTime.now().millisecondsSinceEpoch,
+        savedAtMs: p.createdAt.millisecondsSinceEpoch,
       ),
     );
     while (_knownRequests.length > _knownMax) {
       _knownRequests.removeAt(0);
     }
-    unawaited(_saveKnownRequests());
+    await _saveKnownRequests(scope);
   }
 
-  void _forgetKnownRequest(String requestId) {
+  void _forgetKnownRequest(String requestId, String shop) {
+    final scope = _historyScope;
+    if (scope == null || scope.shop != shop || !identical(scope, _knownScope)) return;
     final before = _knownRequests.length;
-    _knownRequests.removeWhere((k) => k.requestId == requestId);
-    if (_knownRequests.length != before) unawaited(_saveKnownRequests());
+    _knownRequests.removeWhere((k) => k.uid == _homeUid && k.businessId == shop && k.requestId == requestId);
+    if (_knownRequests.length != before) unawaited(_saveKnownRequests(scope));
   }
 
-  DateTime? _lastKnownReconcile;
+  EmployeeHistoryScope? _reconcilingKnownScope;
 
-  /// Network back / app reopened / a card left: read the unresolved ones
-  /// that are no longer on screen (at most every 30 s; reads by id only).
+  /// Network back / app reopened: at most one bounded pass every 30 s.
+  /// No History query or new listener on Firestore.
   Future<void> _reconcileKnownOnline() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-    final last = _lastKnownReconcile;
-    final now = DateTime.now();
-    if (last != null && now.difference(last) < const Duration(seconds: 30)) return;
-    _lastKnownReconcile = now;
-    await (_knownLoad ??= _loadKnownRequests());
-    await _reconcileKnownRequests(uid, const {});
+    final scope = _historyScope;
+    if (scope != null) await _reconcileKnownRequests(scope, const {});
   }
 
-  Future<void> _reconcileKnownRequests(String uid, Set<String> stillPending) async {
-    final cutoff = DateTime.now().subtract(_knownKeep).millisecondsSinceEpoch;
-    // Another account's rows on a shared phone are left alone (only aged out).
-    _knownRequests.removeWhere((k) => k.savedAtMs < cutoff);
-    final toCheck = _knownRequests
-        .where(
-          (k) =>
-              k.uid == uid &&
-              !stillPending.contains(k.requestId) &&
-              !_pendingQueue.any((p) => p.id == k.requestId),
-        )
-        .toList();
-    if (toCheck.isEmpty) {
-      await _saveKnownRequests();
-      return;
-    }
-    final answers = await Future.wait(
-      toCheck.map(
-        (k) => _requestService.fetchOutcome(businessId: k.businessId, requestId: k.requestId),
-      ),
-    );
-    if (!mounted || uid != FirebaseAuth.instance.currentUser?.uid) return;
-    for (var i = 0; i < toCheck.length; i++) {
-      final k = toCheck[i];
-      final answer = answers[i];
-      if (answer == null || answer.result == PaymentRequestCancelResult.pending) continue;
-      if (answer.result == PaymentRequestCancelResult.confirmed) {
-        _recordConfirmedWithoutCard(
-          k.requestId,
-          k.businessId,
-          PaymentRequestCancelAnswer(
-            answer.result,
-            matchedOfferId: answer.matchedOfferId,
-            amountMinor: answer.amountMinor ?? k.amountMinor,
-            bank: answer.bank.isEmpty ? k.bank : answer.bank,
-          ),
-          queueNumber: k.queueNumber,
-        );
-      }
-      _knownRequests.removeWhere((x) => x.requestId == k.requestId);
-    }
-    await _saveKnownRequests();
-  }
-
-  static Future<void> _loadKnownRequests() async {
+  Future<void> _reconcileKnownRequests(EmployeeHistoryScope scope, Set<String> stillPending) async {
+    if (identical(_reconcilingKnownScope, scope) || !mounted || !_history.isCurrent(scope) ||
+        (_knownReconcileWatch.isRunning && _knownReconcileWatch.elapsed < const Duration(seconds: 30))) return;
+    _reconcilingKnownScope = scope;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_knownKey);
-      if (raw == null || raw.isEmpty) return;
-      final list = jsonDecode(raw);
-      if (list is! List) return;
-      for (final item in list.take(_knownMax)) {
-        final k = _KnownRequest.fromJson(item);
-        if (k != null && !_knownRequests.any((x) => x.requestId == k.requestId)) {
-          _knownRequests.add(k);
+      if (!await _ensureKnownRequests(scope) || !mounted) return;
+      _knownReconcileWatch..reset()..start();
+      final now = _clock.now().toLocal();
+      if (_clock.hasServerTime) {
+        final cutoff = LocalHistoryRange.retained(now, Entitlements.premium().retentionDays)
+            .start.millisecondsSinceEpoch;
+        final before = _knownRequests.length;
+        _knownRequests.removeWhere((k) => k.savedAtMs < cutoff);
+        if (before != _knownRequests.length) unawaited(_saveKnownRequests(scope));
+      }
+      final toCheck = _knownRequests.where((k) =>
+          !stillPending.contains(k.requestId) && !_pendingQueue.any((p) =>
+              p.id == k.requestId && p.status != PendingPaymentStatus.confirmed)).toList();
+      final answers = await Future.wait(toCheck.map((k) => _requestService.fetchOutcome(
+        businessId: k.businessId, requestId: k.requestId,
+      )));
+      for (var i = 0; i < toCheck.length; i++) {
+        if (!mounted || !_history.isCurrent(scope)) return;
+        final k = toCheck[i];
+        final answer = answers[i];
+        if (answer == null) continue;
+        switch (answer.result) {
+          case PaymentRequestCancelResult.confirmed:
+            await _recordConfirmedWithoutCard(scope, k.requestId, answer);
+            // _recordConfirmed removes the marker only on a durable ack.
+          case PaymentRequestCancelResult.cancelled:
+          case PaymentRequestCancelResult.closed:
+            _forgetKnownRequest(k.requestId, k.businessId);
+          case PaymentRequestCancelResult.pending:
+          case PaymentRequestCancelResult.failed:
+            break;
         }
       }
     } catch (e) {
-      debugPrint('⚠️ [EmployeeHomeTab] known requests load failed: ${e.runtimeType}');
+      debugPrint('[EmployeeHomeTab] history reconciliation failed: ${e.runtimeType}');
+    } finally {
+      if (identical(_reconcilingKnownScope, scope)) _reconcilingKnownScope = null;
     }
   }
 
-  static Future<void> _saveKnownRequests() async {
-    try {
-      await _knownLoad;
-      final prefs = await SharedPreferences.getInstance();
-      if (_knownRequests.isEmpty) {
-        await prefs.remove(_knownKey);
-      } else {
-        await prefs.setString(
-          _knownKey,
-          jsonEncode([for (final k in _knownRequests) k.toJson()]),
-        );
+  Future<bool> _loadKnownRequests(EmployeeHistoryScope scope) async {
+    final rows = await _history.readRecovery(scope);
+    if (rows == null || !_history.isCurrent(scope)) return false;
+    for (final item in rows.take(_knownMax)) {
+      final k = _KnownRequest.fromJson(item);
+      if (k != null && k.uid == scope.uid && k.businessId == scope.shop &&
+          !_knownRequests.any((x) => x.requestId == k.requestId)) {
+        _knownRequests.add(k);
       }
-    } catch (e) {
-      debugPrint('⚠️ [EmployeeHomeTab] known requests save failed: ${e.runtimeType}');
     }
+    return true;
   }
+
+  Future<bool> _saveKnownRequests(EmployeeHistoryScope scope) => _history.writeRecovery(
+    scope, [for (final k in _knownRequests) k.toJson()],
+  );
 
   static Future<void> _loadPendingServerCancels() async {
     try {
@@ -2067,43 +2170,18 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       ),
     );
   }
-
-  /// Real-internet gate before a request is queued: network check first,
-  /// then a server-only read of the accepted invitation (owner name/phone).
-  /// Null = offline or owner unknown → the request is not created.
-  // Owner 2026-11-03 (part 2, issue 3): the accepted invitation is read once per
-  // session (user + scope) — at startup — not on every [ክፍያ ጠይቅ] (one 2G round
-  // trip saved). It is dropped when the server refuses a request, when the
-  // invitation looks outdated or the employee says "not my owner", and on any
-  // user / scope change. The rules (isActiveEmployee) stay the authority: a
-  // removed employee's request is refused on the server whatever is cached.
-  static Map<String, String>? _contactCache;
-  static String? _contactCacheKey;
-
-  static String _contactKey(String uid) => '$uid|${AppSession.scopeGeneration}';
-
-  static void _rememberContact(String uid, Map<String, String>? contact) {
-    if (uid.isEmpty || contact == null) return;
-    _contactCache = Map.unmodifiable(contact);
-    _contactCacheKey = _contactKey(uid);
-  }
-
-  static void _forgetContact() {
-    _contactCache = null;
-    _contactCacheKey = null;
-  }
-
+  /// Use the same verified invitation as the dashboard and History; an
+  /// unresolved or revoked binding cannot be reused for a new request.
   Future<Map<String, String>?> _fetchOwnerContactOnline() async {
     try {
       final results = await Connectivity().checkConnectivity();
-      if (results.every((r) => r == ConnectivityResult.none)) return null;
-      final uid = FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
-      final cached = _contactCache;
-      if (cached != null && _contactCacheKey == _contactKey(uid)) return Map.of(cached);
-      final generation = AppSession.scopeGeneration;
-      final contact = await FirebaseService.getAcceptedOwnerContact(uid);
-      // Session changed during the read: never cached for the new one.
-      if (generation == AppSession.scopeGeneration) _rememberContact(uid, contact);
+      if (!mounted || !_historySessionCurrent ||
+          results.every((r) => r == ConnectivityResult.none)) return null;
+      if (!await AppSession.ensureEmployeeEntitlementScope() ||
+          !mounted || !_historySessionCurrent) return null;
+      final contact = AppSession.employeeOwnerContact;
+      if (contact == null || ((contact['ownerName'] ?? '').isEmpty &&
+          (contact['ownerPhoneNumber'] ?? '').isEmpty)) return null;
       return contact;
     } catch (e) {
       debugPrint(
@@ -2119,7 +2197,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     // the server "am I still connected?" only when that listener is not
     // attached (bind failed, offline start).
     if (!AppSession.employeeScopeIsLive) widget.onConnectionCheck?.call();
-    await _restorePendingRequests(fromPull: true);
+    await _restorePendingRequests();
     // O125 review 4 (owner): the pull reads no counter — it comes by itself
     // when it changes. Only a listener that failed earlier is started again.
     unawaited(_startSharedToday());
@@ -2145,6 +2223,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     try {
       final bool ready = await _transactionService.prepareEntitlements();
       if (!mounted) return;
+      final scope = _historyScope;
+      if (scope != null) {
+        _learnHistoryClock();
+        unawaited(_recoverHistoryReceipts(scope));
+        unawaited(_reconcileKnownOnline());
+        unawaited(_retryServerCancels());
+      }
       if (!ready) {
         // No shop bound (removed, signed out, plan not loaded): no listener.
         _transactionService.stopSharedTodayListening(_counterOwner);
@@ -2623,7 +2708,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (requestBusinessId.isEmpty ||
           requestConnectionId.isEmpty ||
           requestOwnerUid.isEmpty) {
-        _forgetContact();
         // Invitation sent before O52 carries no shop id.
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -2662,7 +2746,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           bank: bank,
           note: note,
         );
-        if (!confirmed) _forgetContact();
         if (!mounted || !confirmed) return;
         _ownerConfirmedKeys.add(ownerKey);
       }
@@ -2680,6 +2763,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       await _flushUndoPendingCancels();
       await _retryServerCancels();
       if (!mounted) return;
+      final scopeAtCreate = _historyScope;
+      if (!_outcomeIsCurrent(requestBusinessId, scopeAtCreate) ||
+          AppSession.employeeOwnerContact?['connectionId'] != requestConnectionId) return;
       final createStartedAt = DateTime.now();
       final created = await _requestService.create(
         businessId: requestBusinessId,
@@ -2701,8 +2787,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         if (created.failure == PaymentRequestCreateFailure.noFreeSlot) {
           _showMaxActiveRequests();
         } else {
-          // Refused or failed: the invitation is read again next time (removed?).
-          _forgetContact();
+          // The live invitation supplies removal; an error itself is not
+          // proof of a revoked invitation.
           widget.onConnectionCheck?.call();
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -2748,7 +2834,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       }
       if (!mounted ||
           submitUid != FirebaseAuth.instance.currentUser?.uid ||
-          submitGeneration != AppSession.scopeGeneration) {
+          submitGeneration != AppSession.scopeGeneration ||
+          AppSession.employeeOwnerContact?['connectionId'] != requestConnectionId) {
         return;
       }
       // Pull-to-refresh may already have restored this saved request.
@@ -2776,8 +2863,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         cashierName: widget.employeeName,
       );
 
-      _rememberKnownRequest(payment);
-      _insertActive(payment);
+      await _rememberKnownRequest(payment, scopeAtCreate);
+      if (!mounted || !_outcomeIsCurrent(requestBusinessId, scopeAtCreate)) return;
+      if (!_isKnownRequest(payment.id)) _insertActive(payment);
 
       _amountController.clear();
       _noteController.clear();
@@ -2863,7 +2951,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           // D3: a final card leaves the screen only — no server call. Failed:
           // its cancel is already saved and retried. Time over with an
           // unknown outcome: still remembered, read by id when online.
-          _removeFromQueue(payment, forget: payment.status != PendingPaymentStatus.expired);
+          _removeFromQueue(payment);
         } else {
           _cancelPending(payment);
         }
@@ -2978,6 +3066,24 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return '$hour12:$minute $period';
   }
 
+  void _showHistoryDetail(CompletedTransaction payment) {
+    final scope = _historyScope;
+    if (scope == null) return;
+    TransactionDetailSheet.show(
+      context, _toTransactionModel(payment), widget.isAmharic,
+      changes: _transactionService.revision,
+      current: () {
+        if (!_history.isCurrent(scope)) return null;
+        final row = _transactionService.successTransactions.where((t) => t.id == payment.id).firstOrNull;
+        return row == null ? null : _toTransactionModel(row);
+      },
+    );
+  }
+
+  String _historySenderName(CompletedTransaction t) => t.senderName.isEmpty
+      ? (widget.isAmharic ? 'ደንበኛ' : 'Customer')
+      : t.senderName;
+
   TransactionModel _toTransactionModel(CompletedTransaction t) {
     Bank bank;
     if (t.bankTag.toLowerCase().contains('tele') ||
@@ -3009,9 +3115,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
     return TransactionModel(
       id: t.id,
-      senderName: t.senderName,
+      senderName: _historySenderName(t),
       senderPhone: t.payerAccount ?? '', // masked (O85), only after the claim
       amount: t.amount,
+      amountMinor: t.amountMinor,
       dateTime: t.time,
       paidAt: t.paidAt,
       refNumber: t.refNumber,
@@ -3262,17 +3369,13 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                   .take(5)
                   .map(
                     (t) => EmployeePaymentCard(
-                      senderName: t.senderName,
-                      refNumber: t.refNumber,
+                      senderName: _historySenderName(t),
+                      refNumber: t.refNumber.isEmpty ? '—' : t.refNumber,
                       amount: t.amount,
                       time: _formatTime(t.time),
                       bankType: t.bankTag,
                       isAmharic: widget.isAmharic,
-                      onTap: () => TransactionDetailSheet.show(
-                        context,
-                        _toTransactionModel(t),
-                        widget.isAmharic,
-                      ),
+                      onTap: () => _showHistoryDetail(t),
                     ),
                   ),
           ],
@@ -3337,7 +3440,7 @@ class _KnownRequest {
   final int queueNumber;
   final int savedAtMs;
 
-  Map<String, dynamic> toJson() => {
+  Map<String, Object> toJson() => {
     'uid': uid,
     'businessId': businessId,
     'requestId': requestId,

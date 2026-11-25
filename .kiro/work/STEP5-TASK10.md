@@ -18,7 +18,7 @@
 
 ## 3. Owner decisions applied (2026-11-13)
 
-- Time basis unchanged («እንደ ባንክ፤ ያለው አይሰበር»): list grouped by `source_event_time` (fallback `created_at`); totals by `created_at` via the existing native `getOwnerTotals`.
+- Step 2 time basis (historical): list grouped by `source_event_time` (fallback `created_at`); totals by `created_at`. **D-R3 supersedes this:** selected day, ordering and headers now use `created_at`, as the totals already do. The payment card and detail still show bank time. See §12.
 - «በመፈተሽ ላይ» (`checking`/`sent`) stays as-is; no chip of its own; shown only under «ሁሉም».
 - Ethiopian calendar always; English uses the existing `EthiopianDateFormatter` month names unchanged (`Miazia`, `Pagumen` kept on purpose — other pages use the formatter).
 - Shared widgets: new behaviour is opt-in (`ownerStateChips`, `incomeTitle`, `incomeUnknown`); defaults keep the old output for every other user.
@@ -45,10 +45,10 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
 | 📋 Claimed | all code + test written; `flutter analyze` / `flutter test` / phone not run (AGENTS rule 14) |
 | 🧪 Owner tests | see PR description: day list (Free 7 open + locked Premium days), Amharic/English labels, chips, picked-day income, airplane mode works, failed read → "ማግኘት አልተቻለም" |
 
-## 6. Known limits (Step 3)
+## 6. Historical Step 2 limits (superseded by R3 in §12)
 
-- The list still loads at most the latest 200 rows; an older picked day can be partial (owner 2026-11-13: no note; the full fix is Step 3). The day's income is always the full native total.
-- The picked day's income uses `created_at` while the list uses the bank time (unchanged, owner decision) — a payment near midnight may sit under one day in the list and the other day in the total.
+- In Step 2 the list loaded at most the latest 200 rows, so an older picked day could be partial. The day's income was already the full native total.
+- In Step 2 the total and list used different clocks. After D-R3, they use the same local capture-day bounds; only the display on a card or detail can show the bank's earlier date/time.
 
 ## 7. Review (other model: GPT-6.1 Sol, 2026-11-13, read-only, on `5917d00`)
 
@@ -100,3 +100,16 @@ Not touched: Kotlin, SQLite, `firestore.rules`, sync, `EthiopianDateFormatter`, 
   2. First load with a failed 200-row read falls back to the visible page's review rows (never 0 next to visible review cards); later failures keep the last good rows (`ReviewSeenService.badgeRowsAfterReload`).
   3. On first open the seen list is loaded together with the rows (same `setState`), so the badge never flashes 7 → 2; separate `_loadReviewSeen` removed.
   4. +4 tests: same count on «ሁሉም» (15-row page) and with a chip (200 rows, review rows past row 15), failed-read keeps previous, first-load fallback, `isLoadedFor`.
+
+## 12. R3 — selected-day lookup and pagination (2026-11-25)
+
+- The phone reads its owner/shop SQLite rows by `created_at` in `[local midnight, next local midnight)`. With no day chosen it reads the allowed retention window; list sections and full-day totals use capture time. R2's Ethiopian picker, locked days and upgrade entry remain unchanged.
+- The raw page exposes 15 rows plus one lookahead. `(created_at DESC, id DESC)` is the order and cursor; equal timestamps do not skip or duplicate rows. Text, status and bank filters run on bounded raw pages, including the cached employee-name lookup. Search scans at most four raw pages per action. **Search more** remains available after zero matches if a raw continuation exists; retries resume from the last successful cursor, not the last match.
+- A changed day, query, filter or account invalidates old results. A different local time range cannot reuse the previous cursor. Full-day totals and the independent review badge (newest 200 rows) are not recalculated by typing or paging. A failed list read is not an empty result.
+- No new Firestore read, schema change, or change to the original incoming-payment predicate. Verification limits and owner device checks: [Retention §18](STEP4-TASK_RETENTION.md#18-r3--r4-2026-11-25).
+
+### 12.1 Follow-up review — reuse unchanged results
+
+- One memory-only owner/shop/session snapshot for the last list and continuation (up to 300 remembered rows), today's aggregate, one picked-day aggregate and the independent review badge (200 raw rows). The same day's callers join one read, including the default and explicitly selected Today; previous results are not taken from a different day, account or ledger revision.
+- Short returns and tab changes re-use valid data; an actual long pause (five minutes) or a clock jump gets one conservative local pass. A ledger change invalidates that revision; a date/time range change or the end of a checking window invalidates the affected list or summary. A pull explicitly refreshes. The native day total reports the earliest checking change even if that item is outside the visible page. No repeated timer-driven poll and no Firestore history query.
+- Read rows and summaries off the Android UI thread. The raw page and continuation still follow §12; no extra SQLite field/table or new dependency. On-device: compare an unchanged return, a new payment while away, Today selected twice, a date change and a filtered match beyond the first batch.

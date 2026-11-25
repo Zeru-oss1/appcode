@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:paybirr/employee_screens/employee_main_screen/completed_transaction.dart';
+import 'package:paybirr/employee_screens/employee_main_screen/offer_dialog.dart' show formatBirr;
+import 'package:paybirr/employee_screens/history/transaction_model.dart';
+import 'package:paybirr/models/entitlements.dart';
+import 'package:paybirr/services/employee_confirmed_history.dart';
+import 'package:paybirr/services/local_history_range.dart';
+
+class _Disk implements EmployeeHistoryDisk {
+  (String, String)? owner;
+  String? bytes;
+  int writes = 0;
+  int reads = 0;
+  bool rejectWrite = false;
+  bool rejectErase = false;
+  Completer<void>? started;
+  Future<void>? gate;
+
+  @override
+  Future<String?> read(EmployeeHistoryScope scope) async {
+    reads++;
+    if (owner != (scope.uid, scope.shop)) {
+      await erase();
+      return null;
+    }
+    return bytes;
+  }
+
+  @override
+  Future<void> write(EmployeeHistoryScope scope, String rows) async {
+    final signal = started;
+    if (signal != null && !signal.isCompleted) signal.complete();
+    final wait = gate;
+    if (wait != null) await wait;
+    if (rejectWrite) throw StateError('write not acknowledged');
+    owner = (scope.uid, scope.shop);
+    bytes = rows;
+    writes++;
+  }
+
+  @override
+  Future<void> erase() async {
+    if (rejectErase) throw StateError('erase not acknowledged');
+    owner = null;
+    bytes = null;
+  }
+}
+
+final _noon = DateTime(2026, 11, 25, 12);
+
+CompletedTransaction _payment(
+  EmployeeHistoryScope scope,
+  String id, {
+  int minor = 105,
+  DateTime? time,
+}) => CompletedTransaction.confirmed(
+  id: id,
+  senderName: '',
+  refNumber: '',
+  bankTag: 'CBE',
+  amountMinor: minor,
+  time: time ?? _noon,
+  cashierId: scope.uid,
+  cashierName: 'Cashier',
+);
+
+void main() {
+  const scope = EmployeeHistoryScope('employee', 'shop', 1);
+  late _Disk disk;
+  late EmployeeConfirmedHistory history;
+  bool authorized = true;
+  Entitlements? plan;
+
+  void bind(EmployeeHistoryScope binding) =>
+      history.bind(binding, authorized: () => authorized, retentionPlan: () => plan);
+
+  setUp(() {
+    disk = _Disk();
+    history = EmployeeConfirmedHistory.forTesting(disk);
+    authorized = true;
+    plan = null;
+  });
+
+  test('persists exact amount once, then enriches the same request after reopen', () async {
+    bind(scope);
+    expect(await history.recordConfirmation(scope, _payment(scope, 'req'), offerId: 'offer'), isTrue);
+    expect(await history.recordConfirmation(scope, _payment(scope, 'req'), offerId: 'offer'), isTrue);
+    expect(disk.writes, 1);
+    expect(history.entries.single.payment.amountMinor, 105);
+    expect(history.entries.single.payment.senderName, isEmpty);
+    expect(history.entries.single.pendingOfferId, 'offer');
+
+    history.detach();
+    history = EmployeeConfirmedHistory.forTesting(disk); // reopen on the same phone
+    const reopened = EmployeeHistoryScope('employee', 'shop', 2);
+    bind(reopened);
+    await history.refresh();
+    expect(await history.enrichReceipt(scope, 'req', 'offer', name: 'stale'), isFalse);
+    expect(await history.enrichReceipt(reopened, 'req', 'wrong', name: 'wrong'), isFalse);
+    expect(await history.enrichReceipt(reopened, 'req', 'offer', name: 'Hint'), isTrue);
+    expect(history.entries.single.pendingOfferId, 'offer');
+    expect(await history.enrichReceipt(
+      reopened, 'req', 'offer', name: 'Payer', reference: 'ABCD1234', maskedAccount: '12****3456',
+    ), isTrue);
+    final entry = history.entries.single;
+    expect(entry.pendingOfferId, isNull);
+    expect(entry.payment.senderName, 'Payer');
+    expect(entry.payment.refNumber, 'ABCD1234');
+    expect(entry.payment.payerAccount, '12****3456');
+    expect(entry.payment.amountMinor, 105);
+    expect(entry.payment.time, _noon);
+    expect((jsonDecode(disk.bytes!) as List).length, 1);
+  });
+
+  test('lock/sign-out hide; account/shop switch and revocation erase', () async {
+    bind(scope);
+    await history.recordConfirmation(scope, _payment(scope, 'first'));
+    authorized = false;
+    expect(history.entries, isEmpty);
+    history.detach();
+    expect(disk.bytes, isNotNull);
+    authorized = true;
+    final rebind = EmployeeHistoryScope(scope.uid, scope.shop, scope.generation);
+    bind(rebind);
+    await history.refresh();
+    expect(history.entries.single.payment.id, 'first');
+    expect(await history.recordConfirmation(scope, _payment(scope, 'late')), isFalse);
+
+    const otherShop = EmployeeHistoryScope('employee', 'other-shop', 2);
+    bind(otherShop);
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, isNull);
+    await history.recordConfirmation(otherShop, _payment(otherShop, 'second'));
+    const otherUser = EmployeeHistoryScope('another-employee', 'other-shop', 3);
+    bind(otherUser);
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(await history.recordConfirmation(otherUser, _payment(otherShop, 'wrong-user')), isFalse);
+    await history.recordConfirmation(otherUser, _payment(otherUser, 'third'));
+    expect(await history.eraseDeviceHistory(), isTrue);
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, isNull);
+  });
+
+  test('same binding shares one file read; unknown access hides but preserves it', () async {
+    bind(scope);
+    await Future.wait<void>([history.refresh(), history.refresh()]);
+    expect(disk.reads, 1);
+    expect(await history.recordConfirmation(scope, _payment(scope, 'kept')), isTrue);
+    final bytes = disk.bytes;
+    history.detach(); // An unavailable invitation check is not an erase.
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, bytes);
+    expect(disk.reads, 1);
+    final sameShop = EmployeeHistoryScope(scope.uid, scope.shop, 2);
+    bind(sameShop);
+    await history.refresh();
+    expect(history.entries.single.payment.id, 'kept');
+    expect(disk.reads, 2);
+    expect(await history.eraseDeviceHistory(), isTrue);
+    expect(disk.bytes, isNull);
+  });
+
+  test('late disk acknowledgement cannot publish into a rebound or revoked scope', () async {
+    bind(scope);
+    final entered = disk.started = Completer<void>();
+    final release = Completer<void>();
+    disk.gate = release.future;
+    final saving = history.recordConfirmation(scope, _payment(scope, 'old'));
+    await entered.future;
+    final erase = history.eraseDeviceHistory();
+    const replacement = EmployeeHistoryScope('employee', 'shop', 2);
+    bind(replacement);
+    release.complete();
+    expect(await saving, isFalse);
+    expect(await erase, isTrue);
+    await history.refresh();
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, isNull);
+  });
+
+  test('a failed erase blocks reading the old store until erase can finish', () async {
+    bind(scope);
+    await history.recordConfirmation(scope, _payment(scope, 'old'));
+    disk.rejectErase = true;
+    expect(await history.eraseDeviceHistory(), isFalse);
+    bind(EmployeeHistoryScope(scope.uid, scope.shop, 2));
+    await history.refresh();
+    expect(history.loadFailed, isTrue);
+    expect(history.entries, isEmpty);
+    disk.rejectErase = false;
+    await history.refresh();
+    expect(history.loadFailed, isFalse);
+    expect(history.entries, isEmpty);
+    expect(disk.bytes, isNull);
+  });
+
+  test('a failed write is not durable, keeps loaded rows, and can retry locally', () async {
+    bind(scope);
+    await history.recordConfirmation(scope, _payment(scope, 'kept'));
+    disk.rejectWrite = true;
+    expect(await history.recordConfirmation(scope, _payment(scope, 'not-yet')), isFalse);
+    expect(history.loadFailed, isFalse);
+    expect(history.writeFailed, isTrue);
+    expect(history.entries.single.payment.id, 'kept');
+    expect(await history.recordConfirmation(scope, _payment(scope, 'not-yet')), isFalse);
+    expect(disk.writes, 1);
+    disk.rejectWrite = false;
+    await history.refresh();
+    expect(history.writeFailed, isFalse);
+    expect(history.entries.map((e) => e.payment.id), unorderedEquals(['kept', 'not-yet']));
+    expect(await history.recordConfirmation(scope, _payment(scope, 'not-yet')), isTrue);
+    expect(disk.writes, 2);
+  });
+
+  test('corrupt data does not publish partially; a true empty retry is possible', () async {
+    disk.owner = (scope.uid, scope.shop);
+    disk.bytes = jsonEncode([
+      {'id': 'ok', 'amountMinor': 105, 'confirmedMs': _noon.millisecondsSinceEpoch},
+      {'id': 'broken', 'amountMinor': 'not-int'},
+    ]);
+    bind(scope);
+    await history.refresh();
+    expect(history.loadFailed, isTrue);
+    expect(history.entries, isEmpty);
+    disk.bytes = null;
+    await history.refresh();
+    expect(history.loadFailed, isFalse);
+    expect(history.loading, isFalse);
+    expect(history.entries, isEmpty);
+  });
+
+  test('unknown plan preserves Premium dates; confirmed Free prunes at local midnight', () async {
+    plan = Entitlements.premium();
+    bind(scope);
+    final freeStart = LocalHistoryRange.retained(_noon, Entitlements.free.retentionDays).start;
+    final premiumOnly = freeStart.subtract(const Duration(milliseconds: 1));
+    await history.recordConfirmation(scope, _payment(scope, 'premium', time: premiumOnly));
+    await history.recordConfirmation(scope, _payment(scope, 'boundary', time: freeStart));
+    plan = null;
+    history.learnServerTime(scope, _noon);
+    await history.refresh();
+    expect(history.entries.length, 2);
+    plan = Entitlements.free;
+    await history.refresh(planChanged: true);
+    expect(history.entries.single.payment.id, 'boundary');
+  });
+
+  test('row cap derives from the plan and an unknown plan does not assume Free', () async {
+    final cap = employeeHistoryCap(Entitlements.free);
+    disk.owner = (scope.uid, scope.shop);
+    disk.bytes = jsonEncode(List.generate(cap + 1, (i) => {
+      'id': 'row$i', 'amountMinor': 105, 'confirmedMs': _noon.millisecondsSinceEpoch + i,
+    }));
+    bind(scope);
+    await history.refresh();
+    expect(history.entries.length, cap + 1);
+    expect(disk.writes, 0);
+    plan = Entitlements.free;
+    await history.refresh();
+    expect(history.entries.length, cap);
+    expect(history.entries.first.payment.id, 'row$cap');
+    expect(disk.writes, 1);
+  });
+
+  test('selected-day income sums minor units only, excluding other days and statuses', () {
+    TransactionModel row(String id, int minor, DateTime at, TransactionStatus status) =>
+        TransactionModel(id: id, senderName: '', senderPhone: '', amount: 0,
+            amountMinor: minor, bank: Bank.cbe, refNumber: '', status: status,
+            dateTime: at, cashierName: '');
+    final today = employeeTransactionsForDay([
+      row('a', 10, _noon, TransactionStatus.success),
+      row('b', 20, _noon, TransactionStatus.success),
+      row('expired', 9900, _noon, TransactionStatus.failed),
+      row('tomorrow', 9900, LocalHistoryRange.day(_noon).end, TransactionStatus.success),
+    ], _noon);
+    expect(employeeIncomeMinor(today), 30);
+    expect(formatBirr(employeeIncomeMinor(today)), '0.30');
+    expect(formatBirr(105), '1.05');
+    expect(TransactionStatus.failed.label(false), 'Expired');
+  });
+}

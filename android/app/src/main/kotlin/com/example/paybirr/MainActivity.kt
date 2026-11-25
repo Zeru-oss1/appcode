@@ -42,6 +42,8 @@ class MainActivity : FlutterActivity() {
         // O19 / G1: bounded failed-events list for the owner UI (Rule 9).
         private const val FAILED_EVENTS_UI_LIMIT = 100
         private val captureControlExecutor = Executors.newSingleThreadExecutor()
+        private val ledgerRangeExecutor = Executors.newSingleThreadExecutor()
+        private val employeeHistoryExecutor = Executors.newSingleThreadExecutor()
         
         // Order 5: Standard Firestore auto-ID format (exactly 20 alphanumeric)
         private val FIRESTORE_AUTO_ID_REGEX = Regex("^[A-Za-z0-9]{20}$")
@@ -68,6 +70,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configureEmployeeHistoryChannel(flutterEngine)
 
         // Main notification listener channel
         val channel = MethodChannel(
@@ -213,19 +216,19 @@ class MainActivity : FlutterActivity() {
                     Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_STARTED method=getOwnerIncoming")
                     try {
                         val scope = resolveOwnerScope()
+                        val expected = call.argument<String>("expectedBusinessId")
+                        if (expected != null && scope?.first != expected) {
+                            result.error("LEDGER_UNAVAILABLE", null, null)
+                            return@setMethodCallHandler
+                        }
                         if (scope == null) {
                             Log.w(TAG, "🚫 getOwnerIncoming: no auth/business scope (fail closed)")
                             result.success(emptyList<Any>())
                             return@setMethodCallHandler
                         }
                         val limit = call.argument<Int>("limit") ?: 50
-                        val db = NativePaymentDatabase(applicationContext)
-                        try {
-                            val rows = db.getIncomingForOwner(scope.first, scope.second, limit)
-                            Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_RESULT method=getOwnerIncoming count=${rows.size}")
-                            result.success(rows)
-                        } finally {
-                            db.close()
+                        readOwnerLedger(scope, "getOwnerIncoming", result) { db ->
+                            db.getIncomingForOwner(scope.first, scope.second, limit)
                         }
                     } catch (e: Exception) {
                         Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_FAILED method=getOwnerIncoming error=${e.javaClass.simpleName}")
@@ -233,10 +236,39 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "getOwnerIncomingRange" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val fromMs = call.argument<Number>("fromMs")?.toLong()
+                        val toMs = call.argument<Number>("toMs")?.toLong()
+                        val limit = call.argument<Int>("limit") ?: 15
+                        val cursorCreatedAt = call.argument<Number>("cursorCreatedAt")?.toLong()
+                        val cursorId = call.argument<String>("cursorId")
+                        val expected = call.argument<String>("expectedBusinessId")
+                        if (scope == null || scope.first != expected || fromMs == null || toMs == null) {
+                            result.error("LEDGER_UNAVAILABLE", null, null)
+                            return@setMethodCallHandler
+                        }
+                        readOwnerLedger(scope, "getOwnerIncomingRange", result) { db ->
+                            db.getOwnerIncomingRange(
+                                scope.first, scope.second, fromMs, toMs, limit, cursorCreatedAt, cursorId
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "LEDGER_RANGE_START_FAILED error=${e.javaClass.simpleName}")
+                        result.error("LEDGER_UNAVAILABLE", null, null)
+                    }
+                }
+
                 "getOwnerTotals" -> {
                     Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_STARTED method=getOwnerTotals")
                     try {
                         val scope = resolveOwnerScope()
+                        val expected = call.argument<String>("expectedBusinessId")
+                        if (expected != null && scope?.first != expected) {
+                            result.error("LEDGER_UNAVAILABLE", null, null)
+                            return@setMethodCallHandler
+                        }
                         val fromMs = call.argument<Number>("fromMs")?.toLong()
                         val toMs = call.argument<Number>("toMs")?.toLong()
                         if (scope == null || fromMs == null || toMs == null) {
@@ -244,13 +276,8 @@ class MainActivity : FlutterActivity() {
                             result.success(emptyList<Any>())
                             return@setMethodCallHandler
                         }
-                        val db = NativePaymentDatabase(applicationContext)
-                        try {
-                            val rows = db.getOwnerTotals(scope.first, scope.second, fromMs, toMs)
-                            Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_RESULT method=getOwnerTotals groups=${rows.size}")
-                            result.success(rows)
-                        } finally {
-                            db.close()
+                        readOwnerLedger(scope, "getOwnerTotals", result) { db ->
+                            db.getOwnerTotals(scope.first, scope.second, fromMs, toMs)
                         }
                     } catch (e: Exception) {
                         Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_FAILED method=getOwnerTotals error=${e.javaClass.simpleName}")
@@ -569,6 +596,84 @@ class MainActivity : FlutterActivity() {
             ledgerReceiverRegistered = false
         }
         super.onDestroy()
+    }
+
+    private fun configureEmployeeHistoryChannel(engine: FlutterEngine) {
+        val history = EmployeeHistoryFile(applicationContext)
+        val recovery = EmployeeHistoryFile(applicationContext, recovery = true)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "com.example.paybirr/employee_history")
+            .setMethodCallHandler { call, result ->
+                val method = call.method
+                if (method !in setOf("read", "write", "erase", "readRecovery", "writeRecovery")) {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                employeeHistoryExecutor.execute {
+                    try {
+                        val uid = call.argument<String>("uid")
+                        val firebase = FirebaseAuth.getInstance()
+                        val answer: Any? = if (method == "erase") {
+                            // Local lifecycle cleanup also runs after auth was cleared.
+                            history.erase()
+                            recovery.erase()
+                            true
+                        } else {
+                            val shop = call.argument<String>("shop")
+                            require(!uid.isNullOrBlank() && uid == firebase.currentUser?.uid && !shop.isNullOrBlank())
+                            val file = if (method.endsWith("Recovery")) recovery else history
+                            if (method == "read" || method == "readRecovery") file.read(uid, shop)
+                            else {
+                                file.write(uid, shop, requireNotNull(call.argument<String>("rows")))
+                                true
+                            }
+                        }
+                        runOnUiThread {
+                            if (method == "erase" || uid == firebase.currentUser?.uid) result.success(answer)
+                            else result.error("HISTORY_UNAVAILABLE", null, null)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "EMPLOYEE_HISTORY_IO_FAILED error=${e.javaClass.simpleName}")
+                        runOnUiThread { result.error("HISTORY_UNAVAILABLE", null, null) }
+                    }
+                }
+            }
+    }
+
+    /** SQLite and row collection run off the UI thread, for summaries as well
+     * as pages. A queued answer never crosses an owner scope change. */
+    private fun readOwnerLedger(
+        scope: Pair<String, String>,
+        method: String,
+        result: MethodChannel.Result,
+        read: (NativePaymentDatabase) -> List<Map<String, Any?>>,
+    ) {
+        ledgerRangeExecutor.execute {
+            try {
+                if (resolveOwnerScope() != scope) {
+                    runOnUiThread { result.error("LEDGER_UNAVAILABLE", null, null) }
+                    return@execute
+                }
+                val db = NativePaymentDatabase(applicationContext)
+                val rows = try {
+                    read(db)
+                } finally {
+                    db.close()
+                }
+                Log.i("PaybirrCaptureDiag", "UI_LEDGER_NATIVE_QUERY_RESULT method=$method rows=${rows.size}")
+                runOnUiThread {
+                    try {
+                        if (resolveOwnerScope() == scope) result.success(rows)
+                        else result.error("LEDGER_UNAVAILABLE", null, null)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "LEDGER_READ_SCOPE_FAILED method=$method error=${e.javaClass.simpleName}")
+                        result.error("LEDGER_UNAVAILABLE", null, null)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "LEDGER_READ_FAILED method=$method error=${e.javaClass.simpleName}")
+                runOnUiThread { result.error("DB_ERROR", null, null) }
+            }
+        }
     }
 
     /**

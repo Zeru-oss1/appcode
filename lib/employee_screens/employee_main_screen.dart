@@ -121,14 +121,14 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     if (_checking || _noticeOpen) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+    final generation = AppSession.scopeGeneration;
     _checking = true;
-    // One retry: a slow first attempt (VPN / weak network) must not hide
-    // the notice for the whole session.
+    // The dashboard, Home and History share the same scoped invitation check.
     EmployeeConnectionCheck? result;
     try {
-      result =
-          await FirebaseService.checkEmployeeConnection(uid) ??
-          await FirebaseService.checkEmployeeConnection(uid);
+      result = await AppSession.checkEmployeeConnection(uid);
+    } catch (e) {
+      debugPrint('[EmployeeMainScreen] connection check failed: ${e.runtimeType}');
     } finally {
       _checking = false;
     }
@@ -138,11 +138,14 @@ class _EmployeeMainScreenState extends State<EmployeeMainScreen>
     if (_checkAgain) {
       _checkAgain = false;
       if (mounted) unawaited(Future<void>(() => _checkConnection()));
+      return; // A lost-scope signal invalidated the previous answer.
     }
     if (!mounted || result == null) return;
     // Non-nullable copy: safe to use inside the setState closure below.
     final EmployeeConnectionCheck check = result;
-    if (uid != FirebaseAuth.instance.currentUser?.uid) return;
+    if (uid != FirebaseAuth.instance.currentUser?.uid ||
+        uid != AppSession.authUid || generation != AppSession.scopeGeneration ||
+        AppSession.signedOutOnDevice) return;
     switch (check.state) {
       case EmployeeConnectionState.connected:
         setState(() {
