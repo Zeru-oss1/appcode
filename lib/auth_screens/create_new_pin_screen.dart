@@ -32,13 +32,15 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: const TextStyle(color: AppColors.white)),
-        backgroundColor: AppColors.error,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(color: AppColors.white)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   Future<void> _onSavePressed() async {
@@ -98,16 +100,20 @@ class _CreateNewPinScreenState extends State<CreateNewPinScreen> {
       setState(() => isLoading = false);
 
       // Show error
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.language == 'አማርኛ'
-                ? 'ሚስጥር ቁጥር ማስቀመጥ አልተቻለም!'
-                : 'Failed to save PIN!',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.language == 'አማርኛ'
+                  ? 'ሚስጥር ቁጥር ማስቀመጥ አልተቻለም!'
+                  : 'Failed to save PIN!',
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
           ),
-          backgroundColor: Colors.red,
-        ),
-      );
+        );
     }
   }
 

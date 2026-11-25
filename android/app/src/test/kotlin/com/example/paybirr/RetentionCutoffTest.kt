@@ -150,7 +150,29 @@ class RetentionCutoffTest {
                 serverNowMs = expiry - 1L,
             ),
         )
-        // Exact expiry instant (0-hour grace): immediately steps down to Free days.
+        // Stale pre-expiry snapshot (phone renewed on server while offline / slow 2G):
+        // fails closed (null) so days 8-14 are NEVER deleted before a post-expiry snapshot arrives.
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry + hour,
+                confirmedAtMs = expiry - day,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+                confirmedAtMs = null,
+            ),
+        )
+        // Exact expiry instant (0-hour grace) WITH post-expiry server confirmation: steps down to Free.
         assertEquals(
             7,
             RetentionPolicy.effectiveDays(
@@ -159,9 +181,10 @@ class RetentionCutoffTest {
                 isPremium = true,
                 premiumExpiresAtMs = expiry,
                 serverNowMs = expiry,
+                confirmedAtMs = expiry,
             ),
         )
-        // After expiry: stays at Free days.
+        // After expiry WITH post-expiry server confirmation: stays at Free days.
         assertEquals(
             7,
             RetentionPolicy.effectiveDays(
@@ -170,6 +193,7 @@ class RetentionCutoffTest {
                 isPremium = true,
                 premiumExpiresAtMs = expiry,
                 serverNowMs = expiry + hour,
+                confirmedAtMs = expiry + hour,
             ),
         )
         // Explicit no-expiry Premium never steps down.
@@ -237,7 +261,19 @@ class RetentionCutoffTest {
                 lastAppliedDays = 14,
             ),
         )
-        // Past expiry while last applied run was still 14 -> pending step-down.
+        // Past expiry but stored snapshot is stale (confirmed before expiry) -> NOT pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry + hour,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+                confirmedAtMs = expiry - day,
+            ),
+        )
+        // Past expiry with post-expiry confirmation while last applied run was still 14 -> pending.
         assertTrue(
             RetentionPolicy.isStepDownPending(
                 nowMs = expiry,
@@ -246,6 +282,7 @@ class RetentionCutoffTest {
                 isPremium = true,
                 premiumExpiresAtMs = expiry,
                 lastAppliedDays = 14,
+                confirmedAtMs = expiry,
             ),
         )
         // Already pruned at 7 -> no longer pending.
@@ -257,6 +294,7 @@ class RetentionCutoffTest {
                 isPremium = true,
                 premiumExpiresAtMs = expiry,
                 lastAppliedDays = 7,
+                confirmedAtMs = expiry + hour,
             ),
         )
         // Explicit downgrade to Free while last applied was 14 -> pending.

@@ -195,10 +195,16 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     if (!mounted || !_history.isCurrent(scope) || selected == null) return;
     final now = DateTime.now();
     if (!_allowedRange(now).contains(selected)) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        isAmharic ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
-            : 'This day is no longer available; please pick again',
-      )));
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text(
+            isAmharic ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
+                : 'This day is no longer available; please pick again',
+          ),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ));
       return;
     }
     setState(() {
@@ -246,18 +252,28 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     final view = _planView;
     if (view.state == PlanDisplayState.checking) {
       ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
+        ..clearSnackBars()
         ..showSnackBar(
-          SnackBar(content: Text(PaymentInputSection.checkingBankMessage(isAmharic))),
+          SnackBar(
+            content: Text(PaymentInputSection.checkingBankMessage(isAmharic)),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
         );
       return;
     }
     if (!view.plan.isBankAllowed(bankKey)) {
       final code = bankKey == 'Abyssinia' ? 'boa' : bankKey.toLowerCase();
       ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
+        ..clearSnackBars()
         ..showSnackBar(
-          SnackBar(content: Text(PaymentInputSection.lockedBankMessage(code, isAmharic))),
+          SnackBar(
+            content: Text(PaymentInputSection.lockedBankMessage(code, isAmharic)),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
         );
       return;
     }

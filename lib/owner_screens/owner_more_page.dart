@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
-import '../services/bank_filter_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
 import '../shared/more/help/shared_help_support_card.dart';
@@ -134,15 +133,6 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     final days = _calcDaysLeft(value, now: now);
     final endsToday = _calcEndsToday(value, now: now);
     final checking = !_hasCurrentPremiumSession || AppSession.ownerPlanChecking;
-    if (!checking && !premium) {
-      final bankService = BankFilterService();
-      final hasEnabledPremiumBank = bankService.banks.any(
-        (b) => b['free'] != true && b['enabled'] == true,
-      );
-      if (hasEnabledPremiumBank) {
-        bankService.lockPremiumBanks();
-      }
-    }
     final changed =
         premium != _isPremiumUser ||
         days != _premiumDaysLeft ||
@@ -222,12 +212,15 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   }
 
   void _showComingSoon(String amharicText, String englishText) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(widget.isAmharic ? amharicText : englishText),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(widget.isAmharic ? amharicText : englishText),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   @override

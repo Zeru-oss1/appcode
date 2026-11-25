@@ -75,12 +75,12 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   Timer? _employeesLoadTimer;
   static const Duration _employeesLoadTimeout = Duration(seconds: 12);
 
-  // ── O54: Premium expiry downgrade + last-day reminder state ──
-  PremiumDowngradeNotice? _downgradeNotice;
+  // ── O54: Premium expiry downgrade + last-day / expired dialog state ──
   bool _downgradeCheckRunning = false;
   bool _downgradeCheckAgain = false;
   bool _reminderDialogOpen = false;
   Timer? _reminderWindowTimer;
+  bool? _lastSyncedBankPremium;
 
   @override
   void initState() {
@@ -344,13 +344,21 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
   void _applyPremium(Entitlements value, {bool checking = true, bool rebuild = true}) {
     if (!mounted) return;
-    if (!checking && !value.isPremium) {
+    if (!checking) {
       final bankService = BankFilterService();
-      final hasEnabledPremiumBank = bankService.banks.any(
-        (b) => b['free'] != true && b['enabled'] == true,
-      );
-      if (hasEnabledPremiumBank) {
-        bankService.lockPremiumBanks();
+      if (!value.isPremium) {
+        final hasEnabledPremiumBank = bankService.banks.any(
+          (b) => b['free'] != true && b['enabled'] == true,
+        );
+        if (hasEnabledPremiumBank) {
+          bankService.lockPremiumBanks();
+        }
+        _lastSyncedBankPremium = false;
+      } else {
+        if (_lastSyncedBankPremium == false) {
+          bankService.unlockPremiumBanks();
+        }
+        _lastSyncedBankPremium = true;
       }
     }
     void update() {
@@ -390,10 +398,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     }
   }
 
-  void _scheduleReminderWindowTimer(int expiresAtMs) {
+  void _scheduleReminderWindowTimer(int expiresAtMs, {DateTime? nowUtc}) {
     _reminderWindowTimer?.cancel();
     _reminderWindowTimer = null;
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final nowMs = (nowUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
     final untilWindowMs =
         expiresAtMs - nowMs - Duration.millisecondsPerDay;
     if (untilWindowMs <= 0) return;
@@ -427,6 +435,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
     final verification = await PremiumDowngradeService.verifyPlanStatus(
       confirmedPlan,
+      uid: uid,
     );
     if (!stillCurrent()) return;
 
@@ -441,9 +450,6 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         expiresAtMs: confirmedPlan.premiumExpiresAtMs,
       );
       if (!stillCurrent()) return;
-      if (_downgradeNotice != null) {
-        setState(() => _downgradeNotice = null);
-      }
 
       final expMs = confirmedPlan.premiumExpiresAtMs;
       if (expMs == null) {
@@ -452,7 +458,11 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         return;
       }
 
-      if (PremiumDowngradeService.isWithinLastDayReminderWindow(confirmedPlan)) {
+      final serverNowUtc = PremiumDowngradeService.cachedServerNowUtc(uid: uid);
+      if (PremiumDowngradeService.isWithinLastDayReminderWindow(
+        confirmedPlan,
+        now: serverNowUtc,
+      )) {
         _reminderWindowTimer?.cancel();
         _reminderWindowTimer = null;
         final expiryKey = PremiumDowngradeService.buildExpiryKey(
@@ -482,7 +492,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
           }
         }
       } else {
-        _scheduleReminderWindowTimer(expMs);
+        _scheduleReminderWindowTimer(expMs, nowUtc: serverNowUtc);
       }
       return;
     }
@@ -550,36 +560,39 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         (confirmedPlan.isPremium && confirmedPlan.premiumExpiresAtMs != null) ||
         allRemovedNames.isNotEmpty ||
         allCancelledPending > 0;
-    final nextNotice = (hadPremium && state.dismissedKey != expiryKey)
-        ? PremiumDowngradeNotice(
-            expiryKey: expiryKey,
-            removedEmployeeNames: allRemovedNames,
-            cancelledPendingCount: allCancelledPending,
-          )
-        : null;
 
-    final unchanged = nextNotice == null
-        ? _downgradeNotice == null
-        : nextNotice.sameAs(_downgradeNotice);
-    if (!unchanged && mounted) {
-      setState(() => _downgradeNotice = nextNotice);
+    // Show the same Premium expiry dialog ONCE after Premium ends (wait until
+    // the server-confirmed employees list has been processed so any removed
+    // employee or cancelled invitation is reported accurately). Persisting
+    // dismissedKey before opening ensures it never repeats on reopen.
+    if (hadPremium &&
+        _employeesServerConfirmed &&
+        state.dismissedKey != expiryKey &&
+        !_reminderDialogOpen) {
+      _reminderDialogOpen = true;
+      try {
+        await PremiumDowngradeService.dismissNotice(
+          uid,
+          businessId,
+          expiryKey: expiryKey,
+        );
+        if (!stillCurrent()) return;
+        await showPremiumExpiryReminderDialog(
+          context: context,
+          isAmharic: _currentLanguage == 'አማርኛ',
+          isExpired: true,
+          removedEmployeeNames: allRemovedNames,
+          cancelledPendingCount: allCancelledPending,
+          onRenew: () => _openPremiumFlow(context),
+        );
+      } catch (e) {
+        debugPrint(
+          '[OwnerMainScreen] expiry ended dialog failed: ${e.runtimeType}',
+        );
+      } finally {
+        _reminderDialogOpen = false;
+      }
     }
-  }
-
-  Future<void> _dismissDowngradeNotice() async {
-    final notice = _downgradeNotice;
-    if (notice == null) return;
-    if (mounted) {
-      setState(() => _downgradeNotice = null);
-    }
-    final uid = _premiumSessionUid;
-    final businessId = AppSession.businessId.trim();
-    if (uid.isEmpty || businessId.isEmpty || !_hasCurrentPremiumSession) return;
-    await PremiumDowngradeService.dismissNotice(
-      uid,
-      businessId,
-      expiryKey: notice.expiryKey,
-    );
   }
 
   @override
@@ -823,8 +836,6 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         onShowAnnouncements: () => _showAppAnnouncements(context),
         onShowUpgradeTeaser: () => _showUpgradeTeaser(context),
         onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-        downgradeNotice: _downgradeNotice,
-        onDismissDowngradeNotice: _dismissDowngradeNotice,
       ),
       ManageEmployeesPage(
         isAmharic: isAmharic,

@@ -101,7 +101,6 @@ bool ownerLedgerMatchesText(Map<String, dynamic> row, String query) {
   final minor = row['amountMinor'] as int? ?? 0;
   final amount = '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}';
   return ((row['customerName'] as String?) ?? '').toLowerCase().contains(q) ||
-      ((row['employeeName'] as String?) ?? '').toLowerCase().contains(q) ||
       amount.contains(q);
 }
 

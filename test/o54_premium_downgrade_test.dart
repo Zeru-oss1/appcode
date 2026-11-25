@@ -11,6 +11,7 @@ import 'package:paybirr/services/premium_downgrade_service.dart';
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+    PremiumDowngradeService.clearServerClockCacheForTest();
   });
 
   group('O54 pickExcessConnections & pickExcessAcceptedEmployees', () {
@@ -185,6 +186,42 @@ void main() {
       expect(status, PremiumExpiryVerification.expiredOrFree);
     });
 
+    test('rolled-back phone clock cannot bypass expiry when server clock is past expiry', () async {
+      final status = await PremiumDowngradeService.verifyPlanStatus(
+        timedPremium,
+        uid: 'owner_rollback',
+        localNow: expiry.subtract(const Duration(days: 30)),
+        serverClockFetcher: () async => expiry.add(const Duration(minutes: 5)),
+      );
+      expect(status, PremiumExpiryVerification.expiredOrFree);
+    });
+
+    test('server clock is fetched at most once per session (cached with monotonic Stopwatch)', () async {
+      var fetchCalls = 0;
+      Future<DateTime?> fetcher() async {
+        fetchCalls++;
+        return expiry.subtract(const Duration(hours: 2));
+      }
+
+      final first = await PremiumDowngradeService.verifyPlanStatus(
+        timedPremium,
+        uid: 'owner_cached',
+        serverClockFetcher: fetcher,
+      );
+      final second = await PremiumDowngradeService.verifyPlanStatus(
+        timedPremium,
+        uid: 'owner_cached',
+        serverClockFetcher: fetcher,
+      );
+      expect(first, PremiumExpiryVerification.activePremium);
+      expect(second, PremiumExpiryVerification.activePremium);
+      expect(fetchCalls, 1);
+      expect(
+        PremiumDowngradeService.cachedServerNowUtc(uid: 'owner_cached'),
+        isNotNull,
+      );
+    });
+
     test('lifetime Premium is activePremium and explicit Free is expiredOrFree', () async {
       final lifetime = ConfirmedRetentionPlan(
         days: Entitlements.premium().retentionDays,
@@ -336,17 +373,48 @@ void main() {
       expect(find.text('ነፃ (Free)'), findsOneWidget);
       expect(find.text('ፕሪሚየም'), findsOneWidget);
       expect(find.text('${free.maxEmployees} ሰራተኛ'), findsOneWidget);
-      expect(
-        find.text('ተጨማሪ ሰራተኞች (እስከ ${premium.maxEmployees})'),
-        findsOneWidget,
-      );
+      expect(find.text('ተጨማሪ ሰራተኞች'), findsOneWidget);
+      expect(find.text('ተጨማሪ ባንኮች (+አዋሽ፣ አቢሲኒያ)'), findsOneWidget);
       expect(find.text('${free.retentionDays} ቀናት'), findsOneWidget);
-      expect(
-        find.text('ለተጨማሪ ሳምንታት (${premium.retentionDays} ቀናት)'),
-        findsOneWidget,
-      );
+      expect(find.text('ተጨማሪ የክፍያ ታሪኮች'), findsOneWidget);
       expect(find.text('በቀን ${free.dailyPaymentLimit}'), findsOneWidget);
       expect(find.text('በቀን ${premium.dailyPaymentLimit}'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('expiry_reminder_renew')));
+      await tester.pumpAndSettle();
+      expect(renewed, isTrue);
+    });
+
+    testWidgets('PremiumExpiryReminderDialog expired mode shows ended title and removed info', (
+      tester,
+    ) async {
+      var renewed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPremiumExpiryReminderDialog(
+                  context: context,
+                  isAmharic: true,
+                  isExpired: true,
+                  removedEmployeeNames: const ['አበበ'],
+                  cancelledPendingCount: 1,
+                  onRenew: () => renewed = true,
+                ),
+                child: const Text('open-expired'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open-expired'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('የፕሪሚየም ፕላንዎን አጠናቀዋል'), findsOneWidget);
+      expect(find.text('እሺ'), findsOneWidget);
+      expect(find.textContaining('አበበ'), findsOneWidget);
+      expect(find.textContaining('1 በመጠባበቅ ላይ ያለ ግብዣ'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('expiry_reminder_renew')));
       await tester.pumpAndSettle();

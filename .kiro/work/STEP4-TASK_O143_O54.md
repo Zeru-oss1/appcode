@@ -4,8 +4,8 @@
 |---|---|
 | **Step / Task** | SIDE `O143` + `O54` (+ More ገጽ እና የመጨረሻ ቀን ማስታወሻ ዲያሎግ) |
 | **ቀን** | 2026-11-25 |
-| **ሁኔታ** | 🔄 ኮድና ፈተና ተጽፈዋል — የባለቤቱ analyze / test / የስልክ ሙከራ ይቀራል |
-| **ብራንች / መነሻ** | `feat/o143-o54-premium-expiry-fallback` (`609af993` ላይ የሚተገበር ዲፍ፤ `main` `b42e2380`) |
+| **ሁኔታ** | ✅ ተዘግቷል (2026-11-25 በባለቤቱ መመሪያ — የስልክ ሙከራ ተደርጓል፤ `O143` + `O54` `[x]`) |
+| **ብራንች / መነሻ** | `feat/o143-o54-premium-expiry-fallback` (`4dc4b3e` GitHub ላይ ተገፍቷል — `employee-history-queue-polish` 8 ፋይሎች አብረው ገብተዋል፤ የግምገማ እርማት ዲፍ `o143-o54-review-fixes.diff` በ`4dc4b3e` ላይ ይተገበራል፤ `main` `b42e2380`) |
 
 ---
 
@@ -85,16 +85,22 @@
 
 ## 7. ⚠️ ያልተሰራ / ቀሪ ወሰን
 
-- ባለቤቱ የስልኩን ሰዓት ወደኋላ (ከማብቂያው በፊት) ቢመልስ O54 ቅድመ-ማጣሪያ የauth token refresh አይጠራም (ኮታ ቆጣቢ fail-closed)፤ `firestore.rules` ግን በ`request.time` ባንኮችን እና 20/ቀን ገደብን ወዲያው ያስፈጽማሉ፣ Kotlinም በሰርቨር ሰዓት ታሪኩን ያወርዳል።
 - O54 ሰራተኛን የሚያወጣው የባለቤቱ አፕ ሲከፈት/ክፍት ሆኖ ጊዜው ሲያልፍ ነው (Spark-only፣ Cloud Functions የለም)።
+- በ`4dc4b3e` ኮሚት ውስጥ ከO143/O54 ጋር የቀድሞው `employee-history-queue-polish` (8 ፋይሎች) አብሮ ስለተመዘገበ merge ሲደረግ ሁለቱም አብረው ይገባሉ።
+- **የውጭ ግምገማ እርማቶች (`o143-o54-review-fixes.diff` በ`4dc4b3e` ላይ):** (1) `employee_confirmed_history.dart` ድርብ `confirmed` ስም → `confirmedPlan` ተስተካከለ (🔴 1)፤ (2) `RetentionWorker.kt` `confirmedAtMs >= premiumExpiresAtMs` ጥበቃ ተጨመረ — በ2G የታደሰ ሱቅ የ8–14 ቀን ታሪኩ አይጠፋም (🔴 2)፤ (3) `premium_downgrade_service.dart` `onError` ሎግ (🟡 3) + በክፍለ ጊዜ 1 ጊዜ ብቻ የሚያረጋግጥ monotonic Stopwatch የሰርቨር ሰዓት መልህቅ (0 Firestore ንባብ፤ የስልክ ሰዓት ወደኋላ መመለስን ይዘጋል — 🟡 6/7)፤ (4) `owner_main_screen.dart` ባንክ መቆለፍና ሲታደስ መክፈት በአንድ ቦታ (`owner_more_page.dart` ድግግሞሽ ተነሳ — 🟡 5)።
 
 ## 8. 🐛 የተገኘ ግን ያልተነካ
 
-- የለም (ቀዳሚው ኤጀንት ብራንቹ ላይ ያስገባቸው 2 ትናንሽ የህግ 8 ጉድለቶች በዚሁ ስራ ውስጥ ተስተካክለዋል)።
+- **`O145` (🟡 Low):** `firestore.rules:434-437` ሰራተኛ ግብዣ ሲቀበል `respondedAt == request.time` አያስገድድም (በ`SIDE_TASKS.md` ተመዝግቧል፤ ህግ 12 / ራሱን የቻለ rules ታስክ)።
 
-## 9. ➡️ ቀጣዩ ስራ
+## 9. ➡️ የመዝጊያ UI ማስተካከያ እና ቀጣዩ ስራ
 
-ባለቤቱ ዲፉን ተግብሮ `flutter analyze`፣ Dart + Kotlin tests እና የስልክ ሙከራዎችን ካለፈ በኋላ ወደ `main` ያዋህድና `O143`/`O54`ን `[x]` ያድርግ።
+- **የመጨረሻ ማስተካከያዎች (`o143-o54-ui-polish-and-close.diff`):**
+  1. የባለቤቱ መልዕክቶች ፍለጋ «በስም ወይም በመጠን ይፈልጉ» ሆኗል (በሰራተኛ መፈለግ ተነስቷል)።
+  2. `PremiumExpiryReminderDialog` ለመጨረሻው 24 ሰዓትም ሆነ ፕሪሚየም ሲያልቅ («የፕሪሚየም ፕላንዎን አጠናቀዋል») ተዋህዷል — በጠቅላላ ቢበዛ 2 ጊዜ ብቻ ይታያል (1 ቀን ሲቀረው አንድ ጊዜ + ሲያልቅ አንድ ጊዜ)፣ አይደጋገምም፤ በፕሪሚየም ረድፍ ሰራተኞች/ባንኮች/ታሪክ ላይ ቁጥሮች ወጥተዋል።
+  3. ከLogin እስከ መጨረሻ ሁሉም ቀይ SnackBar ማስጠንቀቂያዎች ወደ ረጋ ያለ ጥቁር (`AppColors.black`) + `clearSnackBars()` (ያለ መደራረብ ፈጣን ምላሽ) ተቀይረዋል።
+  4. `O143` እና `O54` በባለቤቱ መመሪያ `[x]` ተደርገዋል፤ በ`MASTER_GUIDE.md` ከTask 9 ቀጥሎ `Task 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ` ተመዝግቧል።
+- **ቀጣዩ ስራ:** ባለቤቱ `o143-o54-ui-polish-and-close.diff`ን ተግብሮ፣ ፈተናዎችን አስኪዶ፣ ኮሚት አድርጎ ወደ `main` ያዋህድ።
 
 ## 10. 📚 ትምህርት (ለባለቤቱ)
 

@@ -421,16 +421,16 @@ class EmployeeConfirmedHistory {
     Map<String, EmployeeHistoryEntry> entries, {bool usePlan = true}
   ) {
     final serverNow = _serverTime?.add(_sinceClock.elapsed);
-    final confirmed = usePlan ? _confirmedRetentionPlan?.call() : null;
+    final confirmedPlan = usePlan ? _confirmedRetentionPlan?.call() : null;
     final Entitlements? plan;
     if (!usePlan) {
       plan = null;
-    } else if (confirmed != null) {
+    } else if (confirmedPlan != null) {
       // O143: evaluate expiry strictly against the server-verified clock.
       // Offline / missing server clock -> keep unknown (never prune on device clock).
       plan = serverNow == null
           ? null
-          : confirmed.effectiveEntitlementsAt(serverNow.toUtc());
+          : confirmedPlan.effectiveEntitlementsAt(serverNow.toUtc());
     } else {
       plan = _retentionPlan?.call();
     }

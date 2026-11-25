@@ -157,9 +157,10 @@ void main() {
     expect(match.rows.single['dateTime'], bankTime); // display stays on bank time
   });
 
-  test('search still recognizes cached employee names and exact amount text', () {
+  test('search matches customer name and exact amount text (not employee name)', () {
     final row = {'customerName': 'Customer', 'employeeName': 'Mimi', 'amountMinor': 105};
-    expect(ownerLedgerMatchesText(row, 'mimi'), isTrue);
+    expect(ownerLedgerMatchesText(row, 'customer'), isTrue);
+    expect(ownerLedgerMatchesText(row, 'mimi'), isFalse);
     expect(ownerLedgerMatchesText(row, '1.05'), isTrue);
     expect(ownerLedgerMatchesText(row, '1.50'), isFalse);
   });

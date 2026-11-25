@@ -125,12 +125,15 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
           SharedHelpSupportCard(
             isAmharic: widget.isAmharic,
             onComingSoon: (amh, eng) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(widget.isAmharic ? amh : eng),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+              ScaffoldMessenger.of(context)
+                ..clearSnackBars()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text(widget.isAmharic ? amh : eng),
+                    behavior: SnackBarBehavior.floating,
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
             },
           ),
           const SizedBox(height: 24),
@@ -149,12 +152,15 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
           SharedAboutLegalCard(
             isAmharic: widget.isAmharic,
             onComingSoon: (amh, eng) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(widget.isAmharic ? amh : eng),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+              ScaffoldMessenger.of(context)
+                ..clearSnackBars()
+                ..showSnackBar(
+                  SnackBar(
+                    content: Text(widget.isAmharic ? amh : eng),
+                    behavior: SnackBarBehavior.floating,
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
             },
           ),
           // የአካውንት አስተዳደር

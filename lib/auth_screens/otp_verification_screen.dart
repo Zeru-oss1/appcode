@@ -88,16 +88,18 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     String code = _controllers.map((c) => c.text).join();
 
     if (code.length != 6) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic ? 'እባክዎ ሙሉ 6 አሃዝ ኮድ ያስገቡ' : 'Please enter 6-digit code',
-            style: const TextStyle(color: AppColors.white),
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              isAmharic ? 'እባክዎ ሙሉ 6 አሃዝ ኮድ ያስገቡ' : 'Please enter 6-digit code',
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
           ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+        );
       return;
     }
 

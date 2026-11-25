@@ -132,6 +132,18 @@ class PayBirrApp extends StatelessWidget {
       theme: ThemeData(
         primaryColor: const Color(0xFF0052CC),
         fontFamily: 'Roboto',
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: const Color(0xFF111827),
+          contentTextStyle: const TextStyle(
+            color: Color(0xFFFFFFFF),
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+          ),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
       ),
       home: RecoveryWrapper(
         recoveryState: _recoveryState ?? RecoveryState.success,

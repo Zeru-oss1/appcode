@@ -50,9 +50,12 @@ internal object RetentionPolicy {
      * O143: Effective retention length evaluated strictly against a SERVER-VERIFIED timestamp.
      * - Free plan (`isPremium == false`): keeps [days].
      * - Premium without expiry (`premiumExpiresAtMs == null`): keeps [days].
-     * - Premium with expiry (`premiumExpiresAtMs > 0`): keeps [days] while
-     *   `serverNowMs < premiumExpiresAtMs`, and immediately steps down to [freeDays] once
-     *   `serverNowMs >= premiumExpiresAtMs` (0-hour grace period).
+     * - Premium with expiry (`premiumExpiresAtMs > 0`):
+     *   - While `serverNowMs < premiumExpiresAtMs`: keeps [days].
+     *   - Once `serverNowMs >= premiumExpiresAtMs`: steps down to [freeDays] ONLY when a
+     *     fresh server snapshot was received AT/AFTER `premiumExpiresAtMs` (`confirmedAtMs >= premiumExpiresAtMs`).
+     *     If the stored plan is stale from BEFORE expiry (e.g. renewed in Console while the
+     *     phone was offline / on slow 2G), returns null (fail-closed: zero rows deleted).
      * Fail-closed: invalid inputs return null so nothing is deleted on doubt.
      */
     fun effectiveDays(
@@ -61,20 +64,23 @@ internal object RetentionPolicy {
         isPremium: Boolean,
         premiumExpiresAtMs: Long?,
         serverNowMs: Long,
+        confirmedAtMs: Long? = null,
     ): Int? {
         val valid = validDays(days) ?: return null
         if (!isPremium) return valid
         if (premiumExpiresAtMs == null) return valid
         if (premiumExpiresAtMs <= 0L || serverNowMs <= 0L) return null
         if (serverNowMs < premiumExpiresAtMs) return valid
+        if (confirmedAtMs == null || confirmedAtMs < premiumExpiresAtMs) return null
         val validFree = validDays(freeDays) ?: return null
         return if (validFree <= valid) validFree else valid
     }
 
     /**
-     * O143: True when the stored Premium plan's expiry has passed on [nowMs] and the last
-     * completed cleanup still ran with a longer retention length than [freeDays], or when an
-     * explicit plan downgrade shrank [storedDays] below [lastAppliedDays].
+     * O143: True when a post-expiry server snapshot confirmed that the stored Premium plan's
+     * expiry has passed on [nowMs] and the last completed cleanup still ran with a longer
+     * retention length than [freeDays], or when an explicit plan downgrade shrank [storedDays]
+     * below [lastAppliedDays].
      * This only allows the runner to proceed to the server-clock check; it NEVER deletes
      * without server-clock verification.
      */
@@ -85,6 +91,7 @@ internal object RetentionPolicy {
         isPremium: Boolean,
         premiumExpiresAtMs: Long?,
         lastAppliedDays: Int?,
+        confirmedAtMs: Long? = null,
     ): Boolean {
         val applied = validDays(lastAppliedDays) ?: return false
         val validStored = validDays(storedDays) ?: return false
@@ -92,6 +99,7 @@ internal object RetentionPolicy {
             return validStored < applied
         }
         if (premiumExpiresAtMs == null || premiumExpiresAtMs <= 0L || nowMs <= 0L) return false
+        if (confirmedAtMs == null || confirmedAtMs < premiumExpiresAtMs) return false
         val validFree = validDays(freeDays) ?: return false
         return nowMs >= premiumExpiresAtMs && validFree < applied
     }
@@ -157,6 +165,7 @@ internal object RetentionStore {
     private const val KEY_DAYS_PREFIX = "days_"
     private const val KEY_IS_PREMIUM_PREFIX = "is_premium_"
     private const val KEY_EXPIRES_AT_PREFIX = "expires_at_"
+    private const val KEY_CONFIRMED_AT_PREFIX = "confirmed_at_"
     private const val KEY_APPLIED_DAYS_PREFIX = "applied_days_"
     private const val KEY_FREE_DAYS = "free_days"
     private const val KEY_LONGEST_DAYS = "longest_days"
@@ -175,6 +184,7 @@ internal object RetentionStore {
     private fun daysKey(businessId: String): String = KEY_DAYS_PREFIX + shopHash(businessId)
     private fun isPremiumKey(businessId: String): String = KEY_IS_PREMIUM_PREFIX + shopHash(businessId)
     private fun expiresAtKey(businessId: String): String = KEY_EXPIRES_AT_PREFIX + shopHash(businessId)
+    private fun confirmedAtKey(businessId: String): String = KEY_CONFIRMED_AT_PREFIX + shopHash(businessId)
     private fun appliedDaysKey(businessId: String): String = KEY_APPLIED_DAYS_PREFIX + shopHash(businessId)
 
     /** Backward-compatible entry point (saves days without expiry metadata). */
@@ -228,6 +238,16 @@ internal object RetentionStore {
                 } else {
                     editor.remove(expiresAtKey(businessId))
                 }
+                val uid = FirebaseAuth.getInstance().currentUser?.uid
+                val offset = if (!uid.isNullOrBlank()) PaymentMatchRunner.cachedServerOffsetMs(uid) else null
+                val confirmedAtMs = if (offset != null) {
+                    System.currentTimeMillis() + offset
+                } else {
+                    System.currentTimeMillis()
+                }
+                if (confirmedAtMs > 0L) {
+                    editor.putLong(confirmedAtKey(businessId), confirmedAtMs)
+                }
             }
             val longest = RetentionPolicy.validDays(longestDays)
             if (longest != null && longest >= valid) editor.putInt(KEY_LONGEST_DAYS, longest)
@@ -266,6 +286,8 @@ internal object RetentionStore {
                 val isPremium = p.getBoolean(isPremiumKey(businessId), false)
                 val expKey = expiresAtKey(businessId)
                 val expiresAtMs = if (p.contains(expKey)) p.getLong(expKey, 0L) else null
+                val confKey = confirmedAtKey(businessId)
+                val confirmedAtMs = if (p.contains(confKey)) p.getLong(confKey, 0L) else null
                 val freeDays = RetentionPolicy.validDays(p.getInt(KEY_FREE_DAYS, 0))
                 RetentionPolicy.effectiveDays(
                     days = storedDays,
@@ -273,6 +295,7 @@ internal object RetentionStore {
                     isPremium = isPremium,
                     premiumExpiresAtMs = expiresAtMs,
                     serverNowMs = serverNowMs,
+                    confirmedAtMs = confirmedAtMs,
                 )
             }
         }
@@ -295,6 +318,8 @@ internal object RetentionStore {
                     p.getBoolean(isPremiumKey(businessId), false)
                 val expKey = expiresAtKey(businessId)
                 val expiresAtMs = if (p.contains(expKey)) p.getLong(expKey, 0L) else null
+                val confKey = confirmedAtKey(businessId)
+                val confirmedAtMs = if (p.contains(confKey)) p.getLong(confKey, 0L) else null
                 val freeDays = RetentionPolicy.validDays(p.getInt(KEY_FREE_DAYS, 0))
                 RetentionPolicy.isStepDownPending(
                     nowMs = nowMs,
@@ -303,6 +328,7 @@ internal object RetentionStore {
                     isPremium = isPremium,
                     premiumExpiresAtMs = expiresAtMs,
                     lastAppliedDays = appliedDays,
+                    confirmedAtMs = confirmedAtMs,
                 )
             }
         }

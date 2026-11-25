@@ -211,11 +211,37 @@ class PremiumDowngradeService {
 
   static const String _prefsKeyPrefix = 'paybirr_premium_downgrade_v1_';
   static const int _nullSortSentinel = 1 << 62;
+  static const Duration _serverClockCacheTtl = Duration(hours: 6);
   static Future<void> _pendingIo = Future<void>.value();
+
+  // Session-scoped server clock anchor: at most ONE forced Auth ID-token
+  // refresh per 6 hours (0 Firestore reads), advanced via monotonic Stopwatch
+  // so rolling the phone clock backward or forward cannot bypass expiry.
+  static DateTime? _cachedServerNowUtc;
+  static String? _cachedServerClockUid;
+  static final Stopwatch _sinceServerClock = Stopwatch();
+  static Future<DateTime?>? _inFlightClockFetch;
+  static String? _inFlightClockUid;
+
+  @visibleForTesting
+  static void clearServerClockCacheForTest() {
+    _cachedServerNowUtc = null;
+    _cachedServerClockUid = null;
+    _sinceServerClock
+      ..stop()
+      ..reset();
+    _inFlightClockFetch = null;
+    _inFlightClockUid = null;
+  }
 
   static Future<T> _enqueue<T>(Future<T> Function() work) {
     final next = _pendingIo.then((_) => work());
-    _pendingIo = next.then<void>((_) {}, onError: (_) {});
+    _pendingIo = next.then<void>(
+      (_) {},
+      onError: (Object e) {
+        debugPrint('[PremiumDowngradeService] io queue error: ${e.runtimeType}');
+      },
+    );
     return next;
   }
 
@@ -385,18 +411,86 @@ class PremiumDowngradeService {
     }
   }
 
-  /// Decides whether [confirmedPlan] is SERVER-VERIFIED expired / Free.
-  ///
-  /// - Explicit Free (`!confirmedPlan.isPremium`): immediately `true`.
-  /// - Explicit no-expiry Premium (`premiumExpiresAtMs == null`): `false`.
-  /// - Premium with `premiumExpiresAtMs`: checks local clock first as a fast
-  ///   pre-filter; if local clock >= expiry, verifies with [verifyServerNowUtc]
-  ///   and returns `true` ONLY when `serverNowUtc >= premiumExpiresAtMs`.
-  /// Three-state server-clock verification so an offline/failed server clock
-  /// check ([PremiumExpiryVerification.unverified]) neither triggers downgrade
-  /// nor overwrites persisted state as active Premium.
+  /// Returns the current server-anchored UTC time if already cached for [uid]
+  /// in this session (0 network calls, monotonic Stopwatch); null otherwise.
+  static DateTime? cachedServerNowUtc({String? uid}) {
+    final activeUid = uid ?? FirebaseAuth.instance.currentUser?.uid ?? '';
+    if (activeUid.isEmpty ||
+        _cachedServerNowUtc == null ||
+        _cachedServerClockUid != activeUid ||
+        !_sinceServerClock.isRunning ||
+        _sinceServerClock.elapsed >= _serverClockCacheTtl) {
+      return null;
+    }
+    return _cachedServerNowUtc!.add(_sinceServerClock.elapsed);
+  }
+
+  /// Fetches the server UTC clock at most ONCE per session (6h TTL, single-flight,
+  /// 0 Firestore reads) and advances it with a monotonic [Stopwatch].
+  static Future<DateTime?> getServerNowUtc({
+    String? uid,
+    Future<DateTime?> Function()? fetcher,
+    bool forceRefresh = false,
+  }) async {
+    final activeUid = uid ??
+        (fetcher == null ? (FirebaseAuth.instance.currentUser?.uid ?? '') : '');
+    if (fetcher == null && activeUid.isEmpty) return null;
+
+    if (!forceRefresh &&
+        activeUid.isNotEmpty &&
+        _cachedServerNowUtc != null &&
+        _cachedServerClockUid == activeUid &&
+        _sinceServerClock.isRunning &&
+        _sinceServerClock.elapsed < _serverClockCacheTtl) {
+      return _cachedServerNowUtc!.add(_sinceServerClock.elapsed);
+    }
+
+    if (activeUid.isNotEmpty &&
+        _inFlightClockFetch != null &&
+        _inFlightClockUid == activeUid) {
+      return _inFlightClockFetch!;
+    }
+
+    final future = verifyServerNowUtc(fetcher: fetcher);
+    if (activeUid.isNotEmpty) {
+      _inFlightClockFetch = future;
+      _inFlightClockUid = activeUid;
+    }
+    try {
+      final serverNow = await future;
+      if (serverNow != null && activeUid.isNotEmpty) {
+        final stillSignedIn =
+            fetcher != null ||
+            FirebaseAuth.instance.currentUser?.uid == activeUid;
+        if (stillSignedIn) {
+          _cachedServerNowUtc = serverNow.toUtc();
+          _cachedServerClockUid = activeUid;
+          _sinceServerClock
+            ..reset()
+            ..start();
+        }
+      }
+      return serverNow;
+    } finally {
+      if (identical(_inFlightClockFetch, future)) {
+        _inFlightClockFetch = null;
+        _inFlightClockUid = null;
+      }
+    }
+  }
+
+  /// Three-state server-clock verification for [confirmedPlan]:
+  /// - Explicit Free (`!confirmedPlan.isPremium`): immediately [expiredOrFree].
+  /// - Explicit lifetime Premium (`premiumExpiresAtMs == null`): [activePremium].
+  /// - Timed Premium (`premiumExpiresAtMs != null`): ALWAYS evaluates against
+  ///   the session-cached server-anchored clock ([getServerNowUtc] — 1 Auth
+  ///   refresh per 6h, 0 Firestore reads, monotonic Stopwatch) so rolling the
+  ///   phone clock backward or forward cannot bypass expiry.
+  /// - Offline / clock check failure: [unverified] (fail-closed: neither
+  ///   downgrades nor overwrites persisted state).
   static Future<PremiumExpiryVerification> verifyPlanStatus(
     ConfirmedRetentionPlan confirmedPlan, {
+    String? uid,
     DateTime? localNow,
     Future<DateTime?> Function()? serverClockFetcher,
   }) async {
@@ -407,11 +501,10 @@ class PremiumDowngradeService {
     if (expMs == null) {
       return PremiumExpiryVerification.activePremium;
     }
-    final nowUtcMs = (localNow ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
-    if (nowUtcMs < expMs) {
-      return PremiumExpiryVerification.activePremium;
-    }
-    final serverNow = await verifyServerNowUtc(fetcher: serverClockFetcher);
+    final serverNow = await getServerNowUtc(
+      uid: uid,
+      fetcher: serverClockFetcher,
+    );
     if (serverNow == null) {
       return PremiumExpiryVerification.unverified;
     }
@@ -422,11 +515,13 @@ class PremiumDowngradeService {
 
   static Future<bool> isServerVerifiedExpiredOrFree(
     ConfirmedRetentionPlan confirmedPlan, {
+    String? uid,
     DateTime? localNow,
     Future<DateTime?> Function()? serverClockFetcher,
   }) async {
     final status = await verifyPlanStatus(
       confirmedPlan,
+      uid: uid,
       localNow: localNow,
       serverClockFetcher: serverClockFetcher,
     );

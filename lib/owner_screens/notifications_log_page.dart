@@ -151,17 +151,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     final upgraded = _lastConfirmedPremium == false && premium;
     _lastConfirmedPremium = premium;
     if (upgraded && widget.isActive) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.isAmharic
-                ? '🎉 አገልግሎቱ ንቁ ነው! ባንኮቹን ያብሩ'
-                : '🎉 Premium active! Turn on banks',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.isAmharic
+                  ? '🎉 አገልግሎቱ ንቁ ነው! ባንኮቹን ያብሩ'
+                  : '🎉 Premium active! Turn on banks',
+            ),
+            backgroundColor: AppColors.success,
+            behavior: SnackBarBehavior.floating,
           ),
-          backgroundColor: AppColors.success,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+        );
     }
   }
 
@@ -871,16 +873,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     if (!_isDayAllowed(picked)) {
       // Review 2026-11-13: midnight passed or Premium ended while the list was
       // open → say so instead of ignoring the tap, and refresh the labels.
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.isAmharic
-                ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
-                : 'This day is no longer available; please pick again',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.isAmharic
+                  ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
+                  : 'This day is no longer available; please pick again',
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
           ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+        );
       unawaited(_reloadLedger());
       return;
     }
@@ -935,34 +940,47 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
 
   void _onBankFilterTap(String bankKey, bool isFree) {
     if (!isFree && AppSession.ownerPlanChecking) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
-      ));
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppSession.ownerPlanCheckingLabel(widget.isAmharic),
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
+        );
       return;
     }
     final isPremium = _entitlements.isPremium;
 
     // ── Premium bank ስለሆነ እና user premium ያልሆነ ከሆነ ──
     if (!isFree && !isPremium) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            widget.isAmharic
-                ? '${_bankService.displayName(bankKey, widget.isAmharic)} ን ለማጣራት እባክዎ የፕሪሚየም ተጠቃሚ ይሁኑ!'
-                : 'To filter by ${_bankService.displayName(bankKey, false)}, please upgrade to Premium!',
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              color: AppColors.white,
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.isAmharic
+                  ? '${_bankService.displayName(bankKey, widget.isAmharic)} ን ለማጣራት እባክዎ የፕሪሚየም ተጠቃሚ ይሁኑ!'
+                  : 'To filter by ${_bankService.displayName(bankKey, false)}, please upgrade to Premium!',
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color: AppColors.white,
+              ),
             ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.all(16),
           ),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          margin: const EdgeInsets.all(20),
-        ),
-      );
+        );
       return;
     }
 
@@ -986,16 +1004,19 @@ class _NotificationsLogPageState extends State<NotificationsLogPage>
     final int i = _localMessages.indexWhere((m) => m['id'] == id);
     if (i != -1) _localMessages[i]['status'] = 'ignored';
     setState(_recompute);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          newStatus == 'forwarded'
-              ? (isAmharic ? 'የክፍያ መልዕክቱ ተላልፏል' : 'Payment message forwarded')
-              : (isAmharic ? 'የክፍያ መልዕክቱ ችላ ተብሏል' : 'Payment message ignored'),
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            newStatus == 'forwarded'
+                ? (isAmharic ? 'የክፍያ መልዕክቱ ተላልፏል' : 'Payment message forwarded')
+                : (isAmharic ? 'የክፍያ መልዕክቱ ችላ ተብሏል' : 'Payment message ignored'),
+          ),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
         ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
   }
 
   void _openDetailSheet(Map<String, dynamic> message) {

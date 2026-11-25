@@ -2141,13 +2141,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       }
     }
     if (block != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(block),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.black,
+            content: Text(block, style: const TextStyle(color: AppColors.white)),
+          ),
+        );
       return false;
     }
     if (locked == true) {
@@ -2167,17 +2169,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   void _showMaxActiveRequests() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
-        content: Text(
-          widget.isAmharic
-              ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
-              : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.black,
+          content: Text(
+            widget.isAmharic
+                ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
+                : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+            style: const TextStyle(color: AppColors.white),
+          ),
         ),
-      ),
-    );
+      );
   }
 
   /// +5 only counts once the SERVER accepted it (matching on the owner's
@@ -2270,13 +2275,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   void _showSnack(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
-        content: Text(text),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.black,
+          content: Text(text, style: const TextStyle(color: AppColors.white)),
+        ),
+      );
   }
   /// Use the same verified invitation as the dashboard and History; an
   /// unresolved or revoked binding cannot be reused for a new request.
@@ -2666,17 +2673,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final amount = InputValidator.parseAmount(amountStr);
 
       if (amount == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
-                  : 'Please enter a valid number',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
+                    : 'Please enter a valid number',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2709,29 +2719,34 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               : 'Please enter a valid amount';
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(errorMsg),
-          ),
-        );
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(errorMsg, style: const TextStyle(color: AppColors.white)),
+            ),
+          );
         return;
       }
 
       final bank = _effectiveBank;
       if (bank == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
-                  : 'Please choose the bank the customer pays with',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
+                    : 'Please choose the bank the customer pays with',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2753,12 +2768,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!_shopBanks.contains(bank)) {
         setState(() => _selectedBank = null);
         ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
+          ..clearSnackBars()
           ..showSnackBar(
             SnackBar(
               behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              duration: const Duration(seconds: 2),
               content: Text(
                 PaymentInputSection.lockedBankMessage(bank, widget.isAmharic),
+                style: const TextStyle(color: AppColors.white),
               ),
             ),
           );
@@ -2799,17 +2817,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final ownerContact = await _fetchOwnerContactOnline();
       if (!mounted) return;
       if (ownerContact == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                  : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                    : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
       _ownerPhone = ownerContact['ownerPhoneNumber'] ?? _ownerPhone;
@@ -2820,17 +2841,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           requestConnectionId.isEmpty ||
           requestOwnerUid.isEmpty) {
         // Invitation sent before O52 carries no shop id.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'የግብዣዎ መረጃ ያረጀ ነው። ባለቤቱ አስወግዶ እንደገና እንዲጋብዝዎ ይጠይቁ። ጥያቄው አልተላከም።'
-                  : 'Your invitation is outdated. Ask the owner to remove and re-invite you. Request not sent.',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'የግብዣዎ መረጃ ያረጀ ነው። ባለቤቱ አስወግዶ እንደገና እንዲጋብዝዎ ይጠይቁ። ጥያቄው አልተላከም።'
+                    : 'Your invitation is outdated. Ask the owner to remove and re-invite you. Request not sent.',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2901,17 +2925,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           // The live invitation supplies removal; an error itself is not
           // proof of a revoked invitation.
           widget.onConnectionCheck?.call();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: AppColors.error,
-              content: Text(
-                widget.isAmharic
-                    ? 'ጥያቄው አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                    : 'Request not sent. Check the internet and try again.',
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                behavior: SnackBarBehavior.floating,
+                backgroundColor: AppColors.black,
+                content: Text(
+                  widget.isAmharic
+                      ? 'ጥያቄው አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                      : 'Request not sent. Check the internet and try again.',
+                  style: const TextStyle(color: AppColors.white),
+                ),
               ),
-            ),
-          );
+            );
         }
         return;
       }

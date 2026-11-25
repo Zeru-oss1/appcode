@@ -3,18 +3,25 @@ import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
 import '../../../models/entitlements.dart';
 
-/// Last-day reminder dialog shown once when a timed Premium plan has <= 24 hours
-/// remaining ("Your Premium plan ends today").
+/// Unified Premium expiry dialog shown at most once in the last 24 hours
+/// ([isExpired] = false) and at most once when Premium ends ([isExpired] = true).
 ///
-/// Rule 13: Every plan limit and bank count is read dynamically from
-/// [Entitlements.free] and [Entitlements.premium()] — never hardcoded.
+/// Rule 13: Every displayed Free limit, bank list, and daily payment limit is
+/// read dynamically from [Entitlements.free] and [Entitlements.premium()] —
+/// never hardcoded.
 class PremiumExpiryReminderDialog extends StatelessWidget {
   final bool isAmharic;
+  final bool isExpired;
+  final List<String> removedEmployeeNames;
+  final int cancelledPendingCount;
   final VoidCallback? onRenew;
 
   const PremiumExpiryReminderDialog({
     super.key,
     required this.isAmharic,
+    this.isExpired = false,
+    this.removedEmployeeNames = const <String>[],
+    this.cancelledPendingCount = 0,
     this.onRenew,
   });
 
@@ -86,27 +93,21 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
       _PlanFeatureItem(
         icon: Icons.groups_rounded,
         label: isAmharic ? 'ሰራተኞች' : 'Employees',
-        value: isAmharic
-            ? 'ተጨማሪ ሰራተኞች (እስከ ${premium.maxEmployees})'
-            : 'More employees (up to ${premium.maxEmployees})',
+        value: isAmharic ? 'ተጨማሪ ሰራተኞች' : 'More employees',
       ),
       _PlanFeatureItem(
         icon: Icons.account_balance_rounded,
         label: isAmharic ? 'ባንኮች' : 'Banks',
         value: extraBanks.isEmpty
-            ? (isAmharic
-                  ? 'ተጨማሪ ባንኮች (${premium.allowedBanks.length})'
-                  : 'More banks (${premium.allowedBanks.length})')
+            ? (isAmharic ? 'ተጨማሪ ባንኮች' : 'More banks')
             : (isAmharic
-                  ? 'ተጨማሪ ባንኮች (${premium.allowedBanks.length} — +$extraBanksNames)'
-                  : 'More banks (${premium.allowedBanks.length} — +$extraBanksNames)'),
+                  ? 'ተጨማሪ ባንኮች (+$extraBanksNames)'
+                  : 'More banks (+$extraBanksNames)'),
       ),
       _PlanFeatureItem(
         icon: Icons.event_repeat_rounded,
         label: isAmharic ? 'የክፍያ ታሪክ' : 'Payment history',
-        value: isAmharic
-            ? 'ለተጨማሪ ሳምንታት (${premium.retentionDays} ቀናት)'
-            : 'More weeks (${premium.retentionDays} days)',
+        value: isAmharic ? 'ተጨማሪ የክፍያ ታሪኮች' : 'More payment history',
       ),
       _PlanFeatureItem(
         icon: Icons.send_rounded,
@@ -154,9 +155,13 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isAmharic
-                            ? 'የፕሪሚየም ፕላንዎ ዛሬ ያልቃል'
-                            : 'Your Premium plan ends today',
+                        isExpired
+                            ? (isAmharic
+                                  ? 'የፕሪሚየም ፕላንዎን አጠናቀዋል'
+                                  : 'Your Premium plan has ended')
+                            : (isAmharic
+                                  ? 'የፕሪሚየም ፕላንዎ ዛሬ ያልቃል'
+                                  : 'Your Premium plan ends today'),
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -166,9 +171,13 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        isAmharic
-                            ? 'አገልግሎትዎ ሳይቋረጥ እንዲቀጥል ፕላንዎን ያድሱ። የነፃውና የፕሪሚየም ልዩነት፦'
-                            : 'Renew today to keep your Premium limits without interruption:',
+                        isExpired
+                            ? (isAmharic
+                                  ? 'አሁን ወደ ነፃው ዕቅድ ተመልሰዋል። የነፃውና የፕሪሚየም ልዩነት፦'
+                                  : 'You are now back on the Free plan. Free vs Premium:')
+                            : (isAmharic
+                                  ? 'አገልግሎትዎ ሳይቋረጥ እንዲቀጥል ፕላንዎን ያድሱ። የነፃውና የፕሪሚየም ልዩነት፦'
+                                  : 'Renew today to keep your Premium limits without interruption:'),
                         style: const TextStyle(
                           fontSize: 12.5,
                           color: AppColors.greyDark,
@@ -222,7 +231,7 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
 
             const SizedBox(height: 12),
 
-            // ── Concise continuity note ──
+            // ── Concise continuity / expired action note ──
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -232,9 +241,7 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
                 border: Border.all(color: AppColors.greyLight),
               ),
               child: Text(
-                isAmharic
-                    ? 'ማሳሰቢያ፦ ፕላኑ ካበቃ ከ${free.maxEmployees} ሰራተኛ በላይ ያለው ተጨማሪ ግብዣ ወይም ሰራተኛ በራስ-ሰር ይነሳል። የክፍያ መዝገቦችዎ አይጠፉም።'
-                    : 'Note: Once Premium ends, any extra pending invitation or employee above ${free.maxEmployees} is automatically removed. Your payment records stay safe.',
+                _buildFooterNote(free.maxEmployees),
                 style: const TextStyle(
                   fontSize: 11.5,
                   color: AppColors.greyDark,
@@ -261,7 +268,9 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
                       ),
                     ),
                     child: Text(
-                      isAmharic ? 'በኋላ' : 'Later',
+                      isExpired
+                          ? (isAmharic ? 'እሺ' : 'Got it')
+                          : (isAmharic ? 'በኋላ' : 'Later'),
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
                         fontSize: 13,
@@ -307,6 +316,36 @@ class PremiumExpiryReminderDialog extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _buildFooterNote(int freeMaxEmployees) {
+    if (!isExpired) {
+      return isAmharic
+          ? 'ማሳሰቢያ፦ ፕላኑ ካበቃ ከ$freeMaxEmployees ሰራተኛ በላይ ያለው ተጨማሪ ግብዣ ወይም ሰራተኛ በራስ-ሰር ይነሳል። የክፍያ መዝገቦችዎ አይጠፉም።'
+          : 'Note: Once Premium ends, any extra pending invitation or employee above $freeMaxEmployees is automatically removed. Your payment records stay safe.';
+    }
+    final parts = <String>[];
+    if (removedEmployeeNames.isNotEmpty) {
+      final joined = removedEmployeeNames.join(isAmharic ? '፣ ' : ', ');
+      parts.add(
+        isAmharic
+            ? '$joined ከነፃው ዕቅድ ገደብ ($freeMaxEmployees ሰራተኛ) በላይ ስለነበሩ ከሱቅዎ ተነስተዋል።'
+            : '$joined exceeded the Free plan limit ($freeMaxEmployees employee) and was removed from your shop.',
+      );
+    }
+    if (cancelledPendingCount > 0) {
+      parts.add(
+        isAmharic
+            ? '$cancelledPendingCount በመጠባበቅ ላይ ያለ ግብዣ ተሰርዟል።'
+            : '$cancelledPendingCount pending invitation${cancelledPendingCount == 1 ? '' : 's'} cancelled.',
+      );
+    }
+    parts.add(
+      isAmharic
+          ? 'የክፍያ መዝገቦችዎ አልተሰረዙም። በማንኛውም ጊዜ ፕሪሚየም ማደስ ይችላሉ።'
+          : 'Your payment records remain safe. You can renew Premium anytime.',
+    );
+    return parts.join(' ');
   }
 }
 
@@ -442,10 +481,14 @@ class _PlanColumnCard extends StatelessWidget {
   }
 }
 
-/// Shows [PremiumExpiryReminderDialog] once for the owner's last-day reminder.
+/// Shows [PremiumExpiryReminderDialog] once for either the last-day reminder
+/// ([isExpired] = false) or when Premium ends ([isExpired] = true).
 Future<void> showPremiumExpiryReminderDialog({
   required BuildContext context,
   required bool isAmharic,
+  bool isExpired = false,
+  List<String> removedEmployeeNames = const <String>[],
+  int cancelledPendingCount = 0,
   VoidCallback? onRenew,
 }) {
   return showDialog<void>(
@@ -453,6 +496,9 @@ Future<void> showPremiumExpiryReminderDialog({
     barrierDismissible: true,
     builder: (_) => PremiumExpiryReminderDialog(
       isAmharic: isAmharic,
+      isExpired: isExpired,
+      removedEmployeeNames: removedEmployeeNames,
+      cancelledPendingCount: cancelledPendingCount,
       onRenew: onRenew,
     ),
   );
