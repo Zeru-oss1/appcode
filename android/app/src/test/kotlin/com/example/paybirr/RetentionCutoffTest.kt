@@ -136,4 +136,139 @@ class RetentionCutoffTest {
         assertFalse(RetentionPolicy.expiredAtCapture(null, cutoff + hour, cutoff))
         assertFalse(RetentionPolicy.expiredAtCapture(null, 0L, cutoff))
     }
+
+    @Test fun o143EffectiveDaysStepsDownAtZeroHourGraceOnServerClock() {
+        val expiry = at(addis, 2026, Calendar.NOVEMBER, 25, 12, 0)
+        // Before expiry: keeps Premium days.
+        assertEquals(
+            14,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry - 1L,
+            ),
+        )
+        // Exact expiry instant (0-hour grace): immediately steps down to Free days.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+            ),
+        )
+        // After expiry: stays at Free days.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry + hour,
+            ),
+        )
+        // Explicit no-expiry Premium never steps down.
+        assertEquals(
+            14,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = null,
+                serverNowMs = expiry + 365L * day,
+            ),
+        )
+        // Explicit Free plan always returns Free days.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 7,
+                freeDays = 7,
+                isPremium = false,
+                premiumExpiresAtMs = null,
+                serverNowMs = expiry,
+            ),
+        )
+        // Invalid or missing server clock / freeDays after expiry fails closed (null).
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = null,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = 0L,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = 0L,
+                serverNowMs = expiry,
+            ),
+        )
+    }
+
+    @Test fun o143StepDownPendingTriggersOnlyWhenShrinkNotYetApplied() {
+        val expiry = at(addis, 2026, Calendar.NOVEMBER, 25, 12, 0)
+        // Still before expiry -> not pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry - 1L,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+            ),
+        )
+        // Past expiry while last applied run was still 14 -> pending step-down.
+        assertTrue(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+            ),
+        )
+        // Already pruned at 7 -> no longer pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry + hour,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 7,
+            ),
+        )
+        // Explicit downgrade to Free while last applied was 14 -> pending.
+        assertTrue(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry,
+                storedDays = 7,
+                freeDays = 7,
+                isPremium = false,
+                premiumExpiresAtMs = null,
+                lastAppliedDays = 14,
+            ),
+        )
+    }
 }
