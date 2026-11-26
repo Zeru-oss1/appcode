@@ -6,7 +6,7 @@ import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 /**
  * Native Kotlin Payment Parser (Remote Config Enabled)
  *
- * Runs ENTIRELY inside the NotificationProcessor coroutine.
+ * Runs ENTIRELY inside the capture background worker (O8).
  *
  * Fetches dynamic Regex patterns from Firebase Remote Config, falling back to
  * verified hardcoded patterns.
@@ -30,36 +30,16 @@ object NativePaymentParser {
     private val INVISIBLE_MARKS =
         Regex("[­​-‏‪-‮⁦-⁩﻿]")
 
-    // ─── Telebirr Hardcoded Fallbacks ────────────────────────────────────────
+    // ─── Telebirr Hardcoded Fallbacks (defined in pure JVM TelebirrSms) ─────
 
-    private const val FALLBACK_RECEIVED = """(?i)you\s+have\s+received\s+ETB\s+([\d,]+\.?\d*)\s+from\s+([^()]+?)(?=\s*\(|\s+on\s+\d|[.\n]|$)"""
-    private const val FALLBACK_RECEIVED_ALT = """(?i)received\s+ETB\s+([\d,]+\.?\d*)"""
-    private const val FALLBACK_TXN_ID = """(?i)transaction\s+number\s+is\s+([A-Z0-9]{6,20})"""
-    private const val FALLBACK_BALANCE = """(?i)balance\s+is\s+ETB\s+([\d,]+\.?\d*)"""
-    private const val FALLBACK_OUTGOING = """(?i)(you\s+have\s+transferred|transferred\s+ETB|you\s+transferred)"""
-
-    // ─── Telebirr Amharic Hardcoded Fallbacks ────────────────────────────────
-    //
-    // Telebirr sends in the language the customer picked, so the same payment can
-    // arrive in Amharic. Verified against the owner's device (2026-10-04):
-    //
-    //   ውድ Abebaw
-    //   ከ Ayilala Dejen(2519****8943) 50.00 ብር በ 17/09/2026 20:15:14 ተቀብለዋል፡፡
-    //   የሂሳብ እንቅስቃሴ ቁጥርዎ DIH9TDUZHP ነዉ፡፡ አሁን ያለዎት ቀሪ ሂሳብ  51.31 ብር ነዉ፡፡
-    //
-    // GROUP ORDER IS REVERSED from the English pattern: Amharic puts the sender
-    // before the amount, so group 1 = sender and group 2 = amount.
-    //
-    // "ተቀብለዋል" (= you received) is REQUIRED and must sit in the same sentence as the
-    // amount — `[^፡\n]*` cannot cross the Ethiopic full stop "፡". That is what keeps
-    // the balance figure ("ቀሪ ሂሳብ 51.31 ብር") and an outgoing Amharic message from
-    // being read as income (Rule 5/6).
-    private const val FALLBACK_AM_RECEIVED =
-        """ከ\s*([^()\n፡]+?)\s*(?:\([^)\n]*\))?\s*([\d,]+(?:\.\d+)?)\s*ብር[^፡\n]*ተቀብለዋል"""
-    private const val FALLBACK_AM_TXN_ID =
-        """(?:የሂሳብ\s+)?እንቅስቃሴ\s+ቁጥር\S*\s+([A-Z0-9]{6,20})"""
-    private const val FALLBACK_AM_BALANCE =
-        """ቀሪ\s+ሂሳብ\s+([\d,]+(?:\.\d+)?)\s*ብር"""
+    private const val FALLBACK_RECEIVED = TelebirrSms.RECEIVED
+    private const val FALLBACK_RECEIVED_ALT = TelebirrSms.RECEIVED_ALT
+    private const val FALLBACK_TXN_ID = TelebirrSms.TXN_ID
+    private const val FALLBACK_BALANCE = TelebirrSms.BALANCE
+    private const val FALLBACK_OUTGOING = TelebirrSms.OUTGOING
+    private const val FALLBACK_AM_RECEIVED = TelebirrSms.AM_RECEIVED
+    private const val FALLBACK_AM_TXN_ID = TelebirrSms.AM_TXN_ID
+    private const val FALLBACK_AM_BALANCE = TelebirrSms.AM_BALANCE
 
     // 🚨 NO Amharic outgoing pattern yet — the owner has not produced a sent-money
     // sample in Amharic, and Rule 2 forbids inventing one. Safe for now because
@@ -108,15 +88,46 @@ object NativePaymentParser {
         PROVIDER_UNSUPPORTED,
     }
 
+    /**
+     * Single-result convenience entry point (kept for backward compatibility).
+     * When [text] holds multiple SMS, prefer [parseAll] so no payment is dropped (O132).
+     */
     fun parse(providerHint: String, text: String): ParseResult {
+        val all = parseAll(providerHint, text)
+        return all.firstOrNull { it.status == ParseStatus.PARSED } ?: all.first()
+    }
+
+    /**
+     * O132: parses EVERY incoming bank SMS carried inside [text] for [providerHint]
+     * (Telebirr EN+AM, CBE, BOA, Awash). Always returns at least one [ParseResult]
+     * (never empty, never throws — Rule 8). Each result carries its own slice in
+     * [ParseResult.rawText] (memory only) so non-PARSED rows get distinct fallback IDs.
+     */
+    fun parseAll(providerHint: String, text: String): List<ParseResult> {
         return try {
             when {
-                providerHint.startsWith("telebirr") -> parseTelebirr(text)
-                providerHint.startsWith("cbe") -> parseCbe(text)
-                providerHint.startsWith("boa") -> parseBoa(text)
-                providerHint.startsWith("awash") -> parseAwash(text)
-                else -> ParseResult(
-                    status = ParseStatus.PROVIDER_UNSUPPORTED,
+                providerHint.startsWith("telebirr") -> parseTelebirrAll(text)
+                providerHint.startsWith("cbe") -> parseCbeAll(text)
+                providerHint.startsWith("boa") -> parseBoaAll(text)
+                providerHint.startsWith("awash") -> parseAwashAll(text)
+                else -> listOf(
+                    ParseResult(
+                        status = ParseStatus.PROVIDER_UNSUPPORTED,
+                        providerId = providerHint,
+                        amountMinor = null,
+                        senderName = null,
+                        senderAccount = null,
+                        transactionId = null,
+                        balanceMinor = null,
+                        rawText = text,
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "PARSE_EXCEPTION error=${e.javaClass.simpleName}")
+            listOf(
+                ParseResult(
+                    status = ParseStatus.PARSE_FAILED,
                     providerId = providerHint,
                     amountMinor = null,
                     senderName = null,
@@ -125,145 +136,112 @@ object NativePaymentParser {
                     balanceMinor = null,
                     rawText = text,
                 )
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "PARSE_EXCEPTION error=${e.javaClass.simpleName}")
-            ParseResult(
-                status = ParseStatus.PARSE_FAILED,
-                providerId = providerHint,
-                amountMinor = null,
-                senderName = null,
-                senderAccount = null,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
             )
         }
     }
 
     // ─── Telebirr ─────────────────────────────────────────────────────────────
 
-    private fun parseTelebirr(text: String): ParseResult {
+    private fun parseTelebirrAll(text: String): List<ParseResult> {
         val sanitized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
-        // A grouped/summary notification carries BOTH a truncated preview line
-        // ("...ETB 10.00 from A…") and the full message. Parsing the preview yields a
-        // partial sender name and — worse — a partial amount (Rule 5), so preview
-        // lines are dropped whenever the remaining text still holds a full match.
-        val normalized = preferUntruncated(sanitized)
-
-        val regexOutgoing = getRegex("regex_telebirr_outgoing", FALLBACK_OUTGOING)
+        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
+        val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
+        val regexAmReceived = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
         val regexTxnId = getRegex("regex_telebirr_txnid", FALLBACK_TXN_ID)
+        val regexAmTxnId = getRegex("regex_telebirr_am_txnid", FALLBACK_AM_TXN_ID)
         val regexBalance = getRegex("regex_telebirr_balance", FALLBACK_BALANCE)
+        val regexAmBalance = getRegex("regex_telebirr_am_balance", FALLBACK_AM_BALANCE)
+        val regexOutgoing = getRegex("regex_telebirr_outgoing", FALLBACK_OUTGOING)
 
-        // Reject outgoing transfers
-        if (regexOutgoing.containsMatchIn(normalized)) {
-            Log.d(TAG, "⚠️ Telebirr outgoing transfer — rejected")
-            return ParseResult(
-                status = ParseStatus.OUTGOING_REJECTED,
-                providerId = "telebirr",
-                amountMinor = null,
-                senderName = null,
-                senderAccount = null,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
-            )
-        }
-
-        // Extract amount
-        val amountMinor = extractTelebirrAmount(normalized)
-        if (amountMinor == null) {
-            Log.w(TAG, "⚠️ Telebirr amount not found")
-            return ParseResult(
-                status = ParseStatus.AMOUNT_MISSING,
-                providerId = "telebirr",
-                amountMinor = null,
-                senderName = null,
-                senderAccount = null,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
-            )
-        }
-
-        // Extract sender (mandatory)
-        val senderName = extractTelebirrSender(normalized)
-        if (senderName.isNullOrBlank()) {
-            Log.w(TAG, "⚠️ Telebirr sender not found")
-            return ParseResult(
-                status = ParseStatus.SENDER_MISSING,
-                providerId = "telebirr",
-                amountMinor = amountMinor,
-                senderName = null,
-                senderAccount = null,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
-            )
-        }
-
-        // Extract masked account (optional — does not fail the payment if absent)
-        val senderAccount = extractTelebirrAccount(normalized, senderName)
-
-        // Amharic fields are eligible only with an explicit incoming sentence.
-        // A balance/reference alone must never turn an unknown message into income.
-        val hasAmharicIncoming = getRegex(
-            "regex_telebirr_am_received", FALLBACK_AM_RECEIVED
-        ).containsMatchIn(normalized)
-
-        // Keep English extraction first; use the existing Amharic pattern only
-        // after the received-amount and mandatory-sender checks above passed.
-        val txnId = regexTxnId.find(normalized)?.groupValues?.get(1)
-            ?: if (hasAmharicIncoming) getRegex(
-                "regex_telebirr_am_txnid", FALLBACK_AM_TXN_ID
-            ).find(normalized)?.groupValues?.getOrNull(1) else null
-        if (txnId.isNullOrBlank()) {
-            Log.w(TAG, "⚠️ Telebirr transaction ID (Reference ID) missing. Rejecting per Rule 2.")
-            return ParseResult(
-                status = ParseStatus.MISSING_REFERENCE,
-                providerId = "telebirr",
-                amountMinor = amountMinor,
-                senderName = senderName.trim(),
-                senderAccount = senderAccount,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
-            )
-        }
-
-        // Keep the English balance path unchanged. Amharic balance is optional
-        // and uses its own exact conversion; never use it as payment amount.
-        val balanceMinor = regexBalance.find(normalized)?.groupValues?.get(1)
-            ?.let { parseAmountToMinor(it) }
-            ?: if (hasAmharicIncoming) getRegex(
-                "regex_telebirr_am_balance", FALLBACK_AM_BALANCE
-            ).find(normalized)?.groupValues?.getOrNull(1)
-                ?.let { parseAmharicAmountToMinor(it) } else null
-
-        Log.d(TAG, "PARSE_TELEBIRR_PARSED balancePresent=${balanceMinor != null} accountPresent=${senderAccount != null}")
-
-        return ParseResult(
-            status = ParseStatus.PARSED,
-            providerId = "telebirr",
-            amountMinor = amountMinor,
-            senderName = senderName.trim(),
-            senderAccount = senderAccount,
-            transactionId = txnId,
-            balanceMinor = balanceMinor,
-            rawText = text,
-            bankTimeMs = BankEventTime.telebirrMs(normalized),
+        // A grouped/summary notification may carry a truncated preview line ("...ETB 10.00 from A…")
+        // alongside complete SMS. Drop ellipsis-only preview lines when a complete match survives,
+        // while keeping lines that already hold a complete reference.
+        val normalized = preferUntruncated(
+            sanitized,
+            fullMatches = listOf(regexReceived, regexReceivedAlt, regexAmReceived),
+            completeRefMatches = listOf(regexTxnId, regexAmTxnId),
         )
+
+        val entries = TelebirrSms.readAll(
+            text = normalized,
+            maxWholeEtb = MAX_AMOUNT_ETB,
+            received = regexReceived,
+            receivedAlt = regexReceivedAlt,
+            amReceived = regexAmReceived,
+            txnId = regexTxnId,
+            amTxnId = regexAmTxnId,
+            balance = regexBalance,
+            amBalance = regexAmBalance,
+            outgoing = regexOutgoing,
+        )
+
+        if (entries.isEmpty()) {
+            if (TelebirrSms.isOutgoing(normalized, regexOutgoing)) {
+                Log.d(TAG, "⚠️ Telebirr outgoing transfer — rejected")
+                return listOf(
+                    ParseResult(
+                        status = ParseStatus.OUTGOING_REJECTED,
+                        providerId = "telebirr",
+                        amountMinor = null,
+                        senderName = null,
+                        senderAccount = null,
+                        transactionId = null,
+                        balanceMinor = null,
+                        rawText = text,
+                    )
+                )
+            }
+            Log.w(TAG, "⚠️ Telebirr amount not found")
+            return listOf(
+                ParseResult(
+                    status = ParseStatus.AMOUNT_MISSING,
+                    providerId = "telebirr",
+                    amountMinor = null,
+                    senderName = null,
+                    senderAccount = null,
+                    transactionId = null,
+                    balanceMinor = null,
+                    rawText = text,
+                )
+            )
+        }
+
+        return entries.map { f ->
+            val status = when {
+                f.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+                f.senderName.isNullOrBlank() -> ParseStatus.SENDER_MISSING
+                f.transactionId.isNullOrBlank() -> ParseStatus.MISSING_REFERENCE
+                else -> ParseStatus.PARSED
+            }
+            if (status != ParseStatus.PARSED) {
+                Log.w(TAG, "⚠️ Telebirr not parsed status=${status.name}")
+            } else {
+                Log.d(TAG, "PARSE_TELEBIRR_PARSED balancePresent=${f.balanceMinor != null} accountPresent=${f.senderAccount != null}")
+            }
+            val parsed = status == ParseStatus.PARSED
+            ParseResult(
+                status = status,
+                providerId = "telebirr",
+                amountMinor = f.amountMinor,
+                senderName = f.senderName?.trim().takeIf { status != ParseStatus.AMOUNT_MISSING },
+                senderAccount = f.senderAccount.takeIf { status != ParseStatus.AMOUNT_MISSING && status != ParseStatus.SENDER_MISSING },
+                transactionId = f.transactionId.takeIf { parsed },
+                balanceMinor = f.balanceMinor.takeIf { parsed },
+                rawText = f.slice.ifBlank { text },
+                bankTimeMs = f.bankTimeMs.takeIf { parsed },
+            )
+        }
     }
 
     // ─── CBE (O94) ────────────────────────────────────────────────────────────
 
     /**
      * O120/D4: incoming SMS of [providerHint] in one text, for the "one SMS" check on `when`.
-     * Only banks that print no time need it (CBE, BOA); Telebirr prints its own time → 0.
+     * Only banks that print no time need it (CBE, BOA); Telebirr/Awash print their own time → 0.
      * Failure → Int.MAX_VALUE (fail closed).
      */
     fun incomingCount(providerHint: String, text: String): Int {
@@ -288,39 +266,57 @@ object NativePaymentParser {
      * without its receipt link is never a payment — owner D2, 2026-11-10); payer account and
      * balance are optional. No bank time: CBE prints none.
      */
-    private fun parseCbe(text: String): ParseResult {
+    private fun parseCbeAll(text: String): List<ParseResult> {
         val normalized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
-        val fields = CbeSms.read(
+        val entries = CbeSms.readAll(
             normalized,
             MAX_AMOUNT_ETB,
             received = getRegex("regex_cbe_received", CbeSms.RECEIVED),
             receipt = getRegex("regex_cbe_receipt", CbeSms.RECEIPT),
             balance = getRegex("regex_cbe_balance", CbeSms.BALANCE),
         )
-        val status = when {
-            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
-            fields?.payerName == null -> ParseStatus.SENDER_MISSING
-            fields?.receiptId == null -> ParseStatus.MISSING_REFERENCE
-            else -> ParseStatus.PARSED
+        if (entries.isEmpty()) {
+            Log.w(TAG, "⚠️ CBE not parsed status=AMOUNT_MISSING")
+            return listOf(
+                ParseResult(
+                    status = ParseStatus.AMOUNT_MISSING,
+                    providerId = "cbe",
+                    amountMinor = null,
+                    senderName = null,
+                    senderAccount = null,
+                    transactionId = null,
+                    balanceMinor = null,
+                    rawText = text,
+                )
+            )
         }
-        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ CBE not parsed status=${status.name}")
-        else Log.d(TAG, "PARSE_CBE_PARSED balancePresent=${fields?.balanceMinor != null} accountPresent=${fields?.payerAccount != null}")
 
-        val parsed = status == ParseStatus.PARSED
-        return ParseResult(
-            status = status,
-            providerId = "cbe",
-            amountMinor = fields?.amountMinor,
-            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
-            senderAccount = fields?.payerAccount.takeIf { status != ParseStatus.AMOUNT_MISSING },
-            transactionId = fields?.receiptId.takeIf { parsed },
-            balanceMinor = fields?.balanceMinor.takeIf { parsed },
-            rawText = text,
-        )
+        return entries.map { fields ->
+            val status = when {
+                fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+                fields.payerName == null -> ParseStatus.SENDER_MISSING
+                fields.receiptId == null -> ParseStatus.MISSING_REFERENCE
+                else -> ParseStatus.PARSED
+            }
+            if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ CBE not parsed status=${status.name}")
+            else Log.d(TAG, "PARSE_CBE_PARSED balancePresent=${fields.balanceMinor != null} accountPresent=${fields.payerAccount != null}")
+
+            val parsed = status == ParseStatus.PARSED
+            ParseResult(
+                status = status,
+                providerId = "cbe",
+                amountMinor = fields.amountMinor,
+                senderName = fields.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+                senderAccount = fields.payerAccount.takeIf { status != ParseStatus.AMOUNT_MISSING },
+                transactionId = fields.receiptId.takeIf { parsed },
+                balanceMinor = fields.balanceMinor.takeIf { parsed },
+                rawText = fields.slice.ifBlank { text },
+            )
+        }
     }
 
     // ─── BOA (O95, Premium bank) ──────────────────────────────────────────────
@@ -333,231 +329,174 @@ object NativePaymentParser {
      * optional. No bank time: BOA prints none (BankEventTime, same path as CBE). The
      * Feedback / "Link your Fayda" / help lines are never read.
      */
-    private fun parseBoa(text: String): ParseResult {
+    private fun parseBoaAll(text: String): List<ParseResult> {
         val normalized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
-        val fields = BoaSms.read(
+        val entries = BoaSms.readAll(
             normalized,
             MAX_AMOUNT_ETB,
             credited = getRegex("regex_boa_credited", BoaSms.CREDITED),
             receipt = getRegex("regex_boa_receipt", BoaSms.RECEIPT),
             balance = getRegex("regex_boa_balance", BoaSms.BALANCE),
         )
-        val status = when {
-            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
-            fields?.payerName == null -> ParseStatus.SENDER_MISSING
-            fields?.receiptId == null -> ParseStatus.MISSING_REFERENCE
-            else -> ParseStatus.PARSED
+        if (entries.isEmpty()) {
+            Log.w(TAG, "⚠️ BOA not parsed status=AMOUNT_MISSING")
+            return listOf(
+                ParseResult(
+                    status = ParseStatus.AMOUNT_MISSING,
+                    providerId = "boa",
+                    amountMinor = null,
+                    senderName = null,
+                    senderAccount = null,
+                    transactionId = null,
+                    balanceMinor = null,
+                    rawText = text,
+                )
+            )
         }
-        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ BOA not parsed status=${status.name}")
-        else Log.d(TAG, "PARSE_BOA_PARSED balancePresent=${fields?.balanceMinor != null}")
 
-        val parsed = status == ParseStatus.PARSED
-        return ParseResult(
-            status = status,
-            providerId = "boa",
-            amountMinor = fields?.amountMinor,
-            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
-            senderAccount = null,
-            transactionId = fields?.receiptId.takeIf { parsed },
-            balanceMinor = fields?.balanceMinor.takeIf { parsed },
-            rawText = text,
-        )
+        return entries.map { fields ->
+            val status = when {
+                fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+                fields.payerName == null -> ParseStatus.SENDER_MISSING
+                fields.receiptId == null -> ParseStatus.MISSING_REFERENCE
+                else -> ParseStatus.PARSED
+            }
+            if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ BOA not parsed status=${status.name}")
+            else Log.d(TAG, "PARSE_BOA_PARSED balancePresent=${fields.balanceMinor != null}")
+
+            val parsed = status == ParseStatus.PARSED
+            ParseResult(
+                status = status,
+                providerId = "boa",
+                amountMinor = fields.amountMinor,
+                senderName = fields.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+                senderAccount = null,
+                transactionId = fields.receiptId.takeIf { parsed },
+                balanceMinor = fields.balanceMinor.takeIf { parsed },
+                rawText = fields.slice.ifBlank { text },
+            )
+        }
     }
 
     // ─── Awash (O95, Premium bank) ────────────────────────────────────────────
 
     /**
-     * Telebirr's contract (owner 2026-11-20): the payer's own "You have sent" SMS is rejected
-     * first (never income); amount, payer name, Txn ID and the complete receipt link are
-     * mandatory; the bank's printed date/time is the payment time (checked against the arrival
-     * like Telebirr, BankEventTime). Owner 2026-11-20 ("like a masked account"): senderAccount =
-     * "****" + last 4 Txn ID digits (the employee's code, like Telebirr's masked phone); the
-     * reference = the receipt-link code (like CBE / BOA), never the full Txn ID. Balance optional.
+     * Telebirr's contract (owner 2026-11-20): pure payer "You have sent" SMS are rejected
+     * (never income); when outgoing + incoming appear in one notification text, every incoming
+     * credit is still parsed (O132, Rule 6). Amount, payer name, Txn ID and the complete receipt
+     * link are mandatory; the bank's printed date/time is the payment time (checked against the
+     * arrival like Telebirr, BankEventTime). Owner 2026-11-20 ("like a masked account"):
+     * senderAccount = "****" + last 4 Txn ID digits; reference = receipt-link code. Balance optional.
      */
-    private fun parseAwash(text: String): ParseResult {
+    private fun parseAwashAll(text: String): List<ParseResult> {
         val sanitized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
         val credited = getRegex("regex_awash_credited", AwashSms.CREDITED)
-        // Same as Telebirr: a cut preview line ("…" / "...") is dropped whenever the rest still
-        // holds a complete credit SMS, so a preview can never supply the amount or the name.
-        val normalized = preferUntruncated(sanitized, listOf(credited))
+        val outgoing = getRegex("regex_awash_outgoing", AwashSms.OUTGOING)
+        val balance = getRegex("regex_awash_balance", AwashSms.BALANCE)
+        val receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK)
 
-        if (AwashSms.isOutgoing(normalized, getRegex("regex_awash_outgoing", AwashSms.OUTGOING))) {
-            Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
-            return ParseResult(
-                status = ParseStatus.OUTGOING_REJECTED,
-                providerId = "awash",
-                amountMinor = null,
-                senderName = null,
-                senderAccount = null,
-                transactionId = null,
-                balanceMinor = null,
-                rawText = text,
-            )
-        }
+        // Same as Telebirr: drop ellipsis preview lines without a complete receipt link
+        // whenever a complete credit SMS survives, while keeping a complete SMS whose footer
+        // line ended in an ellipsis.
+        val normalized = preferUntruncated(
+            sanitized,
+            fullMatches = listOf(credited),
+            completeRefMatches = listOf(receiptLink),
+        )
 
-        val fields = AwashSms.read(
+        val entries = AwashSms.readAll(
             normalized,
             MAX_AMOUNT_ETB,
             credited = credited,
-            balance = getRegex("regex_awash_balance", AwashSms.BALANCE),
-            receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK),
+            balance = balance,
+            receiptLink = receiptLink,
+            outgoing = outgoing,
         )
-        val status = when {
-            fields?.amountMinor == null -> ParseStatus.AMOUNT_MISSING
-            fields?.payerName == null -> ParseStatus.SENDER_MISSING
-            AwashSms.maskedTxn(fields?.txnId) == null || fields?.receiptCode == null -> ParseStatus.MISSING_REFERENCE
-            else -> ParseStatus.PARSED
-        }
-        if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ Awash not parsed status=${status.name}")
-        else Log.d(TAG, "PARSE_AWASH_PARSED balancePresent=${fields?.balanceMinor != null} timePresent=${fields?.bankTimeMs != null}")
-
-        val parsed = status == ParseStatus.PARSED
-        return ParseResult(
-            status = status,
-            providerId = "awash",
-            amountMinor = fields?.amountMinor,
-            senderName = fields?.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
-            senderAccount = AwashSms.maskedTxn(fields?.txnId).takeIf { status != ParseStatus.AMOUNT_MISSING },
-            transactionId = fields?.receiptCode.takeIf { parsed },
-            balanceMinor = fields?.balanceMinor.takeIf { parsed },
-            rawText = text,
-            bankTimeMs = fields?.bankTimeMs.takeIf { parsed },
-        )
-    }
-
-    private fun extractTelebirrAmount(text: String): Long? {
-        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
-        val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
-        val regexAmReceived = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
-
-        // Rule 5: a truncated amount is wrong money ("1,250.00" cut to "1,2" = 12 ETB),
-        // so any match whose digits run into an ellipsis is skipped, not rounded.
-        firstUntruncatedAmount(regexReceived, text)?.let { return parseAmountToMinor(it) }
-        // Amharic keeps the amount in group 2, because the sender comes first.
-        firstUntruncatedAmount(regexAmReceived, text, group = 2)?.let { return parseAmharicAmountToMinor(it) }
-        firstUntruncatedAmount(regexReceivedAlt, text)?.let { return parseAmountToMinor(it) }
-
-        return null
-    }
-
-    private fun firstUntruncatedAmount(regex: Regex, text: String, group: Int = 1): String? {
-        for (match in regex.findAll(text)) {
-            val matched = match.groups[group] ?: continue
-            if (MoneyText.isCutAfter(text, matched.range.last + 1)) continue
-            return match.groupValues[group]
-        }
-        return null
-    }
-
-    private fun extractTelebirrSender(text: String): String? {
-        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
-
-        // Every occurrence is scored, not just the first: a truncated preview that
-        // survived [preferUntruncated] would otherwise win and store "A\u2026" as the name.
-        val primary = regexReceived.findAll(text)
-            .mapNotNull { cleanSenderCandidate(it.groupValues.getOrNull(2)) }
-            .maxByOrNull { it.length }
-        if (primary != null) return primary
-
-        // Reuse the same incoming sentence as amount extraction: group 1 is
-        // the payer, not the greeting/owner name or a standalone "from" phrase.
-        val amharic = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
-            .findAll(text)
-            .mapNotNull {
-                val raw = it.groupValues.getOrNull(1)?.trimEnd()
-                // Without a masked account, the permissive existing pattern can
-                // absorb an amount's sign into the name. Reject, never erase it.
-                if (raw == null || raw.endsWith('-') || raw.endsWith('+')) null
-                else cleanSenderCandidate(raw)
+        if (entries.isEmpty()) {
+            if (AwashSms.isOutgoing(normalized, outgoing)) {
+                Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
+                return listOf(
+                    ParseResult(
+                        status = ParseStatus.OUTGOING_REJECTED,
+                        providerId = "awash",
+                        amountMinor = null,
+                        senderName = null,
+                        senderAccount = null,
+                        transactionId = null,
+                        balanceMinor = null,
+                        rawText = text,
+                    )
+                )
             }
-            .maxByOrNull { it.length }
-        if (amharic != null) return amharic
+            Log.w(TAG, "⚠️ Awash not parsed status=AMOUNT_MISSING")
+            return listOf(
+                ParseResult(
+                    status = ParseStatus.AMOUNT_MISSING,
+                    providerId = "awash",
+                    amountMinor = null,
+                    senderName = null,
+                    senderAccount = null,
+                    transactionId = null,
+                    balanceMinor = null,
+                    rawText = text,
+                )
+            )
+        }
 
-        // Hardcoded generic fallback: "from <Name>" (allows masked names like "A****e")
-        return Regex("""(?i)from\s+([A-Za-z\u00C0-\u024F\u1200-\u137F\s*'\u2019-]+?)(?:\s*\(|\.|\n|$)""")
-            .findAll(text)
-            .mapNotNull { cleanSenderCandidate(it.groupValues.getOrNull(1)) }
-            .maxByOrNull { it.length }
+        return entries.map { fields ->
+            val status = when {
+                fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
+                fields.payerName == null -> ParseStatus.SENDER_MISSING
+                AwashSms.maskedTxn(fields.txnId) == null || fields.receiptCode == null -> ParseStatus.MISSING_REFERENCE
+                else -> ParseStatus.PARSED
+            }
+            if (status != ParseStatus.PARSED) Log.w(TAG, "⚠️ Awash not parsed status=${status.name}")
+            else Log.d(TAG, "PARSE_AWASH_PARSED balancePresent=${fields.balanceMinor != null} timePresent=${fields.bankTimeMs != null}")
+
+            val parsed = status == ParseStatus.PARSED
+            ParseResult(
+                status = status,
+                providerId = "awash",
+                amountMinor = fields.amountMinor,
+                senderName = fields.payerName.takeIf { status != ParseStatus.AMOUNT_MISSING },
+                senderAccount = AwashSms.maskedTxn(fields.txnId).takeIf { status != ParseStatus.AMOUNT_MISSING },
+                transactionId = fields.receiptCode.takeIf { parsed },
+                balanceMinor = fields.balanceMinor.takeIf { parsed },
+                rawText = fields.slice.ifBlank { text },
+                bankTimeMs = fields.bankTimeMs.takeIf { parsed },
+            )
+        }
     }
 
     /**
-     * Rejects truncation leftovers and lazy-regex mismatches. A real sender name has
-     * at least two letters; "A", "A\u2026" and "A." do not qualify.
+     * Drops notification preview lines (those carrying an ellipsis and lacking a complete
+     * reference) and keeps the result only if a complete incoming match survives. Fail-safe:
+     * when nothing survives, the untouched text is returned and normal checks apply.
      */
-    private fun cleanSenderCandidate(raw: String?): String? {
-        val cleaned = raw?.trim()?.trimEnd('\u2026', '.', ',', '-', '\u00B7')?.trim() ?: return null
-        if (cleaned.length < 2) return null
-        if (cleaned.count { it.isLetter() } < 2) return null
-        return cleaned
-    }
-
-    /**
-     * Extracts the masked account/phone number from Telebirr incoming SMS.
-     * Example: "from Ayilala Dejen(2519****8943)" → "2519****8943"
-     *
-     * Returns only the already-masked value present in the SMS immediately after
-     * the sender name. Never reconstructs or guesses hidden digits. If absent or
-     * malformed, returns null without failing the payment parse (account is optional).
-     */
-    private fun extractTelebirrAccount(text: String, senderName: String): String? {
-        // Pattern: escaped sender name followed by optional whitespace and parentheses
-        // containing digits, asterisks, and optional spaces/dashes
-        val escapedName = Regex.escape(senderName.trim())
-        val accountPattern = Regex("""$escapedName\s*\(([\d*\s-]+)\)""")
-        val match = accountPattern.find(text) ?: return null
-        val raw = match.groupValues.getOrNull(1)?.trim() ?: return null
-        
-        // Validate: must contain at least one digit and at least one asterisk (masked)
-        if (!raw.contains('*')) return null
-        if (!raw.any { it.isDigit() }) return null
-        
-        // Clean: remove spaces and dashes, keep only digits and asterisks
-        val cleaned = raw.replace(" ", "").replace("-", "")
-        
-        // Sanity check: reasonable length (Ethiopian phone: 10-13 chars with mask)
-        if (cleaned.length < 8 || cleaned.length > 20) return null
-        
-        return cleaned
-    }
-
-    /**
-     * Drops notification preview lines (those carrying an ellipsis) and keeps the
-     * result only if a complete English/Amharic incoming match survives. Fail-safe:
-     * when nothing survives, the untouched text is returned and the normal
-     * AMOUNT_MISSING / SENDER_MISSING checks apply.
-     */
-    private fun preferUntruncated(text: String, fullMatches: List<Regex>? = null): String {
+    private fun preferUntruncated(
+        text: String,
+        fullMatches: List<Regex>,
+        completeRefMatches: List<Regex>,
+    ): String {
         if (!text.contains('\u2026') && !text.contains("...")) return text
 
         val kept = text.split("\n")
             .filterNot { line ->
                 val t = line.trimEnd()
-                t.contains('\u2026') || t.endsWith("...")
+                val looksTruncated = t.contains('\u2026') || t.endsWith("...")
+                looksTruncated && completeRefMatches.none { it.containsMatchIn(t) }
             }
             .joinToString("\n")
             .trim()
         if (kept.isBlank()) return text
 
-        // O95: Awash passes its own complete-SMS pattern; Telebirr keeps its three (unchanged).
-        if (fullMatches != null) return if (fullMatches.any { it.containsMatchIn(kept) }) kept else text
-
-        val hasFullMatch =
-            getRegex("regex_telebirr_received", FALLBACK_RECEIVED).containsMatchIn(kept) ||
-                getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT).containsMatchIn(kept) ||
-                getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED).containsMatchIn(kept)
-
-        return if (hasFullMatch) kept else text
+        return if (fullMatches.any { it.containsMatchIn(kept) }) kept else text
     }
-
-    // O121: both languages use the one exact conversion shared by every bank (MoneyText).
-    private fun parseAmharicAmountToMinor(raw: String): Long? = MoneyText.toMinor(raw, MAX_AMOUNT_ETB)
-
-    private fun parseAmountToMinor(raw: String): Long? = MoneyText.toMinor(raw, MAX_AMOUNT_ETB)
 }

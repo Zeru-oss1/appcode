@@ -50,12 +50,50 @@ object BoaSms {
     const val BALANCE =
         """(?i)Available\s+Balance\s*:?\s*ETB\s*([\d,]+(?:\.\d{1,2})?)"""
 
+    // Grounded in both real BOA samples ("Dear <owner>,"): bounds each credit before a
+    // following SMS greeting without guessing an unsampled BOA debit phrase (Rule 2).
+    private val NEXT_GREETING = Regex("""(?im)(?:^|\n)\s*Dear\s+""")
+
     class Fields(
         val amountMinor: Long?,
         val payerName: String?,
         val receiptId: String?,
         val balanceMinor: Long?,
+        val slice: String = "",
     )
+
+    /**
+     * O132: returns every BOA credit in [text], each bounded to its own window before the
+     * next credit or next SMS greeting so a credit whose own receipt is missing never takes
+     * a later payment's receipt or balance.
+     */
+    fun readAll(
+        text: String,
+        maxWholeEtb: Long,
+        credited: Regex = Regex(CREDITED),
+        receipt: Regex = Regex(RECEIPT),
+        balance: Regex = Regex(BALANCE),
+    ): List<Fields> {
+        val matches = credited.findAll(text).toList()
+        if (matches.isEmpty()) return emptyList()
+        val greetingStarts = NEXT_GREETING.findAll(text).map { it.range.first }.toList()
+        return matches.mapIndexed { index, match ->
+            val from = match.range.last + 1
+            val nextCredit = matches.getOrNull(index + 1)?.range?.first ?: text.length
+            val nextGreeting = greetingStarts.firstOrNull { it >= from } ?: text.length
+            val until = minOf(nextCredit, nextGreeting).coerceAtLeast(from)
+            val own = text.substring(from, until)
+            val slice = text.substring(match.range.first, until).trim()
+            Fields(
+                amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
+                payerName = cleanName(match.groupValues.getOrNull(2)),
+                receiptId = receiptId(own, receipt),
+                // Optional; a balance above the cap is simply not kept.
+                balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
+                slice = slice,
+            )
+        }
+    }
 
     /** Null when the text has no BOA "credited" sentence (never income). */
     fun read(
@@ -64,23 +102,7 @@ object BoaSms {
         credited: Regex = Regex(CREDITED),
         receipt: Regex = Regex(RECEIPT),
         balance: Regex = Regex(BALANCE),
-    ): Fields? {
-        val match = credited.find(text) ?: return null
-        // One text can join several SMS. The receipt (and balance) must belong to THIS
-        // credit: they are looked for only between this credit sentence and the next one,
-        // so a credit whose own receipt is missing never takes the next payment's number
-        // (review 2026-11-20).
-        val from = match.range.last + 1
-        val until = credited.find(text, from)?.range?.first ?: text.length
-        val own = text.substring(from, until)
-        return Fields(
-            amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
-            payerName = cleanName(match.groupValues.getOrNull(2)),
-            receiptId = receiptId(own, receipt),
-            // Optional; a balance above the cap is simply not kept.
-            balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
-        )
-    }
+    ): Fields? = readAll(text, maxWholeEtb, credited, receipt, balance).firstOrNull()
 
     /** The complete receipt number in [text], or null (missing, cut or wrapped link). */
     fun receiptId(text: String, receipt: Regex = Regex(RECEIPT)): String? =

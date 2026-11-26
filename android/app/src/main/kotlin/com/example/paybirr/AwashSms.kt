@@ -55,6 +55,9 @@ object AwashSms {
     const val RECEIPT_LINK =
         """(?i)Receipt\s+Link\s*:\s*(https://awashpay\.awashbank\.com:8225/[A-Za-z0-9-]{6,60})(?=\.(?:\s|$))"""
 
+    // Grounded in all 4 real Awash samples ("Dear Customer,").
+    private val NEXT_GREETING = Regex("""(?im)(?:^|\n)\s*Dear\s+""")
+
     class Fields(
         val amountMinor: Long?,
         val payerName: String?,
@@ -65,10 +68,52 @@ object AwashSms {
         val receiptLink: String?,
         /** Letters/digits of the receipt link's code ("-2KK4XAE17L-6KYL1M" → "2KK4XAE17L6KYL1M"). */
         val receiptCode: String?,
+        val slice: String = "",
     )
 
     /** True for the payer's own "You have sent" SMS (never income). */
     fun isOutgoing(text: String, outgoing: Regex = Regex(OUTGOING)): Boolean = outgoing.containsMatchIn(text)
+
+    /**
+     * O132: returns every Awash credit in [text], each bounded to its own window before the
+     * next credit, next outgoing sentence, or next SMS greeting so balance and receipt link
+     * always belong strictly to THIS payment.
+     */
+    fun readAll(
+        text: String,
+        maxWholeEtb: Long,
+        credited: Regex = Regex(CREDITED),
+        balance: Regex = Regex(BALANCE),
+        receiptLink: Regex = Regex(RECEIPT_LINK),
+        outgoing: Regex = Regex(OUTGOING),
+    ): List<Fields> {
+        val matches = credited.findAll(text).toList()
+        if (matches.isEmpty()) return emptyList()
+        val outgoingStarts = outgoing.findAll(text).map { it.range.first }.toList()
+        val greetingStarts = NEXT_GREETING.findAll(text).map { it.range.first }.toList()
+        return matches.mapIndexed { index, match ->
+            val g = match.groupValues
+            val from = match.range.last + 1
+            val nextCredit = matches.getOrNull(index + 1)?.range?.first ?: text.length
+            val nextOutgoing = outgoingStarts.firstOrNull { it >= from } ?: text.length
+            val nextGreeting = greetingStarts.firstOrNull { it >= from } ?: text.length
+            val until = minOf(nextCredit, nextOutgoing, nextGreeting).coerceAtLeast(from)
+            val own = text.substring(from, until)
+            val slice = text.substring(match.range.first, until).trim()
+            val link = receiptLink.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
+            Fields(
+                amountMinor = MoneyText.toMinor(g.getOrNull(1), maxWholeEtb),
+                payerName = cleanName(g.getOrNull(2)),
+                txnId = g.getOrNull(9)?.takeIf { it.isNotEmpty() },
+                bankTimeMs = bankTime(g),
+                // Optional; a balance above the cap is simply not kept.
+                balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
+                receiptLink = link,
+                receiptCode = link?.let { receiptCode(it) },
+                slice = slice,
+            )
+        }
+    }
 
     /** Null when the text has no Awash "credited" sentence (never income). */
     fun read(
@@ -77,26 +122,7 @@ object AwashSms {
         credited: Regex = Regex(CREDITED),
         balance: Regex = Regex(BALANCE),
         receiptLink: Regex = Regex(RECEIPT_LINK),
-    ): Fields? {
-        val match = credited.find(text) ?: return null
-        val g = match.groupValues
-        // One text can join several SMS: balance and receipt link are looked for only between
-        // this credit sentence and the next one, so they always belong to THIS payment.
-        val from = match.range.last + 1
-        val until = credited.find(text, from)?.range?.first ?: text.length
-        val own = text.substring(from, until)
-        val link = receiptLink.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }
-        return Fields(
-            amountMinor = MoneyText.toMinor(g.getOrNull(1), maxWholeEtb),
-            payerName = cleanName(g.getOrNull(2)),
-            txnId = g.getOrNull(9)?.takeIf { it.isNotEmpty() },
-            bankTimeMs = bankTime(g),
-            // Optional; a balance above the cap is simply not kept.
-            balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
-            receiptLink = link,
-            receiptCode = link?.let { receiptCode(it) },
-        )
-    }
+    ): Fields? = readAll(text, maxWholeEtb, credited, balance, receiptLink).firstOrNull()
 
     /** The masked account kept for an Awash payment: "****" + last 4 Txn ID digits, or null. */
     fun maskedTxn(txnId: String?): String? {

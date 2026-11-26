@@ -140,6 +140,16 @@ object BankEventTime {
     /** True when this bank prints its own date/time in the SMS (Telebirr). */
     fun bankPrintsTime(bank: String): Boolean = bank in BANKS_WITH_TIME
 
+    /**
+     * Owner decision 2026-11-26 (O132 / G1): for a bank that prints its own date/time in the SMS
+     * (Telebirr, Awash), a payment whose printed time is earlier than when this shop was bound to
+     * this phone ([scopeEstablishedAtMs]) is dropped outright (never stored, not even for review),
+     * closing the BigText-only multi-SMS replay gap where a pre-binding SMS is bundled with a
+     * fresh one under a post-binding postTime.
+     */
+    fun isBankTimeBeforeScope(bankTimeMs: Long?, scopeEstablishedAtMs: Long): Boolean =
+        bankTimeMs != null && scopeEstablishedAtMs > 0L && bankTimeMs < scopeEstablishedAtMs
+
     /** Why a no-time bank's arrival was or was not trusted (logs and tests only). */
     enum class ArrivalTrust { MESSAGE_TIME, NOTIFICATION_WHEN, NO_EVIDENCE, CLOCK_NOT_AUTO, BEFORE_SCOPE, AFTER_POST }
 

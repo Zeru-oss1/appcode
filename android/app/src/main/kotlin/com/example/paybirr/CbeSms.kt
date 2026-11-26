@@ -30,13 +30,53 @@ object CbeSms {
     const val BALANCE =
         """(?i)current\s+balance\s+is\s+ETB\s*([\d,]+(?:\.\d{1,2})?)"""
 
+    // Grounded in all 3 real CBE samples ("Dear <owner> You have received…"): stops a
+    // credit whose own receipt is missing before any following SMS greeting without guessing
+    // an unsampled CBE debit phrase (Rule 2).
+    private val NEXT_GREETING = Regex("""(?im)(?:^|\n)\s*Dear\s+""")
+
     class Fields(
         val amountMinor: Long?,
         val payerAccount: String?,
         val payerName: String?,
         val receiptId: String?,
         val balanceMinor: Long?,
+        val slice: String = "",
     )
+
+    /**
+     * O132: returns every CBE incoming credit in [text], each bounded strictly to its own
+     * window before the next credit or next SMS greeting so one payment can never steal the
+     * next payment's receipt link or balance (Rule 6 / Rule 7).
+     */
+    fun readAll(
+        text: String,
+        maxWholeEtb: Long,
+        received: Regex = Regex(RECEIVED),
+        receipt: Regex = Regex(RECEIPT),
+        balance: Regex = Regex(BALANCE),
+    ): List<Fields> {
+        val matches = received.findAll(text).toList()
+        if (matches.isEmpty()) return emptyList()
+        val greetingStarts = NEXT_GREETING.findAll(text).map { it.range.first }.toList()
+        return matches.mapIndexed { index, match ->
+            val from = match.range.last + 1
+            val nextCredit = matches.getOrNull(index + 1)?.range?.first ?: text.length
+            val nextGreeting = greetingStarts.firstOrNull { it >= from } ?: text.length
+            val until = minOf(nextCredit, nextGreeting).coerceAtLeast(from)
+            val own = text.substring(from, until)
+            val slice = text.substring(match.range.first, until).trim()
+            Fields(
+                amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
+                payerAccount = match.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
+                payerName = cleanName(match.groupValues.getOrNull(3)),
+                receiptId = receipt.find(own)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() },
+                // Optional; a balance above the cap is simply not kept.
+                balanceMinor = MoneyText.toMinor(balance.find(own)?.groupValues?.getOrNull(1), maxWholeEtb),
+                slice = slice,
+            )
+        }
+    }
 
     /** Null when the text has no CBE incoming sentence (never income). */
     fun read(
@@ -45,17 +85,7 @@ object CbeSms {
         received: Regex = Regex(RECEIVED),
         receipt: Regex = Regex(RECEIPT),
         balance: Regex = Regex(BALANCE),
-    ): Fields? {
-        val match = received.find(text) ?: return null
-        return Fields(
-            amountMinor = MoneyText.toMinor(match.groupValues.getOrNull(1), maxWholeEtb),
-            payerAccount = match.groupValues.getOrNull(2)?.trim()?.takeIf { it.isNotEmpty() },
-            payerName = cleanName(match.groupValues.getOrNull(3)),
-            receiptId = receipt.find(text)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() },
-            // Optional; a balance above the cap is simply not kept.
-            balanceMinor = MoneyText.toMinor(balance.find(text)?.groupValues?.getOrNull(1), maxWholeEtb),
-        )
-    }
+    ): Fields? = readAll(text, maxWholeEtb, received, receipt, balance).firstOrNull()
 
     /** How many CBE incoming SMS one text holds (a BigText notification can join several). */
     fun incomingCount(text: String, received: Regex = Regex(RECEIVED)): Int = received.findAll(text).count()
