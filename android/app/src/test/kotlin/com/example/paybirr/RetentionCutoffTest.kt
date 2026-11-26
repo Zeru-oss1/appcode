@@ -136,4 +136,177 @@ class RetentionCutoffTest {
         assertFalse(RetentionPolicy.expiredAtCapture(null, cutoff + hour, cutoff))
         assertFalse(RetentionPolicy.expiredAtCapture(null, 0L, cutoff))
     }
+
+    @Test fun o143EffectiveDaysStepsDownAtZeroHourGraceOnServerClock() {
+        val expiry = at(addis, 2026, Calendar.NOVEMBER, 25, 12, 0)
+        // Before expiry: keeps Premium days.
+        assertEquals(
+            14,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry - 1L,
+            ),
+        )
+        // Stale pre-expiry snapshot (phone renewed on server while offline / slow 2G):
+        // fails closed (null) so days 8-14 are NEVER deleted before a post-expiry snapshot arrives.
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry + hour,
+                confirmedAtMs = expiry - day,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+                confirmedAtMs = null,
+            ),
+        )
+        // Exact expiry instant (0-hour grace) WITH post-expiry server confirmation: steps down to Free.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+                confirmedAtMs = expiry,
+            ),
+        )
+        // After expiry WITH post-expiry server confirmation: stays at Free days.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry + hour,
+                confirmedAtMs = expiry + hour,
+            ),
+        )
+        // Explicit no-expiry Premium never steps down.
+        assertEquals(
+            14,
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = null,
+                serverNowMs = expiry + 365L * day,
+            ),
+        )
+        // Explicit Free plan always returns Free days.
+        assertEquals(
+            7,
+            RetentionPolicy.effectiveDays(
+                days = 7,
+                freeDays = 7,
+                isPremium = false,
+                premiumExpiresAtMs = null,
+                serverNowMs = expiry,
+            ),
+        )
+        // Invalid or missing server clock / freeDays after expiry fails closed (null).
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = null,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = expiry,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                serverNowMs = 0L,
+            ),
+        )
+        assertNull(
+            RetentionPolicy.effectiveDays(
+                days = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = 0L,
+                serverNowMs = expiry,
+            ),
+        )
+    }
+
+    @Test fun o143StepDownPendingTriggersOnlyWhenShrinkNotYetApplied() {
+        val expiry = at(addis, 2026, Calendar.NOVEMBER, 25, 12, 0)
+        // Still before expiry -> not pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry - 1L,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+            ),
+        )
+        // Past expiry but stored snapshot is stale (confirmed before expiry) -> NOT pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry + hour,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+                confirmedAtMs = expiry - day,
+            ),
+        )
+        // Past expiry with post-expiry confirmation while last applied run was still 14 -> pending.
+        assertTrue(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 14,
+                confirmedAtMs = expiry,
+            ),
+        )
+        // Already pruned at 7 -> no longer pending.
+        assertFalse(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry + hour,
+                storedDays = 14,
+                freeDays = 7,
+                isPremium = true,
+                premiumExpiresAtMs = expiry,
+                lastAppliedDays = 7,
+                confirmedAtMs = expiry + hour,
+            ),
+        )
+        // Explicit downgrade to Free while last applied was 14 -> pending.
+        assertTrue(
+            RetentionPolicy.isStepDownPending(
+                nowMs = expiry,
+                storedDays = 7,
+                freeDays = 7,
+                isPremium = false,
+                premiumExpiresAtMs = null,
+                lastAppliedDays = 14,
+            ),
+        )
+    }
 }

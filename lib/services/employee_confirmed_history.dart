@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../employee_screens/employee_main_screen/completed_transaction.dart';
 import '../models/entitlements.dart';
+import 'entitlements_service.dart';
 import 'local_history_range.dart';
 
 /// One employee shop binding ([verified] = server-accepted invitation;
@@ -67,8 +68,9 @@ class _AndroidHistoryDisk implements EmployeeHistoryDisk {
 int employeeHistoryCap(Entitlements plan) =>
     plan.retentionDays * plan.dailyPaymentLimit;
 
-/// A single, bounded device-local History for server-confirmed payments only.
-/// No optimistic, demo or expired requests, and no new Firestore collection.
+/// A single, bounded device-local History for server-confirmed payments and
+/// local-only display records of unverified expired requests. No optimistic
+/// or demo rows, and no new Firestore collection.
 class EmployeeConfirmedHistory {
   EmployeeConfirmedHistory._(this._disk);
 
@@ -83,6 +85,7 @@ class EmployeeConfirmedHistory {
   EmployeeHistoryScope? _scope;
   bool Function()? _authorized;
   Entitlements? Function()? _retentionPlan;
+  ConfirmedRetentionPlan? Function()? _confirmedRetentionPlan;
   Map<String, EmployeeHistoryEntry> _entries = {};
   // Failed writes are kept apart from the last durable view, and retried
   // locally. Retention is recomputed at retry time, not from a stale plan.
@@ -144,6 +147,7 @@ class EmployeeConfirmedHistory {
     _scope = scope;
     _authorized = authorized;
     _retentionPlan = () => null;
+    _confirmedRetentionPlan = () => null;
     revision.value++;
     unawaited(refresh());
   }
@@ -152,6 +156,7 @@ class EmployeeConfirmedHistory {
     EmployeeHistoryScope scope, {
     required bool Function() authorized,
     required Entitlements? Function() retentionPlan,
+    ConfirmedRetentionPlan? Function()? confirmedRetentionPlan,
   }) {
     final current = _scope;
     // Seamless upgrade from an already-loaded offline view of the exact same
@@ -168,6 +173,7 @@ class EmployeeConfirmedHistory {
       _scope = scope;
       _authorized = authorized;
       _retentionPlan = retentionPlan;
+      _confirmedRetentionPlan = confirmedRetentionPlan;
       revision.value++;
       unawaited(refresh());
       return;
@@ -176,6 +182,7 @@ class EmployeeConfirmedHistory {
     _scope = scope;
     _authorized = authorized;
     _retentionPlan = retentionPlan;
+    _confirmedRetentionPlan = confirmedRetentionPlan;
     revision.value++;
     unawaited(refresh());
   }
@@ -187,6 +194,7 @@ class EmployeeConfirmedHistory {
     _scope = null;
     _authorized = null;
     _retentionPlan = null;
+    _confirmedRetentionPlan = null;
     _entries = {};
     _unwritten = {};
     _loaded = false;
@@ -246,7 +254,8 @@ class EmployeeConfirmedHistory {
     if (!scope.verified || payment.status != 'success' || !_validId(payment.id) ||
         payment.cashierId != scope.uid || payment.amountMinor <= 0 ||
         _date(payment.time.millisecondsSinceEpoch) == null || !await _load(scope)) return false;
-    final old = _unwritten[payment.id] ?? _entries[payment.id];
+    final existing = _unwritten[payment.id] ?? _entries[payment.id];
+    final old = existing != null && existing.payment.status == 'success' ? existing : null;
     final nextPayment = old == null ? payment : _enrich(
       old.payment,
       name: old.payment.senderName.isEmpty ? payment.senderName : null,
@@ -264,6 +273,26 @@ class EmployeeConfirmedHistory {
     return _flush(scope);
   });
 
+  /// Records an unverified expired request locally for display only (100%
+  /// device-local, shop-isolated, auto-deleted by retention). Never overwrites
+  /// an existing confirmed or expired entry.
+  Future<bool> recordExpired(
+    EmployeeHistoryScope scope,
+    CompletedTransaction expired,
+  ) => _serialize(false, () async {
+    if (!scope.verified || expired.status != 'expired' || !_validId(expired.id) ||
+        expired.cashierId != scope.uid || expired.amountMinor <= 0 ||
+        _date(expired.time.millisecondsSinceEpoch) == null || !await _load(scope)) return false;
+    final old = _unwritten[expired.id] ?? _entries[expired.id];
+    if (old != null) {
+      if (_unwritten.containsKey(expired.id)) return _flush(scope);
+      return isCurrent(scope);
+    }
+    final entry = (payment: expired, pendingOfferId: null);
+    _stage(_decode(_encode(entry), scope));
+    return _flush(scope);
+  });
+
   Future<bool> enrichReceipt(
     EmployeeHistoryScope scope,
     String requestId,
@@ -274,7 +303,7 @@ class EmployeeConfirmedHistory {
   }) => _serialize(false, () async {
     if (!scope.verified || !await _load(scope)) return false;
     final old = _unwritten[requestId] ?? _entries[requestId];
-    if (old == null || old.pendingOfferId != offerId) return false;
+    if (old == null || old.payment.status != 'success' || old.pendingOfferId != offerId) return false;
     final next = _enrich(old.payment, name: name, reference: reference, account: maskedAccount);
     final nextOffer = _text(reference, 41).isEmpty ? offerId : null;
     if (identical(next, old.payment) && nextOffer == old.pendingOfferId) return true;
@@ -332,7 +361,7 @@ class EmployeeConfirmedHistory {
       final raw = await _disk.read(scope);
       if (!isCurrent(scope)) return false;
       final decoded = raw == null ? const [] : jsonDecode(raw);
-      if (decoded is! List || decoded.length > employeeHistoryCap(Entitlements.premium())) {
+      if (decoded is! List || decoded.length > employeeHistoryCap(Entitlements.premium()) * 2) {
         throw const FormatException('Invalid history length');
       }
       // Publish all or none. A corrupt file is not an empty or partial history.
@@ -391,20 +420,41 @@ class EmployeeConfirmedHistory {
   Map<String, EmployeeHistoryEntry> _bounded(
     Map<String, EmployeeHistoryEntry> entries, {bool usePlan = true}
   ) {
-    final plan = usePlan ? _retentionPlan?.call() : null;
-    final time = _serverTime?.add(_sinceClock.elapsed).toLocal();
+    final serverNow = _serverTime?.add(_sinceClock.elapsed);
+    final confirmedPlan = usePlan ? _confirmedRetentionPlan?.call() : null;
+    final Entitlements? plan;
+    if (!usePlan) {
+      plan = null;
+    } else if (confirmedPlan != null) {
+      // O143: evaluate expiry strictly against the server-verified clock.
+      // Offline / missing server clock -> keep unknown (never prune on device clock).
+      plan = serverNow == null
+          ? null
+          : confirmedPlan.effectiveEntitlementsAt(serverNow.toUtc());
+    } else {
+      plan = _retentionPlan?.call();
+    }
+    final time = serverNow?.toLocal();
     final cutoff = plan == null || time == null
         ? null
         : LocalHistoryRange.retained(time, plan.retentionDays).start;
     // Unknown never shrinks the history to Free; the longest plan is only
     // an absolute space bound for newly arriving rows.
     final limit = employeeHistoryCap(plan ?? Entitlements.premium());
-    final sorted = entries.values.where((e) => cutoff == null || !e.payment.time.isBefore(cutoff)).toList()
-      ..sort((a, b) {
-        final order = b.payment.time.compareTo(a.payment.time);
-        return order == 0 ? b.payment.id.compareTo(a.payment.id) : order;
-      });
-    return {for (final entry in sorted.take(limit)) entry.payment.id: entry};
+    int newestFirst(EmployeeHistoryEntry a, EmployeeHistoryEntry b) {
+      final order = b.payment.time.compareTo(a.payment.time);
+      return order == 0 ? b.payment.id.compareTo(a.payment.id) : order;
+    }
+    final retained = entries.values
+        .where((e) => cutoff == null || !e.payment.time.isBefore(cutoff))
+        .toList();
+    final confirmed = retained.where((e) => e.payment.status == 'success').toList()
+      ..sort(newestFirst);
+    final expired = retained.where((e) => e.payment.status == 'expired').toList()
+      ..sort(newestFirst);
+    final kept = [...confirmed.take(limit), ...expired.take(limit)]
+      ..sort(newestFirst);
+    return {for (final entry in kept) entry.payment.id: entry};
   }
 
   static bool _validId(Object? value) => value is String && value.isNotEmpty && value.length <= 128;
@@ -448,6 +498,7 @@ class EmployeeConfirmedHistory {
       'name': _text(t.senderName, 60),
       'reference': _text(t.refNumber, 41),
       'cashier': _text(t.cashierName, 120),
+      if (t.status == 'expired') 'status': 'expired',
       if (t.paidAt != null) 'paidMs': t.paidAt!.millisecondsSinceEpoch,
       if (account != null) 'account': account,
       if (entry.pendingOfferId != null) 'offer': entry.pendingOfferId!,
@@ -460,8 +511,27 @@ class EmployeeConfirmedHistory {
     final minor = item['amountMinor'];
     final time = _date(item['confirmedMs']);
     final offer = item['offer'];
-    if (!_validId(id) || minor is! int || minor <= 0 || time == null) {
+    final rawStatus = item['status'];
+    if (!_validId(id) ||
+        minor is! int ||
+        minor <= 0 ||
+        time == null ||
+        (rawStatus != null && rawStatus != 'success' && rawStatus != 'expired')) {
       throw const FormatException('Invalid history row');
+    }
+    if (rawStatus == 'expired') {
+      return (
+        payment: CompletedTransaction.expired(
+          id: id as String,
+          senderName: _text(item['name'], 60),
+          bankTag: _text(item['bank'], 32),
+          amountMinor: minor,
+          time: time,
+          cashierId: scope.uid,
+          cashierName: _text(item['cashier'], 120),
+        ),
+        pendingOfferId: null,
+      );
     }
     return (
       payment: CompletedTransaction.confirmed(

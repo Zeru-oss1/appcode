@@ -6,6 +6,9 @@ class PremiumStatusCard extends StatelessWidget {
   final bool isPremium;
   // Null represents an explicit no-expiry plan, never an authorization flag.
   final int? daysLeft;
+  // True during the final 24 hours before expiry so the card shows "Ends today"
+  // instead of "0 days remaining".
+  final bool endsToday;
   final VoidCallback? onTap;
 
   const PremiumStatusCard({
@@ -13,8 +16,28 @@ class PremiumStatusCard extends StatelessWidget {
     required this.isAmharic,
     required this.isPremium,
     required this.daysLeft,
+    this.endsToday = false,
     this.onTap,
   });
+
+  /// Display-only remaining-time label for the More page status card.
+  /// Shows remaining days only, and "ዛሬ ያበቃል" / "Ends today" on the final day.
+  static String formatRemainingLabel({
+    required bool isAmharic,
+    required int? daysLeft,
+    bool endsToday = false,
+  }) {
+    if (daysLeft == null) {
+      return isAmharic ? 'የማብቂያ ቀን የለውም' : 'No expiry date';
+    }
+    if (endsToday || daysLeft <= 0) {
+      return isAmharic ? 'ዛሬ ያበቃል' : 'Ends today';
+    }
+    if (daysLeft == 1) {
+      return isAmharic ? 'ቀሪ 1 ቀን' : '1 day remaining';
+    }
+    return isAmharic ? 'ቀሪ $daysLeft ቀናት' : '$daysLeft days remaining';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,11 +67,11 @@ class PremiumStatusCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    daysLeft == null
-                        ? (isAmharic ? 'የማብቂያ ቀን የለውም' : 'No expiry date')
-                        : (isAmharic
-                              ? 'ቀሪ $daysLeft ቀናት'
-                              : '$daysLeft days remaining'),
+                    formatRemainingLabel(
+                      isAmharic: isAmharic,
+                      daysLeft: daysLeft,
+                      endsToday: endsToday,
+                    ),
                     style: TextStyle(
                       color: AppColors.white.withValues(alpha: 0.85),
                       fontSize: 12,

@@ -226,15 +226,17 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     );
   }
 
-  void _showInviteSnack(String message, {Color color = AppColors.error}) {
+  void _showInviteSnack(String message, {Color color = AppColors.black}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: color,
-        content: Text(message),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: color,
+          content: Text(message, style: const TextStyle(color: AppColors.white)),
+        ),
+      );
   }
 
   /// O63: this page used to add the employee to the on-screen list only —

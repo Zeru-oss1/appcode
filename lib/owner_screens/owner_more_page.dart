@@ -54,6 +54,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   bool _isPremiumUser = false;
   bool _planChecking = true;
   int? _premiumDaysLeft;
+  bool _premiumEndsToday = false;
   Timer? _countdownTimer;
   bool _premiumForeground = true;
 
@@ -128,14 +129,20 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   void _applyPremium(Entitlements value, {bool rebuild = true}) {
     if (!mounted) return;
     final premium = value.isPremium;
-    final days = _calcDaysLeft(value);
+    final now = DateTime.now();
+    final days = _calcDaysLeft(value, now: now);
+    final endsToday = _calcEndsToday(value, now: now);
     final checking = !_hasCurrentPremiumSession || AppSession.ownerPlanChecking;
-    final changed = premium != _isPremiumUser || days != _premiumDaysLeft ||
+    final changed =
+        premium != _isPremiumUser ||
+        days != _premiumDaysLeft ||
+        endsToday != _premiumEndsToday ||
         checking != _planChecking;
     void update() {
       _planChecking = checking;
       _isPremiumUser = premium;
       _premiumDaysLeft = days;
+      _premiumEndsToday = endsToday;
     }
     if (rebuild && changed) {
       setState(update);
@@ -146,12 +153,19 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   }
 
   /// Display only. This count never grants or revokes an entitlement.
-  int? _calcDaysLeft(Entitlements value) {
+  int? _calcDaysLeft(Entitlements value, {DateTime? now}) {
     final expiry = value.premiumExpiresAt;
     if (!value.isPremium || expiry == null) return null;
-    final remaining = expiry.difference(DateTime.now());
+    final remaining = expiry.difference(now ?? DateTime.now());
     if (remaining <= Duration.zero) return 0;
     return (remaining.inMicroseconds / Duration.microsecondsPerDay).ceil();
+  }
+
+  bool _calcEndsToday(Entitlements value, {DateTime? now}) {
+    final expiry = value.premiumExpiresAt;
+    if (!value.isPremium || expiry == null) return false;
+    final remaining = expiry.difference(now ?? DateTime.now());
+    return remaining > Duration.zero && remaining <= const Duration(days: 1);
   }
 
   void _scheduleCountdown(Entitlements value) {
@@ -198,12 +212,15 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   }
 
   void _showComingSoon(String amharicText, String englishText) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(widget.isAmharic ? amharicText : englishText),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(widget.isAmharic ? amharicText : englishText),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   @override
@@ -242,6 +259,7 @@ class _OwnerMorePageState extends State<OwnerMorePage>
                   isAmharic: isAmharic,
                   isPremium: _isPremiumUser,
                   daysLeft: _premiumDaysLeft,
+                  endsToday: _premiumEndsToday,
                   onTap: widget.onGoToPremium,
                 ),
               const SizedBox(height: 24),

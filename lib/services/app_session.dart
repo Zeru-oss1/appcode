@@ -484,6 +484,8 @@ class AppSession {
             businessId == scope.businessId && !signedOutOnDevice && !uiLocked &&
             !plans.hasTerminalPlanFailureFor(scope.businessId),
         retentionPlan: () => plans.employeeHistoryRetentionPlan(uid, scope.businessId),
+        confirmedRetentionPlan: () =>
+            plans.employeeConfirmedRetentionPlan(uid, scope.businessId),
       );
       _employeeHistoryPlanSubscription = plans.stream.listen(
         (_) {

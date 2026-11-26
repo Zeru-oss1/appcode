@@ -101,6 +101,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   static const int _resyncEveryTicks = 15;
   // Requests this screen cancelled/closed: restore must never bring them back.
   final Set<String> _closedRequestIds = {};
+  // Open offers that actually arrived for each active card (requestId -> offerIds).
+  // History's local `expired` section records ONLY cards whose payment arrived
+  // and expired unverified — never requests where no payment arrived.
+  final Map<String, Set<String>> _arrivedOfferIds = {};
+  final Set<String> _recordedExpiredOfferIds = {};
   // O65: first restore still running → loading row instead of an empty area.
   bool _restoring = true;
 
@@ -589,6 +594,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         _removeFromQueue(p);
       }
     }
+    _trackArrivedOffers(now);
     PendingPayment? timedOut;
     final justExpired = <PendingPayment>[];
     void update() {
@@ -627,6 +633,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     // A confirmation missed while offline/hidden is read once, by id.
     for (final p in justExpired) {
       _moveToPast(p);
+      if (_consumeUnverifiedArrivedOffer(p, now)) {
+        unawaited(_recordExpired(p));
+      }
       unawaited(_reconcileRequest(p, quiet: true));
     }
     _syncOffers(now);
@@ -820,6 +829,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                     .any((o) => o.isOpen && !_autoOpenedOfferIds.contains(offerShownKey(o, waitFor)))))) {
       _closeWaitDecision(reopenLater: waitFor.status != PendingPaymentStatus.confirmed);
     }
+    _trackArrivedOffers(now);
     setState(() {});
     _scheduleAutoOpen();
     _updateAttention();
@@ -1240,6 +1250,74 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     return true;
   }
 
+  /// Tracks open offers currently assigned to open cards (at most 1 card per
+  /// payment via [_litOffers]) and drops any offer that was claimed or marked
+  /// "not mine".
+  void _trackArrivedOffers(DateTime now) {
+    for (final o in _offerService.offers) {
+      if (o.status == OfferStatus.claimed ||
+          (o.status == OfferStatus.ownerReview &&
+              o.reviewReason == Offer.reasonNotMine)) {
+        for (final ids in _arrivedOfferIds.values) {
+          ids.remove(o.id);
+        }
+      }
+    }
+    final lit = _litOffers(now);
+    for (final entry in lit.entries) {
+      (_arrivedOfferIds[entry.key] ??= <String>{}).add(entry.value);
+    }
+    final activeIds = {for (final p in _pendingQueue) p.id};
+    _arrivedOfferIds.removeWhere(
+      (reqId, ids) => ids.isEmpty || !activeIds.contains(reqId),
+    );
+  }
+
+  /// True only when a payment offer actually arrived for [payment] and went
+  /// unverified until its verification window expired. Never true when no
+  /// payment arrived, when the offer was claimed, or when rejected as not-mine.
+  bool _consumeUnverifiedArrivedOffer(PendingPayment payment, DateTime now) {
+    final tracked = _arrivedOfferIds.remove(payment.id);
+    if (tracked != null) {
+      for (final id in tracked) {
+        if (_recordedExpiredOfferIds.contains(id)) continue;
+        final live = _offerService.offers.where((o) => o.id == id).firstOrNull;
+        if (live != null &&
+            (live.status == OfferStatus.claimed ||
+                (live.status == OfferStatus.ownerReview &&
+                    live.reviewReason == Offer.reasonNotMine))) {
+          continue;
+        }
+        _recordedExpiredOfferIds.add(id);
+        return true;
+      }
+    }
+    for (final o in offersForRequest(_offerService.offers, payment)) {
+      if (!o.isOpen || offerClaimableAt(o, payment, now)) continue;
+      if (_recordedExpiredOfferIds.add(o.id)) return true;
+    }
+    return false;
+  }
+
+  /// Stores a card whose payment offer arrived but expired unverified locally
+  /// for History display only (zero server calls; isolated to uid + shop).
+  Future<void> _recordExpired(PendingPayment payment) async {
+    final scope = _historyScope;
+    if (scope == null || !_outcomeIsCurrent(payment.businessId, scope)) return;
+    await _history.recordExpired(
+      scope,
+      CompletedTransaction.expired(
+        id: payment.id,
+        senderName: payment.note.trim(),
+        bankTag: PaymentInputSection.bankLabel(payment.bank, false),
+        amountMinor: payment.amountMinor,
+        time: _clock.now().toLocal(),
+        cashierId: scope.uid,
+        cashierName: payment.cashierName,
+      ),
+    );
+  }
+
   Future<void> _fillHistoryReceipt(
     EmployeeHistoryScope scope,
     String requestId,
@@ -1574,18 +1652,25 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       }
       final now = _clock.now();
       if (!canRestore()) return;
+      var knownLoaded = false;
       if (historyScope != null) {
-        if (await _ensureKnownRequests(historyScope)) {
+        knownLoaded = await _ensureKnownRequests(historyScope);
+        if (knownLoaded) {
           for (final k in _knownRequests) {
             if (k.queueNumber > _queueCounter) _queueCounter = k.queueNumber;
           }
         }
       }
       if (!canRestore()) return;
-      if (historyScope != null) {
+      if (historyScope != null && knownLoaded) {
         final restoredIds = {for (final r in restored) r.requestId};
         unawaited(_reconcileKnownRequests(historyScope, restoredIds));
       }
+      // Restore only requests created on THIS phone (present in this device's
+      // no-backup recovery journal). Another phone signing into the same
+      // account never displays, listens to offers for, or mixes this phone's
+      // pending queue, while returning on the same phone works unchanged.
+      if (!knownLoaded) return;
       for (final request in restored) {
         if (_isKnownRequest(request.requestId)) continue;
         // Owner 2026-11-01: the same number as before a restart (#5 stays #5).
@@ -1593,14 +1678,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             .where((k) => identical(historyScope, _knownScope) &&
                 k.uid == uid && k.businessId == businessId && k.requestId == request.requestId)
             .firstOrNull;
-        final number = known?.queueNumber ?? ++_queueCounter;
+        if (known == null) continue;
         final payment = PendingPayment(
           id: request.requestId,
           businessId: businessId,
           amountMinor: request.amountMinor,
           note: request.note,
           bank: request.bank,
-          queueNumber: number,
+          queueNumber: known.queueNumber,
           createdAt: request.createdAt,
           extensions: request.extensions,
           cashierId: widget.employeePhone,
@@ -1614,7 +1699,6 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             .add(_offerLag)
             .add(Offer.verifyWindow);
         if (now.isAfter(lastPossible)) continue;
-        await _rememberKnownRequest(payment, historyScope);
         if (!canRestore()) return;
         if (!_isKnownRequest(payment.id)) _insertActive(payment);
       }
@@ -2057,13 +2141,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       }
     }
     if (block != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppColors.error,
-          content: Text(block),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.black,
+            content: Text(block, style: const TextStyle(color: AppColors.white)),
+          ),
+        );
       return false;
     }
     if (locked == true) {
@@ -2083,17 +2169,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   }
 
   void _showMaxActiveRequests() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
-        content: Text(
-          widget.isAmharic
-              ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
-              : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.black,
+          content: Text(
+            widget.isAmharic
+                ? 'በአንድ ጊዜ ከ ${Entitlements.maxConcurrentActiveRequestsPerEmployee} በላይ ንቁ የክፍያ ጥያቄዎች ማስገባት አይቻልም'
+                : 'Maximum ${Entitlements.maxConcurrentActiveRequestsPerEmployee} active payment requests allowed at once',
+            style: const TextStyle(color: AppColors.white),
+          ),
         ),
-      ),
-    );
+      );
   }
 
   /// +5 only counts once the SERVER accepted it (matching on the owner's
@@ -2186,13 +2275,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   void _showSnack(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.error,
-        content: Text(text),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.black,
+          content: Text(text, style: const TextStyle(color: AppColors.white)),
+        ),
+      );
   }
   /// Use the same verified invitation as the dashboard and History; an
   /// unresolved or revoked binding cannot be reused for a new request.
@@ -2582,17 +2673,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final amount = InputValidator.parseAmount(amountStr);
 
       if (amount == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
-                  : 'Please enter a valid number',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'እባክዎ ትክክለኛ ቁጥር ያስገቡ'
+                    : 'Please enter a valid number',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2625,29 +2719,34 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               : 'Please enter a valid amount';
         }
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(errorMsg),
-          ),
-        );
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(errorMsg, style: const TextStyle(color: AppColors.white)),
+            ),
+          );
         return;
       }
 
       final bank = _effectiveBank;
       if (bank == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
-                  : 'Please choose the bank the customer pays with',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
+                    : 'Please choose the bank the customer pays with',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2669,12 +2768,15 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (!_shopBanks.contains(bank)) {
         setState(() => _selectedBank = null);
         ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
+          ..clearSnackBars()
           ..showSnackBar(
             SnackBar(
               behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              duration: const Duration(seconds: 2),
               content: Text(
                 PaymentInputSection.lockedBankMessage(bank, widget.isAmharic),
+                style: const TextStyle(color: AppColors.white),
               ),
             ),
           );
@@ -2715,17 +2817,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       final ownerContact = await _fetchOwnerContactOnline();
       if (!mounted) return;
       if (ownerContact == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                  : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'ኢንተርኔት የለም ወይም የባለቤቱ መረጃ አልተገኘም። ጥያቄው አልተላከም — ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                    : 'No internet or owner details unavailable. Request not sent — check the internet and try again.',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
       _ownerPhone = ownerContact['ownerPhoneNumber'] ?? _ownerPhone;
@@ -2736,17 +2841,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           requestConnectionId.isEmpty ||
           requestOwnerUid.isEmpty) {
         // Invitation sent before O52 carries no shop id.
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: AppColors.error,
-            content: Text(
-              widget.isAmharic
-                  ? 'የግብዣዎ መረጃ ያረጀ ነው። ባለቤቱ አስወግዶ እንደገና እንዲጋብዝዎ ይጠይቁ። ጥያቄው አልተላከም።'
-                  : 'Your invitation is outdated. Ask the owner to remove and re-invite you. Request not sent.',
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: AppColors.black,
+              content: Text(
+                widget.isAmharic
+                    ? 'የግብዣዎ መረጃ ያረጀ ነው። ባለቤቱ አስወግዶ እንደገና እንዲጋብዝዎ ይጠይቁ። ጥያቄው አልተላከም።'
+                    : 'Your invitation is outdated. Ask the owner to remove and re-invite you. Request not sent.',
+                style: const TextStyle(color: AppColors.white),
+              ),
             ),
-          ),
-        );
+          );
         return;
       }
 
@@ -2817,17 +2925,20 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
           // The live invitation supplies removal; an error itself is not
           // proof of a revoked invitation.
           widget.onConnectionCheck?.call();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: AppColors.error,
-              content: Text(
-                widget.isAmharic
-                    ? 'ጥያቄው አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
-                    : 'Request not sent. Check the internet and try again.',
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                behavior: SnackBarBehavior.floating,
+                backgroundColor: AppColors.black,
+                content: Text(
+                  widget.isAmharic
+                      ? 'ጥያቄው አልተላከም። ኢንተርኔት አረጋግጠው እንደገና ይሞክሩ።'
+                      : 'Request not sent. Check the internet and try again.',
+                  style: const TextStyle(color: AppColors.white),
+                ),
               ),
-            ),
-          );
+            );
         }
         return;
       }
@@ -3288,8 +3399,9 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                         ),
                         const SizedBox(height: 10),
                         SizedBox(
-                          // Room for the offer button (178 overflowed).
-                          height: 216,
+                          // Uniform compact card height: fits 50,000 ETB + bank
+                          // badge + 2-line note + status/action button.
+                          height: 194,
                           child: AnimatedList(
                             key: _pendingListKey,
                             scrollDirection: Axis.horizontal,

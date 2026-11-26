@@ -132,12 +132,15 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   }
 
   void _showLockedBankInfo() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(isAmharic ? 'Premium ላይ ይገኛል' : 'Available on Premium'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(isAmharic ? 'Premium ላይ ይገኛል' : 'Available on Premium'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   void _onTogglePause(bool value) {
@@ -160,14 +163,16 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         if (_allowedBanks.contains(bank)) bank,
     ];
     if (selectedBanks.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic ? 'ቢያንስ አንድ ባንክ ይምረጡ' : 'Select at least one bank',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              isAmharic ? 'ቢያንስ አንድ ባንክ ይምረጡ' : 'Select at least one bank',
+            ),
+            behavior: SnackBarBehavior.floating,
           ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+        );
       return;
     }
 
@@ -217,7 +222,9 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     } on FirebaseException catch (e) {
       debugPrint('[EmployeeSettings] save failed: FirebaseException(${e.code})');
       if (!mounted || !sameSession()) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
         content: Text(
           e.code == 'permission-denied'
               ? (isAmharic
@@ -231,7 +238,9 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     } catch (e) {
       debugPrint('[EmployeeSettings] save failed: ${e.runtimeType}');
       if (!mounted || !sameSession()) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
         content: Text(isAmharic
             ? 'ለውጡ አልተቀመጠም። ኢንተርኔትና የሠራተኛውን ግንኙነት ያረጋግጡ።'
             : 'Could not save. Check the internet and the employee connection.'),

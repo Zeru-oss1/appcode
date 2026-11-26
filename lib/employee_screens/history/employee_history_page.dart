@@ -60,7 +60,6 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
   static bool _isStateFilter(String filter) =>
       filter == 'all' ||
       filter == 'success' ||
-      filter == 'pending' ||
       filter == 'expired';
 
   EmployeePlanView get _planView => _transactionService.historyPlanView;
@@ -196,10 +195,16 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     if (!mounted || !_history.isCurrent(scope) || selected == null) return;
     final now = DateTime.now();
     if (!_allowedRange(now).contains(selected)) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        isAmharic ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
-            : 'This day is no longer available; please pick again',
-      )));
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text(
+            isAmharic ? 'ይህ ቀን አሁን አይገኝም፤ እንደገና ይምረጡ'
+                : 'This day is no longer available; please pick again',
+          ),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ));
       return;
     }
     setState(() {
@@ -247,18 +252,28 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     final view = _planView;
     if (view.state == PlanDisplayState.checking) {
       ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
+        ..clearSnackBars()
         ..showSnackBar(
-          SnackBar(content: Text(PaymentInputSection.checkingBankMessage(isAmharic))),
+          SnackBar(
+            content: Text(PaymentInputSection.checkingBankMessage(isAmharic)),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
         );
       return;
     }
     if (!view.plan.isBankAllowed(bankKey)) {
       final code = bankKey == 'Abyssinia' ? 'boa' : bankKey.toLowerCase();
       ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
+        ..clearSnackBars()
         ..showSnackBar(
-          SnackBar(content: Text(PaymentInputSection.lockedBankMessage(code, isAmharic))),
+          SnackBar(
+            content: Text(PaymentInputSection.lockedBankMessage(code, isAmharic)),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+          ),
         );
       return;
     }
@@ -271,6 +286,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
     final dayRows = _transactionsForDay(day);
     final visible = _filteredTransactions(dayRows).take(_visibleCount).toList();
     final totalIncome = employeeIncomeMinor(dayRows);
+    final paidCount = dayRows.where((t) => t.status == TransactionStatus.success).length;
 
     return Scaffold(
       backgroundColor: AppColors.greyBackground,
@@ -316,7 +332,7 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
                     child: Text(isAmharic ? 'ድጋሚ ሞክር' : 'Retry'),
                   ),
                 )),
-              SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, dayRows.length)),
+              SliverToBoxAdapter(child: _buildSummaryCard(totalIncome, paidCount)),
               SliverToBoxAdapter(child: _buildSearchBar()),
               _buildStickyFilterChips(),
               if (visible.isEmpty)
@@ -633,11 +649,6 @@ class _EmployeeHistoryScreenState extends State<EmployeeHistoryScreen>
                 label: isAmharic ? 'ተሳክቷል' : 'Success',
                 isSelected: _selectedFilter == 'success',
                 onTap: () => _selectFilter('success'),
-              ),
-              _buildFilterChip(
-                label: isAmharic ? 'በመጠባበቅ' : 'Pending',
-                isSelected: _selectedFilter == 'pending',
-                onTap: () => _selectFilter('pending'),
               ),
               _buildFilterChip(
                 label: isAmharic

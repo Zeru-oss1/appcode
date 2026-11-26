@@ -159,7 +159,7 @@ class SharedTransactionService {
       _transactions.where((t) => t.status == 'pending').toList();
 
   List<CompletedTransaction> get expiredTransactions =>
-      _transactions.where((t) => t.status == 'expired').toList();
+      allTransactions.where((t) => t.status == 'expired').toList();
 
   // ─── Limit delegation ──────────────────────────────────────────
   /// PaymentLimitService ላሉ properties shortcuts
@@ -538,9 +538,12 @@ class SharedTransactionService {
         status = TransactionStatus.failed;
       }
 
+      final fallbackName = status == TransactionStatus.failed
+          ? (isAmharic ? 'ጊዜው ያለፈበት ጥያቄ' : 'Expired request')
+          : (isAmharic ? 'ደንበኛ' : 'Customer');
       return TransactionModel(
         id: t.id,
-        senderName: t.senderName.isEmpty ? (isAmharic ? 'ደንበኛ' : 'Customer') : t.senderName,
+        senderName: t.senderName.isEmpty ? fallbackName : t.senderName,
         senderPhone: t.payerAccount ?? '', // masked (O85), only after the claim
         amount: t.amount,
         amountMinor: t.amountMinor,

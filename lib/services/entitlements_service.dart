@@ -6,6 +6,142 @@ import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
 import 'plan_hint.dart';
 
+/// O143 + O54: Server-confirmed retention and plan expiry snapshot handed to
+/// native cleanup, employee confirmed history, and O54 downgrade checks.
+/// All plan day counts are derived from [Entitlements] (Rule 13 — never hardcoded).
+@immutable
+class ConfirmedRetentionPlan {
+  final int days;
+  final int freeDays;
+  final int longestDays;
+  final bool isPremium;
+  final int? premiumExpiresAtMs;
+
+  const ConfirmedRetentionPlan({
+    required this.days,
+    required this.freeDays,
+    required this.longestDays,
+    required this.isPremium,
+    this.premiumExpiresAtMs,
+  });
+
+  /// Evaluates effective entitlements strictly against a SERVER-VERIFIED UTC
+  /// timestamp (0-hour grace period). Never uses the phone's wall clock.
+  Entitlements effectiveEntitlementsAt(DateTime serverNowUtc) {
+    if (!isPremium) return Entitlements.free;
+    final expMs = premiumExpiresAtMs;
+    if (expMs == null) return Entitlements.premium();
+    if (serverNowUtc.toUtc().millisecondsSinceEpoch >= expMs) {
+      return Entitlements.free;
+    }
+    return Entitlements.premium(
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(expMs, isUtc: true),
+    );
+  }
+
+  int effectiveRetentionDaysAt(DateTime serverNowUtc) =>
+      effectiveEntitlementsAt(serverNowUtc).retentionDays;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ConfirmedRetentionPlan &&
+          days == other.days &&
+          freeDays == other.freeDays &&
+          longestDays == other.longestDays &&
+          isPremium == other.isPremium &&
+          premiumExpiresAtMs == other.premiumExpiresAtMs;
+
+  @override
+  int get hashCode =>
+      Object.hash(days, freeDays, longestDays, isPremium, premiumExpiresAtMs);
+}
+
+/// O143: Parse a complete, unambiguous server snapshot into a
+/// [ConfirmedRetentionPlan] without trusting the local device clock.
+///
+/// - Ordinary Free shop (no `subscriptionTier` and no `premiumExpiresAt`, or
+///   `subscriptionTier == 'free'`): returns Free plan metadata.
+/// - Premium shop (`subscriptionTier == 'premium'` AND `premiumExpiresAt` key
+///   present, either `null` for lifetime or a valid `Timestamp`/`DateTime` —
+///   even if past on the local clock): returns Premium plan metadata with
+///   `premiumExpiresAtMs` so Kotlin, employee history, and O54 can evaluate
+///   step-down strictly against a SERVER-VERIFIED clock.
+/// - Anything missing/malformed (O133 fail-safe: e.g. `premium` without
+///   `premiumExpiresAt` key, unknown tier, non-string tier, expiry without
+///   tier): returns `null` so nothing is pruned on doubt.
+@visibleForTesting
+ConfirmedRetentionPlan? confirmedRetentionPlanFromSnapshot(
+  Map<String, dynamic>? data,
+) {
+  if (data == null) return null;
+  try {
+    final freeDays = Entitlements.free.retentionDays;
+    final premiumDays = Entitlements.premium().retentionDays;
+    final hasExpiry = data.containsKey('premiumExpiresAt');
+    final rawExpiry = data['premiumExpiresAt'];
+
+    if (!data.containsKey('subscriptionTier')) {
+      return rawExpiry == null
+          ? ConfirmedRetentionPlan(
+              days: freeDays,
+              freeDays: freeDays,
+              longestDays: premiumDays,
+              isPremium: false,
+            )
+          : null;
+    }
+
+    final rawTier = data['subscriptionTier'];
+    if (rawTier is! String) return null;
+
+    switch (rawTier.trim().toLowerCase()) {
+      case 'free':
+        return ConfirmedRetentionPlan(
+          days: freeDays,
+          freeDays: freeDays,
+          longestDays: premiumDays,
+          isPremium: false,
+        );
+      case 'premium':
+        if (!hasExpiry) return null;
+        if (rawExpiry == null) {
+          return ConfirmedRetentionPlan(
+            days: premiumDays,
+            freeDays: freeDays,
+            longestDays: premiumDays,
+            isPremium: true,
+            premiumExpiresAtMs: null,
+          );
+        }
+        final DateTime expiry;
+        if (rawExpiry is Timestamp) {
+          expiry = rawExpiry.toDate();
+        } else if (rawExpiry is DateTime) {
+          expiry = rawExpiry;
+        } else {
+          return null;
+        }
+        final expiryMs = expiry.toUtc().millisecondsSinceEpoch;
+        if (expiryMs <= 0) return null;
+        return ConfirmedRetentionPlan(
+          days: premiumDays,
+          freeDays: freeDays,
+          longestDays: premiumDays,
+          isPremium: true,
+          premiumExpiresAtMs: expiryMs,
+        );
+      default:
+        return null;
+    }
+  } catch (e) {
+    debugPrint(
+      '[EntitlementsService] retention plan snapshot invalid: ${e.runtimeType}',
+    );
+    return null;
+  }
+}
+
 /// Return retention days only when a server snapshot states a complete, unambiguous plan.
 ///
 /// Free: clients can never write `subscriptionTier` (firestore.rules), so an ordinary Free
@@ -107,6 +243,31 @@ class EntitlementsService with WidgetsBindingObserver {
   bool _observingLifecycle = false;
   bool _snapshotReady = false;
   int? _serverRetentionDays;
+  ConfirmedRetentionPlan? _confirmedPlan;
+
+  /// O143 + O54: Latest server-confirmed plan snapshot for [businessId], or
+  /// null when the snapshot is missing, unconfirmed, or malformed (fail-closed).
+  ConfirmedRetentionPlan? confirmedPlanFor(String businessId) {
+    final trimmed = businessId.trim();
+    if (trimmed.isEmpty || !isConfirmedFor(trimmed)) return null;
+    return _confirmedPlan;
+  }
+
+  /// O143: Server-confirmed retention plan for employee confirmed history.
+  /// Evaluated strictly against the employee history's server clock.
+  ConfirmedRetentionPlan? employeeConfirmedRetentionPlan(
+    String uid,
+    String shop,
+  ) {
+    final plan = _confirmedPlan;
+    if (plan == null ||
+        _rememberForOwner ||
+        _rememberUid != uid ||
+        !isConfirmedFor(shop)) {
+      return null;
+    }
+    return plan;
+  }
 
   /// Retention must not inherit a synthetic Free or display-only plan hint.
   /// Scope/authorization is independently checked by AppSession.
@@ -272,15 +433,18 @@ class EntitlementsService with WidgetsBindingObserver {
     'com.example.paybirr/notification_listener',
   );
 
-  void _sendRetentionDays(String businessId, int days) {
+  void _sendRetentionPlan(String businessId, ConfirmedRetentionPlan plan) {
     if (!_persistHints) return; // tests: no platform channel
     try {
       unawaited(
         _nativeChannel
             .invokeMethod<bool>('setRetentionDays', <String, dynamic>{
               'businessId': businessId,
-              'days': days,
-              'longestDays': Entitlements.premium().retentionDays,
+              'days': plan.days,
+              'freeDays': plan.freeDays,
+              'longestDays': plan.longestDays,
+              'isPremium': plan.isPremium,
+              'premiumExpiresAtMs': plan.premiumExpiresAtMs,
             })
             .then<void>((_) {})
             .catchError((Object e) {
@@ -338,7 +502,10 @@ class EntitlementsService with WidgetsBindingObserver {
 
   void _resolveReadiness(bool ready) {
     _snapshotReady = ready;
-    if (!ready) _serverRetentionDays = null;
+    if (!ready) {
+      _serverRetentionDays = null;
+      _confirmedPlan = null;
+    }
     final pending = _readiness;
     if (pending != null && !pending.isCompleted) pending.complete(ready);
   }
@@ -494,18 +661,20 @@ class EntitlementsService with WidgetsBindingObserver {
         (data) {
           if (capturedGeneration != _generation) return;
           try {
-            _publishMap(data);
+            final confirmedPlan = confirmedRetentionPlanFromSnapshot(data);
             final retentionDays = confirmedRetentionDaysFromSnapshot(
               data,
               now: _now(),
             );
+            _confirmedPlan = confirmedPlan;
             _serverRetentionDays = retentionDays;
+            _publishMap(data);
             _terminalPlanFailure = data == null;
             _resolveReadiness(data != null);
             if (data != null) {
               _rememberConfirmed(trimmed);
-              if (retentionDays != null) {
-                _sendRetentionDays(trimmed, retentionDays);
+              if (confirmedPlan != null) {
+                _sendRetentionPlan(trimmed, confirmedPlan);
               }
             } else if (_rememberForOwner) {
               _clearOwnerHint();

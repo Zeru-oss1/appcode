@@ -411,9 +411,14 @@ class PaymentInputSection extends StatelessWidget {
   void _showCheckingMessage(BuildContext context) {
     try {
       final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
+      messenger.clearSnackBars();
       messenger.showSnackBar(
-        SnackBar(content: Text(checkingBankMessage(isAmharic))),
+        SnackBar(
+          content: Text(checkingBankMessage(isAmharic)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
       );
     } catch (e) {
       debugPrint('[PaymentInputSection] checking message failed: ${e.runtimeType}');
@@ -423,9 +428,14 @@ class PaymentInputSection extends StatelessWidget {
   void _showLockedMessage(BuildContext context, String bank) {
     try {
       final messenger = ScaffoldMessenger.of(context);
-      messenger.hideCurrentSnackBar();
+      messenger.clearSnackBars();
       messenger.showSnackBar(
-        SnackBar(content: Text(lockedBankMessage(bank, isAmharic))),
+        SnackBar(
+          content: Text(lockedBankMessage(bank, isAmharic)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
       );
     } catch (e) {
       debugPrint('[PaymentInputSection] locked bank message failed: ${e.runtimeType}');

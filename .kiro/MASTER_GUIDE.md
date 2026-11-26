@@ -595,6 +595,14 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1።
 
+#### 5.5.7 Task 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ (Firestore Design & Cleanup)
+
+> 🗂️ **ባለቤቱ 2026-11-25:** ከTask 9 በኋላ፣ ወደ Pre-launch ከመግባት በፊት የFirestore ኮሌክሽኖችንና ዶኩመንቶችን ዲዛይን በንጹሕና በቀላሉ ለመቆጣጠር በሚመች መልኩ ማስተካከል።
+
+- [ ] ሁሉንም Firestore collections እና subcollections ኦዲት ማድረግ (ንቁ መንገዶች vs ያረጁ/legacy መንገዶች፣ የተተዉ `setupState: "abandoned"` ንግዶች እና Console ላይ ግልጽ መሆን)
+- [ ] የኮሌክሽንና ፊልድ ስያሜዎችን፣ የመረጃ አወቃቀርን እና `RUNTIME_DATA_POLICY.md` ጋር ያላቸውን መስማማት ማረጋገጥ (Rule 17 no hot documents · Rule 18 business isolation · Rule 19 idempotency)
+- [ ] ያለ ዳታ መጥፋት (Rule 4) እና `firestore.rules` ሳይላላ (Rule 12) የማጽዳት/migration እቅድ ከባለቤቱ ፈቃድ ጋር መተግበር
+
 ### 5.6 Step 5 — Pre-launch (2–3 ሳምንት)
 
 > 💎 **Premium:** Task 11 = upgrade screen + manual approval **ብቻ**። entitlement logic አስቀድሞ ተሰርቷል → [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.8
@@ -624,7 +632,7 @@ Notification settings፣ language persistence፣ functional contact support፣ F
 1. Gradle fix → APK → deploy rules  ← ½ ቀን   🚧 አጋጅ
 2. Device verification (8 ፈተናዎች)   ← 1 ቀን
 3. Parser truth (እውነተኛ SMS)        ← ½ ቀን
-4. ዋናው ምርት: Task 2,4,6,7,8,9      ← 3-4 ሳምንት  🔴 ትልቁ ስራ (💎 premium አብሮ)
+4. ዋናው ምርት: Task 2,4,6,7,8,9,9.5  ← 3-4 ሳምንት  🔴 ትልቁ ስራ (💎 premium + Firestore ዲዛይን)
 5. Pre-launch: legal, onboarding    ← 2-3 ሳምንት
 ```
 

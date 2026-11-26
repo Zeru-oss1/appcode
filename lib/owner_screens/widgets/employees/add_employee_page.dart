@@ -106,23 +106,26 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
       setState(() => _phoneError = true);
       hasError = true;
       final bool isEmpty = _phoneController.text.trim().isEmpty;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isEmpty
-                ? (isAmharic ? 'ስልክ ቁጥር ያስፈልጋል' : 'Phone number is required')
-                : (isAmharic
-                      ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ'
-                      : 'Please enter a valid phone number'),
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              isEmpty
+                  ? (isAmharic ? 'ስልክ ቁጥር ያስፈልጋል' : 'Phone number is required')
+                  : (isAmharic
+                        ? 'ትክክለኛ ስልክ ቁጥር ያስገቡ'
+                        : 'Please enter a valid phone number'),
+              style: const TextStyle(color: AppColors.white),
+            ),
+            duration: const Duration(seconds: 2),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
-          duration: const Duration(seconds: 2),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      );
+        );
     } else {
       setState(() => _phoneError = false);
     }
@@ -131,19 +134,22 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
     if (_allowedBanks.isEmpty) {
       setState(() => _bankError = true);
       hasError = true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAmharic ? 'ቢያንስ አንድ ባንክ ይምረጡ' : 'Please select at least one bank',
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              isAmharic ? 'ቢያንስ አንድ ባንክ ይምረጡ' : 'Please select at least one bank',
+              style: const TextStyle(color: AppColors.white),
+            ),
+            duration: const Duration(seconds: 2),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
-          duration: const Duration(seconds: 2),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-        ),
-      );
+        );
     } else {
       setState(() => _bankError = false);
     }
@@ -256,12 +262,19 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
   }
 
   void _showLockedBankInfo() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(isAmharic ? 'Premium ላይ ይገኛል' : 'Available on Premium'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            isAmharic ? 'Premium ላይ ይገኛል' : 'Available on Premium',
+            style: const TextStyle(color: AppColors.white),
+          ),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
   }
 
   // ─── Time picker ─────────────────────────────────────────────────────────────

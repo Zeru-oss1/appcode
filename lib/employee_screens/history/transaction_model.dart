@@ -193,7 +193,7 @@ bool employeeTransactionMatchesQuery(TransactionModel t, String query) {
       fixed.contains(compactQuery);
 }
 
-/// Single-filter + text search for employee History ('all', 'success', 'pending', 'expired', or bank key).
+/// Single-filter + text search for employee History ('all', 'success', 'expired', or bank key).
 List<TransactionModel> filterEmployeeTransactions(
   Iterable<TransactionModel> rows, {
   required String filter,
@@ -201,11 +201,9 @@ List<TransactionModel> filterEmployeeTransactions(
 }) {
   return rows.where((t) {
     if (filter == 'success' && t.status != TransactionStatus.success) return false;
-    if (filter == 'pending' && t.status != TransactionStatus.expired) return false;
     if (filter == 'expired' && t.status != TransactionStatus.failed) return false;
     if (filter != 'all' &&
         filter != 'success' &&
-        filter != 'pending' &&
         filter != 'expired' &&
         !transactionMatchesBankFilter(t.bank, filter)) {
       return false;

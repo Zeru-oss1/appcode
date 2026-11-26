@@ -297,17 +297,20 @@ class _EditEmployeeSheetState extends State<EditEmployeeSheet> {
                 onPressed: () {
                   if (_nameController.text.trim().isEmpty) return;
                   if (_permissionType == 'threshold' && _threshold == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          isAmharic
-                              ? 'እባክዎ የገንዘብ መጠን ይምረጡ ወይም ይጻፉ'
-                              : 'Please select or enter an amount',
+                    ScaffoldMessenger.of(context)
+                      ..clearSnackBars()
+                      ..showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isAmharic
+                                ? 'እባክዎ የገንዘብ መጠን ይምረጡ ወይም ይጻፉ'
+                                : 'Please select or enter an amount',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                          backgroundColor: const Color(0xFF111827),
+                          behavior: SnackBarBehavior.floating,
                         ),
-                        backgroundColor: Colors.redAccent,
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
+                      );
                     return;
                   }
                   final name = _nameController.text.trim();

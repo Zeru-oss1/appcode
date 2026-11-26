@@ -52,13 +52,15 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   void _pickImage() => setState(() => _hasProfilePicture = true);
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: const TextStyle(color: AppColors.white)),
-        backgroundColor: AppColors.error,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message, style: const TextStyle(color: AppColors.white)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   // ─── FLOW A: ProfileSetupScreen → RoleSelectionPage ───────────────────────

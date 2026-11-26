@@ -4,16 +4,19 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/bank_filter_service.dart';
 import '../services/owner_local_ledger_service.dart';
 import '../services/firebase_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
+import '../services/premium_downgrade_service.dart';
 import 'today_payments_page.dart';
 import 'manage_employees_page.dart';
 import 'payment_premium_page.dart';
 import 'notifications_log_page.dart';
 import 'owner_more_page.dart';
 import 'widgets/owner_drawer.dart';
+import 'widgets/home/premium_expiry_reminder_dialog.dart';
 import 'widgets/premium/upgrade_bottom_sheet.dart';
 import '../shared/more/help/shared_report_problem_sheet.dart';
 
@@ -64,11 +67,20 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   StreamSubscription<QuerySnapshot>? _connectionsSubscription;
   // O66: false until the first server-confirmed (or non-empty) list.
   bool _employeesLoaded = false;
+  // O54: true only after a server-confirmed connections snapshot (never cache).
+  bool _employeesServerConfirmed = false;
   // O66: listener error, or no server answer in time (offline). Add stays
   // blocked; the page offers pull-to-refresh.
   bool _employeesFailed = false;
   Timer? _employeesLoadTimer;
   static const Duration _employeesLoadTimeout = Duration(seconds: 12);
+
+  // ── O54: Premium expiry downgrade + last-day / expired dialog state ──
+  bool _downgradeCheckRunning = false;
+  bool _downgradeCheckAgain = false;
+  bool _reminderDialogOpen = false;
+  Timer? _reminderWindowTimer;
+  bool? _lastSyncedBankPremium;
 
   @override
   void initState() {
@@ -119,9 +131,16 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     _connectionsSubscription = null;
     setState(() {
       _employeesLoaded = false;
+      _employeesServerConfirmed = false;
       _employeesFailed = false;
     });
     _loadConnectedEmployees();
+  }
+
+  int? _timestampToMs(Object? raw) {
+    if (raw is Timestamp) return raw.millisecondsSinceEpoch;
+    if (raw is int && raw >= 0) return raw;
+    return null;
   }
 
   /// ✅ NEW: Load connected employees from Firestore in real-time
@@ -177,6 +196,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
               // ✅ FIX: Handle pending connections which don't have an employeeUid yet
               if (status == 'pending') {
+                final requestedAtMs = _timestampToMs(data['requestedAt']);
                 loadedEmployees.add({
                   'id': connectionDoc.id, // Use connectionId as temporary ID
                   'name': '', // Will fall back to 'ስም በመጠበቅ ላይ' in UI
@@ -190,6 +210,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                   'todayMessageCount': 0,
                   'status': status,
                   'connectionId': connectionDoc.id,
+                  if (requestedAtMs != null) 'requestedAtMs': requestedAtMs,
                 });
                 print('✅ Loaded pending employee');
                 continue;
@@ -220,6 +241,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               final fullName = employeeName ?? 'Unknown';
               final phoneNumber = employeePhone ?? 'N/A';
 
+              final respondedAtMs = _timestampToMs(data['respondedAt']);
+              final requestedAtMs = _timestampToMs(data['requestedAt']);
               // Build employee map
               loadedEmployees.add({
                 'id': employeeUid,
@@ -240,6 +263,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 'todayMessageCount': 0, // TODO: Count from messages collection
                 'status': status,
                 'connectionId': connectionDoc.id,
+                if (respondedAtMs != null) 'respondedAtMs': respondedAtMs,
+                if (requestedAtMs != null) 'requestedAtMs': requestedAtMs,
+                if (slot is int) 'employeeSlot': slot,
               });
 
               print('✅ Loaded employee ($status)');
@@ -257,11 +283,15 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               );
             }
 
+            final serverConfirmed =
+                !snapshot.metadata.isFromCache &&
+                !snapshot.metadata.hasPendingWrites;
             if (mounted) {
               _employeesLoadTimer?.cancel();
               setState(() {
                 _employees = loadedEmployees;
                 _employeesLoaded = true;
+                if (serverConfirmed) _employeesServerConfirmed = true;
                 _employeesFailed = false;
               });
               // §7t: names on payment cards + "connect your employee" hint.
@@ -271,6 +301,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                   loadedEmployees,
                 ),
               );
+              if (serverConfirmed) {
+                unawaited(_scheduleDowngradeCheck());
+              }
             }
 
             print('✅ Total employees loaded: ${loadedEmployees.length}');
@@ -311,6 +344,23 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
   void _applyPremium(Entitlements value, {bool checking = true, bool rebuild = true}) {
     if (!mounted) return;
+    if (!checking) {
+      final bankService = BankFilterService();
+      if (!value.isPremium) {
+        final hasEnabledPremiumBank = bankService.banks.any(
+          (b) => b['free'] != true && b['enabled'] == true,
+        );
+        if (hasEnabledPremiumBank) {
+          bankService.lockPremiumBanks();
+        }
+        _lastSyncedBankPremium = false;
+      } else {
+        if (_lastSyncedBankPremium == false) {
+          bankService.unlockPremiumBanks();
+        }
+        _lastSyncedBankPremium = true;
+      }
+    }
     void update() {
       _isPremium = value.isPremium;
       _planChecking = checking;
@@ -319,6 +369,229 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       setState(update);
     } else {
       update();
+    }
+    if (!checking) {
+      unawaited(_scheduleDowngradeCheck());
+    }
+  }
+
+  /// O54 + last-day reminder: serialized, single-flight evaluation backed by a
+  /// server-confirmed plan snapshot, server-clock verification, and (for
+  /// employee/invite reduction) a server-confirmed connections list.
+  Future<void> _scheduleDowngradeCheck() async {
+    if (_downgradeCheckRunning) {
+      _downgradeCheckAgain = true;
+      return;
+    }
+    _downgradeCheckRunning = true;
+    try {
+      do {
+        _downgradeCheckAgain = false;
+        await _runDowngradeCheckOnce();
+      } while (_downgradeCheckAgain && mounted);
+    } catch (e) {
+      debugPrint(
+        '[OwnerMainScreen] premium downgrade check failed: ${e.runtimeType}',
+      );
+    } finally {
+      _downgradeCheckRunning = false;
+    }
+  }
+
+  void _scheduleReminderWindowTimer(int expiresAtMs, {DateTime? nowUtc}) {
+    _reminderWindowTimer?.cancel();
+    _reminderWindowTimer = null;
+    final nowMs = (nowUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
+    final untilWindowMs =
+        expiresAtMs - nowMs - Duration.millisecondsPerDay;
+    if (untilWindowMs <= 0) return;
+    // Cap individual timer delay to 24h so Dart timers stay bounded; wakes
+    // again cleanly until the final 24h window arrives.
+    final delayMs = untilWindowMs > Duration.millisecondsPerDay
+        ? Duration.millisecondsPerDay
+        : untilWindowMs;
+    _reminderWindowTimer = Timer(Duration(milliseconds: delayMs), () {
+      if (mounted) unawaited(_scheduleDowngradeCheck());
+    });
+  }
+
+  Future<void> _runDowngradeCheckOnce() async {
+    if (!mounted || !_hasCurrentPremiumSession || _planChecking) return;
+    final uid = _premiumSessionUid;
+    final businessId = AppSession.businessId.trim();
+    if (uid.isEmpty || businessId.isEmpty) return;
+
+    final confirmedPlan = _entitlementsService.confirmedPlanFor(businessId);
+    if (confirmedPlan == null) return;
+
+    bool stillCurrent() =>
+        mounted &&
+        _hasCurrentPremiumSession &&
+        AppSession.businessId.trim() == businessId &&
+        _entitlementsService.confirmedPlanFor(businessId) == confirmedPlan;
+
+    var state = await PremiumDowngradeService.loadState(uid, businessId);
+    if (!stillCurrent()) return;
+
+    final verification = await PremiumDowngradeService.verifyPlanStatus(
+      confirmedPlan,
+      uid: uid,
+    );
+    if (!stillCurrent()) return;
+
+    // Fail-closed on offline / server-clock failure: neither downgrade nor
+    // overwrite persisted downgrade/dismissal state as active Premium.
+    if (verification == PremiumExpiryVerification.unverified) return;
+
+    if (verification == PremiumExpiryVerification.activePremium) {
+      state = await PremiumDowngradeService.recordActivePremium(
+        uid,
+        businessId,
+        expiresAtMs: confirmedPlan.premiumExpiresAtMs,
+      );
+      if (!stillCurrent()) return;
+
+      final expMs = confirmedPlan.premiumExpiresAtMs;
+      if (expMs == null) {
+        _reminderWindowTimer?.cancel();
+        _reminderWindowTimer = null;
+        return;
+      }
+
+      final serverNowUtc = PremiumDowngradeService.cachedServerNowUtc(uid: uid);
+      if (PremiumDowngradeService.isWithinLastDayReminderWindow(
+        confirmedPlan,
+        now: serverNowUtc,
+      )) {
+        _reminderWindowTimer?.cancel();
+        _reminderWindowTimer = null;
+        final expiryKey = PremiumDowngradeService.buildExpiryKey(
+          confirmedPlan,
+          state,
+        );
+        if (state.remindedKey != expiryKey && !_reminderDialogOpen) {
+          _reminderDialogOpen = true;
+          try {
+            await PremiumDowngradeService.recordExpiryReminded(
+              uid,
+              businessId,
+              expiryKey: expiryKey,
+            );
+            if (!stillCurrent()) return;
+            await showPremiumExpiryReminderDialog(
+              context: context,
+              isAmharic: _currentLanguage == 'አማርኛ',
+              onRenew: () => _openPremiumFlow(context),
+            );
+          } catch (e) {
+            debugPrint(
+              '[OwnerMainScreen] expiry reminder dialog failed: ${e.runtimeType}',
+            );
+          } finally {
+            _reminderDialogOpen = false;
+          }
+        }
+      } else {
+        _scheduleReminderWindowTimer(expMs, nowUtc: serverNowUtc);
+      }
+      return;
+    }
+
+    // Server-verified expired or explicit Free plan.
+    _reminderWindowTimer?.cancel();
+    _reminderWindowTimer = null;
+    final expiryKey = PremiumDowngradeService.buildExpiryKey(
+      confirmedPlan,
+      state,
+    );
+
+    final removedNames = <String>[];
+    var cancelledPendingCount = 0;
+
+    // Never touch connections until the server-confirmed list has arrived.
+    if (_employeesServerConfirmed) {
+      final snapshotEmployees = List<Map<String, dynamic>>.from(_employees);
+      final selection = PremiumDowngradeService.pickExcessConnections(
+        snapshotEmployees,
+        maxAllowed: Entitlements.free.maxEmployees,
+      );
+
+      // Owner rule: cancel excess pending invitations first (e.g. 1 accepted +
+      // 1 pending -> pending is cancelled, accepted stays).
+      for (final pendingEmp in selection.excessPending) {
+        if (!stillCurrent()) return;
+        final connId = (pendingEmp['connectionId'] as String? ?? '').trim();
+        if (connId.isEmpty) continue;
+        final ok = await FirebaseService.cancelConnectionRequest(connId);
+        if (ok) cancelledPendingCount++;
+      }
+
+      // Then remove excess accepted employees beyond Free maxEmployees using
+      // the exact existing O60 removal flow (status: 'removed', no deletes).
+      for (final acceptedEmp in selection.excess) {
+        if (!stillCurrent()) return;
+        final connId = (acceptedEmp['connectionId'] as String? ?? '').trim();
+        if (connId.isEmpty) continue;
+        final ok = await FirebaseService.removeEmployeeConnection(connId);
+        if (ok) {
+          final label = PremiumDowngradeService.employeeDisplayLabel(
+            acceptedEmp,
+          );
+          if (label.isNotEmpty) removedNames.add(label);
+        }
+      }
+
+      if (removedNames.isNotEmpty || cancelledPendingCount > 0) {
+        state = await PremiumDowngradeService.recordRemovedEmployees(
+          uid,
+          businessId,
+          expiryKey: expiryKey,
+          names: removedNames,
+          cancelledPendingCount: cancelledPendingCount,
+        );
+        if (!stillCurrent()) return;
+      }
+    }
+
+    final allRemovedNames = state.removedNamesFor(expiryKey);
+    final allCancelledPending = state.cancelledPendingFor(expiryKey);
+    final hadPremium =
+        state.wasPremium ||
+        (confirmedPlan.isPremium && confirmedPlan.premiumExpiresAtMs != null) ||
+        allRemovedNames.isNotEmpty ||
+        allCancelledPending > 0;
+
+    // Show the same Premium expiry dialog ONCE after Premium ends (wait until
+    // the server-confirmed employees list has been processed so any removed
+    // employee or cancelled invitation is reported accurately). Persisting
+    // dismissedKey before opening ensures it never repeats on reopen.
+    if (hadPremium &&
+        _employeesServerConfirmed &&
+        state.dismissedKey != expiryKey &&
+        !_reminderDialogOpen) {
+      _reminderDialogOpen = true;
+      try {
+        await PremiumDowngradeService.dismissNotice(
+          uid,
+          businessId,
+          expiryKey: expiryKey,
+        );
+        if (!stillCurrent()) return;
+        await showPremiumExpiryReminderDialog(
+          context: context,
+          isAmharic: _currentLanguage == 'አማርኛ',
+          isExpired: true,
+          removedEmployeeNames: allRemovedNames,
+          cancelledPendingCount: allCancelledPending,
+          onRenew: () => _openPremiumFlow(context),
+        );
+      } catch (e) {
+        debugPrint(
+          '[OwnerMainScreen] expiry ended dialog failed: ${e.runtimeType}',
+        );
+      } finally {
+        _reminderDialogOpen = false;
+      }
     }
   }
 
@@ -355,6 +628,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     unawaited(_cancelPremiumSubscription(_premiumSub));
     _connectionsSubscription?.cancel(); // ✅ Clean up stream
     _employeesLoadTimer?.cancel();
+    _reminderWindowTimer?.cancel();
     super.dispose();
   }
 

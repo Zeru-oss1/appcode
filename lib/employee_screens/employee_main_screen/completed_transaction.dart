@@ -55,4 +55,19 @@ class CompletedTransaction {
   }) : amount = amountMinor / 100.0,
        _amountMinor = amountMinor,
        status = 'success';
+
+  CompletedTransaction.expired({
+    required this.id,
+    required this.senderName,
+    required this.bankTag,
+    required int amountMinor,
+    required this.time,
+    required this.cashierId,
+    required this.cashierName,
+  }) : refNumber = '',
+       amount = amountMinor / 100.0,
+       _amountMinor = amountMinor,
+       paidAt = null,
+       payerAccount = null,
+       status = 'expired';
 }

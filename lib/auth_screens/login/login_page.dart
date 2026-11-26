@@ -99,12 +99,18 @@ class _LoginPageState extends State<LoginPage> {
 
     // ከላይ ከተሰጠው ውጪ ከሆነ ስህተት ያሳያል
     if (!isValid) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(texts[selectedLanguage]!['invalid_phone']!),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              texts[selectedLanguage]!['invalid_phone']!,
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       return;
     }
 
@@ -142,12 +148,18 @@ class _LoginPageState extends State<LoginPage> {
     if (widget.pinRecovery &&
         (AppSession.phoneNumber.isEmpty ||
             fullPhone != AppSession.phoneNumber)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(texts[selectedLanguage]!['recovery_wrong_phone']!),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              texts[selectedLanguage]!['recovery_wrong_phone']!,
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       return;
     }
     final currentUser = FirebaseAuth.instance.currentUser;
@@ -215,12 +227,18 @@ class _LoginPageState extends State<LoginPage> {
           isLoading = false;
         });
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${texts[selectedLanguage]!['error']!}$error'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                '${texts[selectedLanguage]!['error']!}$error',
+                style: const TextStyle(color: AppColors.white),
+              ),
+              backgroundColor: AppColors.black,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
       },
     );
   }

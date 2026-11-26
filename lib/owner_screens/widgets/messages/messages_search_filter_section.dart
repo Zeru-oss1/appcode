@@ -62,8 +62,8 @@ class MessagesSearchFilterSection extends StatelessWidget {
               style: const TextStyle(fontSize: 14, color: AppColors.black),
               decoration: InputDecoration(
                 hintText: isAmharic
-                    ? 'በስም፣ በመጠን ወይም በሰራተኛ ይፈልጉ'
-                    : 'Search by name, amount or employee',
+                    ? 'በስም ወይም በመጠን ይፈልጉ'
+                    : 'Search by name or amount',
                 hintStyle: const TextStyle(
                   color: AppColors.greyMedium,
                   fontSize: 13.5,

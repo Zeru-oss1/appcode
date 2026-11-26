@@ -40,7 +40,9 @@ class PaymentSourcesCard extends StatelessWidget {
       initialData: service.banks,
       builder: (context, snapshot) {
         final banks = snapshot.data ?? service.banks;
-        final activeCount = banks.where((b) => b['enabled'] == true).length;
+        final activeCount = banks
+            .where((b) => b['enabled'] == true && (b['free'] == true || isPremium))
+            .length;
 
         return MoreSectionCard(
           children: [

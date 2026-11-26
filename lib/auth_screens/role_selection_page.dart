@@ -60,12 +60,18 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
   Future<void> _onContinuePressed() async {
     if (_saving) return;
     if (selectedRole == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(pageTexts[widget.language]!['error']!),
-          backgroundColor: AppColors.error,
-        ),
-      );
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              pageTexts[widget.language]!['error']!,
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.black,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       return;
     }
 
@@ -125,9 +131,15 @@ class _RoleSelectionPageState extends State<RoleSelectionPage> {
 
   void _showSnack(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), backgroundColor: AppColors.error),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text, style: const TextStyle(color: AppColors.white)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   /// The role is saved on the server; keep it locally and open its flow.

@@ -482,9 +482,12 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   // ── "ሰራተኛ ይመዝግቡ" — limit check ──────────────────────────
   void _onAddEmployeeFromHome() {
     if (AppSession.ownerPlanChecking) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
-      ));
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text(AppSession.ownerPlanCheckingLabel(widget.isAmharic)),
+          behavior: SnackBarBehavior.floating,
+        ));
       return;
     }
     final int employeeCount = widget.employees.length;
@@ -534,16 +537,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Future<void> _openHealthSettings(String method) async {
     final bool opened = await _askNative(method);
     if (opened || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          widget.isAmharic ? 'Settings መክፈት አልተቻለም' : 'Could not open Settings',
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            widget.isAmharic ? 'Settings መክፈት አልተቻለም' : 'Could not open Settings',
+          ),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          margin: const EdgeInsets.all(16),
         ),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.all(16),
-      ),
-    );
+      );
   }
 
   @override
