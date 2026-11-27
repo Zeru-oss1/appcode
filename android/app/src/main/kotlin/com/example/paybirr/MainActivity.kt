@@ -292,14 +292,24 @@ class MainActivity : FlutterActivity() {
                         val id = call.argument<String>("id")
                         if (scope == null || id.isNullOrBlank()) {
                             Log.w(TAG, "🚫 skipOwnerPayment: missing scope or id (fail closed)")
-                            result.success(false)
+                            result.success(NativePaymentDatabase.OwnerSkipResult.REFUSED.wire)
                             return@setMethodCallHandler
                         }
+                        // O104: a row whose bank time was never judged is judged first, offline
+                        // (cached server time, else an automatic phone clock; none → no change).
+                        val offset = BankEventTime.offlineOffsetMs(
+                            PaymentMatchRunner.cachedServerOffsetMs(scope.second),
+                            NativePaymentDatabase.phoneClockTrusted(applicationContext),
+                        )
+                        val bootNow = NativePaymentDatabase.bootCount(applicationContext)
                         val db = NativePaymentDatabase(applicationContext)
                         try {
-                            val changed = db.skipPaymentForOwner(scope.first, scope.second, id)
-                            Log.i("PaybirrCaptureDiag", "OWNER_SKIP changed=$changed")
-                            result.success(changed)
+                            val outcome = db.skipPaymentForOwnerChecked(
+                                scope.first, scope.second, id,
+                                offset, System.currentTimeMillis(), SystemClock.elapsedRealtime(), bootNow,
+                            )
+                            Log.i("PaybirrCaptureDiag", "OWNER_SKIP result=${outcome.wire}")
+                            result.success(outcome.wire)
                         } finally {
                             db.close()
                         }
@@ -538,6 +548,31 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (e: Exception) {
                         Log.w(TAG, "BATTERY_SETTINGS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+
+                // O104 (owner 2026-11-27): the owner's phone time must be "Automatic". Read only;
+                // capture never depends on it. Unreadable → false (fail closed: the page shows).
+                "isPhoneClockTrusted" -> {
+                    try {
+                        result.success(NativePaymentDatabase.phoneClockTrusted(applicationContext))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "PHONE_CLOCK_TRUST_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+                "openDateSettings" -> {
+                    try {
+                        try {
+                            startActivity(Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "DATE_SETTINGS_FAILED error=${e.javaClass.simpleName} action=OPEN_SETTINGS")
+                            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "SETTINGS_OPEN_FAILED error=${e.javaClass.simpleName}")
                         result.success(false)
                     }
                 }

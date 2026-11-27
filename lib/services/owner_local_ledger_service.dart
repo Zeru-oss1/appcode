@@ -163,6 +163,14 @@ class OwnerLedgerTotals {
   );
 }
 
+/// O104: what one [ዝለል]/[አቋርጥ] tap did.
+enum OwnerSkipOutcome {
+  skipped, // stopped: never goes to an employee, stays in today's income
+  review, // bank time disagrees → "needs review", not income
+  needsNetwork, // time could not be checked → nothing changed
+  refused, // not stopped (offered meanwhile, or an error)
+}
+
 /// Where one payment stands for the owner (part C, owner D5b 2026-11-03).
 enum OwnerPaymentState {
   confirmed, // an employee confirmed it (offer claimed)
@@ -367,18 +375,54 @@ class OwnerLocalLedgerService {
     return false;
   }
 
-  /// The owner pressed [ዝለል]: true = this payment left matching ("ያልተጋራ").
-  /// Fails closed (false) on any error; screens re-read on the change signal.
-  static Future<bool> skipPayment(String id) async {
-    if (id.isEmpty) return false;
+  /// The owner pressed [ዝለል]/[አቋርጥ]. O104: a payment whose bank time was not
+  /// judged yet is judged on the phone first (no network) — it is stopped,
+  /// moved to review (suspect), or left unchanged when no trusted clock exists.
+  /// Fails closed ([OwnerSkipOutcome.refused]) on any error; screens re-read on
+  /// the change signal.
+  static Future<OwnerSkipOutcome> skipPayment(String id) async {
+    if (id.isEmpty) return OwnerSkipOutcome.refused;
     try {
-      final dynamic ok = await _channel.invokeMethod('skipOwnerPayment', {'id': id});
+      final dynamic raw = await _channel.invokeMethod('skipOwnerPayment', {'id': id});
       // Re-read either way: a refused skip means the state changed meanwhile.
       notifyChanged();
-      return ok == true;
+      return skipOutcomeOf(raw);
     } catch (e) {
       // ignore: avoid_print
       print('[PaybirrLedgerDiag] OWNER_SKIP_FAILED error=${e.runtimeType}');
+      return OwnerSkipOutcome.refused;
+    }
+  }
+
+  /// O104: native answer → outcome. `true` is an older native build ("stopped").
+  static OwnerSkipOutcome skipOutcomeOf(Object? raw) {
+    if (raw == true || raw == 'skipped') return OwnerSkipOutcome.skipped;
+    if (raw == 'suspect') return OwnerSkipOutcome.review;
+    if (raw == 'need_clock') return OwnerSkipOutcome.needsNetwork;
+    return OwnerSkipOutcome.refused;
+  }
+
+  /// O104 (owner 2026-11-27): the phone time is "Automatic" (network-set).
+  /// Any error → false (fail closed: the time page shows; "check again" works).
+  static Future<bool> isPhoneClockTrusted() async {
+    try {
+      final dynamic ok = await _channel.invokeMethod('isPhoneClockTrusted');
+      return ok == true;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] PHONE_CLOCK_CHECK_FAILED error=${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// O104: opens the phone's Date & time settings (else the main settings).
+  static Future<bool> openDateSettings() async {
+    try {
+      final dynamic ok = await _channel.invokeMethod('openDateSettings');
+      return ok == true;
+    } catch (e) {
+      // ignore: avoid_print
+      print('[PaybirrLedgerDiag] DATE_SETTINGS_FAILED error=${e.runtimeType}');
       return false;
     }
   }

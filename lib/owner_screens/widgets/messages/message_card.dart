@@ -272,7 +272,30 @@ Future<void> skipPaymentWithFeedback(
   if (id.isEmpty || !_skipping.add(id)) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
   try {
-    final ok = await OwnerLocalLedgerService.skipPayment(id);
+    final outcome = await OwnerLocalLedgerService.skipPayment(id);
+    // O104 (owner 2026-11-27): the time check's two new answers. The review text
+    // is the app's existing label (never the inner reason).
+    if (outcome == OwnerSkipOutcome.review ||
+        outcome == OwnerSkipOutcome.needsNetwork) {
+      final review = outcome == OwnerSkipOutcome.review;
+      messenger
+        ?..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: AppColors.black,
+            content: Text(
+              review
+                  ? (isAmharic ? '⚠️ ግምገማ የሚፈልግ' : '⚠️ Needs review')
+                  : (isAmharic
+                      ? 'ማረጋገጥ አልተቻለም። እባክዎ ኢንተርኔት ይፈትሹ።'
+                      : 'Could not verify. Please check your internet.'),
+            ),
+          ),
+        );
+      return;
+    }
+    final ok = outcome == OwnerSkipOutcome.skipped;
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(

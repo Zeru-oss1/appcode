@@ -74,6 +74,65 @@ object BankEventTime {
         autoTimeOn && phoneNowMs >= MIN_PLAUSIBLE_PHONE_MS
 
     /**
+     * Arrival time on the server clock, or null when it cannot be trusted (moved unchanged from
+     * PaymentMatchRunner for O104, so [Stop] and the matcher use one rule).
+     * Same boot → rebuilt from elapsedRealtime (immune to phone clock changes since capture).
+     * Boot count unknown (Android < 7, or a recovered row without a capture clock) → stored phone
+     * time + today's offset (assumes no clock change in between). Phone restarted since capture → null.
+     */
+    fun arrivalServerMs(
+        arrivalPhoneMs: Long,
+        captureElapsedMs: Long?,
+        captureBoot: Long?,
+        serverNowMs: Long,
+        elapsedNowMs: Long,
+        bootNow: Long?,
+        offsetMs: Long,
+    ): Long? {
+        if (bootNow == null || captureBoot == null || captureElapsedMs == null) {
+            return arrivalPhoneMs + offsetMs
+        }
+        if (captureBoot != bootNow || captureElapsedMs > elapsedNowMs) return null
+        return serverNowMs - (elapsedNowMs - captureElapsedMs)
+    }
+
+    /**
+     * O104: server − phone offset usable WITHOUT any network: the matcher's cached sample, else 0
+     * when the phone clock is network-set ([phoneClockUsable]), else null (no trusted clock).
+     */
+    fun offlineOffsetMs(cachedOffsetMs: Long?, phoneClockUsable: Boolean): Long? =
+        cachedOffsetMs ?: if (phoneClockUsable) 0L else null
+
+    enum class LocalTimeVerdict { KNOWN, SUSPECT, UNKNOWN }
+
+    /**
+     * O104 (owner 2026-11-27): [paymentTime] judged on the phone, without network, for [Stop] and
+     * for a row the matcher would end `ineligible`. [offsetMs] null (no trusted clock) → UNKNOWN.
+     * Pure.
+     */
+    fun localTimeVerdict(
+        offsetMs: Long?,
+        arrivalPhoneMs: Long?,
+        captureElapsedMs: Long?,
+        captureBoot: Long?,
+        phoneNowMs: Long,
+        elapsedNowMs: Long,
+        bootNow: Long?,
+        bankTimeMs: Long?,
+        bank: String,
+    ): LocalTimeVerdict {
+        if (offsetMs == null || arrivalPhoneMs == null) return LocalTimeVerdict.UNKNOWN
+        val arrival = arrivalServerMs(
+            arrivalPhoneMs, captureElapsedMs, captureBoot, phoneNowMs + offsetMs, elapsedNowMs, bootNow, offsetMs,
+        )
+        return when (paymentTime(arrival, bankTimeMs, bank)) {
+            is PaymentTime.Known -> LocalTimeVerdict.KNOWN
+            PaymentTime.Suspect -> LocalTimeVerdict.SUSPECT
+            PaymentTime.Unknown -> LocalTimeVerdict.UNKNOWN
+        }
+    }
+
+    /**
      * O120: arrival (phone ms) for one SMS of a MessagingStyle notification, or null = use the
      * normal arrival. The post time and the live capture clock belong to the NEWEST message;
      * an older message re-shown by a notification update keeps its own time, so a no-time

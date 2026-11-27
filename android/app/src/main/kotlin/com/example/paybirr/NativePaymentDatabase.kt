@@ -142,6 +142,22 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             }
         }
 
+        /**
+         * O104: the phone clock is network-set and plausible (existing rule
+         * [BankEventTime.phoneClockUsable]). Unreadable setting → false (fail closed: not trusted).
+         */
+        fun phoneClockTrusted(context: Context): Boolean {
+            return try {
+                val autoTime = android.provider.Settings.Global.getInt(
+                    context.contentResolver, android.provider.Settings.Global.AUTO_TIME, 0
+                ) == 1
+                BankEventTime.phoneClockUsable(autoTime, System.currentTimeMillis())
+            } catch (e: Exception) {
+                Log.w(TAG, "PHONE_CLOCK_CHECK_FAILED error=${e.javaClass.simpleName}")
+                false
+            }
+        }
+
         // In-memory LruCache for fast deduplication lookups
         private val dedupCache = LruCache<String, Boolean>(1000)
 
@@ -1326,6 +1342,138 @@ class NativePaymentDatabase(private val context: Context) : SQLiteOpenHelper(
             Log.e(TAG, "SKIP_PAYMENT_FAILED error=${e.javaClass.simpleName}")
             false
         }
+    }
+
+    /** O104: what [Stop] did to the row. [wire] goes to Dart. */
+    enum class OwnerSkipResult(val wire: String) {
+        SKIPPED("skipped"),
+        SUSPECT("suspect"),
+        NEED_CLOCK("need_clock"),
+        REFUSED("refused"),
+    }
+
+    /**
+     * O104 (owner 2026-11-27): [Stop] with a bank-time guard. Same rows and owner scope as
+     * [skipPaymentForOwner]. A row the matcher already judged on time (retry / none / late) is
+     * skipped as before. A row whose time was never judged (match NULL, or `ineligible`, which the
+     * matcher ends before any time check) is judged here first with the same rule
+     * ([BankEventTime.localTimeVerdict], no network; [offsetMs] null = no trusted clock):
+     * KNOWN → skipped · SUSPECT → `suspect` (owner review, not income — as the matcher does) ·
+     * UNKNOWN → nothing changes. Read, verdict and update run in ONE transaction and the update
+     * re-checks the status it read, so a matcher run cannot slip in between. Never deletes.
+     */
+    fun skipPaymentForOwnerChecked(
+        businessId: String,
+        authUid: String,
+        id: String,
+        offsetMs: Long?,
+        phoneNowMs: Long,
+        elapsedNowMs: Long,
+        bootNow: Long?,
+    ): OwnerSkipResult {
+        if (businessId.isBlank() || authUid.isBlank() || id.isBlank()) return OwnerSkipResult.REFUSED
+        val db = writableDatabase
+        db.beginTransaction()
+        return try {
+            val scope = "$COL_BUSINESS_ID = ? AND $COL_AUTH_UID = ? AND $COL_ID = ? AND $COL_OFFER_STATE IS NULL"
+            class Snapshot(
+                val status: String?,
+                val provider: String?,
+                val arrival: Long?,
+                val bankTime: Long?,
+                val captureElapsed: Long?,
+                val captureBoot: Long?,
+            )
+            val row = db.query(
+                TABLE_EVENTS,
+                arrayOf(COL_MATCH_STATUS, COL_PROVIDER, COL_SOURCE_TIME, COL_BANK_TIME, COL_CAPTURE_ELAPSED, COL_CAPTURE_BOOT),
+                scope,
+                arrayOf(businessId, authUid, id),
+                null, null, null, "1"
+            ).use { c ->
+                if (!c.moveToFirst()) {
+                    null
+                } else {
+                    fun longOrNull(i: Int): Long? = if (c.isNull(i)) null else c.getLong(i)
+                    Snapshot(
+                        status = if (c.isNull(0)) null else c.getString(0),
+                        provider = if (c.isNull(1)) null else c.getString(1),
+                        arrival = longOrNull(2),
+                        bankTime = longOrNull(3),
+                        captureElapsed = longOrNull(4),
+                        captureBoot = longOrNull(5),
+                    )
+                }
+            }
+            val result = if (row == null) {
+                OwnerSkipResult.REFUSED
+            } else when (row.status) {
+                MATCH_RETRY, MATCH_NONE, MATCH_LATE ->
+                    if (moveMatchStatus(db, scope, businessId, authUid, id, row.status, MATCH_SKIPPED)) {
+                        OwnerSkipResult.SKIPPED
+                    } else {
+                        OwnerSkipResult.REFUSED
+                    }
+                null, MATCH_INELIGIBLE -> {
+                    val verdict = BankEventTime.localTimeVerdict(
+                        offsetMs = offsetMs,
+                        arrivalPhoneMs = row.arrival,
+                        captureElapsedMs = row.captureElapsed,
+                        captureBoot = row.captureBoot,
+                        phoneNowMs = phoneNowMs,
+                        elapsedNowMs = elapsedNowMs,
+                        bootNow = bootNow,
+                        bankTimeMs = row.bankTime,
+                        bank = PaymentMatcher.bankForProvider(row.provider) ?: "",
+                    )
+                    when (verdict) {
+                        BankEventTime.LocalTimeVerdict.KNOWN ->
+                            if (moveMatchStatus(db, scope, businessId, authUid, id, row.status, MATCH_SKIPPED)) {
+                                OwnerSkipResult.SKIPPED
+                            } else {
+                                OwnerSkipResult.REFUSED
+                            }
+                        BankEventTime.LocalTimeVerdict.SUSPECT ->
+                            if (moveMatchStatus(db, scope, businessId, authUid, id, row.status, MATCH_SUSPECT)) {
+                                OwnerSkipResult.SUSPECT
+                            } else {
+                                OwnerSkipResult.REFUSED
+                            }
+                        BankEventTime.LocalTimeVerdict.UNKNOWN -> OwnerSkipResult.NEED_CLOCK
+                    }
+                }
+                else -> OwnerSkipResult.REFUSED
+            }
+            db.setTransactionSuccessful()
+            result
+        } catch (e: Exception) {
+            Log.e(TAG, "SKIP_PAYMENT_CHECKED_FAILED error=${e.javaClass.simpleName}")
+            OwnerSkipResult.REFUSED
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** O104: one row from exactly [from] (NULL-safe) to [to]; true = this call changed it. */
+    private fun moveMatchStatus(
+        db: SQLiteDatabase,
+        scope: String,
+        businessId: String,
+        authUid: String,
+        id: String,
+        from: String?,
+        to: String,
+    ): Boolean {
+        val statusClause = if (from == null) "$COL_MATCH_STATUS IS NULL" else "$COL_MATCH_STATUS = ?"
+        return db.update(
+            TABLE_EVENTS,
+            ContentValues().apply {
+                put(COL_MATCH_STATUS, to)
+                putNull(COL_MATCH_NEXT_AT)
+            },
+            "$scope AND $statusClause",
+            listOfNotNull(businessId, authUid, id, from).toTypedArray()
+        ) == 1
     }
 
     /**

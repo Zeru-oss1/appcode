@@ -16,6 +16,7 @@ import 'payment_premium_page.dart';
 import 'notifications_log_page.dart';
 import 'owner_more_page.dart';
 import 'widgets/owner_drawer.dart';
+import 'widgets/auto_time_gate_page.dart';
 import 'widgets/home/premium_expiry_reminder_dialog.dart';
 import 'widgets/premium/upgrade_bottom_sheet.dart';
 import '../shared/more/help/shared_report_problem_sheet.dart';
@@ -123,6 +124,17 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     unawaited(OwnerLocalLedgerService.loadEmployeeCache(AppSession.businessId));
     // ── Load real employees from Firebase ───────────────────────
     _loadConnectedEmployees();
+    // O104: the phone time must be "Automatic" (checked again on every resume).
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPhoneClock());
+  }
+
+  /// O104 (owner 2026-11-27): full page above every owner screen while the
+  /// phone time is not network-set. Capture is never touched.
+  void _checkPhoneClock() {
+    if (!mounted) return;
+    unawaited(
+      PhoneClockGate.check(context, isAmharic: _currentLanguage == 'አማርኛ'),
+    );
   }
 
   /// O66: restart the listener (pull-to-refresh after a failed load).
@@ -597,7 +609,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _refreshPremium();
+    if (state == AppLifecycleState.resumed) {
+      _refreshPremium();
+      _checkPhoneClock();
+    }
   }
 
   List<String> _readAllowedBanks(Object? raw) {

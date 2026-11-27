@@ -316,6 +316,9 @@ object PaymentMatchRunner {
         // 1. Rows that can never match are decided locally, without any network call.
         val eligible = ArrayList<Row>()
         var ineligible = 0
+        var earlySuspect = 0
+        // O104 part C: clock for the bank-time check of rows ended here (no network).
+        var localClock: LocalClock? = null
         for (row in rows) {
             val id = row[NativePaymentDatabase.COL_ID] as? String ?: continue
             val attempts = (row[NativePaymentDatabase.COL_MATCH_ATTEMPTS] as? Long)?.toInt() ?: 0
@@ -326,8 +329,13 @@ object PaymentMatchRunner {
             if (amount == null || !PaymentMatcher.matchableAmount(amount) ||
                 bank == null || reference == null || arrival == null
             ) {
-                if (sqliteDb.saveMatchDecision(id, NativePaymentDatabase.MATCH_INELIGIBLE, null, null, attempts + 1, null)) {
-                    ineligible++
+                // O104 part C (owner 2026-11-27): a disagreeing bank time is SUSPECT (not income),
+                // never ineligible; no trusted clock or unknown → ineligible as before.
+                val clock = localClock ?: LocalClock.now(context, authUid).also { localClock = it }
+                val suspect = isSuspectBeforeIneligible(row, arrival, bank, clock)
+                val status = if (suspect) NativePaymentDatabase.MATCH_SUSPECT else NativePaymentDatabase.MATCH_INELIGIBLE
+                if (sqliteDb.saveMatchDecision(id, status, null, null, attempts + 1, null)) {
+                    if (suspect) earlySuspect++ else ineligible++
                 }
                 continue
             }
@@ -343,15 +351,15 @@ object PaymentMatchRunner {
             )
         }
         if (eligible.isEmpty()) {
-            Log.i(TAG, "MATCH_RUN_DONE ineligible=$ineligible more=$rowsMayRemain")
-            return RunResult(ineligible, rowsMayRemain)
+            Log.i(TAG, "MATCH_RUN_DONE ineligible=$ineligible earlySuspect=$earlySuspect more=$rowsMayRemain")
+            return RunResult(ineligible + earlySuspect, rowsMayRemain)
         }
 
         // 2. Request times are server time; bring every payment time onto that clock.
         val offset = serverOffsetMs(authUid)
         if (offset == null) {
             Log.w(TAG, "MATCH_SERVER_CLOCK_UNKNOWN action=WAIT")
-            return RunResult(ineligible, true, failed = true)
+            return RunResult(ineligible + earlySuspect, true, failed = true)
         }
         val serverNow = System.currentTimeMillis() + offset
         val clock = ClockNow(serverNow, SystemClock.elapsedRealtime(), NativePaymentDatabase.bootCount(context), offset)
@@ -378,14 +386,14 @@ object PaymentMatchRunner {
             }
         }
         untimed += suspect
-        if (timed.isEmpty()) return RunResult(ineligible + untimed, rowsMayRemain)
+        if (timed.isEmpty()) return RunResult(ineligible + earlySuspect + untimed, rowsMayRemain)
 
         // 3. One cluster of nearby payments per run keeps the query window and reads small.
         val payments = timed.sortedBy { it.second }
         val firstPaidAt = payments.first().second
         val cluster = payments.filter { it.second <= firstPaidAt + MAX_CLUSTER_SPAN_MS }
         var more = cluster.size < payments.size || rowsMayRemain
-        var decided = ineligible + untimed
+        var decided = ineligible + earlySuspect + untimed
 
         // What the request query can see: requests created up to about this moment.
         val fetchServerStart = System.currentTimeMillis() + offset
@@ -510,7 +518,7 @@ object PaymentMatchRunner {
 
         Log.i(
             TAG,
-            "MATCH_RUN_DONE checked=${cluster.size} ineligible=$ineligible suspect=$suspect untimed=${untimed - suspect} requests=${fetched.requests.size} " +
+            "MATCH_RUN_DONE checked=${cluster.size} ineligible=$ineligible earlySuspect=$earlySuspect suspect=$suspect untimed=${untimed - suspect} requests=${fetched.requests.size} " +
                 "employees=${employees ?: "unknown"} downgraded=$downgraded " +
                 PaymentMatcher.Outcome.values().joinToString(" ") { "${it.name.lowercase()}=${counts[it.ordinal]}" } +
                 " more=$more",
@@ -520,20 +528,53 @@ object PaymentMatchRunner {
 
     private class ClockNow(val serverNowMs: Long, val elapsedNowMs: Long, val boot: Long?, val offsetMs: Long)
 
+    /** O104 part C: a clock read without any network; [offsetMs] null = no trusted clock. */
+    private class LocalClock(val offsetMs: Long?, val phoneNowMs: Long, val elapsedNowMs: Long, val boot: Long?) {
+        companion object {
+            fun now(context: Context, authUid: String): LocalClock {
+                val offset = BankEventTime.offlineOffsetMs(
+                    PaymentMatchRunner.cachedServerOffsetMs(authUid), NativePaymentDatabase.phoneClockTrusted(context),
+                )
+                val boot = if (offset == null) null else NativePaymentDatabase.bootCount(context)
+                return LocalClock(offset, System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot)
+            }
+        }
+    }
+
+    /**
+     * O104 part C: true = the bank time of a row about to be ended `ineligible` disagrees with its
+     * arrival on a trusted offline clock → SUSPECT instead. Any error → false (ineligible, as before).
+     */
+    private fun isSuspectBeforeIneligible(row: Map<String, Any?>, arrival: Long?, bank: String?, clock: LocalClock): Boolean {
+        return try {
+            BankEventTime.localTimeVerdict(
+                offsetMs = clock.offsetMs,
+                arrivalPhoneMs = arrival,
+                captureElapsedMs = row[NativePaymentDatabase.COL_CAPTURE_ELAPSED] as? Long,
+                captureBoot = row[NativePaymentDatabase.COL_CAPTURE_BOOT] as? Long,
+                phoneNowMs = clock.phoneNowMs,
+                elapsedNowMs = clock.elapsedNowMs,
+                bootNow = clock.boot,
+                bankTimeMs = row[NativePaymentDatabase.COL_BANK_TIME] as? Long,
+                bank = bank ?: "",
+            ) == BankEventTime.LocalTimeVerdict.SUSPECT
+        } catch (e: Exception) {
+            Log.w(TAG, "MATCH_EARLY_TIME_CHECK_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /**
      * Arrival time on the server clock, or null when it cannot be trusted.
      * Same boot → rebuilt from elapsedRealtime (immune to phone clock changes since capture).
      * Boot count unknown (Android < 7) → stored phone time + today's offset (assumes no clock
      * change in between). Phone restarted since capture → null.
      */
-    private fun arrivalServerMs(row: Row, clock: ClockNow): Long? {
-        val elapsed = row.captureElapsed
-        if (clock.boot == null || row.captureBoot == null || elapsed == null) {
-            return row.arrivalMs + clock.offsetMs
-        }
-        if (row.captureBoot != clock.boot || elapsed > clock.elapsedNowMs) return null
-        return clock.serverNowMs - (clock.elapsedNowMs - elapsed)
-    }
+    private fun arrivalServerMs(row: Row, clock: ClockNow): Long? =
+        BankEventTime.arrivalServerMs(
+            row.arrivalMs, row.captureElapsed, row.captureBoot,
+            clock.serverNowMs, clock.elapsedNowMs, clock.boot, clock.offsetMs,
+        )
 
     private fun paymentTime(row: Row, clock: ClockNow): BankEventTime.PaymentTime =
         BankEventTime.paymentTime(arrivalServerMs(row, clock), row.bankTimeMs, row.bank)
