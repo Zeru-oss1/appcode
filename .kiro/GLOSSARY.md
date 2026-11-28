@@ -163,4 +163,4 @@
 | **0-ሰዓት እፎይታ (0-hour grace)** | የፕሪሚየም ማብቂያ ሰዓት በሰርቨር ሰዓት እንዳለፈ ያለ ተጨማሪ የመጠበቂያ ሰዓት ወዲያው ወደ ነፃው ገደብ መውረድ (2026-11-25, O143)። | `RetentionWorker.kt` (`effectiveDays`) እና `EmployeeConfirmedHistory` |
 | **ባለ-3 ሁኔታ ማረጋገጫ (tri-state verification)** | መልሱ «አዎ/አይ» ብቻ ሳይሆን «አልተረጋገጠም (ኦፍላይን)» የሚል 3ኛ ሁኔታ መለየት፤ ኦፍላይን ላይ የቀድሞውን ቅንብር እንዳያበላሽ ይጠብቃል (2026-11-25, O54)። | `PremiumDowngradeService.verifyPlanStatus` |
 | **የመጨረሻ ቀን ማስታወሻ (last-day reminder)** | የፕሪሚየም ዕቅድ ከማለቁ ≤24 ሰዓት ሲቀረው አንድ ጊዜ የሚታይ የማስጠንቀቂያ ዲያሎግ (2026-11-25, O54)። | `PremiumExpiryReminderDialog` + `remindedKey` በ`OwnerMainScreen` |
-| **Automatic ሰዓት (AUTO_TIME)** | ስልኩ ሰዓቱን ከኔትወርክ ራሱ የሚወስድበት ቅንብር፤ በእጅ የተሞላ ሰዓት የቆየ SMSን «አዲስ» ሊያስመስል ይችላል (2026-11-27, O104)። | ባለቤቱ ይህ እስኪበራ ሙሉ ገጽ ያያል — `auto_time_gate_page.dart`፤ ክፍያ መቀበል ግን አይቆምም |
+| **Automatic ሰዓት (AUTO_TIME)** | ስልኩ ሰዓቱን ከኔትወርክ ራሱ የሚወስድበት ቅንብር፤ በእጅ የተሞላ ሰዓት የቆየ SMSን «አዲስ» ሊያስመስል ይችላል (2026-11-27, O104)። | ባለቤቱ ይህ እስኪበራ ፖፕ አፕ ያያል — `auto_time_gate_page.dart`፤ ክፍያ መቀበል ግን አይቆምም |

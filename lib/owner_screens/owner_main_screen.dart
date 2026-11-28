@@ -128,8 +128,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkPhoneClock());
   }
 
-  /// O104 (owner 2026-11-27): full page above every owner screen while the
-  /// phone time is not network-set. Capture is never touched.
+  /// O104 (owner 2026-11-27, popup 2026-11-28): popup dialog above every owner
+  /// screen while the phone time is not network-set. Capture is never touched.
   void _checkPhoneClock() {
     if (!mounted) return;
     unawaited(

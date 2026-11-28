@@ -1,5 +1,6 @@
-// O104 (owner 2026-11-27): the "phone time must be Automatic" page (part A)
-// and the three answers of [ዝለል]/[አቋርጥ] after the time check (part B).
+// O104 (owner 2026-11-27, popup 2026-11-28): the "phone time must be Automatic"
+// popup dialog (part A) and the three answers of [ዝለል]/[አቋርጥ] after the time
+// check (part B).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -46,26 +47,36 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  group('part A: the time page', () {
-    testWidgets('shown when the phone time is not trusted', (tester) async {
+  group('part A: the time popup', () {
+    testWidgets('shown as a popup when the phone time is not trusted', (tester) async {
       await pumpHome(tester, isTrusted: () async => false);
+      expect(find.byType(Dialog), findsOneWidget);
       expect(find.text(_titleAm), findsOneWidget);
+      expect(
+        find.text('PayBirr ክፍያዎችን እንዲያረጋግጥ የስልክዎን ሰዓት ኔትወርክ አብርተው Automatic ያድርጉት።'),
+        findsOneWidget,
+      );
+      expect(find.text('ቅንብር → ቀን እና ሰዓት → «Automatic date & time» ያብሩ።'), findsOneWidget);
       expect(find.text('ወደ ቅንብር ሂድ'), findsOneWidget);
       expect(find.text('እንደገና ፈትሽ'), findsOneWidget);
-      expect(find.text('ክፍያዎችን ከበስተጀርባ መቀበል አይቆምም።'), findsOneWidget);
-      expect(find.text('home'), findsNothing); // covers the owner screen
+      expect(find.text('ክፍያዎችን ከበስተጀርባ መቀበል አይቆምም።'), findsNothing);
     });
 
     testWidgets('not shown when the phone time is trusted', (tester) async {
       await pumpHome(tester, isTrusted: () async => true);
+      expect(find.byType(Dialog), findsNothing);
       expect(find.text(_titleAm), findsNothing);
       expect(find.text('home'), findsOneWidget);
     });
 
-    testWidgets('Back does not close it', (tester) async {
+    testWidgets('Back and tapping outside do not close it', (tester) async {
       await pumpHome(tester, isTrusted: () async => false);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
       expect(find.text(_titleAm), findsOneWidget);
     });
 

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Step / Task** | Step 4 / SIDE `O104` (ቀሪ ጠርዞች ① እና ②) |
-| **ቀን** | 2026-11-27 |
-| **ሁኔታ** | ⚠️ በከፊል — ኮድ + ፈተና ተጽፏል፤ አልተቀናበረም፣ አልተሞከረም፣ በስልክ አልተፈተሸም |
+| **ቀን** | 2026-11-27 (ፖፕ አፕ ማስተካከያ እና መዝጊያ፦ 2026-11-28) |
+| **ሁኔታ** | ✅ ተዘግቷል (`[x]`) — በባለቤቱ ሙከራና መመሪያ መሠረት (መነሻ `main` `2dfbde1` + `paybirr-O104-popup-and-close.diff`) |
 | **የሰራው** | Claude (Opus 5.5)፤ መነሻ `main` `6b5a09b` |
 
 ---
@@ -183,4 +183,14 @@
 - [ ] `MASTER_GUIDE.md` §5 — አልተነካም (በትዕዛዙ፤ SIDE task ነው)
 - [x] `PROGRESS.md` — አንድ ረድፍ ተጨምሯል
 - [x] `GLOSSARY.md` — አንድ ቃል ተጨምሯል
-- [x] `SIDE_TASKS.md` — `O104` Status መስመር + `O146` (አዲስ ረድፍ)
+- [x] `SIDE_TASKS.md` — `O104` `[x]` ተዘጋ + `O146` (አዲስ ረድፍ)
+
+---
+
+## 12. የ2026-11-28 ፖፕ አፕ ማስተካከያ እና መዝጊያ
+
+- ባለቤቱ `O104`ን (`main` `2dfbde1`) ከሞከረ በኋላ በጠየቀው መሠረት፦
+  - `AutoTimeGatePage` ከሙሉ ገጽ ወደ ቆንጆ ፖፕ አፕ (`Dialog`, `showDialog`, `barrierDismissible: false`, `PopScope(canPop: false)`) ተቀየረ።
+  - «ክፍያዎችን ከበስተጀርባ መቀበል አይቆምም።» የሚለው ጽሁፍ ተነሳ።
+  - ማብራሪያው «PayBirr ክፍያዎችን እንዲያረጋግጥ የስልክዎን ሰዓት ኔትወርክ አብርተው Automatic ያድርጉት።» ተደረገ።
+  - `test/o104_auto_time_gate_test.dart` ለፖፕ አፑ ተዘመነ፤ `O104` በ`SIDE_TASKS.md` እና `PROGRESS.md` `[x]` ተዘጋ።
