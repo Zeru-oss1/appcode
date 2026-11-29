@@ -286,6 +286,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         } catch (e: Exception) {
             diagnosticFailure("CAPTURE_FIREBASE_INIT_FAILED error=${e.javaClass.simpleName}")
         }
+
+        // Task 9: start signed Remote Config real-time listener & load cached verified patterns.
+        try {
+            RemotePatternSync.start(applicationContext)
+        } catch (e: Exception) {
+            diagnosticFailure("REMOTE_CONFIG_START_FAILED error=${e.javaClass.simpleName}")
+        }
         
         NotificationProcessor.start(applicationContext)
         // Owner 2026-11-01 (§7l): network back → waiting payments go out at once.
@@ -639,6 +646,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     .setPackage(applicationContext.packageName)
             )
             diagnostic("UI_LEDGER_SIGNAL_SENT")
+
+            // Task 9 Maintenance Mode (owner decision 2026-11-28): keep silent local SQLite
+            // capture on the owner's phone (Rule 6 — no payment is ever lost), while pausing all
+            // matching, employee sharing, and Firestore network kicks until Maintenance turns OFF.
+            if (RemotePatternSync.isMaintenanceEnabledBackground(applicationContext)) {
+                RemotePatternSync.maybeRefreshDuringMaintenance(applicationContext)
+                diagnostic("CAPTURE_MATCH_PAUSED_MAINTENANCE")
+                diagnostic("CAPTURE_TIMING stage=SIGNALS_SENT ms=${SystemClock.elapsedRealtime() - signalsStartedAt}")
+                return
+            }
 
             // Task 6 part A: background matching (no upload).
             PaymentMatchWorker.scheduleNow(applicationContext)

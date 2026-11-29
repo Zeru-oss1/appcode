@@ -262,6 +262,7 @@
       `lib/auth_screens/login/login_page.dart:95` comment says "after a normal logout, Firebase Auth stays signed in (see owner_drawer.dart / employee_more_dialogs.dart)" — no longer true: both owner (G1) and employee (O28) logout now fully sign out. Comment only; no behaviour impact · `O28`
 - [ ] **O6** 🟢 | Order: 27 | Found in: Step 2 / Task 9 | Date: 2026-10-07
       Remote Config `regex_telebirr_received` does not exist. Note: the app uses its own regex. Task 9 → [RDP §10](../RUNTIME_DATA_POLICY.md) `G20`
+      **Status 2026-11-28 — code written (awaiting owner tests):** unsigned `FirebaseRemoteConfig.getString()` replaced by signed `parser_patterns` (`PatternSignatureVerifier` + `SignedPatternValidator` + `BoundedCharSequence` + `RemotePatternSync` real-time listener + Master/per-bank ON/OFF default OFF + `allowedBanks` gating) → [STEP4-TASK9](STEP4-TASK9.md)
 - [ ] **O25** 🟢 | Order: 29 | Found in: Step 2 / owner's list (N9) | Date: 2026-10-11
       Unused legacy `getFailedEvents()` (`NativePaymentDatabase.kt:768`). Note: `MainActivity.kt:137` uses the **scoped** one. **Deleting needs Rule 4 permission** · `O23`
 - [ ] **O21** 🟢 | Order: 30 | Found in: Step 2 / owner's list (N5) | Date: 2026-10-11

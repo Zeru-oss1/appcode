@@ -112,6 +112,12 @@ object PaymentMatchRunner {
         businessId: String,
         authUid: String,
     ): RunResult {
+        // Task 9 Maintenance Mode (owner decision 2026-11-28): pause all Firestore matching
+        // and offer publishing while Maintenance is active; locally captured rows stay safe in SQLite.
+        if (RemotePatternSync.isMaintenanceEnabledBackground(context)) {
+            Log.i(TAG, "MATCH_RUN_SKIPPED reason=MAINTENANCE")
+            return RunResult(0, false, failed = false, reached = true)
+        }
         // C7 (owner D7): Spark quota used up → no reads/writes until the pause ends. The worker
         // schedules the next run for the pause end (no 60 s loop). reached = the server did
         // answer (quota), so the owner is not told to check the internet.
@@ -122,7 +128,10 @@ object PaymentMatchRunner {
         return try {
             runLock.withLock {
                 // Review C7: a run that waited for the lock re-checks (the previous run may have
-                // hit the quota).
+                // hit the quota or maintenance may have been switched ON meanwhile).
+                if (RemotePatternSync.isMaintenanceEnabledBackground(context)) {
+                    return@withLock RunResult(0, false, failed = false, reached = true)
+                }
                 if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     return@withLock RunResult(0, false, failed = true, reached = true)
                 }

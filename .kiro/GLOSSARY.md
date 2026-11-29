@@ -164,3 +164,6 @@
 | **ባለ-3 ሁኔታ ማረጋገጫ (tri-state verification)** | መልሱ «አዎ/አይ» ብቻ ሳይሆን «አልተረጋገጠም (ኦፍላይን)» የሚል 3ኛ ሁኔታ መለየት፤ ኦፍላይን ላይ የቀድሞውን ቅንብር እንዳያበላሽ ይጠብቃል (2026-11-25, O54)። | `PremiumDowngradeService.verifyPlanStatus` |
 | **የመጨረሻ ቀን ማስታወሻ (last-day reminder)** | የፕሪሚየም ዕቅድ ከማለቁ ≤24 ሰዓት ሲቀረው አንድ ጊዜ የሚታይ የማስጠንቀቂያ ዲያሎግ (2026-11-25, O54)። | `PremiumExpiryReminderDialog` + `remindedKey` በ`OwnerMainScreen` |
 | **Automatic ሰዓት (AUTO_TIME)** | ስልኩ ሰዓቱን ከኔትወርክ ራሱ የሚወስድበት ቅንብር፤ በእጅ የተሞላ ሰዓት የቆየ SMSን «አዲስ» ሊያስመስል ይችላል (2026-11-27, O104)። | ባለቤቱ ይህ እስኪበራ ፖፕ አፕ ያያል — `auto_time_gate_page.dart`፤ ክፍያ መቀበል ግን አይቆምም |
+| **ዲጂታል ፊርማ (ECDSA P-256)** | ባለቤቱ ብቻ ባለው ሚስጥራዊ ቁልፍ የተፈረመ መመሪያን ስልኮቹ በህዝብ ቁልፍ አረጋግጠው ብቻ እንዲቀበሉ የሚያደርግ ጥበቃ (2026-11-28, Task 9)። | `PatternSignatureVerifier.kt` + `scripts/sign_parser_patterns.mjs` |
+| **ReDoS መከላከያ** | ስልኩን የሚያቆም (catastrophic backtracking) regex ቀድሞ በፍተሻና በruntime እርምጃ/ጊዜ ገደብ ማገድና ወደ hardcode መመለስ (2026-11-28, Task 9)። | `SignedPatternValidator.kt` + `BoundedCharSequence.kt` |
+| **Real-time Remote Config ሊስነር** | በየሰዓቱ ሳይጠይቅ Firebase ላይ ለውጥ ሲታተም በሰከንዶች ወደ ስልኮች የሚደርስ ማዳመጫ + የጥገና ማገጃ (2026-11-28, Task 9)። | `RemotePatternSync.kt` + `maintenance_gate.dart` |

@@ -460,6 +460,31 @@ class EntitlementsService with WidgetsBindingObserver {
     }
   }
 
+  // Task 9 (PREMIUM_SPEC §4.6): hand server-confirmed allowedBanks to Kotlin so
+  // remote bank regexes outside this shop's plan are never compiled/activated.
+  void _sendAllowedBanks(String businessId, List<String> allowedBanks) {
+    if (!_persistHints) return; // tests: no platform channel
+    try {
+      unawaited(
+        _nativeChannel
+            .invokeMethod<bool>('setAllowedBanks', <String, dynamic>{
+              'businessId': businessId,
+              'banks': allowedBanks,
+            })
+            .then<void>((_) {})
+            .catchError((Object e) {
+              debugPrint(
+                '[EntitlementsService] allowedBanks not sent: ${e.runtimeType}',
+              );
+            }),
+      );
+    } catch (e) {
+      debugPrint(
+        '[EntitlementsService] allowedBanks failed: ${e.runtimeType}',
+      );
+    }
+  }
+
   /// Wait for a real snapshot, never the synthetic Free emitted by init().
   /// Concurrent callers share the existing listener; timeout never grants a plan.
   Future<bool> ensureReady(
@@ -673,6 +698,7 @@ class EntitlementsService with WidgetsBindingObserver {
             _resolveReadiness(data != null);
             if (data != null) {
               _rememberConfirmed(trimmed);
+              _sendAllowedBanks(trimmed, _current.allowedBanks);
               if (confirmedPlan != null) {
                 _sendRetentionPlan(trimmed, confirmedPlan);
               }

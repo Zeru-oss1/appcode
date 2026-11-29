@@ -66,6 +66,11 @@ internal object OfferStatusWatch {
 
     /** Activity resumed: watch again (the listener's first server snapshot does the refresh). */
     fun onResume(context: Context) {
+        if (RemotePatternSync.isMaintenanceEnabled()) {
+            foreground = false
+            stop()
+            return
+        }
         foreground = true
         appContext = context.applicationContext
         update(context)
@@ -184,6 +189,10 @@ internal object OfferStatusWatch {
         val app = context.applicationContext
         MatchKick.launchTask {
             val s = MatchKick.resolveScope(app) ?: run { stop(); return@launchTask }
+            if (RemotePatternSync.isMaintenanceEnabled()) {
+                stop()
+                return@launchTask
+            }
             if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                 stop()
                 return@launchTask

@@ -36,6 +36,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL_NAME = "com.example.paybirr/notification_listener"
         private const val ENCRYPTED_PREFS_CHANNEL = "com.example.paybirr/encrypted_prefs"
         private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
+        private const val REMOTE_CONFIG_CHANNEL = "com.example.paybirr/remote_config"
         const val ACTION_LOCAL_LEDGER_CHANGED =
             "com.example.paybirr.LOCAL_LEDGER_CHANGED"
 
@@ -50,6 +51,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private var notificationChannel: MethodChannel? = null
+    private var remoteConfigChannel: MethodChannel? = null
+    private var activityResumed = false
     private var ledgerReceiverRegistered = false
     private val ledgerRefreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -61,6 +64,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Task 9: start signed Remote Config real-time listener & startup backup off UI thread.
+        try {
+            RemotePatternSync.start(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_ONCREATE_FAILED error=${e.javaClass.simpleName}")
+        }
         
         // Listen to Auth state changes to persist business_id and trigger pending queue sync,
         // or wipe stored business_id immediately upon logout (Constraint 2: Explicit Logout Sanitation).
@@ -71,6 +81,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureEmployeeHistoryChannel(flutterEngine)
+        configureRemoteConfigChannel(flutterEngine)
 
         // Main notification listener channel
         val channel = MethodChannel(
@@ -319,6 +330,28 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                // Task 9 (PREMIUM_SPEC §4.6): server-confirmed allowedBanks handed from
+                // EntitlementsService. Accepted only for this phone's own bound owner scope,
+                // so an employee phone or foreign shop id changes nothing.
+                "setAllowedBanks" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val businessId = call.argument<String>("businessId")
+                        val rawBanks = call.argument<List<*>>("banks")
+                        val banks = rawBanks?.mapNotNull { it as? String }?.filter { it.isNotBlank() }
+                        if (scope == null || businessId.isNullOrBlank() || businessId != scope.first || banks.isNullOrEmpty()) {
+                            Log.i(TAG, "ALLOWED_BANKS_REJECTED reason=SCOPE_OR_ARGS")
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        RemotePatternSync.setAllowedBanks(applicationContext, banks)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "ALLOWED_BANKS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+
                 // Retention R1 (owner D-R1, 2026-11-24): the plan's history length. Dart sends it
                 // only after a server-confirmed read; Kotlin never guesses it. Accepted only for
                 // this phone's own owner scope (resolved natively), so an employee's phone or a
@@ -472,6 +505,7 @@ class MainActivity : FlutterActivity() {
                         val committed = EncryptedPrefsManager.clearBusinessScope(applicationContext)
                         if (committed) {
                             EncryptedPrefsManager.clearCaptureControlsOnFullSignOut(applicationContext)
+                            RemotePatternSync.resetAllowedBanksOnSignOut(applicationContext)
                             result.success(true)
                         } else {
                             Log.w("PaybirrCaptureDiag", "IDENTITY_SCOPE_CLEAR_FAILED")
@@ -597,20 +631,30 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         // Activity resume is not proof of a screen reload; correlate with query markers.
         Log.i("PaybirrCaptureDiag", "UI_ACTIVITY_RESUMED")
+        // Task 9: backup check (12h SDK-throttled) + ensure real-time listener is attached.
+        try {
+            RemotePatternSync.checkBackupOnResume(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_RESUME_FAILED error=${e.javaClass.simpleName}")
+        }
+        val inMaintenance = RemotePatternSync.isMaintenanceEnabled()
         // Owner 2026-11-01 (§7l): opening the app also retries waiting payments (cheap when
         // none wait: SQLite only). Never required — network and SMS triggers do the same.
-        try {
-            MatchKick.kick(applicationContext, "resume", expedite = true)
-        } catch (e: Exception) {
-            Log.w(TAG, "RESUME_KICK_FAILED error=${e.javaClass.simpleName}")
-        }
-        // §7t E4: watch this owner's open offers only while the app is on screen.
-        try {
-            OfferStatusWatch.onResume(applicationContext)
-        } catch (e: Exception) {
-            Log.w(TAG, "OFFER_WATCH_RESUME_FAILED error=${e.javaClass.simpleName}")
+        if (!inMaintenance) {
+            try {
+                MatchKick.kick(applicationContext, "resume", expedite = true)
+            } catch (e: Exception) {
+                Log.w(TAG, "RESUME_KICK_FAILED error=${e.javaClass.simpleName}")
+            }
+            // §7t E4: watch this owner's open offers only while the app is on screen.
+            try {
+                OfferStatusWatch.onResume(applicationContext)
+            } catch (e: Exception) {
+                Log.w(TAG, "OFFER_WATCH_RESUME_FAILED error=${e.javaClass.simpleName}")
+            }
         }
         // Retention R1: old payments are deleted by one-time background work that starts 30 s
         // from now at the earliest and does a full pass at most once per interval. Nothing is
@@ -622,7 +666,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // Task 9 Maintenance Mode: swallow hardware back on Android <= 12 before it reaches Navigator.
+        if (RemotePatternSync.isMaintenanceEnabled()) {
+            return
+        }
+        super.onBackPressed()
+    }
+
     override fun onPause() {
+        activityResumed = false
         try {
             OfferStatusWatch.onPause()
         } catch (e: Exception) {
@@ -632,6 +686,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        activityResumed = false
+        RemotePatternSync.setUiMaintenanceListener(null)
+        remoteConfigChannel = null
         notificationChannel = null
         if (ledgerReceiverRegistered) {
             try {
@@ -642,6 +699,78 @@ class MainActivity : FlutterActivity() {
             ledgerReceiverRegistered = false
         }
         super.onDestroy()
+    }
+
+    private fun configureRemoteConfigChannel(engine: FlutterEngine) {
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, REMOTE_CONFIG_CHANNEL)
+        remoteConfigChannel = channel
+
+        RemotePatternSync.setUiMaintenanceListener { state ->
+            runOnUiThread {
+                try {
+                    remoteConfigChannel?.invokeMethod(
+                        "onMaintenanceStateChanged",
+                        mapOf("enabled" to state.enabled, "message" to state.message),
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "MAINTENANCE_CHANNEL_PUSH_FAILED error=${e.javaClass.simpleName}")
+                }
+                if (!state.enabled && activityResumed) {
+                    try {
+                        OfferStatusWatch.onResume(applicationContext)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "MAINTENANCE_OFFER_WATCH_RESUME_FAILED error=${e.javaClass.simpleName}")
+                    }
+                }
+            }
+        }
+
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getMaintenanceState" -> {
+                    try {
+                        RemotePatternSync.getMaintenanceStateAsync(applicationContext) { state ->
+                            runOnUiThread {
+                                try {
+                                    result.success(
+                                        mapOf("enabled" to state.enabled, "message" to state.message),
+                                    )
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "MAINTENANCE_GET_REPLY_FAILED error=${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "MAINTENANCE_GET_FAILED error=${e.javaClass.simpleName}")
+                        result.success(mapOf("enabled" to false, "message" to ""))
+                    }
+                }
+                "refreshMaintenanceState" -> {
+                    try {
+                        RemotePatternSync.forceRefreshForRetry(applicationContext) { state ->
+                            runOnUiThread {
+                                try {
+                                    result.success(
+                                        mapOf("enabled" to state.enabled, "message" to state.message),
+                                    )
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "MAINTENANCE_REFRESH_REPLY_FAILED error=${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "MAINTENANCE_REFRESH_FAILED error=${e.javaClass.simpleName}")
+                        result.success(
+                            mapOf(
+                                "enabled" to RemotePatternSync.isMaintenanceEnabled(),
+                                "message" to RemotePatternSync.currentMaintenanceState().message,
+                            ),
+                        )
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun configureEmployeeHistoryChannel(engine: FlutterEngine) {

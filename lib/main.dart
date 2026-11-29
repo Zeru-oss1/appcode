@@ -1,14 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
 import 'services/app_session.dart';
 import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
+import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
 import 'screens/offline_gate_screen.dart'; // Offline gate
+import 'shared_widgets/maintenance_gate.dart';
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
 
@@ -57,6 +60,9 @@ void main() async {
     // Background sync handled entirely by Native Kotlin WorkManager
     // NO Dart polling - Flutter engine dies when app is backgrounded
   }
+
+  // Task 9: non-blocking Maintenance Mode bridge (covers both Owner & Employee).
+  unawaited(MaintenanceService.instance.initialize());
 
   runApp(const PayBirrApp());
 }
@@ -126,29 +132,36 @@ class PayBirrApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'PayBirr',
-      theme: ThemeData(
-        primaryColor: const Color(0xFF0052CC),
-        fontFamily: 'Roboto',
-        snackBarTheme: SnackBarThemeData(
-          backgroundColor: const Color(0xFF111827),
-          contentTextStyle: const TextStyle(
-            color: Color(0xFFFFFFFF),
-            fontSize: 13.5,
-            fontWeight: FontWeight.w500,
-          ),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+    return MaintenanceBackGuard(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'PayBirr',
+        theme: ThemeData(
+          primaryColor: const Color(0xFF0052CC),
+          fontFamily: 'Roboto',
+          snackBarTheme: SnackBarThemeData(
+            backgroundColor: const Color(0xFF111827),
+            contentTextStyle: const TextStyle(
+              color: Color(0xFFFFFFFF),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
         ),
-      ),
-      home: RecoveryWrapper(
-        recoveryState: _recoveryState ?? RecoveryState.success,
-        pendingEvents: _pendingEvents,
-        child: _resolveHome(),
+        builder: (context, child) {
+          return MaintenanceGate(
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
+        home: RecoveryWrapper(
+          recoveryState: _recoveryState ?? RecoveryState.success,
+          pendingEvents: _pendingEvents,
+          child: _resolveHome(),
+        ),
       ),
     );
   }

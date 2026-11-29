@@ -125,6 +125,13 @@ object MatchKick {
     }
 
     private suspend fun runPass(app: Context, reason: String, expedite: Boolean, alsoMatch: Boolean) {
+        // Task 9 Maintenance Mode: pause all matching, request listeners, and wait notices.
+        if (RemotePatternSync.isMaintenanceEnabledBackground(app)) {
+            RequestWatch.stop()
+            OfferStatusWatch.onPause()
+            Log.i(TAG, "KICK_SKIPPED reason=MAINTENANCE trigger=$reason")
+            return
+        }
         val s = resolveScope(app) ?: return
         val db = NativePaymentDatabase(app)
         try {
@@ -171,6 +178,7 @@ object MatchKick {
         val app = context.applicationContext
         scope.launch {
             try {
+                if (RemotePatternSync.isMaintenanceEnabledBackground(app)) return@launch
                 if (networkValidated(app)) return@launch
                 val s = resolveScope(app) ?: return@launch
                 val db = NativePaymentDatabase(app)
@@ -253,6 +261,12 @@ object MatchKick {
         lastNetworkKickAt = now
         scope.launch {
             try {
+                // Task 9 Maintenance Mode: when internet returns on a headless phone, check
+                // Remote Config right away so Maintenance OFF unlocks without waiting for an SMS.
+                if (RemotePatternSync.isMaintenanceEnabledBackground(app)) {
+                    RemotePatternSync.maybeRefreshDuringMaintenance(app, force = force)
+                    return@launch
+                }
                 val s = resolveScope(app) ?: return@launch
                 val db = NativePaymentDatabase(app)
                 val waiting = try {
@@ -304,6 +318,11 @@ internal object RequestWatch {
 
     @Synchronized
     fun update(context: Context, db: NativePaymentDatabase, s: MatchKick.Scope) {
+        // Task 9 Maintenance Mode: no request listener reads while Maintenance is active.
+        if (RemotePatternSync.isMaintenanceEnabled()) {
+            stop()
+            return
+        }
         // C7 (review): no new listener reads while the Spark quota pause runs.
         if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
             stop()

@@ -593,7 +593,7 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 🔒 **Signature verification አማራጭ አይደለም** — የተጠለፈ regex ሐሰተኛ ክፍያ ይፈጥራል። ReDoS cap ደግሞ ያስፈልጋል።
 
-ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1።
+ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1 · [ ] የስራ ዝርዝር (ኮድ ተጽፏል፤ የስልክ ፈተና ይጠብቃል) → [`work/STEP4-TASK9.md`](work/STEP4-TASK9.md)።
 
 #### 5.5.7 Task 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ (Firestore Design & Cleanup)
 

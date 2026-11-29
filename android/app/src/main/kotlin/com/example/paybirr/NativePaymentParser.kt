@@ -1,21 +1,18 @@
 package com.example.paybirr
 
 import android.util.Log
-import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 
 /**
- * Native Kotlin Payment Parser (Remote Config Enabled)
+ * Native Kotlin Payment Parser (Task 9: Signed Remote Config + Hardcoded Fallback)
  *
  * Runs ENTIRELY inside the capture background worker (O8).
  *
- * Fetches dynamic Regex patterns from Firebase Remote Config, falling back to
- * verified hardcoded patterns.
- * 
- * 🚨 SECURITY TODO (TASK 9 - RULE 12):
- * All RemoteConfig Regex strings MUST be cryptographically verified using a Digital Signature
- * (HMAC or RSA) before being passed to the Kotlin Regex engine. If the signature is invalid
- * or missing, the parser MUST fallback to the hardcoded secure defaults to prevent catastrophic
- * backtracking (ReDoS) or arbitrary execution payloads.
+ * Resolves regexes through [RemotePatternSync] (ECDSA P-256 verified, statically ReDoS-checked,
+ * Master + per-bank ON/OFF default OFF, `allowedBanks`-gated, compiled-cached). Whenever any
+ * remote regex is active for a bank, a [BoundedCharSequence] runtime guard protects against
+ * catastrophic backtracking; any runtime failure automatically rolls back that bank to its
+ * previously verified bundle or built-in hardcoded patterns and immediately re-parses the SMS
+ * so no payment is ever lost (Rule 6).
  */
 object NativePaymentParser {
 
@@ -28,7 +25,7 @@ object NativePaymentParser {
     // Invisible Unicode format marks (bidi/zero-width) that Samsung and other OEMs
     // wrap notification strings in. They are not part of the bank text.
     private val INVISIBLE_MARKS =
-        Regex("[­​-‏‪-‮⁦-⁩﻿]")
+        Regex("[\u00AD\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]")
 
     // ─── Telebirr Hardcoded Fallbacks (defined in pure JVM TelebirrSms) ─────
 
@@ -47,19 +44,85 @@ object NativePaymentParser {
     // (it is never counted as income). It is stored as an unread row instead, which
     // is why the "unknown message" alert (§5.3.1) is the next job.
 
-    // Helper to get Regex from Remote Config or Fallback
-    private fun getRegex(key: String, fallback: String): Regex {
+    /** Resolves a verified remote regex (if Master + bank switch + allowedBanks allow) or fallback. */
+    private fun resolvePattern(
+        bankId: String,
+        patternKey: String,
+        fallback: String,
+        forceFallback: Boolean,
+    ): PatternStoreEngine.ResolvedRegex {
+        if (forceFallback) {
+            return PatternStoreEngine.ResolvedRegex(
+                Regex(fallback, RegexOption.IGNORE_CASE),
+                isRemote = false,
+            )
+        }
         return try {
-            val config = FirebaseRemoteConfig.getInstance()
-            val remoteStr = config.getString(key)
-            if (remoteStr.isNotBlank()) {
-                Regex(remoteStr, RegexOption.IGNORE_CASE)
-            } else {
-                Regex(fallback, RegexOption.IGNORE_CASE)
-            }
+            RemotePatternSync.resolveRegex(bankId, patternKey, fallback)
         } catch (e: Exception) {
-            Log.w(TAG, "⚠️ Failed to read RemoteConfig for $key, using fallback", e)
-            Regex(fallback, RegexOption.IGNORE_CASE)
+            Log.w(TAG, "PATTERN_RESOLVE_FALLBACK bank=$bankId error=${e.javaClass.simpleName}")
+            PatternStoreEngine.ResolvedRegex(
+                Regex(fallback, RegexOption.IGNORE_CASE),
+                isRemote = false,
+            )
+        }
+    }
+
+    /**
+     * Guards any active remote regexes with [RegexExecutionGuard] (150 ms daemon-thread wall-clock
+     * timeout protecting Android's native ICU engine) + [BoundedCharSequence] (step cap on JVM).
+     * Zero overhead when running on hardcoded defaults (all switches OFF).
+     * Throws [RegexExecutionLimitException] if a remote regex exceeds time or step caps.
+     */
+    private fun preflightRemoteRegexes(
+        text: String,
+        resolved: List<PatternStoreEngine.ResolvedRegex>,
+    ): Long? {
+        val remoteOnly = resolved.filter { it.isRemote }
+        if (remoteOnly.isEmpty()) return null
+        val version = remoteOnly.firstNotNullOfOrNull { it.patternVersion }
+        val nonMatchProbe = text.take(400) + "\u0007"
+        RegexExecutionGuard.runWithTimeout {
+            for (item in remoteOnly) {
+                item.regex.findAll(BoundedCharSequence(text)).forEach { _ -> }
+                item.regex.find(BoundedCharSequence(nonMatchProbe))
+            }
+        }
+        return version
+    }
+
+    /**
+     * Executes [parseAttempt] with verified remote patterns when active; if a remote regex trips
+     * [RegexExecutionLimitException] or throws unexpectedly, rolls back that exact bank version
+     * (persisted across restarts) and retries immediately with built-in hardcoded patterns (Rule 6).
+     */
+    private fun <T> withRemoteGuard(
+        bankId: String,
+        parseAttempt: (forceFallback: Boolean, onRemoteVersion: (Long?) -> Unit) -> Pair<Boolean, T>,
+    ): T {
+        var attemptedRemoteVersion: Long? = null
+        return try {
+            parseAttempt(false) { ver -> if (ver != null) attemptedRemoteVersion = ver }.second
+        } catch (e: RegexExecutionLimitException) {
+            Log.w(
+                TAG,
+                "REMOTE_REGEX_LIMIT_HIT bank=$bankId version=${attemptedRemoteVersion ?: -1L} " +
+                    "reason=${e.message} action=ROLLBACK_FALLBACK",
+            )
+            RemotePatternSync.reportRuntimeFailure(bankId, attemptedRemoteVersion)
+            parseAttempt(true) {}.second
+        } catch (e: Exception) {
+            if (attemptedRemoteVersion != null || RemotePatternSync.isRemoteActiveForBank(bankId)) {
+                Log.w(
+                    TAG,
+                    "REMOTE_PARSE_RETRY_FALLBACK bank=$bankId version=${attemptedRemoteVersion ?: -1L} " +
+                        "error=${e.javaClass.simpleName}",
+                )
+                RemotePatternSync.reportRuntimeFailure(bankId, attemptedRemoteVersion)
+                parseAttempt(true) {}.second
+            } else {
+                throw e
+            }
         }
     }
 
@@ -106,10 +169,14 @@ object NativePaymentParser {
     fun parseAll(providerHint: String, text: String): List<ParseResult> {
         return try {
             when {
-                providerHint.startsWith("telebirr") -> parseTelebirrAll(text)
-                providerHint.startsWith("cbe") -> parseCbeAll(text)
-                providerHint.startsWith("boa") -> parseBoaAll(text)
-                providerHint.startsWith("awash") -> parseAwashAll(text)
+                providerHint.startsWith("telebirr") ->
+                    withRemoteGuard("telebirr") { force, onVer -> parseTelebirrAll(text, force, onVer) }
+                providerHint.startsWith("cbe") ->
+                    withRemoteGuard("cbe") { force, onVer -> parseCbeAll(text, force, onVer) }
+                providerHint.startsWith("boa") ->
+                    withRemoteGuard("boa") { force, onVer -> parseBoaAll(text, force, onVer) }
+                providerHint.startsWith("awash") ->
+                    withRemoteGuard("awash") { force, onVer -> parseAwashAll(text, force, onVer) }
                 else -> listOf(
                     ParseResult(
                         status = ParseStatus.PROVIDER_UNSUPPORTED,
@@ -142,20 +209,38 @@ object NativePaymentParser {
 
     // ─── Telebirr ─────────────────────────────────────────────────────────────
 
-    private fun parseTelebirrAll(text: String): List<ParseResult> {
+    private fun parseTelebirrAll(
+        text: String,
+        forceFallback: Boolean,
+        onRemoteVersion: (Long?) -> Unit,
+    ): Pair<Boolean, List<ParseResult>> {
         val sanitized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
-        val regexReceived = getRegex("regex_telebirr_received", FALLBACK_RECEIVED)
-        val regexReceivedAlt = getRegex("regex_telebirr_received_alt", FALLBACK_RECEIVED_ALT)
-        val regexAmReceived = getRegex("regex_telebirr_am_received", FALLBACK_AM_RECEIVED)
-        val regexTxnId = getRegex("regex_telebirr_txnid", FALLBACK_TXN_ID)
-        val regexAmTxnId = getRegex("regex_telebirr_am_txnid", FALLBACK_AM_TXN_ID)
-        val regexBalance = getRegex("regex_telebirr_balance", FALLBACK_BALANCE)
-        val regexAmBalance = getRegex("regex_telebirr_am_balance", FALLBACK_AM_BALANCE)
-        val regexOutgoing = getRegex("regex_telebirr_outgoing", FALLBACK_OUTGOING)
+        val rReceived = resolvePattern("telebirr", "received", FALLBACK_RECEIVED, forceFallback)
+        val rReceivedAlt = resolvePattern("telebirr", "received_alt", FALLBACK_RECEIVED_ALT, forceFallback)
+        val rAmReceived = resolvePattern("telebirr", "am_received", FALLBACK_AM_RECEIVED, forceFallback)
+        val rTxnId = resolvePattern("telebirr", "txnid", FALLBACK_TXN_ID, forceFallback)
+        val rAmTxnId = resolvePattern("telebirr", "am_txnid", FALLBACK_AM_TXN_ID, forceFallback)
+        val rBalance = resolvePattern("telebirr", "balance", FALLBACK_BALANCE, forceFallback)
+        val rAmBalance = resolvePattern("telebirr", "am_balance", FALLBACK_AM_BALANCE, forceFallback)
+        val rOutgoing = resolvePattern("telebirr", "outgoing", FALLBACK_OUTGOING, forceFallback)
+
+        val allResolved = listOf(rReceived, rReceivedAlt, rAmReceived, rTxnId, rAmTxnId, rBalance, rAmBalance, rOutgoing)
+        val usedRemote = allResolved.any { it.isRemote }
+        onRemoteVersion(allResolved.firstNotNullOfOrNull { if (it.isRemote) it.patternVersion else null })
+        preflightRemoteRegexes(sanitized, allResolved)
+
+        val regexReceived = rReceived.regex
+        val regexReceivedAlt = rReceivedAlt.regex
+        val regexAmReceived = rAmReceived.regex
+        val regexTxnId = rTxnId.regex
+        val regexAmTxnId = rAmTxnId.regex
+        val regexBalance = rBalance.regex
+        val regexAmBalance = rAmBalance.regex
+        val regexOutgoing = rOutgoing.regex
 
         // A grouped/summary notification may carry a truncated preview line ("...ETB 10.00 from A…")
         // alongside complete SMS. Drop ellipsis-only preview lines when a complete match survives,
@@ -182,7 +267,7 @@ object NativePaymentParser {
         if (entries.isEmpty()) {
             if (TelebirrSms.isOutgoing(normalized, regexOutgoing)) {
                 Log.d(TAG, "⚠️ Telebirr outgoing transfer — rejected")
-                return listOf(
+                return usedRemote to listOf(
                     ParseResult(
                         status = ParseStatus.OUTGOING_REJECTED,
                         providerId = "telebirr",
@@ -196,7 +281,7 @@ object NativePaymentParser {
                 )
             }
             Log.w(TAG, "⚠️ Telebirr amount not found")
-            return listOf(
+            return usedRemote to listOf(
                 ParseResult(
                     status = ParseStatus.AMOUNT_MISSING,
                     providerId = "telebirr",
@@ -210,7 +295,7 @@ object NativePaymentParser {
             )
         }
 
-        return entries.map { f ->
+        return usedRemote to entries.map { f ->
             val status = when {
                 f.amountMinor == null -> ParseStatus.AMOUNT_MISSING
                 f.senderName.isNullOrBlank() -> ParseStatus.SENDER_MISSING
@@ -248,12 +333,23 @@ object NativePaymentParser {
         val cbe = providerHint.startsWith("cbe")
         val boa = providerHint.startsWith("boa")
         if (!cbe && !boa) return 0
+        val bankId = if (cbe) "cbe" else "boa"
         return try {
             val normalized = INVISIBLE_MARKS.replace(text.replace("\r\n", "\n").replace("\r", "\n"), "")
-            if (cbe) {
-                CbeSms.incomingCount(normalized, getRegex("regex_cbe_received", CbeSms.RECEIVED))
-            } else {
-                BoaSms.incomingCount(normalized, getRegex("regex_boa_credited", BoaSms.CREDITED))
+            withRemoteGuard(bankId) { force, onVer ->
+                val resolved = if (cbe) {
+                    resolvePattern("cbe", "received", CbeSms.RECEIVED, force)
+                } else {
+                    resolvePattern("boa", "credited", BoaSms.CREDITED, force)
+                }
+                if (resolved.isRemote) onVer(resolved.patternVersion)
+                preflightRemoteRegexes(normalized, listOf(resolved))
+                val count = if (cbe) {
+                    CbeSms.incomingCount(normalized, resolved.regex)
+                } else {
+                    BoaSms.incomingCount(normalized, resolved.regex)
+                }
+                resolved.isRemote to count
             }
         } catch (e: Exception) {
             Log.w(TAG, "NO_TIME_BANK_COUNT_FAILED error=${e.javaClass.simpleName}")
@@ -266,22 +362,34 @@ object NativePaymentParser {
      * without its receipt link is never a payment — owner D2, 2026-11-10); payer account and
      * balance are optional. No bank time: CBE prints none.
      */
-    private fun parseCbeAll(text: String): List<ParseResult> {
+    private fun parseCbeAll(
+        text: String,
+        forceFallback: Boolean,
+        onRemoteVersion: (Long?) -> Unit,
+    ): Pair<Boolean, List<ParseResult>> {
         val normalized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
+        val rReceived = resolvePattern("cbe", "received", CbeSms.RECEIVED, forceFallback)
+        val rReceipt = resolvePattern("cbe", "receipt", CbeSms.RECEIPT, forceFallback)
+        val rBalance = resolvePattern("cbe", "balance", CbeSms.BALANCE, forceFallback)
+        val allResolved = listOf(rReceived, rReceipt, rBalance)
+        val usedRemote = allResolved.any { it.isRemote }
+        onRemoteVersion(allResolved.firstNotNullOfOrNull { if (it.isRemote) it.patternVersion else null })
+        preflightRemoteRegexes(normalized, allResolved)
+
         val entries = CbeSms.readAll(
             normalized,
             MAX_AMOUNT_ETB,
-            received = getRegex("regex_cbe_received", CbeSms.RECEIVED),
-            receipt = getRegex("regex_cbe_receipt", CbeSms.RECEIPT),
-            balance = getRegex("regex_cbe_balance", CbeSms.BALANCE),
+            received = rReceived.regex,
+            receipt = rReceipt.regex,
+            balance = rBalance.regex,
         )
         if (entries.isEmpty()) {
             Log.w(TAG, "⚠️ CBE not parsed status=AMOUNT_MISSING")
-            return listOf(
+            return usedRemote to listOf(
                 ParseResult(
                     status = ParseStatus.AMOUNT_MISSING,
                     providerId = "cbe",
@@ -295,7 +403,7 @@ object NativePaymentParser {
             )
         }
 
-        return entries.map { fields ->
+        return usedRemote to entries.map { fields ->
             val status = when {
                 fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
                 fields.payerName == null -> ParseStatus.SENDER_MISSING
@@ -329,22 +437,34 @@ object NativePaymentParser {
      * optional. No bank time: BOA prints none (BankEventTime, same path as CBE). The
      * Feedback / "Link your Fayda" / help lines are never read.
      */
-    private fun parseBoaAll(text: String): List<ParseResult> {
+    private fun parseBoaAll(
+        text: String,
+        forceFallback: Boolean,
+        onRemoteVersion: (Long?) -> Unit,
+    ): Pair<Boolean, List<ParseResult>> {
         val normalized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
 
+        val rCredited = resolvePattern("boa", "credited", BoaSms.CREDITED, forceFallback)
+        val rReceipt = resolvePattern("boa", "receipt", BoaSms.RECEIPT, forceFallback)
+        val rBalance = resolvePattern("boa", "balance", BoaSms.BALANCE, forceFallback)
+        val allResolved = listOf(rCredited, rReceipt, rBalance)
+        val usedRemote = allResolved.any { it.isRemote }
+        onRemoteVersion(allResolved.firstNotNullOfOrNull { if (it.isRemote) it.patternVersion else null })
+        preflightRemoteRegexes(normalized, allResolved)
+
         val entries = BoaSms.readAll(
             normalized,
             MAX_AMOUNT_ETB,
-            credited = getRegex("regex_boa_credited", BoaSms.CREDITED),
-            receipt = getRegex("regex_boa_receipt", BoaSms.RECEIPT),
-            balance = getRegex("regex_boa_balance", BoaSms.BALANCE),
+            credited = rCredited.regex,
+            receipt = rReceipt.regex,
+            balance = rBalance.regex,
         )
         if (entries.isEmpty()) {
             Log.w(TAG, "⚠️ BOA not parsed status=AMOUNT_MISSING")
-            return listOf(
+            return usedRemote to listOf(
                 ParseResult(
                     status = ParseStatus.AMOUNT_MISSING,
                     providerId = "boa",
@@ -358,7 +478,7 @@ object NativePaymentParser {
             )
         }
 
-        return entries.map { fields ->
+        return usedRemote to entries.map { fields ->
             val status = when {
                 fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
                 fields.payerName == null -> ParseStatus.SENDER_MISSING
@@ -392,15 +512,29 @@ object NativePaymentParser {
      * arrival like Telebirr, BankEventTime). Owner 2026-11-20 ("like a masked account"):
      * senderAccount = "****" + last 4 Txn ID digits; reference = receipt-link code. Balance optional.
      */
-    private fun parseAwashAll(text: String): List<ParseResult> {
+    private fun parseAwashAll(
+        text: String,
+        forceFallback: Boolean,
+        onRemoteVersion: (Long?) -> Unit,
+    ): Pair<Boolean, List<ParseResult>> {
         val sanitized = INVISIBLE_MARKS.replace(
             text.replace("\r\n", "\n").replace("\r", "\n"),
             ""
         ).trim()
-        val credited = getRegex("regex_awash_credited", AwashSms.CREDITED)
-        val outgoing = getRegex("regex_awash_outgoing", AwashSms.OUTGOING)
-        val balance = getRegex("regex_awash_balance", AwashSms.BALANCE)
-        val receiptLink = getRegex("regex_awash_receipt_link", AwashSms.RECEIPT_LINK)
+
+        val rCredited = resolvePattern("awash", "credited", AwashSms.CREDITED, forceFallback)
+        val rOutgoing = resolvePattern("awash", "outgoing", AwashSms.OUTGOING, forceFallback)
+        val rBalance = resolvePattern("awash", "balance", AwashSms.BALANCE, forceFallback)
+        val rReceiptLink = resolvePattern("awash", "receipt_link", AwashSms.RECEIPT_LINK, forceFallback)
+        val allResolved = listOf(rCredited, rOutgoing, rBalance, rReceiptLink)
+        val usedRemote = allResolved.any { it.isRemote }
+        onRemoteVersion(allResolved.firstNotNullOfOrNull { if (it.isRemote) it.patternVersion else null })
+        preflightRemoteRegexes(sanitized, allResolved)
+
+        val credited = rCredited.regex
+        val outgoing = rOutgoing.regex
+        val balance = rBalance.regex
+        val receiptLink = rReceiptLink.regex
 
         // Same as Telebirr: drop ellipsis preview lines without a complete receipt link
         // whenever a complete credit SMS survives, while keeping a complete SMS whose footer
@@ -422,7 +556,7 @@ object NativePaymentParser {
         if (entries.isEmpty()) {
             if (AwashSms.isOutgoing(normalized, outgoing)) {
                 Log.d(TAG, "⚠️ Awash outgoing transfer — rejected")
-                return listOf(
+                return usedRemote to listOf(
                     ParseResult(
                         status = ParseStatus.OUTGOING_REJECTED,
                         providerId = "awash",
@@ -436,7 +570,7 @@ object NativePaymentParser {
                 )
             }
             Log.w(TAG, "⚠️ Awash not parsed status=AMOUNT_MISSING")
-            return listOf(
+            return usedRemote to listOf(
                 ParseResult(
                     status = ParseStatus.AMOUNT_MISSING,
                     providerId = "awash",
@@ -450,7 +584,7 @@ object NativePaymentParser {
             )
         }
 
-        return entries.map { fields ->
+        return usedRemote to entries.map { fields ->
             val status = when {
                 fields.amountMinor == null -> ParseStatus.AMOUNT_MISSING
                 fields.payerName == null -> ParseStatus.SENDER_MISSING

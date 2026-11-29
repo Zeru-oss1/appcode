@@ -1,0 +1,584 @@
+package com.example.paybirr
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.google.firebase.FirebaseApp
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.remoteconfig.ConfigUpdate
+import com.google.firebase.remoteconfig.ConfigUpdateListener
+import com.google.firebase.remoteconfig.ConfigUpdateListenerRegistration
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
+import com.google.firebase.remoteconfig.FirebaseRemoteConfigException
+import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
+import java.util.concurrent.Executors
+
+/**
+ * Task 9 (PREMIUM_SPEC §4.6 / O6 / G20) + Maintenance Mode:
+ * Process-wide coordinator for Firebase Remote Config on Android.
+ *
+ * - Runs off the UI thread (single dedicated background executor — Rule 9).
+ * - Uses Firebase Remote Config's built-in Real-time Listener (`addOnConfigUpdateListener`)
+ *   so published pattern updates, ON/OFF switches, and Maintenance changes reach active phones
+ *   within seconds with ZERO Firestore read cost.
+ * - Supplements the listener with a 12-hour throttled startup/resume `fetchAndActivate` backup,
+ *   plus a 15-minute throttled background check while Maintenance is ON so headless listener
+ *   processes recover automatically even if the UI stays closed.
+ * - Exposes a 5-second rate-limited [forceRefreshForRetry] for the Maintenance screen's
+ *   "Try again" button so unlocked apps recover immediately without waiting for cache expiry.
+ * - Disables/re-enables Firestore network access during Maintenance so neither native matching
+ *   nor Dart listeners generate cloud traffic while Maintenance is active, while keeping local
+ *   SQLite SMS capture intact on the owner's phone (Rule 6).
+ */
+object RemotePatternSync {
+
+    private const val TAG = "PaybirrRemoteConfig"
+    private const val PREFS_FILE = "paybirr_remote_patterns_prefs"
+    private const val PREFS_FILE_PLAIN = "paybirr_remote_patterns_plain"
+    private const val KEY_MAINT_ENABLED = "t9_maint_enabled"
+    private const val KEY_MAINT_MESSAGE = "t9_maint_message"
+
+    // 12-hour backup fetch throttle (the Real-time Listener delivers immediate updates).
+    private const val BACKUP_FETCH_INTERVAL_SECONDS = 12L * 60L * 60L
+    private const val FETCH_TIMEOUT_SECONDS = 15L
+    // Minimum interval between manual "Try again" force fetches to protect quota.
+    private const val RETRY_COOLDOWN_MS = 5_000L
+    // Background self-heal fetch interval while Maintenance is active on a headless listener phone.
+    private const val MAINTENANCE_BG_CHECK_MS = 15L * 60L * 1000L
+
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "paybirr-remote-config").apply { isDaemon = true }
+    }
+
+    private val initLock = Any()
+    @Volatile private var appContext: Context? = null
+    @Volatile private var started = false
+    @Volatile private var loaded = false
+    @Volatile private var engine: PatternStoreEngine? = null
+    @Volatile private var persistence: AndroidPatternPersistence? = null
+    @Volatile private var maintenanceState: MaintenanceState = MaintenanceState()
+    @Volatile private var listenerRegistration: ConfigUpdateListenerRegistration? = null
+    @Volatile private var uiMaintenanceListener: ((MaintenanceState) -> Unit)? = null
+    @Volatile private var lastForceRetryElapsedMs: Long = -RETRY_COOLDOWN_MS
+    @Volatile private var lastMaintBgCheckElapsedMs: Long = -MAINTENANCE_BG_CHECK_MS
+    @Volatile private var appVersionCode: Long = 0L
+    @Volatile private var firestoreNetworkPausedByMaintenance: Boolean = false
+
+    /** Idempotent startup entry point; safe from MainActivity and NotificationListenerService. */
+    fun start(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        if (started) return
+        synchronized(initLock) {
+            if (started) return
+            started = true
+        }
+        executor.execute {
+            try {
+                ensureLoadedSync(app)
+                if (FirebaseApp.getApps(app).isEmpty()) {
+                    FirebaseApp.initializeApp(app)
+                }
+                if (maintenanceState.enabled) {
+                    setFirestoreNetworkPaused(app, paused = true)
+                }
+                val rc = FirebaseRemoteConfig.getInstance()
+                val settings = FirebaseRemoteConfigSettings.Builder()
+                    .setMinimumFetchIntervalInSeconds(BACKUP_FETCH_INTERVAL_SECONDS)
+                    .setFetchTimeoutInSeconds(FETCH_TIMEOUT_SECONDS)
+                    .build()
+
+                val defaults = HashMap<String, Any>()
+                defaults[RemoteConfigKeys.PARSER_PATTERNS] = ""
+                defaults[RemoteConfigKeys.PARSER_PATTERNS_SIG] = ""
+                defaults[RemoteConfigKeys.MASTER_ENABLED] = false
+                defaults[RemoteConfigKeys.MAINTENANCE_ENABLED] = false
+                defaults[RemoteConfigKeys.MAINTENANCE_MESSAGE] = ""
+                for (bank in SignedPatternValidator.KNOWN_BANK_REQUIRED_GROUPS.keys) {
+                    defaults[RemoteConfigKeys.bankSwitchKey(bank)] = false
+                }
+
+                // Chain settings -> defaults BEFORE first read/fetch so 12h throttle, 15s timeout,
+                // and fail-closed false defaults are active before applyActivatedConfig runs.
+                rc.setConfigSettingsAsync(settings)
+                    .continueWithTask(executor) { rc.setDefaultsAsync(defaults) }
+                    .addOnCompleteListener(executor) {
+                        try {
+                            // Apply any already-activated values on disk right away.
+                            applyActivatedConfig(app, rc)
+
+                            // Attach ONE real-time listener for instant push updates.
+                            attachRealtimeListener(app, rc)
+
+                            // Non-blocking backup fetch (honors 12h interval via Firebase SDK).
+                            rc.fetchAndActivate()
+                                .addOnCompleteListener(executor) { task ->
+                                    if (task.isSuccessful) {
+                                        applyActivatedConfig(app, rc)
+                                    } else {
+                                        Log.w(TAG, "REMOTE_CONFIG_STARTUP_FETCH_FAILED")
+                                    }
+                                }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "REMOTE_CONFIG_POST_DEFAULTS_FAILED error=${e.javaClass.simpleName}")
+                        }
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_INIT_FAILED error=${e.javaClass.simpleName}")
+                synchronized(initLock) { started = false }
+            }
+        }
+    }
+
+    /**
+     * Synchronous local-storage load for background workers (capture worker, PaymentMatchRunner)
+     * so the very first SMS after a cold start sees persisted remote patterns and Maintenance state
+     * with zero race window. Cheap no-op after the first load. Never call on the UI thread.
+     */
+    fun ensureLoadedForBackground(context: Context? = null) {
+        if (loaded) return
+        val app = context?.applicationContext ?: appContext ?: return
+        appContext = app
+        ensureLoadedSync(app)
+    }
+
+    /** Light throttled check on activity resume; honors the 12-hour Firebase SDK cache. */
+    fun checkBackupOnResume(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        if (!started) {
+            start(app)
+            return
+        }
+        executor.execute {
+            try {
+                ensureLoadedSync(app)
+                val rc = FirebaseRemoteConfig.getInstance()
+                if (listenerRegistration == null) {
+                    attachRealtimeListener(app, rc)
+                }
+                rc.fetchAndActivate()
+                    .addOnCompleteListener(executor) { task ->
+                        if (task.isSuccessful) {
+                            applyActivatedConfig(app, rc)
+                        }
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_RESUME_CHECK_FAILED error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * While Maintenance is ON on a headless listener-only owner phone (no UI open), triggers a
+     * background Remote Config fetch (at most once per 15 min on SMS, or once per 5 s cooldown when
+     * [force] is true on network reconnect) so turning Maintenance OFF reaches the device promptly
+     * even if the OS paused the real-time stream while offline.
+     */
+    fun maybeRefreshDuringMaintenance(context: Context, force: Boolean = false) {
+        if (!maintenanceState.enabled) return
+        val now = SystemClock.elapsedRealtime()
+        val minIntervalMs = if (force) RETRY_COOLDOWN_MS else MAINTENANCE_BG_CHECK_MS
+        if (now - lastMaintBgCheckElapsedMs < minIntervalMs) return
+        lastMaintBgCheckElapsedMs = now
+        val app = context.applicationContext
+        appContext = app
+        executor.execute {
+            try {
+                ensureLoadedSync(app)
+                if (!maintenanceState.enabled) return@execute
+                if (FirebaseApp.getApps(app).isEmpty()) {
+                    FirebaseApp.initializeApp(app)
+                }
+                val rc = FirebaseRemoteConfig.getInstance()
+                if (listenerRegistration == null) {
+                    attachRealtimeListener(app, rc)
+                }
+                rc.fetch(0L)
+                    .continueWithTask(executor) { fetchTask ->
+                        if (!fetchTask.isSuccessful) {
+                            throw (fetchTask.exception ?: IllegalStateException("FETCH_FAILED"))
+                        }
+                        rc.activate()
+                    }
+                    .addOnCompleteListener(executor) { task ->
+                        if (task.isSuccessful) {
+                            applyActivatedConfig(app, rc)
+                        } else {
+                            Log.w(TAG, "REMOTE_CONFIG_MAINT_BG_FETCH_FAILED")
+                        }
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_MAINT_BG_EXCEPTION error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Immediate fetch for the Maintenance screen's "Try again" button (bypasses 12h throttle,
+     * rate-limited to once per [RETRY_COOLDOWN_MS]).
+     */
+    fun forceRefreshForRetry(context: Context, onComplete: (MaintenanceState) -> Unit) {
+        val app = context.applicationContext
+        appContext = app
+        executor.execute {
+            ensureLoadedSync(app)
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastForceRetryElapsedMs < RETRY_COOLDOWN_MS) {
+                onComplete(maintenanceState)
+                return@execute
+            }
+            lastForceRetryElapsedMs = now
+            try {
+                if (FirebaseApp.getApps(app).isEmpty()) {
+                    FirebaseApp.initializeApp(app)
+                }
+                val rc = FirebaseRemoteConfig.getInstance()
+                rc.fetch(0L)
+                    .continueWithTask(executor) { fetchTask ->
+                        if (!fetchTask.isSuccessful) {
+                            throw (fetchTask.exception ?: IllegalStateException("FETCH_FAILED"))
+                        }
+                        rc.activate()
+                    }
+                    .addOnCompleteListener(executor) { task ->
+                        if (task.isSuccessful) {
+                            applyActivatedConfig(app, rc)
+                        } else {
+                            Log.w(TAG, "REMOTE_CONFIG_RETRY_FETCH_FAILED")
+                        }
+                        onComplete(maintenanceState)
+                    }
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_RETRY_EXCEPTION error=${e.javaClass.simpleName}")
+                onComplete(maintenanceState)
+            }
+        }
+    }
+
+    /** Fast non-blocking read (safe on UI thread). */
+    fun isMaintenanceEnabled(): Boolean = maintenanceState.enabled
+
+    /** Background-safe read that guarantees persisted Maintenance state is loaded on cold start. */
+    fun isMaintenanceEnabledBackground(context: Context): Boolean {
+        ensureLoadedForBackground(context)
+        return maintenanceState.enabled
+    }
+
+    fun currentMaintenanceState(): MaintenanceState = maintenanceState
+
+    /** Loads persisted maintenance state off the UI thread (Rule 9) before returning to Flutter. */
+    fun getMaintenanceStateAsync(context: Context, onComplete: (MaintenanceState) -> Unit) {
+        val app = context.applicationContext
+        appContext = app
+        if (loaded) {
+            onComplete(maintenanceState)
+            return
+        }
+        executor.execute {
+            ensureLoadedSync(app)
+            onComplete(maintenanceState)
+        }
+    }
+
+    fun isRemoteActiveForBank(bankId: String): Boolean {
+        ensureLoadedForBackground()
+        return engine?.isRemoteActiveForBank(bankId) == true
+    }
+
+    fun setUiMaintenanceListener(listener: ((MaintenanceState) -> Unit)?) {
+        uiMaintenanceListener = listener
+    }
+
+    fun resolveRegex(bankId: String, patternKey: String, fallback: String): PatternStoreEngine.ResolvedRegex {
+        ensureLoadedForBackground()
+        val store = engine
+        return if (store != null) {
+            store.resolveRegex(bankId, patternKey, fallback)
+        } else {
+            PatternStoreEngine.ResolvedRegex(Regex(fallback, RegexOption.IGNORE_CASE), isRemote = false)
+        }
+    }
+
+    fun reportRuntimeFailure(bankId: String, failedVersion: Long? = null) {
+        try {
+            val saved = engine?.reportRuntimeFailure(bankId, failedVersion) ?: false
+            Log.w(
+                TAG,
+                "REMOTE_PATTERN_ROLLBACK bank=${RemoteConfigKeys.normalizeBankSlug(bankId)} " +
+                    "version=${failedVersion ?: -1L} persisted=$saved",
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_PATTERN_ROLLBACK_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Updates server-confirmed allowedBanks for the bound owner shop (PREMIUM_SPEC §4.6). */
+    fun setAllowedBanks(context: Context, banks: List<String>) {
+        val app = context.applicationContext
+        appContext = app
+        executor.execute {
+            try {
+                ensureLoadedSync(app)
+                val saved = engine?.updateAllowedBanks(banks) ?: false
+                Log.i(TAG, "REMOTE_ALLOWED_BANKS_UPDATED count=${banks.size} persisted=$saved")
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_ALLOWED_BANKS_FAILED error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Resets allowedBanks to Free defaults on full sign-out. */
+    fun resetAllowedBanksOnSignOut(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        executor.execute {
+            try {
+                ensureLoadedSync(app)
+                val saved = engine?.resetAllowedBanksToFree() ?: false
+                if (!saved) Log.w(TAG, "REMOTE_ALLOWED_BANKS_RESET_NOT_PERSISTED")
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_ALLOWED_BANKS_RESET_FAILED error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun ensureLoadedSync(app: Context) {
+        if (loaded) return
+        synchronized(initLock) {
+            if (loaded) return
+            appVersionCode = readVersionCode(app)
+            val storePersistence = AndroidPatternPersistence(app)
+            persistence = storePersistence
+            val loadedEngine = PatternStoreEngine(storePersistence)
+            try {
+                loadedEngine.loadFromPersistence(appVersionCode)
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_STORE_LOAD_FAILED error=${e.javaClass.simpleName}")
+            }
+            maintenanceState = MaintenanceState(
+                enabled = storePersistence.getBoolean(KEY_MAINT_ENABLED, false),
+                message = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    storePersistence.getString(KEY_MAINT_MESSAGE),
+                ),
+            )
+            engine = loadedEngine
+            loaded = true
+        }
+    }
+
+    private fun attachRealtimeListener(app: Context, rc: FirebaseRemoteConfig) {
+        if (listenerRegistration != null) return
+        try {
+            listenerRegistration = rc.addOnConfigUpdateListener(object : ConfigUpdateListener {
+                override fun onUpdate(configUpdate: ConfigUpdate) {
+                    Log.i(TAG, "REMOTE_CONFIG_REALTIME_UPDATE keys=${configUpdate.updatedKeys.size}")
+                    rc.activate().addOnCompleteListener(executor) { task ->
+                        if (task.isSuccessful) {
+                            applyActivatedConfig(app, rc)
+                        } else {
+                            Log.w(TAG, "REMOTE_CONFIG_ACTIVATE_FAILED")
+                        }
+                    }
+                }
+
+                override fun onError(error: FirebaseRemoteConfigException) {
+                    Log.w(TAG, "REMOTE_CONFIG_LISTENER_ERROR code=${error.code.name}")
+                    // Clear dead registration off-callback so resume/network/SMS checks re-attach cleanly.
+                    executor.execute {
+                        try {
+                            listenerRegistration?.remove()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REMOVE_FAILED error=${e.javaClass.simpleName}")
+                        }
+                        listenerRegistration = null
+                    }
+                }
+            })
+            Log.i(TAG, "REMOTE_CONFIG_REALTIME_LISTENER_ATTACHED")
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_LISTENER_ATTACH_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun applyActivatedConfig(app: Context, rc: FirebaseRemoteConfig) {
+        try {
+            val store = engine ?: return
+            val all = rc.all
+
+            // 1. Master + dynamic per-bank ON/OFF switches (extensible to any future bank slug).
+            val master = rc.getBoolean(RemoteConfigKeys.MASTER_ENABLED)
+            val perBank = LinkedHashMap<String, Boolean>()
+            for (bank in SignedPatternValidator.KNOWN_BANK_REQUIRED_GROUPS.keys) {
+                perBank[bank] = rc.getBoolean(RemoteConfigKeys.bankSwitchKey(bank))
+            }
+            for ((key, value) in all) {
+                val slug = RemoteConfigKeys.extractBankSlugFromSwitchKey(key) ?: continue
+                perBank[slug] = try {
+                    value.asBoolean()
+                } catch (e: Exception) {
+                    Log.w(TAG, "REMOTE_BANK_SWITCH_PARSE_FAILED bank=$slug error=${e.javaClass.simpleName}")
+                    false
+                }
+            }
+            val switchesSaved = store.updateSwitches(master, perBank)
+            if (!switchesSaved) {
+                Log.w(TAG, "REMOTE_SWITCHES_PERSIST_FAILED")
+            }
+
+            // 2. Signed `parser_patterns` bundle (verified even before switches flip ON).
+            val rawPatterns = rc.getString(RemoteConfigKeys.PARSER_PATTERNS)
+            val rawSig = rc.getString(RemoteConfigKeys.PARSER_PATTERNS_SIG)
+            if (rawPatterns.isNotBlank() || rawSig.isNotBlank()) {
+                when (val result = store.applySignedPayload(rawPatterns, rawSig, appVersionCode)) {
+                    is PatternStoreEngine.ApplyResult.Applied ->
+                        Log.i(TAG, "REMOTE_PATTERNS_APPLIED version=${result.version} banks=${result.bankCount}")
+                    is PatternStoreEngine.ApplyResult.NoChange ->
+                        Log.d(TAG, "REMOTE_PATTERNS_UNCHANGED version=${result.version}")
+                    is PatternStoreEngine.ApplyResult.Rejected ->
+                        Log.w(TAG, "REMOTE_PATTERNS_REJECTED reason=${result.reason}")
+                }
+            }
+
+            // 3. Maintenance mode (1-click Firebase toggle).
+            val nextMaint = MaintenanceState(
+                enabled = rc.getBoolean(RemoteConfigKeys.MAINTENANCE_ENABLED),
+                message = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    rc.getString(RemoteConfigKeys.MAINTENANCE_MESSAGE),
+                ),
+            )
+            val prevMaint = maintenanceState
+            if (nextMaint != prevMaint) {
+                maintenanceState = nextMaint
+                val maintSaved = persistence?.putBatch(
+                    strings = mapOf(KEY_MAINT_MESSAGE to nextMaint.message),
+                    booleans = mapOf(KEY_MAINT_ENABLED to nextMaint.enabled),
+                ) ?: false
+                Log.i(TAG, "MAINTENANCE_STATE_CHANGED enabled=${nextMaint.enabled} persisted=$maintSaved")
+
+                // Pause/resume Firestore network so Maintenance keeps zero cloud sharing.
+                if (nextMaint.enabled) {
+                    setFirestoreNetworkPaused(app, paused = true)
+                    try {
+                        RequestWatch.stop()
+                        OfferStatusWatch.onPause()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "MAINTENANCE_WATCH_PAUSE_FAILED error=${e.javaClass.simpleName}")
+                    }
+                } else if (prevMaint.enabled) {
+                    setFirestoreNetworkPaused(app, paused = false)
+                    try {
+                        // Durable WorkManager + fast MatchKick so offline/headless phones catch up.
+                        PaymentMatchWorker.scheduleNow(app)
+                        MatchKick.kick(app, "maintenance_end", expedite = true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "MAINTENANCE_RESUME_KICK_FAILED error=${e.javaClass.simpleName}")
+                    }
+                }
+
+                try {
+                    uiMaintenanceListener?.invoke(nextMaint)
+                } catch (e: Exception) {
+                    Log.w(TAG, "MAINTENANCE_UI_NOTIFY_FAILED error=${e.javaClass.simpleName}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_APPLY_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun setFirestoreNetworkPaused(app: Context, paused: Boolean) {
+        if (paused == firestoreNetworkPausedByMaintenance) return
+        try {
+            if (FirebaseApp.getApps(app).isEmpty()) return
+            val db = FirebaseFirestore.getInstance()
+            if (paused) {
+                db.disableNetwork()
+                firestoreNetworkPausedByMaintenance = true
+                Log.i(TAG, "MAINTENANCE_FIRESTORE_NETWORK_DISABLED")
+            } else {
+                db.enableNetwork()
+                firestoreNetworkPausedByMaintenance = false
+                Log.i(TAG, "MAINTENANCE_FIRESTORE_NETWORK_ENABLED")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MAINTENANCE_FIRESTORE_NETWORK_TOGGLE_FAILED paused=$paused error=${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun readVersionCode(app: Context): Long {
+        return try {
+            @Suppress("DEPRECATION")
+            val info = app.packageManager.getPackageInfo(app.packageName, 0)
+            PackageInfoCompat.getLongVersionCode(info)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_VERSION_CODE_READ_FAILED error=${e.javaClass.simpleName}")
+            // Fail closed: unknown app version fails any minAppVersionCode >= 1 check.
+            0L
+        }
+    }
+
+    private class AndroidPatternPersistence(context: Context) : PatternPersistence {
+        private val app = context.applicationContext
+        @Volatile private var cachedPrefs: SharedPreferences? = null
+
+        private fun prefs(): SharedPreferences {
+            cachedPrefs?.let { return it }
+            return synchronized(this) {
+                cachedPrefs?.let { return@synchronized it }
+                val created = try {
+                    val masterKey = MasterKey.Builder(app)
+                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                        .build()
+                    EncryptedSharedPreferences.create(
+                        app,
+                        PREFS_FILE,
+                        masterKey,
+                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "REMOTE_PREFS_FALLBACK error=${e.javaClass.simpleName}")
+                    // Use a dedicated plain file name so Keystore recovery never collides with it.
+                    app.getSharedPreferences(PREFS_FILE_PLAIN, Context.MODE_PRIVATE)
+                }
+                cachedPrefs = created
+                created
+            }
+        }
+
+        override fun getString(key: String): String? = try {
+            prefs().getString(key, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_PREFS_READ_STR_FAILED key=$key error=${e.javaClass.simpleName}")
+            null
+        }
+
+        override fun getBoolean(key: String, defaultValue: Boolean): Boolean = try {
+            prefs().getBoolean(key, defaultValue)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_PREFS_READ_BOOL_FAILED key=$key error=${e.javaClass.simpleName}")
+            defaultValue
+        }
+
+        override fun putBatch(strings: Map<String, String?>, booleans: Map<String, Boolean>): Boolean {
+            return try {
+                val editor = prefs().edit()
+                for ((k, v) in strings) {
+                    if (v == null) editor.remove(k) else editor.putString(k, v)
+                }
+                for ((k, v) in booleans) {
+                    editor.putBoolean(k, v)
+                }
+                editor.commit()
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_PREFS_WRITE_FAILED error=${e.javaClass.simpleName}")
+                false
+            }
+        }
+    }
+}
