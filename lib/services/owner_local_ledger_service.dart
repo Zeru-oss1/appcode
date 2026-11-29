@@ -254,9 +254,14 @@ class OwnerLocalLedgerService {
       case 'conflict':
       case 'suspect':
         return OwnerPaymentState.review;
+      case 'ineligible':
+        // O147 (owner 2026-11-28): <10 ETB, >50,000 ETB, or unmatchable rows
+        // never match an employee request — show "no request" at once instead
+        // of "checking" for 2 minutes. Bad bank-time rows are already marked
+        // 'suspect' (review) by O104 part C before becoming 'ineligible'.
+        return OwnerPaymentState.noRequest;
       case 'none':
       case 'late':
-      case 'ineligible':
       case 'legacy':
         return young ? OwnerPaymentState.checking : OwnerPaymentState.noRequest;
       default:
@@ -894,10 +899,13 @@ class OwnerLocalLedgerService {
       young: young,
     );
     // Above the request cap, keep the income without employee-flow hints.
+    // O147: below the 10 ETB request minimum, skip the "checking" window even
+    // before the native matcher writes 'ineligible' (keeping normal noRequest label).
     // Review warnings (especially suspect time) must remain visible.
     final bool personalIncome = minor > PaymentEvent.maxAmountMinor;
+    final bool belowMatchMin = minor > 0 && minor < PaymentEvent.minAmountMinor;
     final OwnerPaymentState state =
-        personalIncome && matchState != OwnerPaymentState.review
+        (personalIncome || belowMatchMin) && matchState != OwnerPaymentState.review
             ? OwnerPaymentState.noRequest
             : matchState;
     final String uiStatus =

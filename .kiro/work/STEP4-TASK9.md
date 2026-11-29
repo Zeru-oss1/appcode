@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Step / Task** | Step 4 / Task 9 (`+ O6 / G20` + Maintenance Mode) |
-| **ቀን** | 2026-11-28 |
-| **ሁኔታ** | 🔄 ኮድ ተጽፏል — የባለቤቱ የኮምፒውተር እና የስልክ ፈተና ይጠብቃል |
+| **ቀን** | 2026-11-28 → ተዘግቷል 2026-11-29 |
+| **ሁኔታ** | ✅ ተዘግቷል (2026-11-29 በባለቤቱ መመሪያ — **⚠️ በደንብ መሞከር ያለበት**) |
 | **መነሻ** | `origin/main` `edf5f17` (`O104: popup dialog polish and close task`) |
 
 ---
@@ -116,9 +116,20 @@
 
 ---
 
-## 7. ➡️ ቀጣዩ ስራ
+## 7. ✅ መዝጊያ እና ቀጣይ ፈተና ማስታወሻ (2026-11-29)
 
-ከባለቤቱ ፈተና በኋላ `Task 9` እና `O6` መዝጋት (`[x]`)፤ ከዚያ የቆዩትን ትንንሽ ስራዎች (`O132` መዝጊያ እና `<10`/`>50,000` ETB `O147`) ወይም `Task 9.5 — Firestore ዲዛይን` መጀመር።
+- **በባለቤቱ የስልክ ፈተና የታለፉ (2026-11-29)፦**
+  - `keygen` ተሰርቶ ECDSA P-256 የህዝብ ቁልፍ (`PatternPublicKey.kt`) ገባ፤ ሚስጥራዊ ቁልፍ ከGit ውጭ ተቀመጠ።
+  - Maintenance Mode ON/OFF፣ የBack button መታገድ፣ እና Retry ቁልፍ በስልክ ሰሩ።
+  - Fail-closed የፊርማ ፍተሻ ሰራ (ትርፍ ቅድመ-ቃል የነበረበትን payload ውድቅ አደረገ)።
+  - የተፈረመ የተቀየረ ቅርጽ (`patternVersion: 2` Telebirr + CBE) በFirebase Remote Config ታትሞ በስልክ ላይ በትክክል ሰራ።
+- **⚠️ በደንብ መሞከር ያለበት (ከPlay Store በፊት ተጨማሪ ፈተና ይፈልጋል)፦**
+  - 4ቱም ባንኮች (Telebirr EN/AM፣ CBE፣ BOA፣ Awash) በRemote Config ON እና OFF ሁኔታ ላይ በእውነተኛ SMS መሞከር።
+  - የተበላሸ ፊርማ (1 ፊደል የተቀየረ) እና downgrade `patternVersion` በስልክ ላይ ወደ built-in parser መመለሳቸውን ማረጋገጥ።
+  - Maintenance Mode ኦፍላይን ቆይቶ ኔትወርክ ሲመለስ (headless ስልክ ጭምር) መልቀቁን እና በሰራተኛ ስልክ ላይ ማገዱን ማረጋገጥ።
+  - `.\gradlew.bat :app:testDebugUnitTest` (20+ tests) እና `flutter test test/task9_maintenance_gate_test.dart` በኮምፒውተር ላይ ማስኬድ (2026-11-29 የGradle ኔትወርክ timeout ስለነበረ ገና አልተሮጡም)።
+- **ወደፊት የባንክ SMS ቅርጽ ሲቀየር ለAI የሚጠቀስ መመሪያ፦** [`.kiro/REMOTE_CONFIG_BANK_UPDATE_GUIDE.md`](../REMOTE_CONFIG_BANK_UPDATE_GUIDE.md)።
+- **ቀጣዩ ስራ፦** `O147` (`<10` / `>50,000` ETB) ፈተና እና `Task 9.5 — Firestore ዲዛይን`።
 
 ## 8. 📚 ትምህርት (ለባለቤቱ)
 

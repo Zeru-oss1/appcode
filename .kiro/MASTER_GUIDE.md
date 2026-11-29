@@ -593,7 +593,7 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 🔒 **Signature verification አማራጭ አይደለም** — የተጠለፈ regex ሐሰተኛ ክፍያ ይፈጥራል። ReDoS cap ደግሞ ያስፈልጋል።
 
-ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1 · [ ] የስራ ዝርዝር (ኮድ ተጽፏል፤ የስልክ ፈተና ይጠብቃል) → [`work/STEP4-TASK9.md`](work/STEP4-TASK9.md)።
+ሙሉ checklist በ [`PREMIUM_SPEC.md`](PREMIUM_SPEC.md) §4.6.1 · [x] **ተዘግቷል (2026-11-29 በባለቤቱ መመሪያ — ⚠️ በደንብ መሞከር ያለበት)** → [`work/STEP4-TASK9.md`](work/STEP4-TASK9.md) · ወደፊት የባንክ SMS ቅርጽ ሲቀየር ለAI የሚጠቀስ መመሪያ → [`REMOTE_CONFIG_BANK_UPDATE_GUIDE.md`](REMOTE_CONFIG_BANK_UPDATE_GUIDE.md)።
 
 #### 5.5.7 Task 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ (Firestore Design & Cleanup)
 

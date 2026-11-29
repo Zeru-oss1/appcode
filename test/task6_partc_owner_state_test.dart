@@ -32,10 +32,13 @@ void main() {
     });
 
     test('no request only after the 2-minute window (O91 may still take it)', () {
-      for (final m in ['none', 'late', 'ineligible', 'legacy']) {
+      for (final m in ['none', 'late', 'legacy']) {
         expect(s(m, null, young: true), OwnerPaymentState.checking, reason: m);
         expect(s(m, null), OwnerPaymentState.noRequest, reason: m);
       }
+      // O147: ineligible (<10 ETB / >50,000 ETB / unmatchable) is noRequest at once.
+      expect(s('ineligible', null, young: true), OwnerPaymentState.noRequest);
+      expect(s('ineligible', null), OwnerPaymentState.noRequest);
       expect(s('last_four', 'late', young: true), OwnerPaymentState.checking);
       expect(s('last_four', 'late'), OwnerPaymentState.noRequest);
     });
@@ -151,9 +154,11 @@ void main() {
         );
 
     test('offered only while still being checked and not offered yet', () {
-      for (final m in [null, 'retry', 'none', 'late', 'ineligible']) {
+      for (final m in [null, 'retry', 'none', 'late']) {
         expect(can(m, null), isTrue, reason: '$m');
       }
+      // O147: ineligible is immediately noRequest, so [አቋርጥ] is not shown.
+      expect(can('ineligible', null), isFalse);
       expect(can('none', null, has: true), isTrue);
       expect(can('none', null, has: false), isFalse);
       expect(can('one_tap', null), isFalse);
