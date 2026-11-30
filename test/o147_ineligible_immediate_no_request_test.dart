@@ -63,8 +63,9 @@ void main() {
           expect(row['personalIncome'], isFalse);
           expect(row['ownerState'], 'noRequest');
           expect(row['canSkip'], isFalse);
-          expect(row['stateLabelAm'], 'ያልተጋራ · ጥያቄ ያልተገኘለት');
-          expect(row['stateLabelEn'], 'Not shared · no request found');
+          // O147 (owner phone test): plain «ያልተጋራ» for <10 ETB.
+          expect(row['stateLabelAm'], 'ያልተጋራ');
+          expect(row['stateLabelEn'], 'Not shared');
           expect(agoLabel(row, false), isNull);
         }
         expect(
@@ -74,10 +75,50 @@ void main() {
       });
     }
 
+    test('above 50,000 ETB shows plain «ያልተጋራ» at once', () async {
+      rows = [
+        payment(5000001, match: 'ineligible'),
+        payment(30000000, match: null),
+      ];
+      final projected = await service.recentIncoming();
+      expect(projected, hasLength(2));
+      for (final row in projected) {
+        expect(row['ownerState'], 'noRequest');
+        expect(row['canSkip'], isFalse);
+        expect(row['stateLabelAm'], 'ያልተጋራ');
+        expect(row['stateLabelEn'], 'Not shared');
+      }
+    });
+
+    test('10–50,000 ETB with no request keeps "no request found"', () async {
+      rows = [
+        payment(1000, old: true, match: 'none'),
+        payment(5000000, old: true, match: 'none'),
+      ];
+      for (final row in await service.recentIncoming()) {
+        expect(row['ownerState'], 'noRequest');
+        expect(row['stateLabelAm'], 'ያልተጋራ · ጥያቄ ያልተገኘለት');
+        expect(row['stateLabelEn'], 'Not shared · no request found');
+      }
+    });
+
     test('below 10 ETB suspect/conflict keeps review warning (O104 guard)', () async {
       rows = [
         payment(500, match: 'suspect'),
         payment(999, match: 'conflict'),
+      ];
+      for (final row in await service.recentIncoming()) {
+        expect(row['ownerState'], 'review');
+        expect(row['stateLabelAm'], '⚠️ ግምገማ የሚፈልግ');
+        expect(row['canSkip'], isFalse);
+      }
+    });
+
+    test('above 50,000 ETB suspect/conflict keeps review warning (O104 guard)',
+        () async {
+      rows = [
+        payment(5000001, match: 'suspect'),
+        payment(30000000, match: 'conflict'),
       ];
       for (final row in await service.recentIncoming()) {
         expect(row['ownerState'], 'review');

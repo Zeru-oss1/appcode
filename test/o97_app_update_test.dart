@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/services/app_session.dart';
 import 'package:paybirr/services/app_update_service.dart';
 import 'package:paybirr/services/maintenance_service.dart';
@@ -31,6 +32,9 @@ AppUpdateConfig cfg({
     );
 
 const forceTitleAm = 'አፑን ማዘመን ያስፈልጋል';
+const forceBodyAm = 'ለመቀጠል እባክዎ አፑን ያዘምኑ';
+const softBodyAm = 'አዲስ ስሪት አለ';
+const softLaterAm = 'ለጊዜው ተወው';
 const ownerLineAm = 'አይጨነቁ፤ ክፍያዎች በስልክዎ ላይ መመዝገባቸውን ይቀጥላሉ።';
 
 void main() {
@@ -170,6 +174,8 @@ void main() {
     await tester.pumpWidget(app(s));
 
     expect(find.text(forceTitleAm), findsOneWidget);
+    expect(find.text(forceBodyAm), findsOneWidget);
+    expect(find.textContaining('አዲሱን ስሪት ይጫኑ'), findsNothing);
     expect(find.text('አዘምን'), findsOneWidget);
     expect(find.text('እንደገና ሞክር'), findsOneWidget);
     expect(find.text(ownerLineAm), findsOneWidget);
@@ -212,8 +218,7 @@ void main() {
     expect(find.text('Update'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     expect(
-      find.text(
-          'This version of PayBirr is no longer supported. Please install the new version to continue.'),
+      find.text('Please update the app to continue.'),
       findsOneWidget,
     );
 
@@ -412,9 +417,9 @@ void main() {
     s.applyConfigForTest(cfg(latest: 5));
     await tester.pumpWidget(app(s));
 
-    await tester.tap(find.text('በኋላ'));
+    await tester.tap(find.text(softLaterAm));
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
 
     now = now.add(const Duration(hours: 25));
     tester.binding
@@ -422,7 +427,48 @@ void main() {
     tester.binding
         .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
+  });
+
+  testWidgets('Soft notice: new text, filled Update on top, Not now below',
+      (tester) async {
+    final s = AppUpdateService(usePlatformChannel: false);
+    addTearDown(s.dispose);
+    s.applyConfigForTest(cfg(latest: 5));
+    await tester.pumpWidget(app(s));
+
+    expect(find.text(softBodyAm), findsOneWidget);
+    expect(find.text('አዘምን'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
+    expect(find.text('በኋላ'), findsNothing);
+
+    // Same filled blue style as the Force screen's «አዘምን».
+    final update = tester.widget<ElevatedButton>(find.ancestor(
+      of: find.text('አዘምን'),
+      matching: find.byWidgetPredicate((w) => w is ElevatedButton),
+    ));
+    expect(update.style?.backgroundColor?.resolve(<WidgetState>{}),
+        AppColors.blue);
+    expect(update.style?.foregroundColor?.resolve(<WidgetState>{}),
+        AppColors.white);
+    // «ለጊዜው ተወው» stays a text button, stacked below «አዘምን».
+    expect(
+      find.ancestor(
+        of: find.text(softLaterAm),
+        matching: find.byType(TextButton),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('አዘምን')).dy,
+      lessThan(tester.getTopLeft(find.text(softLaterAm)).dy),
+    );
+
+    await tester.pumpWidget(app(s, am: false));
+    await tester.pump();
+    expect(find.text('A new version is available.'), findsOneWidget);
+    expect(find.text('Update'), findsOneWidget);
+    expect(find.text('Not now'), findsOneWidget);
   });
 
   testWidgets('Soft notice: Later hides it; waits while a pop-up is open',
@@ -433,7 +479,7 @@ void main() {
     s.applyConfigForTest(cfg(latest: 5));
     await tester.pumpWidget(app(s, navKey: navKey));
 
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
 
     showDialog<void>(
       context: navKey.currentContext!,
@@ -441,15 +487,15 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Payment pop-up'), findsOneWidget);
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
 
     navKey.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
 
-    await tester.tap(find.text('በኋላ'));
+    await tester.tap(find.text(softLaterAm));
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
     expect(find.text('Home'), findsOneWidget);
   });
 

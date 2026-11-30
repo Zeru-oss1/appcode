@@ -4,7 +4,7 @@
 |---|---|
 | **Step / Task** | Step 5 (Pre-launch §5.6.1 Critical) / SIDE `O97` |
 | **ቀን** | 2026-11-29 (v2 — የውጭ ግምገማ B1–B3 · W1–W4 እርማቶች) |
-| **ሁኔታ** | ⚠️ ኮድ + ፈተና ተጽፏል — የባለቤቱ `flutter test`፣ Gradle እና የስልክ ፈተና ይቀራል (`[ ]`) |
+| **ሁኔታ** | ✅ `[x]` ተዘግቷል (2026-11-30፣ ባለቤቱ በስልክ አረጋግጧል) — የመጨረሻ የጽሁፍ ማስተካከያ §11 |
 | **መነሻ** | `origin/main` `f34b2f4` (Task 9 + O6 + O132 መዝጊያ) |
 | **የሰራው** | Darting AI (ከቀደመው ውይይት የጸደቀውን ዕቅድ ቀጥሎ) |
 
@@ -127,10 +127,27 @@ Firebase Console → **Run → Remote Config** (Project `paybirr-e2f5b`)፦ ቁ�
 
 ባለቤቱ ፈተናዎቹን አስኪዶ የስልክ ሙከራ ካደረገ በኋላ `O97` `[x]` ይደረጋል። ከዚያ MASTER_GUIDE §5.5.7 Task 9.5።
 
+**2026-11-30፦** ባለቤቱ በስልክ አረጋግጧል → `O97` `[x]` ተዘግቷል (§11)።
+
 ## 10. 📚 ትምህርት (ለባለቤቱ)
 
 | ቃል | ምንድነው (2 መስመር) | በዚህ task የት ተጠቀመ |
 |---|---|---|
 | **Build number (versionCode)** | እያንዳንዱ APK የሚይዘው ሙሉ ቁጥር (`pubspec.yaml` ላይ ከ`+` በኋላ)። አፑ «እኔ ቁጥር ስንት ነኝ» ብሎ ራሱን የሚያውቀው በዚህ ነው። | Force/Soft ውሳኔ |
 | **Fail open** | ቅንብሩ ሲበላሽ «ዝጋ» ሳይሆን «ክፈት» መምረጥ — የConsole ስህተት ሁሉንም ሱቆች እንዳያስር። | min > latest፣ ባዶ/መጥፎ ሊንክ |
+
+---
+
+## 11. የመጨረሻ የጽሁፍ ማስተካከያ እና መዝጊያ (2026-11-30)
+
+ባለቤቱ በስልክ ካረጋገጠ በኋላ የጠየቀው የጽሁፍና የቁልፍ ማስተካከያ ብቻ (`lib/shared_widgets/app_update_gate.dart`)፦
+
+| | በፊት | አሁን |
+|---|---|---|
+| Force ጽሁፍ (ነባሪ) | «ይህ የPayBirr ስሪት ከአሁን በኋላ አይሰራም። ለመቀጠል እባክዎ አዲሱን ስሪት ይጫኑ።» | «ለመቀጠል እባክዎ አፑን ያዘምኑ» (EN "Please update the app to continue.") |
+| Soft ጽሁፍ (ነባሪ) | «አዲስ የPayBirr ስሪት አለ። ለተሻለ አገልግሎት ያዘምኑ።» | «አዲስ ስሪት አለ» (EN "A new version is available.") |
+| Soft ቁልፎች | `[በኋላ] [አዘምን]` በአንድ መስመር (ሁለቱም የጽሁፍ ቁልፍ) | «አዘምን» ከላይ — እንደ Force ገጹ ሰማያዊ የተሞላ ቁልፍ (`AppColors.blue`፣ አንድ የጋራ style)፤ «ለጊዜው ተወው» (EN "Not now") ከስሩ የጽሁፍ ቁልፍ |
+
+**አልተቀየረም፦** `app_update_message_am`/`_en` ሲኖር እሱ ይታያል · የባለቤቱ «ክፍያዎች … መመዝገባቸውን ይቀጥላሉ» መስመር · Force «አዘምን»/«እንደገና ሞክር» · «ለጊዜው ተወው» = 24 ሰዓት (ያው `snoozeSoft`) · Kotlin/SMS/SQLite/matching። `test/o97_app_update_test.dart` ተዘምኗል። `O97` `[x]` (`SIDE_TASKS.md` · `PROGRESS.md`)።
+
 | **Cold start** | አፑ ከRecent Apps ተጠፍቶ ከዜሮ ሲከፈት። የመጨረሻው Force ዋጋ በስልኩ ስለተቀመጠ ኢንተርኔት ባይኖርም ከመጀመሪያው ንክኪ ይዘጋል። | `ensureLoadedSync` + `isReady` |

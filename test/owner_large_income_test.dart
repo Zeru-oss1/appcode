@@ -75,8 +75,9 @@ void main() {
         for (final row in projected) {
           expect(row['personalIncome'], isTrue);
           expect(row['ownerState'], 'noRequest');
-          expect(row['stateLabelAm'], isEmpty);
-          expect(row['stateLabelEn'], isEmpty);
+          // O147 (owner phone test): plain «ያልተጋራ», no "no request found".
+          expect(row['stateLabelAm'], 'ያልተጋራ');
+          expect(row['stateLabelEn'], 'Not shared');
           expect(row['canSkip'], isFalse);
           expect(row['employeeName'], isEmpty);
           expect(agoLabel(row, false), isNull);
@@ -123,7 +124,7 @@ void main() {
       for (final row in await service.recentIncoming()) {
         expect(row['ownerState'], 'noRequest');
         expect(row['canSkip'], isFalse);
-        expect(row['stateLabelEn'], isEmpty);
+        expect(row['stateLabelEn'], 'Not shared');
       }
       expect(writes, 0);
     },
@@ -170,6 +171,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(TextButton), findsNothing);
+      // O147: the «ያልተጋራ» line is shown (not hidden) on the card.
+      expect(find.text(amharic ? 'ያልተጋራ' : 'Not shared'), findsOneWidget);
       expect(find.textContaining('ጥያቄ'), findsNothing);
       expect(find.textContaining('request'), findsNothing);
       expect(tester.takeException(), isNull);
@@ -183,9 +186,10 @@ void main() {
         ),
       );
       expect(find.text(amharic ? 'የተቀበለ ሰራተኛ' : 'Received by'), findsNothing);
+      expect(find.text(amharic ? 'ያልተጋራ' : 'Not shared'), findsWidgets);
       expect(
         find.text(amharic ? 'ገቢ ተመዝግቧል' : 'Income recorded'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
       expect(writes, 0);

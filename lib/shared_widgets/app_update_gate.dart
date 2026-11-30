@@ -1,6 +1,6 @@
 // O97 (owner 2026-11-29): Force update blocks the whole app like Maintenance
 // (Back does nothing, only "Update" / "Try again"); Soft update is a small
-// "new version" notice with "Update" / "Later" (hidden 24 h). UI only — the
+// "new version" notice with "Update" / "Not now" (hidden 24 h). UI only — the
 // owner phone keeps capturing payments in the background (Rule 6).
 import 'dart:async';
 
@@ -170,16 +170,14 @@ class _AppUpdateGateState extends State<AppUpdateGate>
     final custom = _customMessage();
     final body = custom.isNotEmpty
         ? custom
-        : (_am
-            ? 'አዲስ የPayBirr ስሪት አለ። ለተሻለ አገልግሎት ያዘምኑ።'
-            : 'A new version of PayBirr is available. Update for the best experience.');
+        : (_am ? 'አዲስ ስሪት አለ' : 'A new version is available.');
     return Material(
       color: AppColors.white,
       elevation: 2,
       shadowColor: Colors.black.withValues(alpha: 0.12),
       borderRadius: BorderRadius.circular(16),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -203,33 +201,51 @@ class _AppUpdateGateState extends State<AppUpdateGate>
               ],
             ),
             if (_linkFailed) _linkError(),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: () => unawaited(_service.snoozeSoft()),
-                  child: Text(
-                    _am ? 'በኋላ' : 'Later',
-                    style: const TextStyle(color: AppColors.greyDark),
+            const SizedBox(height: 12),
+            // O97 (owner phone test): same filled «አዘምን» as the Force screen,
+            // on top; «ለጊዜው ተወው» below it.
+            SizedBox(
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: _openUpdate,
+                icon: const Icon(Icons.download_rounded, size: 19),
+                label: Text(
+                  _am ? 'አዘምን' : 'Update',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                TextButton(
-                  onPressed: _openUpdate,
-                  child: Text(
-                    _am ? 'አዘምን' : 'Update',
-                    style: const TextStyle(
-                      color: AppColors.blue,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                style: _updateButtonStyle,
+              ),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 44,
+              child: TextButton(
+                onPressed: () => unawaited(_service.snoozeSoft()),
+                child: Text(
+                  _am ? 'ለጊዜው ተወው' : 'Not now',
+                  style: const TextStyle(color: AppColors.greyDark),
                 ),
-              ],
+              ),
             ),
           ],
         ),
       ),
     );
   }
+
+  /// The one filled blue «አዘምን» style, shared by the Force screen and the
+  /// Soft notice so both buttons look the same.
+  static final ButtonStyle _updateButtonStyle = ElevatedButton.styleFrom(
+    backgroundColor: AppColors.blue,
+    foregroundColor: AppColors.white,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    ),
+  );
 
   Widget _linkError() => Padding(
         padding: const EdgeInsets.only(top: 8),
@@ -246,9 +262,7 @@ class _AppUpdateGateState extends State<AppUpdateGate>
     final custom = _customMessage();
     final body = custom.isNotEmpty
         ? custom
-        : (_am
-            ? 'ይህ የPayBirr ስሪት ከአሁን በኋላ አይሰራም። ለመቀጠል እባክዎ አዲሱን ስሪት ይጫኑ።'
-            : 'This version of PayBirr is no longer supported. Please install the new version to continue.');
+        : (_am ? 'ለመቀጠል እባክዎ አፑን ያዘምኑ' : 'Please update the app to continue.');
     final showOwnerLine = widget.showOwnerLineOverride ??
         (AppSession.role == 'owner' && !AppSession.signedOutOnDevice);
     return Material(
@@ -342,14 +356,7 @@ class _AppUpdateGateState extends State<AppUpdateGate>
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.blue,
-                                  foregroundColor: AppColors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
+                                style: _updateButtonStyle,
                               ),
                             ),
                             const SizedBox(height: 8),
