@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'firebase_options.dart';
 import 'services/app_session.dart';
+import 'services/app_update_service.dart';
 import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
@@ -11,6 +12,7 @@ import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
 import 'screens/offline_gate_screen.dart'; // Offline gate
+import 'shared_widgets/app_update_gate.dart';
 import 'shared_widgets/maintenance_gate.dart';
 import 'auth_screens/login/login_page.dart';
 import 'auth_screens/pin_login_screen.dart';
@@ -63,6 +65,8 @@ void main() async {
 
   // Task 9: non-blocking Maintenance Mode bridge (covers both Owner & Employee).
   unawaited(MaintenanceService.instance.initialize());
+  // O97: non-blocking Force/Soft update bridge (same Remote Config owner).
+  unawaited(AppUpdateService.instance.initialize());
 
   runApp(const PayBirrApp());
 }
@@ -152,9 +156,14 @@ class PayBirrApp extends StatelessWidget {
             ),
           ),
         ),
+        navigatorObservers: [AppUpdateService.instance.navigatorObserver],
         builder: (context, child) {
-          return MaintenanceGate(
-            child: child ?? const SizedBox.shrink(),
+          // O97: Force update sits above Maintenance — updating is the only
+          // thing the user can fix themselves.
+          return AppUpdateGate(
+            child: MaintenanceGate(
+              child: child ?? const SizedBox.shrink(),
+            ),
           );
         },
         home: RecoveryWrapper(

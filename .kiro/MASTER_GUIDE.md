@@ -613,7 +613,7 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 - Delete account — ሙሉ በሙሉ የሚሰራ (GDPR)
 - App Store preparation
 - Biometric auth (`local_auth`)
-- [ ] **Force / soft app update** → [SIDE_TASKS `O97`](work/SIDE_TASKS.md)
+- [ ] **Force / soft app update** → [SIDE_TASKS `O97`](work/SIDE_TASKS.md) · [STEP5-TASK_O97](work/STEP5-TASK_O97.md)
 
 #### 5.6.2 🟠 High
 Notification settings፣ language persistence፣ functional contact support፣ FAQ፣ forgot-PIN recovery፣ premium payment gateway (Telebirr ወይም Chapa — **ውሳኔ ይፈልጋል**)፣ payment history with real data፣ premium enforcement፣ Crashlytics፣ unit tests → 70%

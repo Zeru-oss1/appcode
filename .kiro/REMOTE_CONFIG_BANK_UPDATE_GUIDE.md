@@ -34,6 +34,8 @@ Firebase Console → **Run → Remote Config** (Project `paybirr-e2f5b`)፦
 | `maintenance_enabled` | Boolean | `false` | `true` ሲሆን የባለቤትና የሰራተኛ አፕ «ለጥገና ተዘግቷል» ብሎ ያግዳል (የባለቤቱ ስልክ ክፍያ በውስጡ SQLite ላይ ብቻ መመዝገቡን ይቀጥላል) |
 | `maintenance_message` | String | `""` | አማራጭ የአማርኛ ማብራሪያ ጽሁፍ (ከፍተኛ 300 ፊደል) |
 
+> Force / Soft app update ቁልፎች (`app_min_supported_build` · `app_latest_build` · `app_update_url` …) → [`work/STEP5-TASK_O97.md`](work/STEP5-TASK_O97.md) §3
+
 > ማንኛውንም ቁልፍ ከቀየሩ በኋላ ከላይ በቀኝ **Publish changes** መጫን ግዴታ ነው። ለውጡ በReal-time ሊስነር በሰከንዶች ወደ ስልኮች ይደርሳል።
 
 ---

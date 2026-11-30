@@ -50,6 +50,15 @@ data class MaintenanceState(
     val message: String = "",
 )
 
+/** O97: raw Force/Soft update values from Remote Config; the decision itself is made in Dart. */
+data class AppUpdateState(
+    val minSupportedBuild: Long = 0L,
+    val latestBuild: Long = 0L,
+    val url: String = "",
+    val messageAm: String = "",
+    val messageEn: String = "",
+)
+
 object RemoteConfigKeys {
     const val PARSER_PATTERNS = "parser_patterns"
     const val PARSER_PATTERNS_SIG = "parser_patterns_sig"
@@ -58,8 +67,14 @@ object RemoteConfigKeys {
     const val BANK_SWITCH_SUFFIX = "_enabled"
     const val MAINTENANCE_ENABLED = "maintenance_enabled"
     const val MAINTENANCE_MESSAGE = "maintenance_message"
+    const val APP_MIN_SUPPORTED_BUILD = "app_min_supported_build"
+    const val APP_LATEST_BUILD = "app_latest_build"
+    const val APP_UPDATE_URL = "app_update_url"
+    const val APP_UPDATE_MESSAGE_AM = "app_update_message_am"
+    const val APP_UPDATE_MESSAGE_EN = "app_update_message_en"
 
     const val MAX_MAINTENANCE_MESSAGE_CHARS = 300
+    const val MAX_APP_UPDATE_URL_CHARS = 500
 
     val BANK_SWITCH_KEY_REGEX = Regex("^remote_bank_([a-z][a-z0-9_]{1,23})_enabled$")
 

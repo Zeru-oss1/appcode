@@ -10,20 +10,24 @@ import 'package:flutter/material.dart';
 
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/app_update_service.dart';
 import '../services/maintenance_service.dart';
 
 /// Wrap [MaterialApp] with [MaintenanceBackGuard] so its [WidgetsBindingObserver]
 /// registers BEFORE [WidgetsApp]/[Navigator]. That guarantees hardware/gesture
 /// Back presses during Maintenance are consumed before the Navigator can pop
-/// any underlying screen behind [MaintenanceGate].
+/// any underlying screen behind [MaintenanceGate]. O97: the same guard also
+/// swallows Back while Force update is blocking the app.
 class MaintenanceBackGuard extends StatefulWidget {
   final Widget child;
   final MaintenanceService? service;
+  final AppUpdateService? appUpdate;
 
   const MaintenanceBackGuard({
     super.key,
     required this.child,
     this.service,
+    this.appUpdate,
   });
 
   @override
@@ -33,11 +37,13 @@ class MaintenanceBackGuard extends StatefulWidget {
 class _MaintenanceBackGuardState extends State<MaintenanceBackGuard>
     with WidgetsBindingObserver {
   late final MaintenanceService _service;
+  late final AppUpdateService _appUpdate;
 
   @override
   void initState() {
     super.initState();
     _service = widget.service ?? MaintenanceService.instance;
+    _appUpdate = widget.appUpdate ?? AppUpdateService.instance;
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -49,7 +55,7 @@ class _MaintenanceBackGuardState extends State<MaintenanceBackGuard>
 
   @override
   Future<bool> didPopRoute() async {
-    if (_service.isUnderMaintenance) return true;
+    if (_service.isUnderMaintenance || _appUpdate.isForceBlocked) return true;
     return super.didPopRoute();
   }
 

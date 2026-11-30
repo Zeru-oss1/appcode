@@ -25,11 +25,13 @@ import java.util.concurrent.Executors
  * - Uses Firebase Remote Config's built-in Real-time Listener (`addOnConfigUpdateListener`)
  *   so published pattern updates, ON/OFF switches, and Maintenance changes reach active phones
  *   within seconds with ZERO Firestore read cost.
- * - Supplements the listener with a 12-hour throttled startup/resume `fetchAndActivate` backup,
+ * - Supplements the listener with a 30-minute throttled startup/resume `fetchAndActivate` backup,
  *   plus a 15-minute throttled background check while Maintenance is ON so headless listener
  *   processes recover automatically even if the UI stays closed.
- * - Exposes a 5-second rate-limited [forceRefreshForRetry] for the Maintenance screen's
- *   "Try again" button so unlocked apps recover immediately without waiting for cache expiry.
+ * - Exposes a 15-second rate-limited [forceRefreshForRetry] for the Maintenance and Force-update
+ *   screens' "Try again" button so unlocked apps recover immediately without waiting for cache expiry.
+ * - O97: also the only owner of the Force/Soft app-update keys (one Remote Config instance, one
+ *   settings object, one listener).
  * - Disables/re-enables Firestore network access during Maintenance so neither native matching
  *   nor Dart listeners generate cloud traffic while Maintenance is active, while keeping local
  *   SQLite SMS capture intact on the owner's phone (Rule 6).
@@ -41,12 +43,20 @@ object RemotePatternSync {
     private const val PREFS_FILE_PLAIN = "paybirr_remote_patterns_plain"
     private const val KEY_MAINT_ENABLED = "t9_maint_enabled"
     private const val KEY_MAINT_MESSAGE = "t9_maint_message"
+    // O97: last activated Force/Soft values, read synchronously on cold start (zero race),
+    // exactly like the Maintenance state above.
+    private const val KEY_UPD_MIN = "o97_min_supported_build"
+    private const val KEY_UPD_LATEST = "o97_latest_build"
+    private const val KEY_UPD_URL = "o97_update_url"
+    private const val KEY_UPD_MSG_AM = "o97_message_am"
+    private const val KEY_UPD_MSG_EN = "o97_message_en"
 
-    // 12-hour backup fetch throttle (the Real-time Listener delivers immediate updates).
-    private const val BACKUP_FETCH_INTERVAL_SECONDS = 12L * 60L * 60L
+    // 30-minute backup fetch throttle (the Real-time Listener delivers immediate updates).
+    // O97: shared by Task 9 patterns, Maintenance and Force/Soft update.
+    private const val BACKUP_FETCH_INTERVAL_SECONDS = 30L * 60L
     private const val FETCH_TIMEOUT_SECONDS = 15L
     // Minimum interval between manual "Try again" force fetches to protect quota.
-    private const val RETRY_COOLDOWN_MS = 5_000L
+    private const val RETRY_COOLDOWN_MS = 15_000L
     // Background self-heal fetch interval while Maintenance is active on a headless listener phone.
     private const val MAINTENANCE_BG_CHECK_MS = 15L * 60L * 1000L
 
@@ -63,6 +73,8 @@ object RemotePatternSync {
     @Volatile private var maintenanceState: MaintenanceState = MaintenanceState()
     @Volatile private var listenerRegistration: ConfigUpdateListenerRegistration? = null
     @Volatile private var uiMaintenanceListener: ((MaintenanceState) -> Unit)? = null
+    @Volatile private var appUpdateState: AppUpdateState = AppUpdateState()
+    @Volatile private var uiAppUpdateListener: ((AppUpdateState) -> Unit)? = null
     @Volatile private var lastForceRetryElapsedMs: Long = -RETRY_COOLDOWN_MS
     @Volatile private var lastMaintBgCheckElapsedMs: Long = -MAINTENANCE_BG_CHECK_MS
     @Volatile private var appVersionCode: Long = 0L
@@ -98,11 +110,17 @@ object RemotePatternSync {
                 defaults[RemoteConfigKeys.MASTER_ENABLED] = false
                 defaults[RemoteConfigKeys.MAINTENANCE_ENABLED] = false
                 defaults[RemoteConfigKeys.MAINTENANCE_MESSAGE] = ""
+                // O97: 0 / "" = no Force and no Soft update (fail open).
+                defaults[RemoteConfigKeys.APP_MIN_SUPPORTED_BUILD] = 0L
+                defaults[RemoteConfigKeys.APP_LATEST_BUILD] = 0L
+                defaults[RemoteConfigKeys.APP_UPDATE_URL] = ""
+                defaults[RemoteConfigKeys.APP_UPDATE_MESSAGE_AM] = ""
+                defaults[RemoteConfigKeys.APP_UPDATE_MESSAGE_EN] = ""
                 for (bank in SignedPatternValidator.KNOWN_BANK_REQUIRED_GROUPS.keys) {
                     defaults[RemoteConfigKeys.bankSwitchKey(bank)] = false
                 }
 
-                // Chain settings -> defaults BEFORE first read/fetch so 12h throttle, 15s timeout,
+                // Chain settings -> defaults BEFORE first read/fetch so 30min throttle, 15s timeout,
                 // and fail-closed false defaults are active before applyActivatedConfig runs.
                 rc.setConfigSettingsAsync(settings)
                     .continueWithTask(executor) { rc.setDefaultsAsync(defaults) }
@@ -146,7 +164,7 @@ object RemotePatternSync {
         ensureLoadedSync(app)
     }
 
-    /** Light throttled check on activity resume; honors the 12-hour Firebase SDK cache. */
+    /** Light throttled check on activity resume; honors the 30-minute Firebase SDK cache. */
     fun checkBackupOnResume(context: Context) {
         val app = context.applicationContext
         appContext = app
@@ -219,7 +237,7 @@ object RemotePatternSync {
     }
 
     /**
-     * Immediate fetch for the Maintenance screen's "Try again" button (bypasses 12h throttle,
+     * Immediate fetch for the Maintenance / Force-update "Try again" button (bypasses 30min throttle,
      * rate-limited to once per [RETRY_COOLDOWN_MS]).
      */
     fun forceRefreshForRetry(context: Context, onComplete: (MaintenanceState) -> Unit) {
@@ -294,6 +312,29 @@ object RemotePatternSync {
         uiMaintenanceListener = listener
     }
 
+    /** O97: the installed APK build number (`versionCode`), read once with the local store. */
+    fun installedVersionCode(): Long = appVersionCode
+
+    fun currentAppUpdateState(): AppUpdateState = appUpdateState
+
+    /** O97: loads the installed build number off the UI thread (Rule 9) before replying. */
+    fun getAppUpdateStateAsync(context: Context, onComplete: (AppUpdateState) -> Unit) {
+        val app = context.applicationContext
+        appContext = app
+        if (loaded) {
+            onComplete(appUpdateState)
+            return
+        }
+        executor.execute {
+            ensureLoadedSync(app)
+            onComplete(appUpdateState)
+        }
+    }
+
+    fun setUiAppUpdateListener(listener: ((AppUpdateState) -> Unit)?) {
+        uiAppUpdateListener = listener
+    }
+
     fun resolveRegex(bankId: String, patternKey: String, fallback: String): PatternStoreEngine.ResolvedRegex {
         ensureLoadedForBackground()
         val store = engine
@@ -364,6 +405,20 @@ object RemotePatternSync {
                 enabled = storePersistence.getBoolean(KEY_MAINT_ENABLED, false),
                 message = RemoteConfigKeys.sanitizeMaintenanceMessage(
                     storePersistence.getString(KEY_MAINT_MESSAGE),
+                ),
+            )
+            appUpdateState = AppUpdateState(
+                minSupportedBuild = storePersistence.getString(KEY_UPD_MIN)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                latestBuild = storePersistence.getString(KEY_UPD_LATEST)
+                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                url = storePersistence.getString(KEY_UPD_URL).orEmpty().trim()
+                    .take(RemoteConfigKeys.MAX_APP_UPDATE_URL_CHARS),
+                messageAm = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    storePersistence.getString(KEY_UPD_MSG_AM),
+                ),
+                messageEn = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    storePersistence.getString(KEY_UPD_MSG_EN),
                 ),
             )
             engine = loadedEngine
@@ -484,6 +539,45 @@ object RemotePatternSync {
                     uiMaintenanceListener?.invoke(nextMaint)
                 } catch (e: Exception) {
                     Log.w(TAG, "MAINTENANCE_UI_NOTIFY_FAILED error=${e.javaClass.simpleName}")
+                }
+            }
+
+            // 4. O97 Force/Soft update numbers. UI-only: capture, SQLite and matching never read them.
+            // Firebase keeps the activated values on disk, so Airplane Mode does not clear them.
+            val nextUpdate = AppUpdateState(
+                minSupportedBuild = rc.getLong(RemoteConfigKeys.APP_MIN_SUPPORTED_BUILD).coerceAtLeast(0L),
+                latestBuild = rc.getLong(RemoteConfigKeys.APP_LATEST_BUILD).coerceAtLeast(0L),
+                url = rc.getString(RemoteConfigKeys.APP_UPDATE_URL).trim()
+                    .take(RemoteConfigKeys.MAX_APP_UPDATE_URL_CHARS),
+                messageAm = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    rc.getString(RemoteConfigKeys.APP_UPDATE_MESSAGE_AM),
+                ),
+                messageEn = RemoteConfigKeys.sanitizeMaintenanceMessage(
+                    rc.getString(RemoteConfigKeys.APP_UPDATE_MESSAGE_EN),
+                ),
+            )
+            if (nextUpdate != appUpdateState) {
+                appUpdateState = nextUpdate
+                // Written only when a value changed, so the next cold start blocks from frame one.
+                val updSaved = persistence?.putBatch(
+                    strings = mapOf(
+                        KEY_UPD_MIN to nextUpdate.minSupportedBuild.toString(),
+                        KEY_UPD_LATEST to nextUpdate.latestBuild.toString(),
+                        KEY_UPD_URL to nextUpdate.url,
+                        KEY_UPD_MSG_AM to nextUpdate.messageAm,
+                        KEY_UPD_MSG_EN to nextUpdate.messageEn,
+                    ),
+                    booleans = emptyMap(),
+                ) ?: false
+                Log.i(
+                    TAG,
+                    "APP_UPDATE_STATE_CHANGED min=${nextUpdate.minSupportedBuild} " +
+                        "latest=${nextUpdate.latestBuild} installed=$appVersionCode persisted=$updSaved",
+                )
+                try {
+                    uiAppUpdateListener?.invoke(nextUpdate)
+                } catch (e: Exception) {
+                    Log.w(TAG, "APP_UPDATE_UI_NOTIFY_FAILED error=${e.javaClass.simpleName}")
                 }
             }
         } catch (e: Exception) {

@@ -37,6 +37,7 @@ class MainActivity : FlutterActivity() {
         private const val ENCRYPTED_PREFS_CHANNEL = "com.example.paybirr/encrypted_prefs"
         private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
         private const val REMOTE_CONFIG_CHANNEL = "com.example.paybirr/remote_config"
+        private const val APP_UPDATE_CHANNEL = "com.example.paybirr/app_update"
         const val ACTION_LOCAL_LEDGER_CHANGED =
             "com.example.paybirr.LOCAL_LEDGER_CHANGED"
 
@@ -52,6 +53,7 @@ class MainActivity : FlutterActivity() {
 
     private var notificationChannel: MethodChannel? = null
     private var remoteConfigChannel: MethodChannel? = null
+    private var appUpdateChannel: MethodChannel? = null
     private var activityResumed = false
     private var ledgerReceiverRegistered = false
     private val ledgerRefreshReceiver = object : BroadcastReceiver() {
@@ -82,6 +84,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         configureEmployeeHistoryChannel(flutterEngine)
         configureRemoteConfigChannel(flutterEngine)
+        configureAppUpdateChannel(flutterEngine)
 
         // Main notification listener channel
         val channel = MethodChannel(
@@ -688,7 +691,9 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         activityResumed = false
         RemotePatternSync.setUiMaintenanceListener(null)
+        RemotePatternSync.setUiAppUpdateListener(null)
         remoteConfigChannel = null
+        appUpdateChannel = null
         notificationChannel = null
         if (ledgerReceiverRegistered) {
             try {
@@ -772,6 +777,74 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    /**
+     * O97: Force/Soft update uses its own channel because Dart allows one handler per channel and
+     * `remote_config` is owned by MaintenanceService. Same RemotePatternSync instance and listener.
+     */
+    private fun configureAppUpdateChannel(engine: FlutterEngine) {
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, APP_UPDATE_CHANNEL)
+        appUpdateChannel = channel
+
+        RemotePatternSync.setUiAppUpdateListener { state ->
+            runOnUiThread {
+                try {
+                    appUpdateChannel?.invokeMethod("onAppUpdateStateChanged", appUpdateMap(state))
+                } catch (e: Exception) {
+                    Log.w(TAG, "APP_UPDATE_CHANNEL_PUSH_FAILED error=${e.javaClass.simpleName}")
+                }
+            }
+        }
+
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAppUpdateState" -> {
+                    try {
+                        RemotePatternSync.getAppUpdateStateAsync(applicationContext) { state ->
+                            runOnUiThread {
+                                try {
+                                    result.success(appUpdateMap(state))
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "APP_UPDATE_GET_REPLY_FAILED error=${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "APP_UPDATE_GET_FAILED error=${e.javaClass.simpleName}")
+                        result.success(appUpdateMap(AppUpdateState()))
+                    }
+                }
+                "refreshAppUpdateState" -> {
+                    try {
+                        RemotePatternSync.forceRefreshForRetry(applicationContext) { _ ->
+                            runOnUiThread {
+                                try {
+                                    result.success(appUpdateMap(RemotePatternSync.currentAppUpdateState()))
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "APP_UPDATE_REFRESH_REPLY_FAILED error=${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "APP_UPDATE_REFRESH_FAILED error=${e.javaClass.simpleName}")
+                        result.success(appUpdateMap(RemotePatternSync.currentAppUpdateState()))
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** O97: one map shape for get / refresh / push; `installedBuild` comes from the same versionCode Task 9 uses. */
+    private fun appUpdateMap(state: AppUpdateState): Map<String, Any> = mapOf(
+        "installedBuild" to RemotePatternSync.installedVersionCode(),
+        "minSupportedBuild" to state.minSupportedBuild,
+        "latestBuild" to state.latestBuild,
+        "url" to state.url,
+        "messageAm" to state.messageAm,
+        "messageEn" to state.messageEn,
+        "packageName" to packageName,
+    )
 
     private fun configureEmployeeHistoryChannel(engine: FlutterEngine) {
         val history = EmployeeHistoryFile(applicationContext)
