@@ -388,7 +388,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | D3 | 🔧 | `employees[]` schema | array በ business doc vs subcollection | **subcollection** — Rule 17 nested arrays ይከለክላል። `isActiveEmployee()` rule ይጻፍ | **subcollection** — ተቀበልኩ | ☑ |
 | D4 | 🔧 | Offline startup | ከ cache ሙሉ startup vs `NETWORK_REQUIRED` | **`NETWORK_REQUIRED`** — ከ D1 ይከተላል | **NETWORK_REQUIRED** | ☑ |
 | D5 | 🔧 | `moveEventsToFailed()` | ይቆይ vs ይሰረዝ | **ይቆይ** — ሲሰረዝ `MissingPluginException` አምጥቷል | **ይቆይ** | ☑ |
-| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | **ይወገድ** | ☑ |
+| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | **ይወገድ** → **2026-12-01 ባለቤቱ፦ ይቆይ** (ምዝገባ እና rules ይጠቀሙበታል — [STEP4-TASK9.5](work/STEP4-TASK9.5.md)) | ☑ |
 
 #### 5.0.B ቁጥሮች (5) — ዝርዝሩ §6.3 እና §1.4
 

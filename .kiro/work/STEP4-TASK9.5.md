@@ -104,9 +104,24 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 ኮድ አልተቀየረም — ምንም entitlement አልተነበበም፣ ምንም ቁጥር አልተጻፈም፣ try/catch አልተነካም፣ rules አልላሉም።
 
+## 7b. ክፍል 2 — ውጤት (2026-12-01፣ ባለቤቱ «አዎ ጀምር»)
+
+**የባለቤት ውሳኔ፦ `owners/{uid}` ይቆይ** (D6 «ይወገድ» ተቀይሯል)። ምክንያቱም የሱቅ ምዝገባ እና rules (`firebase_service.dart:607-614`) ይጠቀሙበታል።
+
+**ማቆም የነበረባቸው ያረጁ ኮዶች ቀድሞውኑ አይሮጡም — ኮድ አልተቀየረም፦**
+
+| ኮድ | ለምን አይሮጥም | ማስረጃ |
+|---|---|---|
+| Dart sync → `businesses/{id}/payment_events` | Kotlin ለ Dart ሁልጊዜ ባዶ ዝርዝር ይመልሳል፣ የ background callback ደግሞ stub ነው → የ Dart local `payment_events` table አይሞላም። ከቆየ ስሪት የቀረ ረድፍ ካለ አንድ ጊዜ ይሞከራል፤ `permission-denied` "terminal" ስለሆነ ወዲያው እንደ failed ይመዘገባል፣ ደግሞ አይሞከርም | `MainActivity.kt:622,625` · `sync_queue_service.dart:588-591,609-616` |
+| `PaymentLimitService` → `users/{uid}/payments` | `initialize()` እና `addPayment()` የሚጠራቸው የለም (`SharedTransactionService.addTransaction()` ራሱ ተጠሪ የለውም) | `grep` በ `lib/` እና `test/` — 0 ጠሪ |
+
+**`O37` በኮድ ተስተካክሏል፦** rules `users/{uid}` ላይ premium ፊልዶችን ይከለክላሉ (`firestore.rules:147-157,197-200`)፤ ገጾቹ ገደቡን ከ `EntitlementsService` ያነባሉ (`owner_dashboard_page.dart:464-467` · `today_payments_page.dart:496-497`)፤ `debugSetPremium` ችላ ይባላል። `O43` / `O49` ቀድመው ተዘግተዋል። የ SIDE_TASKS `O37` ረድፍ ያረጀ ጽሑፍ ነበረው።
+
+**ያልተደረገ (ሆን ተብሎ)፦** የሞተውን ኮድ መሰረዝ። ጉዳት አያደርስም፤ መሰረዙ ግን ብዙ ፋይሎችን ይነካል (ህግ 3)፣ AI ደግሞ build ማሄድ አይችልም (ህግ 14)። ለወደፊቱ የ `G21` ጽዳት ይቀራል።
+
 ## 8. ⚠️ ያልተሰራ — ቀጣይ ክፍሎች (እያንዳንዱ የባለቤቱን ፈቃድ ይጠብቃል)
 
-- **ክፍል 2 — ኮድ፦** የቆየውን `payment_events` መጻፊያ እና `users/{uid}/payments` (`O37` + `O43`) ማቆም፤ የቆዩ ገጾችን ወደ `EntitlementsService` ማገናኘት። **የባለቤት ውሳኔ፦** `owners/{uid}` (D6) ይወገድ ወይስ ውሳኔው ይቀየር?
+- **ክፍል 2 — ✅ ተፈትሿል (§7b)፦** ምንም የሚሮጥ ያረጀ መጻፊያ አልተገኘም፤ D6 ተወስኗል (ይቆይ)። የቀረው፦ ባለቤቱ `O37`ን መዝጋት።
 - **ክፍል 3 — Rules፦** `O145`፤ ኮድ የሌላቸው `payments` / `pin_attempts` rules ማስወገድ (catch-all ስለሚከለክላቸው ጥበቃ አይቀንስም)፤ emulator ፈተና።
 - **ክፍል 4 — ዳታ ጽዳት (`O86`)፦** መጀመሪያ export (backup)፣ ከዚያ በዝርዝር የባለቤት ፈቃድ ብቻ።
 
