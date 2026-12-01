@@ -388,7 +388,7 @@ Launch readiness (onboarding, legal, store)       ░░░░░░░░░░
 | D3 | 🔧 | `employees[]` schema | array በ business doc vs subcollection | **subcollection** — Rule 17 nested arrays ይከለክላል። `isActiveEmployee()` rule ይጻፍ | **subcollection** — ተቀበልኩ | ☑ |
 | D4 | 🔧 | Offline startup | ከ cache ሙሉ startup vs `NETWORK_REQUIRED` | **`NETWORK_REQUIRED`** — ከ D1 ይከተላል | **NETWORK_REQUIRED** | ☑ |
 | D5 | 🔧 | `moveEventsToFailed()` | ይቆይ vs ይሰረዝ | **ይቆይ** — ሲሰረዝ `MissingPluginException` አምጥቷል | **ይቆይ** | ☑ |
-| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | **ይወገድ** | ☑ |
+| D6 | 🔧 | `owners/{uid}` pointer | ይቆይ vs ይወገድ | **ይወገድ** — online-gated `where('ownerId'==uid)` ይጠቀማል። ➜ rules deploy አያስፈልግም | **ይወገድ** → **2026-12-01 ባለቤቱ፦ ይቆይ** (ምዝገባ እና rules ይጠቀሙበታል — [STEP4-TASK9.5](work/STEP4-TASK9.5.md)) | ☑ |
 
 #### 5.0.B ቁጥሮች (5) — ዝርዝሩ §6.3 እና §1.4
 
@@ -599,7 +599,7 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 > 🗂️ **ባለቤቱ 2026-11-25:** ከTask 9 በኋላ፣ ወደ Pre-launch ከመግባት በፊት የFirestore ኮሌክሽኖችንና ዶኩመንቶችን ዲዛይን በንጹሕና በቀላሉ ለመቆጣጠር በሚመች መልኩ ማስተካከል።
 
-- [ ] ሁሉንም Firestore collections እና subcollections ኦዲት ማድረግ (ንቁ መንገዶች vs ያረጁ/legacy መንገዶች፣ የተተዉ `setupState: "abandoned"` ንግዶች እና Console ላይ ግልጽ መሆን)
+- [ ] ሁሉንም Firestore collections እና subcollections ኦዲት ማድረግ (ንቁ መንገዶች vs ያረጁ/legacy መንገዶች፣ የተተዉ `setupState: "abandoned"` ንግዶች እና Console ላይ ግልጽ መሆን) → [STEP4-TASK9.5](work/STEP4-TASK9.5.md)
 - [ ] የኮሌክሽንና ፊልድ ስያሜዎችን፣ የመረጃ አወቃቀርን እና `RUNTIME_DATA_POLICY.md` ጋር ያላቸውን መስማማት ማረጋገጥ (Rule 17 no hot documents · Rule 18 business isolation · Rule 19 idempotency)
 - [ ] ያለ ዳታ መጥፋት (Rule 4) እና `firestore.rules` ሳይላላ (Rule 12) የማጽዳት/migration እቅድ ከባለቤቱ ፈቃድ ጋር መተግበር
 
