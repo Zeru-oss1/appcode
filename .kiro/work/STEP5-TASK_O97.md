@@ -148,5 +148,6 @@ Firebase Console → **Run → Remote Config** (Project `paybirr-e2f5b`)፦ ቁ�
 | Force ጽሁፍ (ነባሪ) | «ይህ የPayBirr ስሪት ከአሁን በኋላ አይሰራም። ለመቀጠል እባክዎ አዲሱን ስሪት ይጫኑ።» | «ለመቀጠል እባክዎ አፑን ያዘምኑ» (EN "Please update the app to continue.") |
 | Soft ጽሁፍ (ነባሪ) | «አዲስ የPayBirr ስሪት አለ። ለተሻለ አገልግሎት ያዘምኑ።» | «አዲስ ስሪት አለ» (EN "A new version is available.") |
 | Soft ቁልፎች | `[በኋላ] [አዘምን]` በአንድ መስመር (ሁለቱም የጽሁፍ ቁልፍ) | «አዘምን» ከላይ — እንደ Force ገጹ ሰማያዊ የተሞላ ቁልፍ (`AppColors.blue`፣ አንድ የጋራ style)፤ «ለጊዜው ተወው» (EN "Not now") ከስሩ የጽሁፍ ቁልፍ |
+| Force ገጽ — የባለቤቱ መስመር | ለገባ ባለቤት «አይጨነቁ፤ ክፍያዎች በስልክዎ ላይ መመዝገባቸውን ይቀጥላሉ።» (EN "Don’t worry — payments keep being recorded on your phone.") | **ተወግዷል (በባለቤቱ ጥያቄ)** — መስመሩ፣ የእሱ ብቻ ክፍተት እና `showOwnerLineOverride` ጠፍተዋል። ርዕሱ፣ ዋናው ጽሁፍ፣ «አዘምን» እና «እንደገና ሞክር» አልተቀየሩም። ክፍያ መቅዳቱ (SMS) በForce ጊዜም እንደበፊቱ ይቀጥላል |
 
-**አልተቀየረም፦** `app_update_message_am`/`_en` ሲኖር እሱ ይታያል · የባለቤቱ «ክፍያዎች … መመዝገባቸውን ይቀጥላሉ» መስመር · Force «አዘምን»/«እንደገና ሞክር» · «ለጊዜው ተወው» = 24 ሰዓት (ያው `snoozeSoft`) · Kotlin/SMS/SQLite/matching። `test/o97_app_update_test.dart` ተዘምኗል። `O97` `[x]` (`SIDE_TASKS.md` · `PROGRESS.md`)።
+**አልተቀየረም፦** `app_update_message_am`/`_en` ሲኖር እሱ ይታያል · Force «አዘምን»/«እንደገና ሞክር» · «ለጊዜው ተወው» = 24 ሰዓት (ያው `snoozeSoft`) · Kotlin/SMS/SQLite/matching። `test/o97_app_update_test.dart` ተዘምኗል (የባለቤቱ መስመር አሁን `findsNothing`)። `O97` `[x]` (`SIDE_TASKS.md` · `PROGRESS.md`)።

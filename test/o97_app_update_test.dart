@@ -140,7 +140,6 @@ void main() {
     AppUpdateLinkOpener? opener,
     GlobalKey<NavigatorState>? navKey,
     bool am = true,
-    bool? ownerLine = true,
     Widget? home,
   }) {
     final m = maint ?? MaintenanceService(usePlatformChannel: false);
@@ -153,7 +152,6 @@ void main() {
         builder: (context, child) => AppUpdateGate(
           service: s,
           isAmharicOverride: am,
-          showOwnerLineOverride: ownerLine,
           openLink: opener,
           child: MaintenanceGate(
             service: m,
@@ -166,7 +164,7 @@ void main() {
     );
   }
 
-  testWidgets('Force blocks the app, shows Update + Try again + owner line',
+  testWidgets('Force blocks the app, shows Update + Try again, no owner line',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
@@ -178,7 +176,7 @@ void main() {
     expect(find.textContaining('አዲሱን ስሪት ይጫኑ'), findsNothing);
     expect(find.text('አዘምን'), findsOneWidget);
     expect(find.text('እንደገና ሞክር'), findsOneWidget);
-    expect(find.text(ownerLineAm), findsOneWidget);
+    expect(find.text(ownerLineAm), findsNothing);
 
     // Installing build 5 unlocks it by itself.
     s.applyConfigForTest(cfg(installed: 5, min: 5, latest: 5));
@@ -186,34 +184,41 @@ void main() {
     expect(find.text(forceTitleAm), findsNothing);
   });
 
-  testWidgets('Owner line: hidden for employee and for a signed-out owner',
+  testWidgets(
+      'Owner line removed: hidden for employee, signed-out and signed-in owner',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
     s.applyConfigForTest(cfg(min: 5));
 
     AppSession.role = 'employee';
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     expect(find.text(forceTitleAm), findsOneWidget);
     expect(find.text(ownerLineAm), findsNothing);
 
     AppSession.role = 'owner';
     AppSession.signedOutOnDevice = true;
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     await tester.pump();
     expect(find.text(ownerLineAm), findsNothing);
 
     AppSession.signedOutOnDevice = false;
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     await tester.pump();
-    expect(find.text(ownerLineAm), findsOneWidget);
+    expect(find.text(forceTitleAm), findsOneWidget);
+    expect(find.text(ownerLineAm), findsNothing);
+
+    await tester.pumpWidget(app(s, am: false));
+    await tester.pump();
+    expect(find.text('Update required'), findsOneWidget);
+    expect(find.textContaining('payments keep being recorded'), findsNothing);
   });
 
   testWidgets('English wording + W2 custom AM/EN messages', (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
     s.applyConfigForTest(cfg(min: 5));
-    await tester.pumpWidget(app(s, am: false, ownerLine: false));
+    await tester.pumpWidget(app(s, am: false));
     expect(find.text('Update required'), findsOneWidget);
     expect(find.text('Update'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
@@ -227,7 +232,7 @@ void main() {
     expect(find.text('English text'), findsOneWidget);
     expect(find.text('የአማርኛ ጽሁፍ'), findsNothing);
 
-    await tester.pumpWidget(app(s, am: true, ownerLine: false));
+    await tester.pumpWidget(app(s, am: true));
     await tester.pump();
     expect(find.text('የአማርኛ ጽሁፍ'), findsOneWidget);
   });

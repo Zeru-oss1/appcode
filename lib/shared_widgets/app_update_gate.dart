@@ -21,7 +21,6 @@ class AppUpdateGate extends StatefulWidget {
   final Widget child;
   final AppUpdateService? service;
   final bool? isAmharicOverride;
-  final bool? showOwnerLineOverride;
   final AppUpdateLinkOpener? openLink;
 
   const AppUpdateGate({
@@ -29,7 +28,6 @@ class AppUpdateGate extends StatefulWidget {
     required this.child,
     this.service,
     this.isAmharicOverride,
-    this.showOwnerLineOverride,
     this.openLink,
   });
 
@@ -263,8 +261,6 @@ class _AppUpdateGateState extends State<AppUpdateGate>
     final body = custom.isNotEmpty
         ? custom
         : (_am ? 'ለመቀጠል እባክዎ አፑን ያዘምኑ' : 'Please update the app to continue.');
-    final showOwnerLine = widget.showOwnerLineOverride ??
-        (AppSession.role == 'owner' && !AppSession.signedOutOnDevice);
     return Material(
       color: Colors.black.withValues(alpha: 0.56),
       child: SafeArea(
@@ -326,20 +322,6 @@ class _AppUpdateGateState extends State<AppUpdateGate>
                                 height: 1.5,
                               ),
                             ),
-                            if (showOwnerLine) ...[
-                              const SizedBox(height: 10),
-                              Text(
-                                _am
-                                    ? 'አይጨነቁ፤ ክፍያዎች በስልክዎ ላይ መመዝገባቸውን ይቀጥላሉ።'
-                                    : 'Don’t worry — payments keep being recorded on your phone.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.success,
-                                  height: 1.4,
-                                ),
-                              ),
-                            ],
                             if (_linkFailed) _linkError(),
                             const SizedBox(height: 22),
                             SizedBox(
