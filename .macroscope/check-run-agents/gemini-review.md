@@ -1,7 +1,7 @@
 ---
 title: Gemini review
-model: gpt-6-2-astra
-reasoning: high
+model: gemini-4-neon
+reasoning: medium
 input: incremental
 thread: persistent
 maxBudgetPerPR: 5
