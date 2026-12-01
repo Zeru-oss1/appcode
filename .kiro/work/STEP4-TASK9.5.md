@@ -1,12 +1,12 @@
-# STEP 4 / TASK 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ (ክፍል 1፦ ኦዲት)
+# STEP 4 / TASK 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ
 
 | | |
 |---|---|
-| **Step / Task** | Step 4 / Task 9.5 — ክፍል 1 ከ 4 (ኦዲት ብቻ) |
+| **Step / Task** | Step 4 / Task 9.5 — ሙሉው (ኦዲት + Rules + `_system/internal` + `PB-`/`PBS-` IDs + Schema ወጥነት) |
 | **ቀን** | 2026-12-01 |
-| **ሁኔታ** | ⚠️ በከፊል — ክፍል 1 (ኦዲት) ተጠናቋል፤ ክፍል 2–4 የባለቤቱን ፈቃድ ይጠብቃሉ |
-| **የሰራው** | Hoplite (Claude Opus 5.5) |
-| **Base** | `main` `50dcbfa` |
+| **ሁኔታ** | ✅ በባለቤቱ ትዕዛዝ ተዘግቷል (2026-12-01) — ሁሉም ኮድ በ `main` (`ccc5c3b`) ላይ ተዋህዷል፤ 📋 የመጨረሻ schema-cleanup emulator / `flutter test` / `flutter analyze` / ስልክ ፈተና በባለቤቱ ይከናወናሉ |
+| **የሰራው** | Hoplite (Claude Opus 5.5 / Gemini 4 Neon + `gpt-6-astra` & `gpt-6.2-sol` reviews) |
+| **Base → Final** | `main` `50dcbfa` → `ccc5c3b` |
 
 ---
 
@@ -143,11 +143,11 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 ## 8. ⚠️ ያልተሰራ — ቀጣይ ክፍሎች (እያንዳንዱ የባለቤቱን ፈቃድ ይጠብቃል)
 
-- **ክፍል 2 — ✅ ተፈትሿል (§7b)፦** ምንም የሚሮጥ ያረጀ መጻፊያ አልተገኘም፤ D6 ተወስኗል (ይቆይ)። የቀረው፦ ባለቤቱ `O37`ን መዝጋት።
-- **ክፍል 3 — ✅ ተጽፎ ተፈትኗል (§7c)፤** deploy እና የስልክ ፈተና ይቀራሉ።
-- **የ Console ዲዛይን — ደረጃ 1 — ✅ ተጽፎ ተፈትኗል (§7d)፤** PR review + deploy + የስልክ ፈተና ይቀራሉ።
-- **የ Console ዲዛይን — ደረጃ 2 — ✅ ተጽፎ ተፈትኗል (§7e)፤** PR review + rules deploy + `flutter test` / ስልክ ፈተና ይቀራሉ።
-- **ክፍል 4 — ዳታ ጽዳት (`O86`)፦** መጀመሪያ export (backup)፣ ከዚያ በዝርዝር የባለቤት ፈቃድ ብቻ።
+- **የተጠናቀቁ (በ `main` `ccc5c3b` ላይ)፦** ኦዲት (§3–§4) · D6 `owners` ይቆይ + `O37`/`O128` ዝግ (§7b) · `O145` + legacy rules ማስወገድ (§7c, PR #21) · `O150` (`2a50ae2`) · `_system/internal` 6-collection ዲዛይን (§7d, `7f8e835`) · `PB-`/`PBS-` ቋሚ IDs + UI + `gpt-6-astra` review (§7e, `8700f43`) · Schema ወጥነት + ሰራተኛ ማስወገድ ጽዳት + `gpt-6.2-sol` review (§7f, `ccc5c3b`)።
+- **📋 ያልተረጋገጠ / ቀሪ (ለቀጣዩ ፍተሻ)፦**
+  - `ccc5c3b` (schema cleanup) ላይ Firestore emulator በባለቤቱ ትዕዛዝ አልተሄደም (`node --check` + `git diff --check` + `gpt-6.2-sol` review ብቻ)።
+  - `flutter test test/paybirr_id_test.dart test/o13_o14_pin_recovery_and_validation_test.dart` · `flutter analyze` · `firebase deploy --only firestore:rules` (ለ `ccc5c3b`) · ንጹሕ ስልክ ፈተና።
+  - ክፍት የግምገማ ንዑስ ስራዎች፦ `O151`–`O155` (በ `SIDE_TASKS.md`) · `O86` (የቆዩ requests/offers retention)።
 
 ## 7d. የ Console ዲዛይን — ደረጃ 1 (`_system/internal` መሰብሰብ · 2026-12-01)
 
@@ -211,7 +211,7 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 ## 9. ➡️ ቀጣይ
 
-PR review + merge + `firebase deploy --only firestore:rules` + `flutter test test/paybirr_id_test.dart` → ደረጃ 3 (የቆዩ የሙከራ መሳቢያዎች ጽዳት — ክፍል 4)።
+**ለቀጣዩ AI መነሻ (Handoff — 2026-12-01)፦** Task 9.5 በባለቤቱ ትዕዛዝ ተዘግቷል (`main` `ccc5c3b`)። ቀጣዩ የባለቤቱ የታቀደ ስራ **«ሁለት ስልክ በአንድ የባለቤት መለያ ሲገባ»** ንድፍ ነው (አንድ ባለቤት በሁለት ስልክ ቢገባ አንዱን ለሌላ ሰው ቢሰጥ የሚፈጠር አደጋን የሚከላከል፣ ነገር ግን ዋናው ስልኩ ቢበላሽ ባለቤቱን ራሱን የማይዘጋ ቀላል ንድፍ) — ከመጀመሩ በፊት `PROGRESS.md` የመጨረሻ ረድፍ፣ `SIDE_TASKS.md` እና `STEP4-TASK9.5.md` ን አንብቦ ሙሉ ዕቅድ ለባለቤቱ አቅርቦ ፈቃድ ይጠብቅ።
 
 ## 10. 📚 ትምህርት
 

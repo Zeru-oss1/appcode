@@ -168,3 +168,5 @@
 | **ReDoS መከላከያ** | ስልኩን የሚያቆም (catastrophic backtracking) regex ቀድሞ በፍተሻና በruntime እርምጃ/ጊዜ ገደብ ማገድና ወደ hardcode መመለስ (2026-11-28, Task 9)። | `SignedPatternValidator.kt` + `BoundedCharSequence.kt` |
 | **Real-time Remote Config ሊስነር** | በየሰዓቱ ሳይጠይቅ Firebase ላይ ለውጥ ሲታተም በሰከንዶች ወደ ስልኮች የሚደርስ ማዳመጫ + የጥገና ማገጃ (2026-11-28, Task 9)። | `RemotePatternSync.kt` + `maintenance_gate.dart` |
 | **Force / Soft update (build number)** | Console ላይ ያሉ 2 ቁጥሮች፦ ከ`app_min_supported_build` በታች ያለ APK ይዘጋል፤ ከ`app_latest_build` በታች ያለ APK «አዲስ ስሪት አለ» ያያል። አዲሱን APK ሲጭን በራሱ ይከፈታል (2026-11-29, O97)። | `app_update_service.dart` + `app_update_gate.dart` |
+| **`_system/internal`** | የቴክኒክ መሳቢያዎችን (`lookupCounters`, `inviteSlots`, `inviteOwners`, `owners`, `userSecurity`, `paybirrIds`) ከዋናው Console ዝርዝር ለይቶ በአንድ ቦታ የሚሰበስብ መንገድ (2026-12-01, Task 9.5)። | Console ላይ 6 ንጹሕ ዋና መሳቢያዎች ብቻ እንዲታዩ — `firestore.rules` + `firebase_service.dart` |
+| **PayBirr ID (`PB-` / `PBS-`)** | ለድጋፍና ለ Console ፍለጋ ብቻ የሚውሉ ቋሚ አጭር መለያዎች (`PB-XXXX-XXXX` ለሰው፣ `PBS-XXXX-XXXX` ለሱቅ)፤ ለማንነት ማረጋገጫ ፈጽሞ አይውሉም (2026-12-01, Task 9.5)። | `paybirr_id.dart` + `paybirr_id_chip.dart` + `_system/internal/paybirrIds` |

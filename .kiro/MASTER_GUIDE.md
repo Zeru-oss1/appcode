@@ -599,9 +599,9 @@ Firebase Remote Config → `parser_patterns` JSON → signature verify → versi
 
 > 🗂️ **ባለቤቱ 2026-11-25:** ከTask 9 በኋላ፣ ወደ Pre-launch ከመግባት በፊት የFirestore ኮሌክሽኖችንና ዶኩመንቶችን ዲዛይን በንጹሕና በቀላሉ ለመቆጣጠር በሚመች መልኩ ማስተካከል።
 
-- [ ] ሁሉንም Firestore collections እና subcollections ኦዲት ማድረግ (ንቁ መንገዶች vs ያረጁ/legacy መንገዶች፣ የተተዉ `setupState: "abandoned"` ንግዶች እና Console ላይ ግልጽ መሆን) → [STEP4-TASK9.5](work/STEP4-TASK9.5.md)
-- [ ] የኮሌክሽንና ፊልድ ስያሜዎችን፣ የመረጃ አወቃቀርን እና `RUNTIME_DATA_POLICY.md` ጋር ያላቸውን መስማማት ማረጋገጥ (Rule 17 no hot documents · Rule 18 business isolation · Rule 19 idempotency)
-- [ ] ያለ ዳታ መጥፋት (Rule 4) እና `firestore.rules` ሳይላላ (Rule 12) የማጽዳት/migration እቅድ ከባለቤቱ ፈቃድ ጋር መተግበር
+- [x] ሁሉንም Firestore collections እና subcollections ኦዲት ማድረግ (ንቁ መንገዶች vs ያረጁ/legacy መንገዶች፣ የተተዉ `setupState: "abandoned"` ንግዶች እና Console ላይ ግልጽ መሆን) → [STEP4-TASK9.5](work/STEP4-TASK9.5.md)
+- [x] የኮሌክሽንና ፊልድ ስያሜዎችን፣ የመረጃ አወቃቀርን እና `RUNTIME_DATA_POLICY.md` ጋር ያላቸውን መስማማት ማረጋገጥ (Rule 17 no hot documents · Rule 18 business isolation · Rule 19 idempotency) → [STEP4-TASK9.5](work/STEP4-TASK9.5.md)
+- [x] ያለ ዳታ መጥፋት (Rule 4) እና `firestore.rules` ሳይላላ (Rule 12) የማጽዳት/migration እቅድ ከባለቤቱ ፈቃድ ጋር መተግበር → [STEP4-TASK9.5](work/STEP4-TASK9.5.md)
 
 ### 5.6 Step 5 — Pre-launch (2–3 ሳምንት)
 
