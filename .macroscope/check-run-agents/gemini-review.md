@@ -1,6 +1,6 @@
 ---
 title: Gemini review
-model: gemini-4-neon
+model: gpt-6-2-astra
 reasoning: high
 input: incremental
 thread: persistent
