@@ -900,12 +900,14 @@ class OwnerLocalLedgerService {
     );
     // Above the request cap, keep the income without employee-flow hints.
     // O147: below the 10 ETB request minimum, skip the "checking" window even
-    // before the native matcher writes 'ineligible' (keeping normal noRequest label).
+    // before the native matcher writes 'ineligible'. Both (<10 / >50,000 ETB)
+    // show plain «ያልተጋራ» (owner phone test), never "no request found".
     // Review warnings (especially suspect time) must remain visible.
     final bool personalIncome = minor > PaymentEvent.maxAmountMinor;
     final bool belowMatchMin = minor > 0 && minor < PaymentEvent.minAmountMinor;
+    final bool ineligibleAmount = personalIncome || belowMatchMin;
     final OwnerPaymentState state =
-        (personalIncome || belowMatchMin) && matchState != OwnerPaymentState.review
+        ineligibleAmount && matchState != OwnerPaymentState.review
             ? OwnerPaymentState.noRequest
             : matchState;
     final String uiStatus =
@@ -922,17 +924,16 @@ class OwnerLocalLedgerService {
     final String? confirmedBy = !useNames || claimedUid == null
         ? null
         : employeeName(claimedUid);
-    String label(bool am) => personalIncome && state != OwnerPaymentState.review
-        ? ''
-        : stateLabel(
-            state,
-            isAmharic: am,
-            confirmedBy: confirmedBy,
-            offeredTo: offeredNames,
-            employeeCount: useNames ? _connectedCount : 0,
-            hasEmployee: useNames ? _hasEmployee : null,
-            skipped: row['match_status'] == 'skipped',
-          );
+    String label(bool am) => stateLabel(
+          state,
+          isAmharic: am,
+          confirmedBy: confirmedBy,
+          offeredTo: offeredNames,
+          employeeCount: useNames ? _connectedCount : 0,
+          hasEmployee: useNames ? _hasEmployee : null,
+          // O147: <10 / >50,000 ETB never match a request → plain «ያልተጋራ».
+          skipped: row['match_status'] == 'skipped' || ineligibleAmount,
+        );
     String reviewDetail(bool am) => state == OwnerPaymentState.review
         ? (personalIncome
             ? stateLabel(state, isAmharic: am)

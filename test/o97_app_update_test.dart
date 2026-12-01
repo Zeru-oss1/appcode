@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/services/app_session.dart';
 import 'package:paybirr/services/app_update_service.dart';
 import 'package:paybirr/services/maintenance_service.dart';
@@ -31,6 +32,9 @@ AppUpdateConfig cfg({
     );
 
 const forceTitleAm = 'አፑን ማዘመን ያስፈልጋል';
+const forceBodyAm = 'ለመቀጠል እባክዎ አፑን ያዘምኑ';
+const softBodyAm = 'አዲስ ስሪት አለ';
+const softLaterAm = 'ለጊዜው ተወው';
 const ownerLineAm = 'አይጨነቁ፤ ክፍያዎች በስልክዎ ላይ መመዝገባቸውን ይቀጥላሉ።';
 
 void main() {
@@ -136,7 +140,6 @@ void main() {
     AppUpdateLinkOpener? opener,
     GlobalKey<NavigatorState>? navKey,
     bool am = true,
-    bool? ownerLine = true,
     Widget? home,
   }) {
     final m = maint ?? MaintenanceService(usePlatformChannel: false);
@@ -149,7 +152,6 @@ void main() {
         builder: (context, child) => AppUpdateGate(
           service: s,
           isAmharicOverride: am,
-          showOwnerLineOverride: ownerLine,
           openLink: opener,
           child: MaintenanceGate(
             service: m,
@@ -162,7 +164,7 @@ void main() {
     );
   }
 
-  testWidgets('Force blocks the app, shows Update + Try again + owner line',
+  testWidgets('Force blocks the app, shows Update + Try again, no owner line',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
@@ -170,9 +172,11 @@ void main() {
     await tester.pumpWidget(app(s));
 
     expect(find.text(forceTitleAm), findsOneWidget);
+    expect(find.text(forceBodyAm), findsOneWidget);
+    expect(find.textContaining('አዲሱን ስሪት ይጫኑ'), findsNothing);
     expect(find.text('አዘምን'), findsOneWidget);
     expect(find.text('እንደገና ሞክር'), findsOneWidget);
-    expect(find.text(ownerLineAm), findsOneWidget);
+    expect(find.text(ownerLineAm), findsNothing);
 
     // Installing build 5 unlocks it by itself.
     s.applyConfigForTest(cfg(installed: 5, min: 5, latest: 5));
@@ -180,40 +184,46 @@ void main() {
     expect(find.text(forceTitleAm), findsNothing);
   });
 
-  testWidgets('Owner line: hidden for employee and for a signed-out owner',
+  testWidgets(
+      'Owner line removed: hidden for employee, signed-out and signed-in owner',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
     s.applyConfigForTest(cfg(min: 5));
 
     AppSession.role = 'employee';
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     expect(find.text(forceTitleAm), findsOneWidget);
     expect(find.text(ownerLineAm), findsNothing);
 
     AppSession.role = 'owner';
     AppSession.signedOutOnDevice = true;
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     await tester.pump();
     expect(find.text(ownerLineAm), findsNothing);
 
     AppSession.signedOutOnDevice = false;
-    await tester.pumpWidget(app(s, ownerLine: null));
+    await tester.pumpWidget(app(s));
     await tester.pump();
-    expect(find.text(ownerLineAm), findsOneWidget);
+    expect(find.text(forceTitleAm), findsOneWidget);
+    expect(find.text(ownerLineAm), findsNothing);
+
+    await tester.pumpWidget(app(s, am: false));
+    await tester.pump();
+    expect(find.text('Update required'), findsOneWidget);
+    expect(find.textContaining('payments keep being recorded'), findsNothing);
   });
 
   testWidgets('English wording + W2 custom AM/EN messages', (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
     s.applyConfigForTest(cfg(min: 5));
-    await tester.pumpWidget(app(s, am: false, ownerLine: false));
+    await tester.pumpWidget(app(s, am: false));
     expect(find.text('Update required'), findsOneWidget);
     expect(find.text('Update'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
     expect(
-      find.text(
-          'This version of PayBirr is no longer supported. Please install the new version to continue.'),
+      find.text('Please update the app to continue.'),
       findsOneWidget,
     );
 
@@ -222,7 +232,7 @@ void main() {
     expect(find.text('English text'), findsOneWidget);
     expect(find.text('የአማርኛ ጽሁፍ'), findsNothing);
 
-    await tester.pumpWidget(app(s, am: true, ownerLine: false));
+    await tester.pumpWidget(app(s, am: true));
     await tester.pump();
     expect(find.text('የአማርኛ ጽሁፍ'), findsOneWidget);
   });
@@ -412,9 +422,9 @@ void main() {
     s.applyConfigForTest(cfg(latest: 5));
     await tester.pumpWidget(app(s));
 
-    await tester.tap(find.text('በኋላ'));
+    await tester.tap(find.text(softLaterAm));
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
 
     now = now.add(const Duration(hours: 25));
     tester.binding
@@ -422,10 +432,51 @@ void main() {
     tester.binding
         .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
   });
 
-  testWidgets('Soft notice: Later hides it; waits while a pop-up is open',
+  testWidgets('Soft notice: new text, filled Update on top, Not now below',
+      (tester) async {
+    final s = AppUpdateService(usePlatformChannel: false);
+    addTearDown(s.dispose);
+    s.applyConfigForTest(cfg(latest: 5));
+    await tester.pumpWidget(app(s));
+
+    expect(find.text(softBodyAm), findsOneWidget);
+    expect(find.text('አዘምን'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
+    expect(find.text('በኋላ'), findsNothing);
+
+    // Same filled blue style as the Force screen's «አዘምን».
+    final update = tester.widget<ElevatedButton>(find.ancestor(
+      of: find.text('አዘምን'),
+      matching: find.byWidgetPredicate((w) => w is ElevatedButton),
+    ));
+    expect(update.style?.backgroundColor?.resolve(<WidgetState>{}),
+        AppColors.blue);
+    expect(update.style?.foregroundColor?.resolve(<WidgetState>{}),
+        AppColors.white);
+    // «ለጊዜው ተወው» stays a text button, stacked below «አዘምን».
+    expect(
+      find.ancestor(
+        of: find.text(softLaterAm),
+        matching: find.byType(TextButton),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('አዘምን')).dy,
+      lessThan(tester.getTopLeft(find.text(softLaterAm)).dy),
+    );
+
+    await tester.pumpWidget(app(s, am: false));
+    await tester.pump();
+    expect(find.text('A new version is available.'), findsOneWidget);
+    expect(find.text('Update'), findsOneWidget);
+    expect(find.text('Not now'), findsOneWidget);
+  });
+
+  testWidgets('Soft notice: Not now hides it; waits while a pop-up is open',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);
@@ -433,7 +484,7 @@ void main() {
     s.applyConfigForTest(cfg(latest: 5));
     await tester.pumpWidget(app(s, navKey: navKey));
 
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
 
     showDialog<void>(
       context: navKey.currentContext!,
@@ -441,15 +492,15 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Payment pop-up'), findsOneWidget);
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
 
     navKey.currentState!.pop();
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsOneWidget);
+    expect(find.text(softLaterAm), findsOneWidget);
 
-    await tester.tap(find.text('በኋላ'));
+    await tester.tap(find.text(softLaterAm));
     await tester.pumpAndSettle();
-    expect(find.text('በኋላ'), findsNothing);
+    expect(find.text(softLaterAm), findsNothing);
     expect(find.text('Home'), findsOneWidget);
   });
 
