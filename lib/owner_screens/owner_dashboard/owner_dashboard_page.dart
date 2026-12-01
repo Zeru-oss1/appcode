@@ -329,6 +329,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
             ownerUid: uid,
             businessName: businessName,
             ownerPhoneNumber: ownerPhone,
+            ownerName: widget.ownerName,
             activate: false,
           );
           AppSession.businessName = businessName;
@@ -640,6 +641,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         ownerUid: user.uid,
         businessName: sanitizedName,
         ownerPhoneNumber: ownerPhone,
+        ownerName: widget.ownerName,
         activate: true,
       );
       final businessId = shop.businessId;

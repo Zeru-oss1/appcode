@@ -194,6 +194,21 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 - `node --check` እና `git diff --check` ✅።
 - 📋 `flutter test test/paybirr_id_test.dart` / `flutter analyze` / build / deploy / ስልክ ፈተና አልተሄዱም (ህግ 14)።
 
+## 7f. የ Console ዲዛይን — Schema ወጥነት + ሰራተኛ ማስወገድ ጽዳት (2026-12-01)
+
+ባለቤቱ በ Console ላይ ባየው ግብረመልስ መሰረት 4 ማሻሻያዎች ተሰርተው በ `gpt-6.2-sol` ተገምግመው ሁሉም የግምገማ ነጥቦች ተስተካክለዋል (branch `feat/task9.5-schema-cleanup`)፦
+
+| # | በፊት | አሁን |
+|---|---|---|
+| 1 | `users` ላይ `primaryBusinessId` (ባለቤት) እና `connectedBusinessId` (ሰራተኛ) | ሁለቱም ላይ አንድ ወጥ **`businessId`** (የቆየ `primaryBusinessId` fallback በ `ProfileFields.businessId` ይቀራል) |
+| 2 | `businesses` ላይ የባለቤቱ ስምና `PB-...` አይታዩም ነበር | **`ownerName`** እና **`ownerPaybirrId`** ይቀመጣሉ (ነባር ሱቅ ሲመለስም ከጎደሉ ይሞላሉ) |
+| 3 | `businesses/{id}/employeeSlots/{slot}` ላይ `connectionId` ብቻ ነበር | **`employeeUid`, `employeeName`, `employeePhoneNumber`, `employeePaybirrId`, `status: 'active'`** ይገባሉ፤ ሲወገድ **`status: 'removed', removedAt`** ይሆናል |
+| 4 | ባለቤቱ ሰራተኛ ሲያስወግድ `users` ላይ `businessId`/`shopPaybirrId`/`businessName` ሰራተኛው "እሺ" እስኪል ይቆዩ ነበር | በማስወገጃው transaction ውስጥ **ወዲያውኑ ይጸዳሉ** (`connectedOwnerUid` እና `entitlementConnectionId` ግን ሰራተኛው "ተወግደሃል" መልእክት እንዲያይ እስከ "እሺ" ድረስ ይቆያሉ) |
+
+**ማረጋገጫ፦**
+- ✅ `node --check` · `git diff --check` · 1 ዙር `gpt-6.2-sol` ግምገማ (2 Blocking + 3 Non-blocking ተገኝተው ሁሉም ተስተካክለዋል)።
+- 📋 Firestore emulator በባለቤቱ ትዕዛዝ **አልተሄደም** · `flutter test` / `flutter analyze` / rules deploy / ስልክ ፈተና በባለቤቱ ይከናወናሉ።
+
 ## 9. ➡️ ቀጣይ
 
 PR review + merge + `firebase deploy --only firestore:rules` + `flutter test test/paybirr_id_test.dart` → ደረጃ 3 (የቆዩ የሙከራ መሳቢያዎች ጽዳት — ክፍል 4)።

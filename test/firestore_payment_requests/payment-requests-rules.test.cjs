@@ -1192,6 +1192,8 @@ test('Task 9.5 stage 2: user paybirrId reservation, uniqueness collision, backfi
   await assertFails(setDoc(ref, { ...base, paybirrId: 'PBS-1234-5678' })); // shop prefix rejected
   await assertFails(setDoc(ref, { ...base, paybirrId: 'PB-1001' }));       // bad format
   await assertFails(setDoc(ref, { ...base, paybirrId: 'PB-4829-1735' }));  // unreserved rejected
+  await assertFails(setDoc(ref, { ...base, businessId: 'shop' }));          // blocked on create
+  await assertFails(setDoc(ref, { ...base, primaryBusinessId: 'shop' }));   // blocked on create
   await assertFails(setDoc(ref, { ...base, connectedBusinessId: 'shop' })); // blocked on create
   await assertFails(setDoc(ref, { ...base, shopPaybirrId: 'PBS-1234-5678' })); // blocked on create
   await assertSucceeds(setDoc(ref, base)); // legacy create without paybirrId still works
@@ -1265,7 +1267,8 @@ test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mir
 
   const okShop = writeBatch(ownerDb);
   okShop.set(doc(ownerDb, 'businesses/shop_pb'), {
-    businessId: 'shop_pb', ownerId: 'owner_pb', businessName: 'PB Shop', isPremium: false,
+    businessId: 'shop_pb', ownerId: 'owner_pb', ownerName: 'Owner PB', ownerPaybirrId: 'PB-1111-2222',
+    businessName: 'PB Shop', isPremium: false,
     setupState: 'active', paybirrId: 'PBS-5555-6666', todayEventCount: 0, createdAt: serverTimestamp(),
   });
   okShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
@@ -1290,12 +1293,15 @@ test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mir
   });
   await assertFails(shopCollide.commit());
 
-  // Owner mirroring wrong shopPaybirrId on users/{uid} is denied; matching succeeds
+  // Owner mirroring wrong businessId or shopPaybirrId on users/{uid} is denied; matching unified businessId succeeds
   await assertFails(updateDoc(doc(ownerDb, 'users/owner_pb'), {
-    primaryBusinessId: 'shop_pb', shopPaybirrId: 'PBS-0000-0000', updatedAt: serverTimestamp(),
+    businessId: 'other', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(ownerDb, 'users/owner_pb'), {
+    businessId: 'shop_pb', shopPaybirrId: 'PBS-0000-0000', updatedAt: serverTimestamp(),
   }));
   await assertSucceeds(updateDoc(doc(ownerDb, 'users/owner_pb'), {
-    primaryBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', updatedAt: serverTimestamp(),
+    businessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', updatedAt: serverTimestamp(),
   }));
 
   // Invite with forged ownerPaybirrId or shopPaybirrId is denied
@@ -1389,10 +1395,14 @@ test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mir
     employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-3333-4444',
     status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
   });
-  okAcc.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  okAcc.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), {
+    connectionId: 'inv_pb', employeeUid: 'emp_pb', employeeName: 'Emp PB',
+    employeePhoneNumber: empPhone, employeePaybirrId: 'PB-3333-4444',
+    status: 'active', createdAt: serverTimestamp(),
+  });
   okAcc.update(doc(empDb, 'users/emp_pb'), {
     connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
-    connectedBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', businessName: 'PB Shop',
+    businessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', businessName: 'PB Shop',
     role: 'employee', updatedAt: serverTimestamp(),
   });
   okAcc.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
@@ -1403,9 +1413,41 @@ test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mir
     role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp(),
   }));
 
-  // Owner removes employee: new-APK leave clears all shop fields; old-APK leave is not trapped
-  await assertSucceeds(updateDoc(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() }));
-  // Forging connectedBusinessId or shopPaybirrId while returning to pending is still denied
+  // Owner cannot clear employee shop fields without removing the connection in the same batch
+  await assertFails(updateDoc(doc(ownerDb, 'users/emp_pb'), {
+    businessId: deleteField(), shopPaybirrId: deleteField(), businessName: deleteField(), updatedAt: serverTimestamp(),
+  }));
+  // Owner cannot modify unauthorized employee profile fields even inside the removal batch
+  const badRem = writeBatch(ownerDb);
+  badRem.update(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() });
+  badRem.update(doc(ownerDb, 'users/emp_pb'), {
+    role: 'pending', businessId: deleteField(), shopPaybirrId: deleteField(), businessName: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(badRem.commit());
+  // Owner removes employee atomically: connection removed + slot marked removed + user shop display fields cleared at once
+  const rem = writeBatch(ownerDb);
+  rem.update(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() });
+  rem.update(doc(ownerDb, 'businesses/shop_pb/employeeSlots/1'), { status: 'removed', removedAt: serverTimestamp() });
+  rem.update(doc(ownerDb, 'users/emp_pb'), {
+    businessId: deleteField(), connectedBusinessId: deleteField(), primaryBusinessId: deleteField(),
+    shopPaybirrId: deleteField(), businessName: deleteField(), updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(rem.commit());
+  // Immediately after removal (before employee taps OK): shop display fields are gone,
+  // while connectedOwnerUid & entitlementConnectionId stay intact for the removal notice.
+  const mid = await getDoc(doc(empDb, 'users/emp_pb'));
+  assert.strictEqual(mid.data().businessId, undefined);
+  assert.strictEqual(mid.data().shopPaybirrId, undefined);
+  assert.strictEqual(mid.data().businessName, undefined);
+  assert.strictEqual(mid.data().connectedOwnerUid, 'owner_pb');
+  assert.strictEqual(mid.data().entitlementConnectionId, 'inv_pb');
+  assert.strictEqual(mid.data().role, 'employee');
+  // Forging businessId, connectedBusinessId, or shopPaybirrId while returning to pending is still denied
+  await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
+    role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
+    businessId: 'other', updatedAt: serverTimestamp(),
+  }));
   await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
     role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
     connectedBusinessId: 'other', updatedAt: serverTimestamp(),
@@ -1417,11 +1459,14 @@ test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mir
   await assertSucceeds(updateDoc(doc(empDb, 'users/emp_pb'), {
     role: 'pending',
     connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
-    connectedBusinessId: deleteField(), shopPaybirrId: deleteField(), businessName: deleteField(),
+    businessId: deleteField(), connectedBusinessId: deleteField(), primaryBusinessId: deleteField(),
+    shopPaybirrId: deleteField(), businessName: deleteField(),
     updatedAt: serverTimestamp(),
   }));
   const after = await getDoc(doc(empDb, 'users/emp_pb'));
   assert.strictEqual(after.data().paybirrId, 'PB-3333-4444');
+  assert.strictEqual(after.data().businessId, undefined);
+  assert.strictEqual(after.data().shopPaybirrId, undefined);
 
   // Review #7: older APK that only drops connectedOwnerUid & entitlementConnectionId still succeeds after removal
   await admin(d => setDoc(doc(d, 'users/emp_old_apk'), {
@@ -1460,10 +1505,15 @@ test('Task 9.5 stage 2 review: worst-case accept batch with mirrored paybirrIds 
     employeeUid: 'emp1', employeeName: 'E', employeePaybirrId: 'PB-1357-2468',
     status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
   });
-  b.set(doc(db, 'businesses/shop5/employeeSlots/1'), { connectionId: 'inv1', createdAt: serverTimestamp() });
+  b.set(doc(db, 'businesses/shop5/employeeSlots/1'), {
+    connectionId: 'inv1', employeeUid: 'emp1', employeeName: 'E',
+    employeePhoneNumber: p, employeePaybirrId: 'PB-1357-2468',
+    status: 'active', createdAt: serverTimestamp(),
+  });
   b.update(doc(db, 'users/emp1'), {
     connectedOwnerUid: 'owner5', entitlementConnectionId: 'inv1',
-    connectedBusinessId: 'shop5', shopPaybirrId: 'PBS-2468-1357',
+    businessId: 'shop5', connectedBusinessId: deleteField(), primaryBusinessId: deleteField(),
+    shopPaybirrId: 'PBS-2468-1357',
     role: 'employee', updatedAt: serverTimestamp(),
   });
   b.set(doc(db, `employeePhones/${p}`), { ownerUid: 'owner5', connectionId: 'inv1', updatedAt: serverTimestamp() });

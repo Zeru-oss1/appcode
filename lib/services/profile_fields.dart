@@ -9,16 +9,16 @@ class ProfileFields {
 
   static String _text(Object? value) => value is String ? value.trim() : '';
 
-  /// `createOwnerBusiness` writes `primaryBusinessId`; older docs may hold
-  /// `businessId`. Neither present → [fallback].
+  /// `createOwnerBusiness` writes unified `businessId`; older docs may still
+  /// hold `primaryBusinessId`. Neither present → [fallback].
   static String businessId(
     Map<String, dynamic>? profile, {
     required String fallback,
   }) {
-    final primary = _text(profile?['primaryBusinessId']);
-    if (primary.isNotEmpty) return primary;
-    final legacy = _text(profile?['businessId']);
-    if (legacy.isNotEmpty) return legacy;
+    final current = _text(profile?['businessId']);
+    if (current.isNotEmpty) return current;
+    final legacyPrimary = _text(profile?['primaryBusinessId']);
+    if (legacyPrimary.isNotEmpty) return legacyPrimary;
     return fallback;
   }
 

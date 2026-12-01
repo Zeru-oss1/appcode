@@ -565,6 +565,7 @@ class FirebaseService {
     required String ownerUid,
     required String businessName,
     required String ownerPhoneNumber,
+    String ownerName = '',
     required bool activate,
   }) async {
     // Owner 2026-11-07: the role becomes final here, before the shop.
@@ -608,6 +609,47 @@ class FirebaseService {
         final shopPaybirrId = PaybirrId.isValidShopId(existingShopId)
             ? existingShopId
             : await ensureShopPaybirrId(existingBusinessId, canBackfill: true);
+        if (confirmedExisting) {
+          final missingOwnerName =
+              ((existingData['ownerName'] as String?) ?? '').trim().isEmpty;
+          final missingOwnerPaybirrId = !PaybirrId.isValidUserId(
+            (existingData['ownerPaybirrId'] as String?)?.trim(),
+          );
+          if (missingOwnerName || missingOwnerPaybirrId) {
+            final ownerBackfill = <String, dynamic>{};
+            if (missingOwnerName) {
+              final candidateName =
+                  (ownerName.trim().isNotEmpty
+                          ? ownerName
+                          : AppSession.fullName)
+                      .trim();
+              if (candidateName.length >= 2 && candidateName.length <= 50) {
+                ownerBackfill['ownerName'] = candidateName;
+              }
+            }
+            if (missingOwnerPaybirrId) {
+              final confirmedOwnerId = await _readConfirmedUserPaybirrId(
+                ownerUid,
+                timeout: _connectionTimeout,
+              );
+              if (PaybirrId.isValidUserId(confirmedOwnerId)) {
+                ownerBackfill['ownerPaybirrId'] = confirmedOwnerId;
+              }
+            }
+            if (ownerBackfill.isNotEmpty) {
+              ownerBackfill['updatedAt'] = FieldValue.serverTimestamp();
+              try {
+                await shopRef
+                    .update(ownerBackfill)
+                    .timeout(_connectionTimeout);
+              } catch (e) {
+                print(
+                  '   ⚠️ Shop owner display backfill failed: ${e.runtimeType}',
+                );
+              }
+            }
+          }
+        }
         var state = shopSetupStateOf(existingData);
         if (state == ShopSetupState.abandoned) {
           // The owner chose owner again after leaving the setup.
@@ -654,11 +696,21 @@ class FirebaseService {
       // Step 1: Generate client-side businessId (standard Firestore 20-char ID)
       final businessRef = _firestore.collection('businesses').doc();
       final businessId = businessRef.id; // 20 alphanumeric characters
+      final resolvedOwnerName =
+          (ownerName.trim().isNotEmpty ? ownerName : AppSession.fullName).trim();
+      final ownerPaybirrId = await _readConfirmedUserPaybirrId(
+        ownerUid,
+        timeout: _connectionTimeout,
+      );
 
       // Step 2: V1 FLAT SCHEMA - no ownerUidHistory, no branchCount
       final baseBusinessData = {
         'businessId': businessId,
         'ownerId': ownerUid,
+        if (resolvedOwnerName.length >= 2 && resolvedOwnerName.length <= 50)
+          'ownerName': resolvedOwnerName,
+        if (PaybirrId.isValidUserId(ownerPaybirrId))
+          'ownerPaybirrId': ownerPaybirrId,
         'ownerPhoneNumber': ownerPhoneNumber,
         'businessName': businessName,
         'isPremium': false,
@@ -794,8 +846,9 @@ class FirebaseService {
   ) async {
     try {
       final updates = <String, dynamic>{
-        'primaryBusinessId': businessId,
+        'businessId': businessId,
         'businessName': businessName,
+        'primaryBusinessId': FieldValue.delete(),
         'connectedBusinessId': FieldValue.delete(),
         'shopPaybirrId': PaybirrId.isValidShopId(shopPaybirrId)
             ? shopPaybirrId
@@ -898,6 +951,7 @@ class FirebaseService {
         'role': 'pending',
         'connectedOwnerUid': FieldValue.delete(),
         'entitlementConnectionId': FieldValue.delete(),
+        'businessId': FieldValue.delete(),
         'connectedBusinessId': FieldValue.delete(),
         'primaryBusinessId': FieldValue.delete(),
         'shopPaybirrId': FieldValue.delete(),
@@ -1886,14 +1940,112 @@ class FirebaseService {
   /// O60: owner removes an accepted employee. The connection becomes
   /// 'removed' (kept for history, never revived); the employee loses access
   /// at once because every rule re-checks status == 'accepted'.
-  static Future<bool> removeEmployeeConnection(String connectionId) =>
-      // Owner 2026-11-08: server-only, like cancel (never queued offline).
-      _changeConnectionOnServer(
+  /// Task 9.5 schema cleanup: atomically marks the employee slot removed and
+  /// clears shop display fields on `users/{employeeUid}` (leaving
+  /// `connectedOwnerUid` / `entitlementConnectionId` until the employee taps OK
+  /// on the removal notice). Falls back to connection-only removal on legacy
+  /// docs so security revocation is never blocked.
+  static Future<bool> removeEmployeeConnection(String connectionId) async {
+    final id = connectionId.trim();
+    if (id.isEmpty) return false;
+    final connRef = _firestore.collection('connections').doc(id);
+
+    Future<bool> runRemoval({
+      required bool updateSlot,
+      required bool clearUserShop,
+    }) async {
+      return await _firestore
+          .runTransaction<bool>(
+            (tx) async {
+              final snap = await tx.get(connRef);
+              final data = snap.data();
+              final status = data?['status'];
+              if (status == 'removed') return true;
+              if (status != 'accepted') return false;
+
+              final now = FieldValue.serverTimestamp();
+              tx.update(connRef, {'status': 'removed', 'removedAt': now});
+
+              if (updateSlot) {
+                final bid = (data?['ownerBusinessId'] as String? ?? '').trim();
+                final rawSlot = data?['employeeSlot'];
+                final slot = rawSlot is int ? rawSlot : null;
+                if (bid.isNotEmpty && slot != null && slot >= 1) {
+                  tx.update(
+                    _firestore
+                        .collection('businesses')
+                        .doc(bid)
+                        .collection('employeeSlots')
+                        .doc('$slot'),
+                    {'status': 'removed', 'removedAt': now},
+                  );
+                }
+              }
+
+              if (clearUserShop) {
+                final empUid = (data?['employeeUid'] as String? ?? '').trim();
+                if (empUid.isNotEmpty) {
+                  tx.update(_firestore.collection('users').doc(empUid), {
+                    'businessId': FieldValue.delete(),
+                    'connectedBusinessId': FieldValue.delete(),
+                    'primaryBusinessId': FieldValue.delete(),
+                    'shopPaybirrId': FieldValue.delete(),
+                    'businessName': FieldValue.delete(),
+                    'updatedAt': now,
+                  });
+                }
+              }
+              return true;
+            },
+            timeout: _connectionTimeout,
+            maxAttempts: 1,
+          )
+          .timeout(_connectionTimeout + const Duration(seconds: 2));
+    }
+
+    try {
+      return await runRemoval(updateSlot: true, clearUserShop: true);
+    } on FirebaseException catch (e) {
+      if (e.code != 'not-found' && e.code != 'permission-denied') {
+        print('❌ [connection removed] failed: ${e.runtimeType}');
+        return false;
+      }
+      // Fallback 1: legacy/reused slot missing — still clear user shop fields.
+      try {
+        return await runRemoval(updateSlot: false, clearUserShop: true);
+      } on FirebaseException catch (e2) {
+        if (e2.code != 'not-found' && e2.code != 'permission-denied') {
+          print('❌ [connection removed] fallback failed: ${e2.runtimeType}');
+          return false;
+        }
+      } catch (e2) {
+        print('❌ [connection removed] fallback failed: ${e2.runtimeType}');
+        return false;
+      }
+      // Fallback 2: user profile missing/legacy — still mark healthy slot removed.
+      try {
+        return await runRemoval(updateSlot: true, clearUserShop: false);
+      } on FirebaseException catch (e3) {
+        if (e3.code != 'not-found' && e3.code != 'permission-denied') {
+          print('❌ [connection removed] slot fallback failed: ${e3.runtimeType}');
+          return false;
+        }
+      } catch (e3) {
+        print('❌ [connection removed] slot fallback failed: ${e3.runtimeType}');
+        return false;
+      }
+      // Fallback 3: connection-only removal (revokes access immediately).
+      return _changeConnectionOnServer(
         connectionId,
         from: 'accepted',
         to: 'removed',
         extra: {'removedAt': FieldValue.serverTimestamp()},
       );
+    } catch (e) {
+      print('❌ [connection removed] failed: ${e.runtimeType}');
+      return false;
+    }
+  }
 
   /// O60: is this employee still connected? Server-only reads.
   /// [EmployeeConnectionState.removed] = was connected (profile still points
@@ -1957,6 +2109,8 @@ class FirebaseService {
             'role': 'pending',
             'connectedOwnerUid': FieldValue.delete(),
             'entitlementConnectionId': FieldValue.delete(),
+            'businessId': FieldValue.delete(),
+            'primaryBusinessId': FieldValue.delete(),
             'connectedBusinessId': FieldValue.delete(),
             'shopPaybirrId': FieldValue.delete(),
             'businessName': FieldValue.delete(),
@@ -2121,7 +2275,9 @@ class FirebaseService {
         batch.update(employeeRef, {
           'connectedOwnerUid': ownerUid,
           'entitlementConnectionId': requestId,
-          'connectedBusinessId': businessId,
+          'businessId': businessId,
+          'connectedBusinessId': FieldValue.delete(),
+          'primaryBusinessId': FieldValue.delete(),
           'shopPaybirrId': PaybirrId.isValidShopId(inviteShopPaybirrId)
               ? inviteShopPaybirrId
               : FieldValue.delete(),
@@ -2143,7 +2299,16 @@ class FirebaseService {
               .doc(businessId)
               .collection('employeeSlots')
               .doc('$slot'),
-          {'connectionId': requestId, 'createdAt': FieldValue.serverTimestamp()},
+          {
+            'connectionId': requestId,
+            'employeeUid': employeeUid,
+            'employeeName': employeeName,
+            'employeePhoneNumber': invitedPhone,
+            if (PaybirrId.isValidUserId(employeePaybirrId))
+              'employeePaybirrId': employeePaybirrId,
+            'status': 'active',
+            'createdAt': FieldValue.serverTimestamp(),
+          },
         );
         // §19: a shop still in setup becomes active with this accept. The
         // write also orders accept and the owner's Back: whichever lands
@@ -2518,7 +2683,9 @@ class FirebaseService {
                 .collection('users')
                 .doc(uid)
                 .update({
-                  'primaryBusinessId': businessId,
+                  'businessId': businessId,
+                  'primaryBusinessId': FieldValue.delete(),
+                  'connectedBusinessId': FieldValue.delete(),
                   'shopPaybirrId': value,
                   'updatedAt': FieldValue.serverTimestamp(),
                 })

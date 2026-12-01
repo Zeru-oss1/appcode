@@ -7,29 +7,29 @@ import 'package:paybirr/services/profile_fields.dart';
 /// missing server field, and an employee's shop never follows users/{uid}.
 void main() {
   group('ProfileFields.businessId', () {
-    test('reads primaryBusinessId (what createOwnerBusiness writes)', () {
-      expect(
-        ProfileFields.businessId({
-          'primaryBusinessId': 'shopA',
-        }, fallback: 'local'),
-        'shopA',
-      );
-    });
-
-    test('falls back to legacy businessId', () {
+    test('reads unified businessId (what createOwnerBusiness writes)', () {
       expect(
         ProfileFields.businessId({'businessId': 'shopB'}, fallback: 'local'),
         'shopB',
       );
     });
 
-    test('primaryBusinessId wins over legacy businessId', () {
+    test('falls back to legacy primaryBusinessId', () {
+      expect(
+        ProfileFields.businessId({
+          'primaryBusinessId': 'shopA',
+        }, fallback: 'local'),
+        'shopA',
+      );
+    });
+
+    test('unified businessId wins over legacy primaryBusinessId', () {
       expect(
         ProfileFields.businessId({
           'primaryBusinessId': 'shopA',
           'businessId': 'shopB',
         }, fallback: 'local'),
-        'shopA',
+        'shopB',
       );
     });
 

@@ -167,12 +167,13 @@ service cloud.firestore {
                        request.resource.data.createdAt == request.time &&
                        (!('paybirrId' in request.resource.data) ||
                         claimsUserPaybirrId(userId, request.resource.data.paybirrId)) &&
-                       !request.resource.data.keys().hasAny([
-                         'isPremium', 'premiumPlan', 'premiumExpiresAt',
-                         // O106: shop pointers only come with an accepted invitation
-                         'connectedOwnerUid', 'entitlementConnectionId',
-                         'connectedBusinessId', 'shopPaybirrId'
-                       ]);
+                      !request.resource.data.keys().hasAny([
+                        'isPremium', 'premiumPlan', 'premiumExpiresAt',
+                        // O106: shop pointers only come with an accepted invitation
+                        'connectedOwnerUid', 'entitlementConnectionId',
+                        'businessId', 'primaryBusinessId',
+                        'connectedBusinessId', 'shopPaybirrId'
+                      ]);
 
       // O106: the shop pointers change only (a) together with an accepted
       // invitation of this user - accept batch or the scope bind in
@@ -186,22 +187,27 @@ service cloud.firestore {
       }
       function pointsAtOwnAcceptedConnection() {
         let data = request.resource.data;
+        let changed = data.diff(resource.data).affectedKeys();
         let id = data.get('entitlementConnectionId', '');
         let ownerUid = data.get('connectedOwnerUid', '');
         let conn = getAfter(connectionPath(id)).data;
-        let bid = data.get('connectedBusinessId', '');
+        let bid = data.get('businessId', '');
+        let legacyBid = data.get('connectedBusinessId', '');
         return data.role == 'employee' &&
                id is string && id != '' &&
+               (!changed.hasAny(['primaryBusinessId']) || !('primaryBusinessId' in data)) &&
                isOwnAcceptedConnection(conn, ownerUid) &&
                (bid == '' || bid == conn.ownerBusinessId) &&
+               (legacyBid == '' || legacyBid == conn.ownerBusinessId) &&
                isProfileFreeFor(resource.data, ownerUid, id);
       }
       // A legacy profile (owner but no invitation id) cannot prove its shop
       // is gone: fail closed; fix such a profile in the Firebase Console.
       // Task 9.5 review #7: older APKs only delete connectedOwnerUid and
       // entitlementConnectionId when leaving a removed shop. Allow
-      // connectedBusinessId/shopPaybirrId to be deleted OR left untouched
-      // (never set to a new value) so older APKs are never trapped.
+      // businessId/connectedBusinessId/primaryBusinessId/shopPaybirrId to be
+      // deleted OR left untouched (never set to a new value) so older APKs
+      // are never trapped.
       function isLeavingStaleShop() {
         let data = request.resource.data;
         let prevOwner = resource.data.get('connectedOwnerUid', null);
@@ -211,6 +217,8 @@ service cloud.firestore {
         return data.role == 'pending' &&
                !('connectedOwnerUid' in data) &&
                !('entitlementConnectionId' in data) &&
+               (!changed.hasAny(['businessId']) || !('businessId' in data)) &&
+               (!changed.hasAny(['primaryBusinessId']) || !('primaryBusinessId' in data)) &&
                (!changed.hasAny(['connectedBusinessId']) || !('connectedBusinessId' in data)) &&
                (!changed.hasAny(['shopPaybirrId']) || !('shopPaybirrId' in data)) &&
                ((prevConn is string && prevConn != '' && isStaleConnection(prevConn)) ||
@@ -218,26 +226,84 @@ service cloud.firestore {
       }
       // Task 9.5 review #3: when users/{uid}.shopPaybirrId is set, it must
       // match the authoritative businesses/{bid}.paybirrId.
+      function validEmployeeShopPaybirrId(connId, ownerUid, sid) {
+        let conn = getAfter(connectionPath(connId)).data;
+        return isOwnAcceptedConnection(conn, ownerUid) &&
+               getAfter(businessPath(conn.ownerBusinessId)).data.get('paybirrId', '') == sid;
+      }
+      function validOwnerShopPaybirrId(ownerBid, sid) {
+        let shop = get(businessPath(ownerBid)).data;
+        return shop.ownerId == request.auth.uid &&
+               shop.get('paybirrId', '') == sid;
+      }
       function validUserShopPaybirrId() {
         let data = request.resource.data;
         let sid = data.shopPaybirrId;
         let connId = data.get('entitlementConnectionId', '');
-        let ownerBid = data.get('primaryBusinessId', '');
+        let ownerBid = data.get('businessId', data.get('primaryBusinessId', ''));
         return isValidShopPaybirrId(sid) &&
                ((data.role == 'employee' &&
                  connId is string && connId != '' &&
-                 isOwnAcceptedConnection(getAfter(connectionPath(connId)).data, data.get('connectedOwnerUid', '')) &&
-                 getAfter(businessPath(getAfter(connectionPath(connId)).data.ownerBusinessId)).data.get('paybirrId', '') == sid) ||
+                 validEmployeeShopPaybirrId(connId, data.get('connectedOwnerUid', ''), sid)) ||
                 (data.role == 'owner' &&
                  ownerBid is string && ownerBid != '' &&
-                 get(businessPath(ownerBid)).data.ownerId == request.auth.uid &&
-                 get(businessPath(ownerBid)).data.get('paybirrId', '') == sid));
+                 validOwnerShopPaybirrId(ownerBid, sid)));
+      }
+      // Task 9.5 schema cleanup: an owner may set users/{uid}.businessId only
+      // to their own shop (and delete legacy primaryBusinessId/connectedBusinessId).
+      function isOwnerBusinessPointer() {
+        let data = request.resource.data;
+        let changed = data.diff(resource.data).affectedKeys();
+        let bid = data.get('businessId', '');
+        let legacyPrimary = data.get('primaryBusinessId', '');
+        return data.role == 'owner' &&
+               !changed.hasAny(['connectedOwnerUid', 'entitlementConnectionId']) &&
+               !('connectedBusinessId' in data) &&
+               (!changed.hasAny(['businessId']) ||
+                !('businessId' in data) ||
+                (bid is string && bid != '' &&
+                 get(businessPath(bid)).data.ownerId == request.auth.uid)) &&
+               (!changed.hasAny(['primaryBusinessId']) ||
+                !('primaryBusinessId' in data) ||
+                (legacyPrimary is string && legacyPrimary != '' &&
+                 get(businessPath(legacyPrimary)).data.ownerId == request.auth.uid));
+      }
+      // Task 9.5 schema cleanup: when the owner removes an accepted employee in
+      // this same transaction, clear the employee's shop display fields at once
+      // while keeping connectedOwnerUid/entitlementConnectionId intact so the
+      // employee still sees the "removed" notice on next open.
+      function isOwnerRemovingConnection(connId) {
+        let beforeConn = get(connectionPath(connId)).data;
+        return beforeConn.ownerUid == request.auth.uid &&
+               beforeConn.employeeUid == userId &&
+               beforeConn.status == 'accepted' &&
+               getAfter(connectionPath(connId)).data.status == 'removed';
+      }
+      function isOwnerRemovingEmployeeShopFields() {
+        let d = request.resource.data;
+        let connId = resource.data.get('entitlementConnectionId', '');
+        let changed = d.diff(resource.data).affectedKeys();
+        return isSignedIn() &&
+               !isOwner(userId) &&
+               resource.data.role == 'employee' &&
+               connId is string && connId != '' &&
+               changed.hasOnly([
+                 'businessId', 'connectedBusinessId', 'primaryBusinessId',
+                 'shopPaybirrId', 'businessName', 'updatedAt'
+               ]) &&
+               !('businessId' in d) &&
+               !('connectedBusinessId' in d) &&
+               !('primaryBusinessId' in d) &&
+               !('shopPaybirrId' in d) &&
+               !('businessName' in d) &&
+               d.updatedAt == request.time &&
+               isOwnerRemovingConnection(connId);
       }
       
       // Allow update: Only own profile with valid fields
       // O37: the client can NEVER set, change or remove the premium fields
       // (same shape as R2 on businesses). Only Admin SDK / Firebase Console can.
-      allow update: if isOwner(userId) &&
+      allow update: if (isOwner(userId) &&
                        // Cannot change userId or phoneNumber
                        request.resource.data.diff(resource.data).unchangedKeys().hasAll(['phoneNumber', 'createdAt']) &&
                        // O37: premium fields are server-only
@@ -268,6 +334,10 @@ service cloud.firestore {
                          request.resource.data.role == 'pending' &&
                          !('connectedOwnerUid' in request.resource.data) &&
                          !('entitlementConnectionId' in request.resource.data) &&
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['businessId']) ||
+                          !('businessId' in request.resource.data)) &&
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['primaryBusinessId']) ||
+                          !('primaryBusinessId' in request.resource.data)) &&
                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['connectedBusinessId']) ||
                           !('connectedBusinessId' in request.resource.data)) &&
                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['shopPaybirrId']) ||
@@ -282,15 +352,13 @@ service cloud.firestore {
                          !existsAfter(ownerPhonePath(resource.data.phoneNumber)))) &&
                        // O106: no free hand on the shop pointers
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                          'connectedOwnerUid', 'entitlementConnectionId', 'connectedBusinessId'
+                          'connectedOwnerUid', 'entitlementConnectionId',
+                          'businessId', 'primaryBusinessId', 'connectedBusinessId'
                         ]) ||
                         pointsAtOwnAcceptedConnection() ||
                         isLeavingStaleShop() ||
-                        (request.resource.data.role == 'owner' &&
-                         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                           'connectedOwnerUid', 'entitlementConnectionId'
-                         ]) &&
-                         !('connectedBusinessId' in request.resource.data)));
+                        isOwnerBusinessPointer())) ||
+                       isOwnerRemovingEmployeeShopFields();
       
       // Allow delete: Never (keep data for audit)
       allow delete: if false;
@@ -764,7 +832,8 @@ service cloud.firestore {
                // Firestore cannot redact individual fields: do not expose a
                // newly added/private business field through this GET grant.
                resource.data.keys().hasOnly([
-                 'businessId', 'paybirrId', 'ownerId', 'ownerPhoneNumber', 'businessName',
+                 'businessId', 'paybirrId', 'ownerId', 'ownerName', 'ownerPaybirrId',
+                 'ownerPhoneNumber', 'businessName',
                  'isPremium', 'subscriptionTier', 'premiumPlan', 'premiumExpiresAt',
                  'todayEventCount', 'todayEventDate', 'lastSyncTimestamp',
                  'createdAt', 'updatedAt', 'setupState'
@@ -787,7 +856,8 @@ service cloud.firestore {
       function isInvitedToLeftShop() {
         return setupStateOf(resource.data) == 'abandoned' &&
                resource.data.keys().hasOnly([
-                 'businessId', 'paybirrId', 'ownerId', 'ownerPhoneNumber', 'businessName',
+                 'businessId', 'paybirrId', 'ownerId', 'ownerName', 'ownerPaybirrId',
+                 'ownerPhoneNumber', 'businessName',
                  'isPremium', 'todayEventCount', 'todayEventDate',
                  'createdAt', 'updatedAt', 'setupState'
                ]) &&
@@ -855,6 +925,12 @@ service cloud.firestore {
                        // Task 9.5 stage 2: permanent shop PayBirr ID
                        (!('paybirrId' in request.resource.data) ||
                         claimsShopPaybirrId(businessId, request.resource.data.paybirrId)) &&
+                       // Task 9.5 schema cleanup: optional owner display fields
+                       (!('ownerName' in request.resource.data) ||
+                        isValidName(request.resource.data.ownerName)) &&
+                       (!('ownerPaybirrId' in request.resource.data) ||
+                        (isValidUserPaybirrId(request.resource.data.ownerPaybirrId) &&
+                         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId)) &&
                        // R2: the client cannot pre-set the server-only limit fields
                        !request.resource.data.keys().hasAny(['subscriptionTier', 'lastSyncTimestamp']) &&
                        request.resource.data.get('todayEventCount', 0) == 0;
@@ -880,7 +956,13 @@ service cloud.firestore {
                          // Task 9.5 stage 2: one-time backfill if missing, immutable once set
                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['paybirrId']) ||
                           (resource.data.get('paybirrId', '') == '' &&
-                           claimsShopPaybirrId(businessId, request.resource.data.paybirrId)))) ||
+                           claimsShopPaybirrId(businessId, request.resource.data.paybirrId))) &&
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerName']) ||
+                          isValidName(request.resource.data.ownerName)) &&
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerPaybirrId']) ||
+                          (resource.data.get('ownerPaybirrId', '') == '' &&
+                           isValidUserPaybirrId(request.resource.data.ownerPaybirrId) &&
+                           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId))) ||
                         isOwnerSetupStep() ||
                         isAcceptActivation());
 
@@ -1094,16 +1176,44 @@ service cloud.firestore {
         function isOwnAccept() {
           let d = request.resource.data;
           let conn = getAfter(connectionPath(d.connectionId)).data;
-          return d.keys().hasOnly(['connectionId', 'createdAt']) &&
+          return d.keys().hasOnly([
+                   'connectionId', 'employeeUid', 'employeeName',
+                   'employeePhoneNumber', 'employeePaybirrId',
+                   'status', 'createdAt'
+                 ]) &&
+                 d.keys().hasAll(['connectionId', 'createdAt']) &&
                  d.createdAt == request.time &&
                  conn.status == 'accepted' &&
                  conn.employeeUid == request.auth.uid &&
                  conn.ownerBusinessId == businessId &&
                  string(conn.get('employeeSlot', 0)) == slotId &&
+                 (!('employeeUid' in d) || d.employeeUid == request.auth.uid) &&
+                 (!('employeeName' in d) || (d.employeeName is string && d.employeeName == conn.employeeName)) &&
+                 (!('employeePhoneNumber' in d) || d.employeePhoneNumber == conn.employeePhoneNumber) &&
+                 (!('employeePaybirrId' in d) ||
+                  (isValidUserPaybirrId(d.employeePaybirrId) &&
+                   d.employeePaybirrId == conn.get('employeePaybirrId', ''))) &&
+                 (!('status' in d) || d.status == 'active') &&
                  // §19: a setup shop becomes active in this same batch; a
                  // left (abandoned) shop can never be joined. (Here, not in
                  // the connection rule: that write is near its 10 calls.)
                  setupStateOf(getAfter(businessPath(businessId)).data) == 'active';
+        }
+        // Task 9.5 schema cleanup: owner marks the slot removed in the same
+        // transaction as connections/{id} -> removed.
+        function isOwnerRemovingSlotConnection(connId) {
+          let beforeConn = get(connectionPath(connId)).data;
+          return beforeConn.ownerUid == request.auth.uid &&
+                 beforeConn.ownerBusinessId == businessId &&
+                 beforeConn.status == 'accepted' &&
+                 getAfter(connectionPath(connId)).data.status == 'removed';
+        }
+        function isOwnerRemoval() {
+          let d = request.resource.data;
+          return d.diff(resource.data).affectedKeys().hasOnly(['status', 'removedAt']) &&
+                 d.status == 'removed' &&
+                 d.removedAt == request.time &&
+                 isOwnerRemovingSlotConnection(resource.data.connectionId);
         }
         // An employee accepted before slots existed holds none, so the shop
         // looked one short. Its owner claims a slot for him (within the plan).
@@ -1121,10 +1231,13 @@ service cloud.firestore {
         allow read, delete: if false;
         // §19 fix: the owner's repeat of his own legacy claim (answer lost /
         // first try refused by older rules) is a no-op, not a refusal.
-        allow create, update: if isSignedIn() &&
-                                 (isFreeEmployeeSlot() ||
-                                  resource.data.connectionId == request.resource.data.connectionId) &&
-                                 (isOwnAccept() || isOwnersLegacyEmployee());
+        allow create: if isSignedIn() &&
+                         (isOwnAccept() || isOwnersLegacyEmployee());
+        allow update: if isSignedIn() &&
+                         (isOwnerRemoval() ||
+                          ((isFreeEmployeeSlot() ||
+                            resource.data.connectionId == request.resource.data.connectionId) &&
+                           (isOwnAccept() || isOwnersLegacyEmployee())));
       }
 
       match /requestSlots/{slotId} {
