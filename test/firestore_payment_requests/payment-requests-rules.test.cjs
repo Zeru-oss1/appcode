@@ -1185,22 +1185,54 @@ test('Task 9.5 stage 1: _system/internal doc and removed top-level paths are den
 });
 
 // ── Task 9.5 stage 2: PB-XXXX-XXXX (user) and PBS-XXXX-XXXX (shop) short IDs ──
-test('Task 9.5 stage 2: user paybirrId format, one-time backfill, and immutability', async () => {
+test('Task 9.5 stage 2: user paybirrId reservation, uniqueness collision, backfill, and immutability', async () => {
   const u = as('u_pb', '+251988888881');
   const ref = doc(u, 'users/u_pb');
   const base = { fullName: 'Abebe', phoneNumber: '+251988888881', role: 'pending', createdAt: serverTimestamp() };
   await assertFails(setDoc(ref, { ...base, paybirrId: 'PBS-1234-5678' })); // shop prefix rejected
   await assertFails(setDoc(ref, { ...base, paybirrId: 'PB-1001' }));       // bad format
+  await assertFails(setDoc(ref, { ...base, paybirrId: 'PB-4829-1735' }));  // unreserved rejected
   await assertFails(setDoc(ref, { ...base, connectedBusinessId: 'shop' })); // blocked on create
   await assertFails(setDoc(ref, { ...base, shopPaybirrId: 'PBS-1234-5678' })); // blocked on create
   await assertSucceeds(setDoc(ref, base)); // legacy create without paybirrId still works
   await assertFails(updateDoc(ref, { paybirrId: 'PB-1234-567A' }));
-  await assertSucceeds(updateDoc(ref, { paybirrId: 'PB-4829-1735', updatedAt: serverTimestamp() })); // one-time backfill
+  await assertFails(updateDoc(ref, { paybirrId: 'PB-4829-1735', updatedAt: serverTimestamp() })); // unreserved backfill rejected
+  // One-time atomic backfill + reservation succeeds
+  const backfill = writeBatch(u);
+  backfill.update(ref, { paybirrId: 'PB-4829-1735', updatedAt: serverTimestamp() });
+  backfill.set(doc(u, '_system/internal/paybirrIds/PB-4829-1735'), {
+    kind: 'user', targetId: 'u_pb', createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(backfill.commit());
   await assertFails(updateDoc(ref, { paybirrId: 'PB-0000-1111' })); // immutable
   await assertFails(updateDoc(ref, { paybirrId: deleteField() }));  // cannot remove
+  await assertFails(getDoc(doc(u, '_system/internal/paybirrIds/PB-4829-1735'))); // no reads
+  await assertFails(deleteDoc(doc(u, '_system/internal/paybirrIds/PB-4829-1735'))); // no deletes
+
+  // Collision: a second user picking the same candidate PB-4829-1735 is denied
+  const u2 = as('u_pb2', '+251988888889');
+  const collide = writeBatch(u2);
+  collide.set(doc(u2, 'users/u_pb2'), {
+    fullName: 'Kebede', phoneNumber: '+251988888889', role: 'pending',
+    paybirrId: 'PB-4829-1735', createdAt: serverTimestamp(),
+  });
+  collide.set(doc(u2, '_system/internal/paybirrIds/PB-4829-1735'), {
+    kind: 'user', targetId: 'u_pb2', createdAt: serverTimestamp(),
+  });
+  await assertFails(collide.commit());
+  // Picking a fresh candidate succeeds
+  const fresh = writeBatch(u2);
+  fresh.set(doc(u2, 'users/u_pb2'), {
+    fullName: 'Kebede', phoneNumber: '+251988888889', role: 'pending',
+    paybirrId: 'PB-7777-8888', createdAt: serverTimestamp(),
+  });
+  fresh.set(doc(u2, '_system/internal/paybirrIds/PB-7777-8888'), {
+    kind: 'user', targetId: 'u_pb2', createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(fresh.commit());
 });
 
-test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee shop-link clear on removal', async () => {
+test('Task 9.5 stage 2: shop paybirrId reservation/uniqueness, authoritative mirrored IDs, abandoned read, and old-APK leave', async () => {
   const ownerPhone = '+251988888882';
   const empPhone = '+251988888883';
   await admin(async d => {
@@ -1222,16 +1254,77 @@ test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee 
   badShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
   await assertFails(badShop.commit()); // wrong prefix on shop create
 
+  // Unreserved valid PBS-... on shop create is denied
+  const unreservedShop = writeBatch(ownerDb);
+  unreservedShop.set(doc(ownerDb, 'businesses/shop_pb'), {
+    businessId: 'shop_pb', ownerId: 'owner_pb', businessName: 'PB Shop', isPremium: false,
+    setupState: 'active', paybirrId: 'PBS-5555-6666', todayEventCount: 0, createdAt: serverTimestamp(),
+  });
+  unreservedShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
+  await assertFails(unreservedShop.commit());
+
   const okShop = writeBatch(ownerDb);
   okShop.set(doc(ownerDb, 'businesses/shop_pb'), {
     businessId: 'shop_pb', ownerId: 'owner_pb', businessName: 'PB Shop', isPremium: false,
     setupState: 'active', paybirrId: 'PBS-5555-6666', todayEventCount: 0, createdAt: serverTimestamp(),
   });
   okShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
+  okShop.set(doc(ownerDb, '_system/internal/paybirrIds/PBS-5555-6666'), {
+    kind: 'shop', targetId: 'shop_pb', createdAt: serverTimestamp(),
+  });
   await assertSucceeds(okShop.commit());
 
-  // Invite with ownerPaybirrId + shopPaybirrId
+  // Shop collision: a second owner's shop picking the same PBS-5555-6666 is denied
+  await admin(d => setDoc(doc(d, 'users/owner_pb2'), {
+    role: 'owner', phoneNumber: '+251988888885', fullName: 'Owner PB2', createdAt: Timestamp.fromMillis(1),
+  }));
+  const owner2Db = as('owner_pb2', '+251988888885');
+  const shopCollide = writeBatch(owner2Db);
+  shopCollide.set(doc(owner2Db, 'businesses/shop_pb2'), {
+    businessId: 'shop_pb2', ownerId: 'owner_pb2', businessName: 'PB Shop 2', isPremium: false,
+    setupState: 'active', paybirrId: 'PBS-5555-6666', todayEventCount: 0, createdAt: serverTimestamp(),
+  });
+  shopCollide.set(doc(owner2Db, '_system/internal/owners/owner_pb2'), { businessId: 'shop_pb2', createdAt: serverTimestamp() });
+  shopCollide.set(doc(owner2Db, '_system/internal/paybirrIds/PBS-5555-6666'), {
+    kind: 'shop', targetId: 'shop_pb2', createdAt: serverTimestamp(),
+  });
+  await assertFails(shopCollide.commit());
+
+  // Owner mirroring wrong shopPaybirrId on users/{uid} is denied; matching succeeds
+  await assertFails(updateDoc(doc(ownerDb, 'users/owner_pb'), {
+    primaryBusinessId: 'shop_pb', shopPaybirrId: 'PBS-0000-0000', updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(doc(ownerDb, 'users/owner_pb'), {
+    primaryBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', updatedAt: serverTimestamp(),
+  }));
+
+  // Invite with forged ownerPaybirrId or shopPaybirrId is denied
   assert.strictEqual(await countLookup(ownerDb, 'owner_pb', empPhone), true);
+  const badInv = writeBatch(ownerDb);
+  badInv.set(doc(ownerDb, 'connections/inv_pb'), {
+    ownerUid: 'owner_pb', ownerName: 'Owner PB', ownerBusinessName: 'PB Shop',
+    ownerPhoneNumber: ownerPhone, employeePhoneNumber: empPhone, ownerBusinessId: 'shop_pb',
+    ownerPaybirrId: 'PB-9999-9999', shopPaybirrId: 'PBS-5555-6666',
+    inviteSlot: 1, employeeUid: null, employeeName: null, status: 'pending',
+    requestedAt: serverTimestamp(), respondedAt: null, note: null,
+  });
+  badInv.set(doc(ownerDb, `_system/internal/inviteSlots/${empPhone}_1`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  badInv.set(doc(ownerDb, `_system/internal/inviteOwners/${empPhone}_owner_pb`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  await assertFails(badInv.commit());
+
+  const badInvShop = writeBatch(ownerDb);
+  badInvShop.set(doc(ownerDb, 'connections/inv_pb'), {
+    ownerUid: 'owner_pb', ownerName: 'Owner PB', ownerBusinessName: 'PB Shop',
+    ownerPhoneNumber: ownerPhone, employeePhoneNumber: empPhone, ownerBusinessId: 'shop_pb',
+    ownerPaybirrId: 'PB-1111-2222', shopPaybirrId: 'PBS-9999-9999',
+    inviteSlot: 1, employeeUid: null, employeeName: null, status: 'pending',
+    requestedAt: serverTimestamp(), respondedAt: null, note: null,
+  });
+  badInvShop.set(doc(ownerDb, `_system/internal/inviteSlots/${empPhone}_1`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  badInvShop.set(doc(ownerDb, `_system/internal/inviteOwners/${empPhone}_owner_pb`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  await assertFails(badInvShop.commit());
+
+  // Invite with matching ownerPaybirrId + shopPaybirrId succeeds
   const inv = writeBatch(ownerDb);
   inv.set(doc(ownerDb, 'connections/inv_pb'), {
     ownerUid: 'owner_pb', ownerName: 'Owner PB', ownerBusinessName: 'PB Shop',
@@ -1244,8 +1337,39 @@ test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee 
   inv.set(doc(ownerDb, `_system/internal/inviteOwners/${empPhone}_owner_pb`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
   await assertSucceeds(inv.commit());
 
-  // Employee accepts: forged connectedBusinessId denied; matching batch succeeds
+  // Employee accepts: forged employeePaybirrId, forged shopPaybirrId, or forged connectedBusinessId denied
   const empDb = as('emp_pb', empPhone);
+  await assertFails(updateDoc(doc(empDb, 'connections/inv_pb'), {
+    employeeUid: 'emp_pb', status: 'rejected', employeePaybirrId: 'PB-3333-4444', respondedAt: serverTimestamp(),
+  }));
+  const badEmpId = writeBatch(empDb);
+  badEmpId.update(doc(empDb, 'connections/inv_pb'), {
+    employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-9999-9999',
+    status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
+  });
+  badEmpId.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  badEmpId.update(doc(empDb, 'users/emp_pb'), {
+    connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
+    connectedBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', businessName: 'PB Shop',
+    role: 'employee', updatedAt: serverTimestamp(),
+  });
+  badEmpId.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
+  await assertFails(badEmpId.commit());
+
+  const badShopMirror = writeBatch(empDb);
+  badShopMirror.update(doc(empDb, 'connections/inv_pb'), {
+    employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-3333-4444',
+    status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
+  });
+  badShopMirror.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  badShopMirror.update(doc(empDb, 'users/emp_pb'), {
+    connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
+    connectedBusinessId: 'shop_pb', shopPaybirrId: 'PBS-0000-0000', businessName: 'PB Shop',
+    role: 'employee', updatedAt: serverTimestamp(),
+  });
+  badShopMirror.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
+  await assertFails(badShopMirror.commit());
+
   const badAcc = writeBatch(empDb);
   badAcc.update(doc(empDb, 'connections/inv_pb'), {
     employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-3333-4444',
@@ -1274,10 +1398,21 @@ test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee 
   okAcc.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
   await assertSucceeds(okAcc.commit());
 
-  // Owner removes employee; leaving must clear connectedBusinessId & shopPaybirrId while keeping PB-3333-4444
-  await assertSucceeds(updateDoc(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() }));
+  // Live invitation protection still blocks leaving while accepted
   await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
     role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp(),
+  }));
+
+  // Owner removes employee: new-APK leave clears all shop fields; old-APK leave is not trapped
+  await assertSucceeds(updateDoc(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() }));
+  // Forging connectedBusinessId or shopPaybirrId while returning to pending is still denied
+  await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
+    role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
+    connectedBusinessId: 'other', updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
+    role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
+    shopPaybirrId: 'PBS-0000-0000', updatedAt: serverTimestamp(),
   }));
   await assertSucceeds(updateDoc(doc(empDb, 'users/emp_pb'), {
     role: 'pending',
@@ -1287,4 +1422,51 @@ test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee 
   }));
   const after = await getDoc(doc(empDb, 'users/emp_pb'));
   assert.strictEqual(after.data().paybirrId, 'PB-3333-4444');
+
+  // Review #7: older APK that only drops connectedOwnerUid & entitlementConnectionId still succeeds after removal
+  await admin(d => setDoc(doc(d, 'users/emp_old_apk'), {
+    role: 'employee', phoneNumber: '+251988888884', fullName: 'Old APK',
+    paybirrId: 'PB-4444-5555', connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
+    connectedBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', createdAt: Timestamp.fromMillis(1),
+  }));
+  await assertSucceeds(updateDoc(doc(as('emp_old_apk', '+251988888884'), 'users/emp_old_apk'), {
+    role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp(),
+  }));
+
+  // Review #2: invited phone can read an abandoned shop that carries paybirrId
+  await seedSetup();
+  await admin(d => updateDoc(doc(d, 'businesses/shop5'), { paybirrId: 'PBS-1212-3434' }));
+  await assertSucceeds(leaveSetup());
+  await assertSucceeds(getDoc(doc(as('emp1', '+251961000001'), 'businesses/shop5')));
+});
+
+test('Task 9.5 stage 2 review: worst-case accept batch with mirrored paybirrIds stays within rules access limits', async () => {
+  await seedSetup();
+  const p = '+251961000001';
+  await admin(async d => {
+    await updateDoc(doc(d, 'businesses/shop5'), { paybirrId: 'PBS-2468-1357' });
+    await setDoc(doc(d, 'connections/old1'), { status: 'removed', ownerUid: 'otherOwner', employeeUid: 'emp1',
+      employeePhoneNumber: p, ownerBusinessId: 'other' });
+    await updateDoc(doc(d, 'users/emp1'), { role: 'employee', paybirrId: 'PB-1357-2468',
+      connectedOwnerUid: 'otherOwner', entitlementConnectionId: 'old1' });
+    await setDoc(doc(d, `employeePhones/${p}`), { ownerUid: 'otherOwner', connectionId: 'old1', updatedAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, 'connections/gone'), { status: 'removed', ownerUid: 'owner5', employeeUid: 'empX',
+      employeePhoneNumber: '+251961000099', ownerBusinessId: 'shop5', employeeSlot: 1 });
+    await setDoc(doc(d, 'businesses/shop5/employeeSlots/1'), { connectionId: 'gone', createdAt: Timestamp.fromMillis(1) });
+  });
+  const db = as('emp1', p);
+  const b = writeBatch(db);
+  b.update(doc(db, 'connections/inv1'), {
+    employeeUid: 'emp1', employeeName: 'E', employeePaybirrId: 'PB-1357-2468',
+    status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
+  });
+  b.set(doc(db, 'businesses/shop5/employeeSlots/1'), { connectionId: 'inv1', createdAt: serverTimestamp() });
+  b.update(doc(db, 'users/emp1'), {
+    connectedOwnerUid: 'owner5', entitlementConnectionId: 'inv1',
+    connectedBusinessId: 'shop5', shopPaybirrId: 'PBS-2468-1357',
+    role: 'employee', updatedAt: serverTimestamp(),
+  });
+  b.set(doc(db, `employeePhones/${p}`), { ownerUid: 'owner5', connectionId: 'inv1', updatedAt: serverTimestamp() });
+  b.update(doc(db, 'businesses/shop5'), { setupState: 'active' });
+  await assertSucceeds(b.commit());
 });

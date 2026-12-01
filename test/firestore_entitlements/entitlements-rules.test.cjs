@@ -1,7 +1,7 @@
 const { readFileSync } = require('node:fs');
 const { test, before, after, beforeEach } = require('node:test');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, limit, Timestamp } = require('firebase/firestore');
+const { doc, setDoc, getDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, query, where, limit, Timestamp, writeBatch, serverTimestamp } = require('firebase/firestore');
 let env;
 const phone = '+251911111111';
 before(async () => {
@@ -121,9 +121,16 @@ test('O128: an ordinary owner update still works; an employee still cannot touch
  await assertFails(updateDoc(doc(employee(),'businesses/shop'),{premiumExpiresAt:deleteField()}));
 });
 test('Task 9.5 stage 2: connected employee may GET business with paybirrId; owner cannot change paybirrId once set', async () => {
- const shop = doc(employee('owner'),'businesses/shop');
- await assertFails(updateDoc(shop,{paybirrId:'PB-1234-5678'})); // wrong prefix
- await assertSucceeds(updateDoc(shop,{paybirrId:'PBS-4829-1735'})); // one-time backfill
+ const ownerDb = employee('owner');
+ const shop = doc(ownerDb,'businesses/shop');
+ // Unreserved or wrong-prefix paybirrId is denied
+ await assertFails(updateDoc(shop,{paybirrId:'PB-1234-5678'}));
+ await assertFails(updateDoc(shop,{paybirrId:'PBS-4829-1735'}));
+ // Atomic reservation in _system/internal/paybirrIds succeeds once
+ const reserve = writeBatch(ownerDb);
+ reserve.update(shop,{paybirrId:'PBS-4829-1735'});
+ reserve.set(doc(ownerDb,'_system/internal/paybirrIds/PBS-4829-1735'),{kind:'shop',targetId:'shop',createdAt:serverTimestamp()});
+ await assertSucceeds(reserve.commit());
  await assertSucceeds(getDoc(doc(employee(),'businesses/shop'))); // allowlisted for employee
  await assertFails(updateDoc(shop,{paybirrId:'PBS-9999-0000'})); // immutable once set
  await assertFails(updateDoc(shop,{paybirrId:deleteField()})); // cannot remove

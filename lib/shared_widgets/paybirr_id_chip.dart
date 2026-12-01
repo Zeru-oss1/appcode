@@ -2,6 +2,45 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../core/core/app_colors.dart';
 
+/// Shared owner/employee ID badges row (eliminates duplicated markup/labels).
+class PaybirrIdBadges extends StatelessWidget {
+  final String userPaybirrId;
+  final String shopPaybirrId;
+  final bool isAmharic;
+
+  const PaybirrIdBadges({
+    super.key,
+    required this.userPaybirrId,
+    required this.shopPaybirrId,
+    required this.isAmharic,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (userPaybirrId.isEmpty && shopPaybirrId.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        if (userPaybirrId.isNotEmpty)
+          PaybirrIdChip(
+            label: isAmharic ? 'መለያ' : 'ID',
+            id: userPaybirrId,
+            copiedMessage: isAmharic ? 'የተጠቃሚ ID ተቀድቷል' : 'User ID copied',
+          ),
+        if (shopPaybirrId.isNotEmpty)
+          PaybirrIdChip(
+            label: isAmharic ? 'ሱቅ' : 'Shop',
+            id: shopPaybirrId,
+            copiedMessage: isAmharic ? 'የሱቅ ID ተቀድቷል' : 'Shop ID copied',
+          ),
+      ],
+    );
+  }
+}
+
 /// Compact copyable chip showing a short PayBirr ID (`PB-...` or `PBS-...`).
 class PaybirrIdChip extends StatelessWidget {
   final String label;
@@ -42,11 +81,13 @@ class PaybirrIdChip extends StatelessWidget {
         onTap: () => _copy(context),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 2,
             children: [
               Text(
-                '$label: ',
+                '$label:',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -62,7 +103,6 @@ class PaybirrIdChip extends StatelessWidget {
                   letterSpacing: 0.3,
                 ),
               ),
-              const SizedBox(width: 4),
               const Icon(
                 Icons.copy_rounded,
                 size: 12,

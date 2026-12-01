@@ -230,27 +230,10 @@ class ProfileSection extends StatelessWidget {
                 ),
                 if (userPaybirrId.isNotEmpty || shopPaybirrId.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (userPaybirrId.isNotEmpty)
-                        PaybirrIdChip(
-                          label: isAmharic ? 'መለያ' : 'ID',
-                          id: userPaybirrId,
-                          copiedMessage: isAmharic
-                              ? 'የተጠቃሚ ID ተቀድቷል'
-                              : 'User ID copied',
-                        ),
-                      if (shopPaybirrId.isNotEmpty)
-                        PaybirrIdChip(
-                          label: isAmharic ? 'ሱቅ' : 'Shop',
-                          id: shopPaybirrId,
-                          copiedMessage: isAmharic
-                              ? 'የሱቅ ID ተቀድቷል'
-                              : 'Shop ID copied',
-                        ),
-                    ],
+                  PaybirrIdBadges(
+                    userPaybirrId: userPaybirrId,
+                    shopPaybirrId: shopPaybirrId,
+                    isAmharic: isAmharic,
                   ),
                 ],
               ],

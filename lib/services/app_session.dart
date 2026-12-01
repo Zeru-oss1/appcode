@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'entitlements_service.dart';
 import 'firebase_service.dart' as fb;
+import 'paybirr_id.dart';
 import 'payment_limit_service.dart';
 import '../models/entitlements.dart';
 import 'payment_messages_service.dart';
@@ -50,7 +51,10 @@ class AppSession {
   static const keyBusinessId =
       'business_id'; // NEW: For Firebase tenant isolation
   static const keyUserPaybirrId = 'user_paybirr_id';
+  static const keyUserPaybirrIdUid = 'user_paybirr_id_uid';
   static const keyShopPaybirrId = 'shop_paybirr_id';
+  static const keyShopPaybirrIdUid = 'shop_paybirr_id_uid';
+  static const keyShopPaybirrIdBusinessId = 'shop_paybirr_id_business_id';
   static const keyEmployeeName = 'employee_name';
   static const keyIsPremium = 'is_premium';
   static const keyShopSetupOpen = 'shop_setup_open';
@@ -74,8 +78,111 @@ class AppSession {
   static String role = '';
   static String businessName = '';
   static String businessId = ''; // NEW: Cached business_id from Firestore
-  static String userPaybirrId = '';
-  static String shopPaybirrId = '';
+  // Bound to the exact uid (and businessId for shop ID) they were confirmed
+  // for on the server — never returned for another account or shop.
+  static String _userPaybirrId = '';
+  static String _userPaybirrIdUid = '';
+  static String _shopPaybirrId = '';
+  static String _shopPaybirrIdUid = '';
+  static String _shopPaybirrIdBusinessId = '';
+
+  static String userPaybirrIdFor(String uid) =>
+      uid.isNotEmpty &&
+          _userPaybirrIdUid == uid &&
+          PaybirrId.isValidUserId(_userPaybirrId)
+      ? _userPaybirrId
+      : '';
+
+  static String shopPaybirrIdFor(String uid, String bid) =>
+      uid.isNotEmpty &&
+          bid.isNotEmpty &&
+          _shopPaybirrIdUid == uid &&
+          _shopPaybirrIdBusinessId == bid &&
+          PaybirrId.isValidShopId(_shopPaybirrId)
+      ? _shopPaybirrId
+      : '';
+
+  /// Persists a server-confirmed user PayBirr ID only if [generation] and
+  /// [uid] still match the active session. Does not call full [save()].
+  static Future<void> cacheUserPaybirrId(
+    String uid,
+    String id, {
+    required int generation,
+  }) async {
+    if (uid.isEmpty || !PaybirrId.isValidUserId(id)) return;
+    if (generation != scopeGeneration || authUid != uid) return;
+    if (_userPaybirrId == id && _userPaybirrIdUid == uid) return;
+    _userPaybirrId = id;
+    _userPaybirrIdUid = uid;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (generation != scopeGeneration || authUid != uid) return;
+      await prefs.setString(keyUserPaybirrId, id);
+      await prefs.setString(keyUserPaybirrIdUid, uid);
+    } catch (e) {
+      debugPrint('[AppSession] cacheUserPaybirrId failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Persists a server-confirmed shop PayBirr ID only if [generation], [uid],
+  /// and [bid] still match the active session. Does not call full [save()].
+  static Future<void> cacheShopPaybirrId(
+    String uid,
+    String bid,
+    String id, {
+    required int generation,
+  }) async {
+    if (uid.isEmpty || bid.isEmpty || !PaybirrId.isValidShopId(id)) return;
+    if (generation != scopeGeneration ||
+        authUid != uid ||
+        businessId != bid) {
+      return;
+    }
+    if (_shopPaybirrId == id &&
+        _shopPaybirrIdUid == uid &&
+        _shopPaybirrIdBusinessId == bid) {
+      return;
+    }
+    _shopPaybirrId = id;
+    _shopPaybirrIdUid = uid;
+    _shopPaybirrIdBusinessId = bid;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (generation != scopeGeneration ||
+          authUid != uid ||
+          businessId != bid) {
+        return;
+      }
+      await prefs.setString(keyShopPaybirrId, id);
+      await prefs.setString(keyShopPaybirrIdUid, uid);
+      await prefs.setString(keyShopPaybirrIdBusinessId, bid);
+    } catch (e) {
+      debugPrint('[AppSession] cacheShopPaybirrId failed: ${e.runtimeType}');
+    }
+  }
+
+  static void clearShopPaybirrId() {
+    _shopPaybirrId = '';
+    _shopPaybirrIdUid = '';
+    _shopPaybirrIdBusinessId = '';
+    unawaited(
+      SharedPreferences.getInstance().then((prefs) async {
+        await prefs.remove(keyShopPaybirrId);
+        await prefs.remove(keyShopPaybirrIdUid);
+        await prefs.remove(keyShopPaybirrIdBusinessId);
+      }).catchError((Object e) {
+        debugPrint('[AppSession] clearShopPaybirrId failed: ${e.runtimeType}');
+      }),
+    );
+  }
+
+  static void _clearAllPaybirrIdsMemory() {
+    _userPaybirrId = '';
+    _userPaybirrIdUid = '';
+    _shopPaybirrId = '';
+    _shopPaybirrIdUid = '';
+    _shopPaybirrIdBusinessId = '';
+  }
   /// §19: [businessId] names a shop still in setup (invitations only, no
   /// payment work). Cleared when the shop becomes active or is left.
   static bool shopSetupOpen = false;
@@ -197,6 +304,12 @@ class AppSession {
   /// server once and shows the notice — so a pull-to-refresh need not ask.
   static final ValueNotifier<int> employeeScopeLost = ValueNotifier<int>(0);
 
+  /// Current server-confirmed shop ID for the signed-in employee, or `''`.
+  /// Notifies eager tabs (e.g. `EmployeeMorePage` inside `IndexedStack`) as
+  /// soon as the employee scope binds or drops.
+  static final ValueNotifier<String> employeeBoundBusinessId =
+      ValueNotifier<String>('');
+
   /// Contact is derived from the same verified invitation as the employee
   /// scope; it is not a second cache or an authorization decision.
   static Map<String, String>? get employeeOwnerContact =>
@@ -303,6 +416,9 @@ class AppSession {
     _employeeHistoryPlanSubscription = null;
     if (planSubscription != null) unawaited(_cancelEmployeeScopeSubscription(planSubscription));
     if (role == 'employee') businessId = '';
+    if (employeeBoundBusinessId.value.isNotEmpty) {
+      employeeBoundBusinessId.value = '';
+    }
     if (subscription != null) {
       unawaited(_cancelEmployeeScopeSubscription(subscription));
     }
@@ -438,6 +554,7 @@ class AppSession {
       _employeeScopeDeniedGeneration = null;
       _employeeScopeBusinessId = scope.businessId;
       businessId = scope.businessId;
+      employeeBoundBusinessId.value = scope.businessId;
       _rememberEmployeeConfirmedShop(uid, scope.businessId);
       // Memory-only: a restart must re-confirm the invitation, not trust prefs.
       _employeeScopeSubscription = doc.reference
@@ -572,8 +689,12 @@ class AppSession {
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
     businessId = prefs.getString(keyBusinessId) ?? '';
-    userPaybirrId = prefs.getString(keyUserPaybirrId) ?? '';
-    shopPaybirrId = prefs.getString(keyShopPaybirrId) ?? '';
+    _userPaybirrId = prefs.getString(keyUserPaybirrId) ?? '';
+    _userPaybirrIdUid = prefs.getString(keyUserPaybirrIdUid) ?? '';
+    _shopPaybirrId = prefs.getString(keyShopPaybirrId) ?? '';
+    _shopPaybirrIdUid = prefs.getString(keyShopPaybirrIdUid) ?? '';
+    _shopPaybirrIdBusinessId =
+        prefs.getString(keyShopPaybirrIdBusinessId) ?? '';
     shopSetupOpen = prefs.getBool(keyShopSetupOpen) ?? false;
     signedOutOnDevice = prefs.getBool(keySignedOutOnDevice) ?? false;
     _employeeConfirmedUid = prefs.getString(keyEmployeeConfirmedUid) ?? '';
@@ -621,8 +742,6 @@ class AppSession {
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
     await prefs.setString(keyBusinessId, businessId);
-    await prefs.setString(keyUserPaybirrId, userPaybirrId);
-    await prefs.setString(keyShopPaybirrId, shopPaybirrId);
     await prefs.setBool(keyShopSetupOpen, shopSetupOpen);
     await prefs.setBool(keySignedOutOnDevice, signedOutOnDevice);
     await prefs.setString(keyEmployeeName, employeeName);
@@ -1034,7 +1153,7 @@ class AppSession {
     role = 'pending';
     businessId = '';
     businessName = '';
-    shopPaybirrId = '';
+    clearShopPaybirrId();
     await eraseHistory;
     try {
       await save();
@@ -1082,6 +1201,12 @@ class AppSession {
       prefsCleared = await prefs.remove(keyBusinessId);
       prefsCleared = await prefs.remove(keyShopSetupOpen) && prefsCleared;
       prefsCleared = await prefs.remove(keySignedOutOnDevice) && prefsCleared;
+      prefsCleared = await prefs.remove(keyUserPaybirrId) && prefsCleared;
+      prefsCleared = await prefs.remove(keyUserPaybirrIdUid) && prefsCleared;
+      prefsCleared = await prefs.remove(keyShopPaybirrId) && prefsCleared;
+      prefsCleared = await prefs.remove(keyShopPaybirrIdUid) && prefsCleared;
+      prefsCleared =
+          await prefs.remove(keyShopPaybirrIdBusinessId) && prefsCleared;
     } catch (e) {
       prefsCleared = false;
       debugPrint(
@@ -1089,6 +1214,7 @@ class AppSession {
       );
     }
     businessId = '';
+    _clearAllPaybirrIdsMemory();
     shopSetupOpen = false;
     signedOutOnDevice = false;
 
@@ -1155,8 +1281,7 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
-    userPaybirrId = '';
-    shopPaybirrId = '';
+    _clearAllPaybirrIdsMemory();
     shopSetupOpen = false;
     signedOutOnDevice = false;
     employeeName = '';
@@ -1221,7 +1346,10 @@ class AppSession {
     await prefs.remove(keyBusinessName);
     await prefs.remove(keyBusinessId);
     await prefs.remove(keyUserPaybirrId);
+    await prefs.remove(keyUserPaybirrIdUid);
     await prefs.remove(keyShopPaybirrId);
+    await prefs.remove(keyShopPaybirrIdUid);
+    await prefs.remove(keyShopPaybirrIdBusinessId);
     await prefs.remove(keyShopSetupOpen);
     await prefs.remove(keySignedOutOnDevice);
     await prefs.remove(keyEmployeeName);
@@ -1236,8 +1364,7 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
-    userPaybirrId = '';
-    shopPaybirrId = '';
+    _clearAllPaybirrIdsMemory();
     shopSetupOpen = false;
     signedOutOnDevice = false;
     employeeName = '';

@@ -46,6 +46,7 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
   late String _shopName;
   String _userPaybirrId = '';
   String _shopPaybirrId = '';
+  String _loadedShopBusinessId = '';
   late final int _sessionGeneration;
   late final String _sessionUid;
 
@@ -64,11 +65,22 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
     _shopName = AppSession.businessName.isNotEmpty
         ? AppSession.businessName
         : 'አቢሲኒያ ንግድ';
-    _userPaybirrId = AppSession.userPaybirrId;
-    _shopPaybirrId = AppSession.shopPaybirrId;
     _sessionGeneration = AppSession.scopeGeneration;
     _sessionUid = _resolveCurrentUid();
-    unawaited(_loadPaybirrIds());
+    final initialBid = AppSession.employeeBoundBusinessId.value;
+    _userPaybirrId = AppSession.userPaybirrIdFor(_sessionUid);
+    _shopPaybirrId = AppSession.shopPaybirrIdFor(_sessionUid, initialBid);
+    AppSession.employeeBoundBusinessId.addListener(_onEmployeeScopeChanged);
+    unawaited(_loadUserPaybirrId());
+    if (initialBid.isNotEmpty) {
+      unawaited(_loadShopPaybirrId(initialBid));
+    }
+  }
+
+  @override
+  void dispose() {
+    AppSession.employeeBoundBusinessId.removeListener(_onEmployeeScopeChanged);
+    super.dispose();
   }
 
   String _resolveCurrentUid() {
@@ -80,28 +92,82 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
     }
   }
 
-  Future<void> _loadPaybirrIds() async {
+  bool _isSameEmployeeSession(String uid) =>
+      mounted &&
+      uid.isNotEmpty &&
+      _sessionGeneration == AppSession.scopeGeneration &&
+      AppSession.role == 'employee' &&
+      AppSession.authUid == uid &&
+      _resolveCurrentUid() == uid;
+
+  void _onEmployeeScopeChanged() {
+    if (!mounted) return;
+    final uid = _sessionUid;
+    final bid = AppSession.employeeBoundBusinessId.value;
+    if (!_isSameEmployeeSession(uid) || bid.isEmpty) {
+      _loadedShopBusinessId = '';
+      if (_shopPaybirrId.isNotEmpty) {
+        setState(() => _shopPaybirrId = '');
+      }
+      return;
+    }
+    if (bid == _loadedShopBusinessId && _shopPaybirrId.isNotEmpty) return;
+    final cached = AppSession.shopPaybirrIdFor(uid, bid);
+    if (cached != _shopPaybirrId) {
+      setState(() => _shopPaybirrId = cached);
+    }
+    unawaited(_loadShopPaybirrId(bid));
+  }
+
+  Future<void> _loadUserPaybirrId() async {
     try {
       final uid = _sessionUid;
       if (uid.isEmpty) return;
       final userId = await FirebaseService.ensureUserPaybirrId(uid);
-      final bid = AppSession.businessId;
-      final shopId = bid.isNotEmpty
-          ? await FirebaseService.ensureShopPaybirrId(bid)
-          : '';
-      if (!mounted ||
-          _sessionGeneration != AppSession.scopeGeneration ||
-          _resolveCurrentUid() != uid) {
-        return;
-      }
-      if (userId != _userPaybirrId || shopId != _shopPaybirrId) {
-        setState(() {
-          if (userId.isNotEmpty) _userPaybirrId = userId;
-          if (shopId.isNotEmpty) _shopPaybirrId = shopId;
-        });
+      if (!_isSameEmployeeSession(uid) || userId.isEmpty) return;
+      unawaited(
+        AppSession.cacheUserPaybirrId(
+          uid,
+          userId,
+          generation: _sessionGeneration,
+        ),
+      );
+      if (userId != _userPaybirrId) {
+        setState(() => _userPaybirrId = userId);
       }
     } catch (e) {
-      debugPrint('[EmployeeMorePage] loadPaybirrIds failed: ${e.runtimeType}');
+      debugPrint('[EmployeeMorePage] loadUserPaybirrId failed: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _loadShopPaybirrId(String bid) async {
+    try {
+      final uid = _sessionUid;
+      if (!_isSameEmployeeSession(uid) ||
+          bid.isEmpty ||
+          AppSession.employeeBoundBusinessId.value != bid) {
+        return;
+      }
+      final shopId = await FirebaseService.ensureShopPaybirrId(bid);
+      if (!_isSameEmployeeSession(uid) ||
+          AppSession.employeeBoundBusinessId.value != bid) {
+        return;
+      }
+      if (shopId.isEmpty) return;
+      _loadedShopBusinessId = bid;
+      unawaited(
+        AppSession.cacheShopPaybirrId(
+          uid,
+          bid,
+          shopId,
+          generation: _sessionGeneration,
+        ),
+      );
+      if (shopId != _shopPaybirrId) {
+        setState(() => _shopPaybirrId = shopId);
+      }
+    } catch (e) {
+      debugPrint('[EmployeeMorePage] loadShopPaybirrId failed: ${e.runtimeType}');
     }
   }
 

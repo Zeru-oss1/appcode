@@ -79,12 +79,15 @@ class _OwnerMorePageState extends State<OwnerMorePage>
         : widget.businessName;
     // No placeholder number: nobody can sign in without a phone number.
     _phoneNumber = AppSession.phoneNumber;
-    _userPaybirrId = AppSession.userPaybirrId;
-    _shopPaybirrId = AppSession.shopPaybirrId;
 
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    _userPaybirrId = AppSession.userPaybirrIdFor(_premiumSessionUid);
+    _shopPaybirrId = AppSession.shopPaybirrIdFor(
+      _premiumSessionUid,
+      AppSession.businessId,
+    );
     unawaited(_loadPaybirrIds());
     WidgetsBinding.instance.addObserver(this);
     try {
@@ -123,16 +126,38 @@ class _OwnerMorePageState extends State<OwnerMorePage>
     try {
       final uid = _premiumSessionUid;
       if (uid.isEmpty) return;
+      final generation = _premiumSessionGeneration;
       final userId = await FirebaseService.ensureUserPaybirrId(uid);
+      if (!mounted || !_hasCurrentPremiumSession) return;
+      if (userId.isNotEmpty) {
+        unawaited(
+          AppSession.cacheUserPaybirrId(uid, userId, generation: generation),
+        );
+      }
       final bid = AppSession.businessId;
       final shopId = bid.isNotEmpty
           ? await FirebaseService.ensureShopPaybirrId(bid, canBackfill: true)
           : '';
       if (!mounted || !_hasCurrentPremiumSession) return;
-      if (userId != _userPaybirrId || shopId != _shopPaybirrId) {
+      final sameShop = AppSession.businessId == bid;
+      if (sameShop && shopId.isNotEmpty) {
+        unawaited(
+          AppSession.cacheShopPaybirrId(
+            uid,
+            bid,
+            shopId,
+            generation: generation,
+          ),
+        );
+      }
+      final nextUserId = userId.isNotEmpty ? userId : _userPaybirrId;
+      final nextShopId = !sameShop
+          ? AppSession.shopPaybirrIdFor(uid, AppSession.businessId)
+          : (shopId.isNotEmpty ? shopId : _shopPaybirrId);
+      if (nextUserId != _userPaybirrId || nextShopId != _shopPaybirrId) {
         setState(() {
-          if (userId.isNotEmpty) _userPaybirrId = userId;
-          if (shopId.isNotEmpty) _shopPaybirrId = shopId;
+          _userPaybirrId = nextUserId;
+          _shopPaybirrId = nextShopId;
         });
       }
     } catch (e) {

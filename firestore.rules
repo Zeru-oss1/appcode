@@ -95,6 +95,21 @@ service cloud.firestore {
     function ownerPointerPath(uid) {
       return /databases/$(database)/documents/_system/internal/owners/$(uid);
     }
+    function paybirrIdPath(id) {
+      return /databases/$(database)/documents/_system/internal/paybirrIds/$(id);
+    }
+    function claimsUserPaybirrId(uid, id) {
+      return isValidUserPaybirrId(id) &&
+             existsAfter(paybirrIdPath(id)) &&
+             getAfter(paybirrIdPath(id)).data.kind == 'user' &&
+             getAfter(paybirrIdPath(id)).data.targetId == uid;
+    }
+    function claimsShopPaybirrId(bid, id) {
+      return isValidShopPaybirrId(id) &&
+             existsAfter(paybirrIdPath(id)) &&
+             getAfter(paybirrIdPath(id)).data.kind == 'shop' &&
+             getAfter(paybirrIdPath(id)).data.targetId == bid;
+    }
     function lookupCounterPath(uid) {
       return /databases/$(database)/documents/_system/internal/lookupCounters/$(uid);
     }
@@ -151,7 +166,7 @@ service cloud.firestore {
                        request.resource.data.role in ['owner', 'employee', 'pending'] &&
                        request.resource.data.createdAt == request.time &&
                        (!('paybirrId' in request.resource.data) ||
-                        isValidUserPaybirrId(request.resource.data.paybirrId)) &&
+                        claimsUserPaybirrId(userId, request.resource.data.paybirrId)) &&
                        !request.resource.data.keys().hasAny([
                          'isPremium', 'premiumPlan', 'premiumExpiresAt',
                          // O106: shop pointers only come with an accepted invitation
@@ -183,18 +198,40 @@ service cloud.firestore {
       }
       // A legacy profile (owner but no invitation id) cannot prove its shop
       // is gone: fail closed; fix such a profile in the Firebase Console.
+      // Task 9.5 review #7: older APKs only delete connectedOwnerUid and
+      // entitlementConnectionId when leaving a removed shop. Allow
+      // connectedBusinessId/shopPaybirrId to be deleted OR left untouched
+      // (never set to a new value) so older APKs are never trapped.
       function isLeavingStaleShop() {
         let data = request.resource.data;
         let prevOwner = resource.data.get('connectedOwnerUid', null);
         let prevConn = resource.data.get('entitlementConnectionId', null);
+        let changed = data.diff(resource.data).affectedKeys();
         // Owner 2026-11-07: a removed employee has no role and chooses again.
         return data.role == 'pending' &&
                !('connectedOwnerUid' in data) &&
                !('entitlementConnectionId' in data) &&
-               !('connectedBusinessId' in data) &&
-               !('shopPaybirrId' in data) &&
+               (!changed.hasAny(['connectedBusinessId']) || !('connectedBusinessId' in data)) &&
+               (!changed.hasAny(['shopPaybirrId']) || !('shopPaybirrId' in data)) &&
                ((prevConn is string && prevConn != '' && isStaleConnection(prevConn)) ||
                 ((prevConn == null || prevConn == '') && (prevOwner == null || prevOwner == '')));
+      }
+      // Task 9.5 review #3: when users/{uid}.shopPaybirrId is set, it must
+      // match the authoritative businesses/{bid}.paybirrId.
+      function validUserShopPaybirrId() {
+        let data = request.resource.data;
+        let sid = data.shopPaybirrId;
+        let connId = data.get('entitlementConnectionId', '');
+        let ownerBid = data.get('primaryBusinessId', '');
+        return isValidShopPaybirrId(sid) &&
+               ((data.role == 'employee' &&
+                 connId is string && connId != '' &&
+                 isOwnAcceptedConnection(getAfter(connectionPath(connId)).data, data.get('connectedOwnerUid', '')) &&
+                 getAfter(businessPath(getAfter(connectionPath(connId)).data.ownerBusinessId)).data.get('paybirrId', '') == sid) ||
+                (data.role == 'owner' &&
+                 ownerBid is string && ownerBid != '' &&
+                 get(businessPath(ownerBid)).data.ownerId == request.auth.uid &&
+                 get(businessPath(ownerBid)).data.get('paybirrId', '') == sid));
       }
       
       // Allow update: Only own profile with valid fields
@@ -210,11 +247,11 @@ service cloud.firestore {
                        // Task 9.5 stage 2: permanent user PayBirr ID (one-time backfill if missing, immutable once set)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['paybirrId']) ||
                         (resource.data.get('paybirrId', '') == '' &&
-                         isValidUserPaybirrId(request.resource.data.paybirrId))) &&
-                       // Linked shop short ID: valid PBS format or cleared on leave
+                         claimsUserPaybirrId(userId, request.resource.data.paybirrId))) &&
+                       // Linked shop short ID: matches authoritative shop doc, or cleared
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['shopPaybirrId']) ||
                         !('shopPaybirrId' in request.resource.data) ||
-                        isValidShopPaybirrId(request.resource.data.shopPaybirrId)) &&
+                        validUserShopPaybirrId()) &&
                        // Business name validation (if present)
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['businessName']) ||
                         (!('businessName' in request.resource.data) && request.resource.data.role == 'pending') ||
@@ -231,8 +268,10 @@ service cloud.firestore {
                          request.resource.data.role == 'pending' &&
                          !('connectedOwnerUid' in request.resource.data) &&
                          !('entitlementConnectionId' in request.resource.data) &&
-                         !('connectedBusinessId' in request.resource.data) &&
-                         !('shopPaybirrId' in request.resource.data)) ||
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['connectedBusinessId']) ||
+                          !('connectedBusinessId' in request.resource.data)) &&
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['shopPaybirrId']) ||
+                          !('shopPaybirrId' in request.resource.data))) ||
                         // Owner 2026-11-07: the role is final only once the
                         // shop exists; before that the owner may go back to
                         // role choice (owner mark removed in the same batch).
@@ -246,7 +285,12 @@ service cloud.firestore {
                           'connectedOwnerUid', 'entitlementConnectionId', 'connectedBusinessId'
                         ]) ||
                         pointsAtOwnAcceptedConnection() ||
-                        isLeavingStaleShop());
+                        isLeavingStaleShop() ||
+                        (request.resource.data.role == 'owner' &&
+                         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                           'connectedOwnerUid', 'entitlementConnectionId'
+                         ]) &&
+                         !('connectedBusinessId' in request.resource.data)));
       
       // Allow delete: Never (keep data for audit)
       allow delete: if false;
@@ -336,10 +380,13 @@ service cloud.firestore {
                        request.resource.data.ownerBusinessId is string &&
                        request.resource.data.ownerBusinessId.size() > 0 &&
                        isOwnOpenShop(request.resource.data.ownerBusinessId) &&
+                       // Task 9.5 review #3: copied support IDs must match authoritative docs
                        (!('ownerPaybirrId' in request.resource.data) ||
-                        isValidUserPaybirrId(request.resource.data.ownerPaybirrId)) &&
+                        (isValidUserPaybirrId(request.resource.data.ownerPaybirrId) &&
+                         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId)) &&
                        (!('shopPaybirrId' in request.resource.data) ||
-                        isValidShopPaybirrId(request.resource.data.shopPaybirrId)) &&
+                        (isValidShopPaybirrId(request.resource.data.shopPaybirrId) &&
+                         get(businessPath(request.resource.data.ownerBusinessId)).data.get('paybirrId', '') == request.resource.data.shopPaybirrId)) &&
                        !('employeePaybirrId' in request.resource.data) &&
                        claimsInviteSlot();
       
@@ -402,10 +449,12 @@ service cloud.firestore {
                           // O145: answer time is the server's, never a backdated
                           // phone value (O54 keeps the first-connected employee).
                           request.resource.data.respondedAt == request.time &&
-                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['employeePaybirrId']) ||
-                           isValidUserPaybirrId(request.resource.data.employeePaybirrId)) &&
                           (request.resource.data.status == 'rejected' ||
-                           (isFreeToAccept() && claimsEmployeeSlot()))) ||
+                           (isFreeToAccept() && claimsEmployeeSlot())) &&
+                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['employeePaybirrId']) ||
+                           (request.resource.data.status == 'accepted' &&
+                            isValidUserPaybirrId(request.resource.data.employeePaybirrId) &&
+                            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.employeePaybirrId))) ||
                          
                          editsAcceptedEmployeeSettings() ||
 
@@ -629,6 +678,26 @@ service cloud.firestore {
                            request.resource.data.lockoutUntil == null));
         allow delete: if false;
       }
+
+      // Task 9.5 review #10: global uniqueness reservation for permanent PB/PBS
+      // support IDs. Created atomically in the same batch as the owning user
+      // or business document; never read, overwritten, or deleted by clients.
+      match /paybirrIds/{paybirrId} {
+        allow read, update, delete: if false;
+        allow create: if isSignedIn() &&
+                         request.resource.data.keys().hasOnly(['kind', 'targetId', 'createdAt']) &&
+                         request.resource.data.createdAt == request.time &&
+                         ((request.resource.data.kind == 'user' &&
+                           isValidUserPaybirrId(paybirrId) &&
+                           request.resource.data.targetId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.paybirrId == paybirrId) ||
+                          (request.resource.data.kind == 'shop' &&
+                           isValidShopPaybirrId(paybirrId) &&
+                           request.resource.data.targetId is string &&
+                           request.resource.data.targetId.size() > 0 &&
+                           getAfter(businessPath(request.resource.data.targetId)).data.ownerId == request.auth.uid &&
+                           getAfter(businessPath(request.resource.data.targetId)).data.paybirrId == paybirrId));
+      }
     }
     
     // ========================================================================
@@ -718,7 +787,7 @@ service cloud.firestore {
       function isInvitedToLeftShop() {
         return setupStateOf(resource.data) == 'abandoned' &&
                resource.data.keys().hasOnly([
-                 'businessId', 'ownerId', 'ownerPhoneNumber', 'businessName',
+                 'businessId', 'paybirrId', 'ownerId', 'ownerPhoneNumber', 'businessName',
                  'isPremium', 'todayEventCount', 'todayEventDate',
                  'createdAt', 'updatedAt', 'setupState'
                ]) &&
@@ -785,7 +854,7 @@ service cloud.firestore {
                        request.resource.data.isPremium == false &&
                        // Task 9.5 stage 2: permanent shop PayBirr ID
                        (!('paybirrId' in request.resource.data) ||
-                        isValidShopPaybirrId(request.resource.data.paybirrId)) &&
+                        claimsShopPaybirrId(businessId, request.resource.data.paybirrId)) &&
                        // R2: the client cannot pre-set the server-only limit fields
                        !request.resource.data.keys().hasAny(['subscriptionTier', 'lastSyncTimestamp']) &&
                        request.resource.data.get('todayEventCount', 0) == 0;
@@ -811,7 +880,7 @@ service cloud.firestore {
                          // Task 9.5 stage 2: one-time backfill if missing, immutable once set
                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['paybirrId']) ||
                           (resource.data.get('paybirrId', '') == '' &&
-                           isValidShopPaybirrId(request.resource.data.paybirrId)))) ||
+                           claimsShopPaybirrId(businessId, request.resource.data.paybirrId)))) ||
                         isOwnerSetupStep() ||
                         isAcceptActivation());
 

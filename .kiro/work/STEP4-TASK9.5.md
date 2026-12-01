@@ -189,8 +189,8 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 - Kotlin / SMS / matching / offers / `ownerPhones` / `employeePhones` / `.macroscope/` አልተነኩም።
 
 **ፈተና (✅ በእውነት ተሄደ — Firestore emulator)፦**
-- `test/firestore_payment_requests`፦ **174 / 174** (2 አዲስ ፈተናዎች፦ `users.paybirrId`፣ `businesses.paybirrId`፣ `connections` IDs እና የሰራተኛ መወገድ)።
-- `test/firestore_entitlements`፦ **26 / 26** (1 አዲስ ፈተና፦ የተገናኘ ሰራተኛ `paybirrId` ያለውን ሱቅ ማንበብ + ቋሚነት)።
+- `test/firestore_payment_requests`፦ **175 / 175** (የ PR #25 GPT review 12 ነጥቦች በሙሉ ተስተካክለዋል፦ `_system/internal/paybirrIds/{id}` ልዩነት ማስያዣ፣ `isInvitedToLeftShop` `paybirrId` ፍቃድ፣ የተባዙ IDs ከዋናው ዶክ ጋር ማረጋገጫ፣ `Source.server` + `!hasPendingWrites`፣ ለድሮ APK `leaveRemovedBusiness` ተኳሃኝነት፣ `AppSession.employeeBoundBusinessId` + scope-bound ካሽ፣ የጋራ `PaybirrIdBadges` + `Wrap`)።
+- `test/firestore_entitlements`፦ **26 / 26** (የተገናኘ ሰራተኛ `paybirrId` ያለውን ሱቅ ማንበብ + atomic reservation + ቋሚነት)።
 - `node --check` እና `git diff --check` ✅።
 - 📋 `flutter test test/paybirr_id_test.dart` / `flutter analyze` / build / deploy / ስልክ ፈተና አልተሄዱም (ህግ 14)።
 

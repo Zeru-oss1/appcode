@@ -797,6 +797,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         // Server: shop left, role pending. The phone follows (a restart now
         // opens role choice, not this page).
         AppSession.businessId = '';
+        AppSession.clearShopPaybirrId();
         AppSession.shopSetupOpen = false;
         AppSession.role = '';
         await AppSession.save();
