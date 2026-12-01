@@ -1,0 +1,157 @@
+# STEP 4 / TASK 9.5 — Firestore ዲዛይን እና ኮሌክሽን ማስተካከያ (ክፍል 1፦ ኦዲት)
+
+| | |
+|---|---|
+| **Step / Task** | Step 4 / Task 9.5 — ክፍል 1 ከ 4 (ኦዲት ብቻ) |
+| **ቀን** | 2026-12-01 |
+| **ሁኔታ** | ⚠️ በከፊል — ክፍል 1 (ኦዲት) ተጠናቋል፤ ክፍል 2–4 የባለቤቱን ፈቃድ ይጠብቃሉ |
+| **የሰራው** | Hoplite (Claude Opus 5.5) |
+| **Base** | `main` `50dcbfa` |
+
+---
+
+## 1. የተሰራው — በቀላል ቋንቋ
+
+Firestore ውስጥ ያሉትን ሁሉንም "መሳቢያዎች" (ኮሌክሽኖች) ዘርዝሬ እያንዳንዱ ዛሬ ስራ ላይ ነው ወይስ ያረጀ እንደሆነ፣ ማን እንደሚጽፍበትና ማን እንደሚያነበው ለይቻለሁ። **ምንም ኮድ፣ rule ወይም ዳታ አልተቀየረም** — ይህ ካርታ ብቻ ነው።
+
+## 2. ለምን አስፈለገ
+
+Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች ስላሉ የትኛው ንቁ፣ የትኛው ያረጀ እንደሆነ መለየት አይቻልም። ጽዳት ወይም የሁለት-ስልክ ንድፍ ከመጀመሩ በፊት ይህ ካርታ ያስፈልጋል (MASTER_GUIDE §5.5.7 የመጀመሪያው ንዑስ ስራ)።
+
+---
+
+## 3. 🗺️ የኮሌክሽን ካርታ
+
+ምንጭ፦ `firestore.rules` (`match` ብሎኮች) + `lib/` እና `android/.../paybirr/` ውስጥ `collection('…')` ፍለጋ (2026-12-01)።
+
+### 3.1 ✅ ንቁ — ይቀራሉ
+
+| መንገድ (path) | ምንድነው | የሚጽፈው / የሚያነበው ኮድ |
+|---|---|---|
+| `users/{uid}` | የተጠቃሚ መገለጫ እና ሚና (owner/employee)። premium ፊልዶች ከስልክ አይጻፉም (`O37` rules ክፍል) | `app_session.dart` · `firebase_service.dart` |
+| `user_security/{uid}` | የ PIN ማረጋገጫ | `pin_security_service.dart` |
+| `businesses/{id}` | ሱቁ፤ `setupState` = `setup` / `active` / `abandoned`፤ ብቸኛው የ premium ምንጭ (RDP-46) | `firebase_service.dart` · `entitlements_service.dart` · Kotlin matching |
+| `connections/{id}` | የባለቤት ↔ ሰራተኛ ግብዣ | `app_session.dart` · `firebase_service.dart` · `owner_main_screen.dart` · `employee_settings_page.dart` · `PaymentMatchRunner.kt` |
+| `employeePhones/{phone}` · `ownerPhones/{phone}` · `lookupCounters/{uid}` · `inviteSlots/{id}` · `inviteOwners/{id}` | የግብዣ ረዳቶች (R4፦ "ይህ ስልክ ሰራተኛ ነው?"፣ በሰዓት 5 ፍለጋ ገደብ) | `firebase_service.dart` |
+| `businesses/{id}/paymentRequests` · `requestSlots` · `employeeSlots` | የሰራተኛ የክፍያ ጥያቄ እና ቦታዎቹ | `payment_request_service.dart` · `firebase_service.dart` · Kotlin matching |
+| `businesses/{id}/offers` · `offerSecrets` · `offerHints` · `offerReceipts` · `offerIndex` | የተዛመደ ክፍያ ለሰራተኛ የሚደርስበት (Task 6) | `OfferPublisher.kt` · `OfferStatusWatch.kt` · `offer_service.dart` |
+| `businesses/{id}/dailyCounters` · `entryCounters` | የቀን ገደብ እና የተሳሳተ ኮድ ቆጣሪ | `OfferPublisher.kt` · `shared_transaction_service.dart` · `offer_service.dart` |
+
+### 3.2 ⚪ በ Console ብቻ — ኮድ አይጠቀማቸውም
+
+| መንገድ | ሁኔታ |
+|---|---|
+| `appVersions/{doc}` · `appContent/{doc}` | rules ለሁሉም ማንበብ ይፈቅዳሉ፣ መጻፍ አይፈቅዱም። `lib/` እና Kotlin ውስጥ የሚያነባቸው ኮድ አልተገኘም (`O97` የራሱ መንገድ አለው)። **ባዶ ከሆኑ** ከ rules ጋር መወገድ ይችላሉ — የባለቤት ውሳኔ |
+
+### 3.3 🟠 ያረጁ (legacy) — የጽዳት እጩዎች
+
+| መንገድ | ሁኔታ | ማስረጃ |
+|---|---|---|
+| `businesses/{id}/paymentEvents` | ከ Task 6 part C (2026-11-03) ጀምሮ **ማንም አይጽፍበትም** (`allow create: if false`)። የቆዩ ሰነዶች ይቀራሉ፤ ባለቤቱ ብቻ ያነባቸዋል | `firestore.rules:878-892` · `FirestoreSyncWorker.kt:18-20` |
+| `businesses/{id}/payment_events` (በስር ሰረዝ) | የቆየው የ Dart sync (`sync_queue_service.dart:569`) እዚህ ይጽፋል፤ rule ስለሌለው catch-all (`firestore.rules:1656`) ይከለክለዋል። RDP እንደ "የተከለከለ" ይዘረዝረዋል | ታች §4 ግኝት 1 |
+| `users/{uid}/payments` | `payment_limit_service.dart` ይጽፋል/ያነባል/ይሰርዛል፤ rule የለም → ይከለከላል፣ ስህተቱ በዝምታ ይዋጣል (`O37` ተዛማጅ) | `payment_limit_service.dart:200-285` |
+| `payments/{id}` (ዋና ኮሌክሽን) | rule አለው (`firestore.rules:240`)፣ ግን **ምንም ኮድ አይጠቀመውም**። RDP፦ "legacy" | grep ውጤት 0 |
+| `pin_attempts/{uid}` | rule ሁሉንም ይከለክላል (ለ Cloud Functions ተብሎ)፤ ሪፖው ውስጥ Cloud Functions የሉም፣ ኮድም አይጠቀመውም | `firestore.rules:1609-1615` |
+| `owners/{uid}` | **ግጭት፦** ውሳኔ D6 "ይወገድ" ይላል (`RUNTIME_DATA_POLICY.md:202` · `MASTER_GUIDE.md:391`)፣ ግን ኮዱ አሁንም ይጽፈዋል፣ rules ደግሞ ሱቅ ሲፈጠር በአንድ batch እንዲጻፍ **ይጠይቃሉ** | `firebase_service.dart:533,607-614` |
+
+### 3.4 📦 `abandoned` ሱቆች
+
+ባለቤቱ ሱቅ መመዝገብ ጀምሮ ሲመለስ `setupState: 'abandoned'` ይሆናል (`firebase_service.dart:770`)፤ ያው ባለቤት እንደገና ሲመዘገብ ያንኑ ሰነድ ወደ `setup` ይመልሰዋል (`firebase_service.dart:548-552`)። ስለዚህ **የ abandoned ሱቅ ዝም ብሎ መሰረዝ አይቻልም** — ያለ `owners` pointer እና ያለ ተያያዥ `connections` መሰረዝ ባለቤቱን ሊያግድ ይችላል። ስንት እንዳሉ ለማወቅ የ Console/Admin መዳረሻ ያስፈልጋል (AI የለውም)።
+
+---
+
+## 4. 🔍 የኦዲት ግኝቶች
+
+1. **`payment_events` (በስር ሰረዝ) መጻፊያ — የገንዘብ መጥፋት አይደለም፣ ያረጀ ኮድ ነው።** የቆየው የ Dart pipeline (`main.dart:31,59` ያስጀምረዋል) ኔትወርክ ሲገኝ `syncPendingEvents()` ያሄዳል፤ የሚጽፈው rules ወደሚከለክሉት መንገድ ነው። በዲዛይን (Task 6 part C) ክፍያ ከአሁን በኋላ ወደ ሰርቨር አይላክም፤ ክፍያው በስልኩ (SQLite) ይቀመጣል። ቀሪው አደጋ፦ ከንቱ የ Firestore ሙከራዎች (Spark ኮታ) እና በ local `payment_events` table ውስጥ "pending" ሆነው የሚቀሩ ረድፎች። የ Dart መቀበያው ዛሬ ረድፍ ይጽፋል ወይስ አይጽፍም የሚለው **አልተረጋገጠም** (Kotlin capture ዋናው ነው)። ይህ `G21` (deprecated Dart pipeline) ነው።
+2. **`O37` በከፊል ተለውጧል።** `app_session.dart:82` አሁን `isPremium = false` ነው (SIDE_TASKS ላይ `true` ተብሎ የተመዘገበው ያረጀ ነው)፤ ግን `:577` ከስልኩ prefs ያነበዋል፣ `:590,624` ወደ `PaymentLimitService().debugSetPremium(...)` ይገፋዋል፣ `:1273-1280` ደግሞ logout ላይ "ለሙከራ" ተብሎ አይጸዳም። የቆዩት ገጾች (`owner_dashboard_page.dart` · `today_payments_page.dart`) አሁንም ከዚህ ያነባሉ።
+3. **`O145` አሁንም ክፍት ነው።** `firestore.rules` ውስጥ `respondedAt` የሚል ቃል የለም።
+4. **`O86`፦** Firestore TTL የ Blaze plan ይፈልጋል፤ ፕሮጀክቱ Spark ላይ ነው (AGENTS.md ህግ 12)። ስለዚህ ጽዳቱ በ Admin script (እንደ `scripts/manage_users.js`) ወይም በ Blaze ውሳኔ መሆን አለበት።
+5. **`G7` ምናልባት ያረጀ ነው።** `RUNTIME_DATA_POLICY.md` §10 "ሁሉንም `connections` ማንበብ ይቻላል" ይላል፣ ግን `firestore.rules:298-305` (R4) አሁን ሁለቱ ወገኖች ብቻ እንዲያነቡ ይገድባል። በ emulator አልተረጋገጠም።
+6. **Rule 17 (hot document)፦** `businesses/{id}.todayEventCount` / `lastSyncTimestamp` በያንዳንዱ ክፍያ ይዘመኑ የነበሩት በቆየው pipeline ብቻ ነው፤ ንቁው ኮድ የቀን ቆጣሪን `dailyCounters/{day}` ላይ ያደርጋል — hot document አልተገኘም።
+
+---
+
+## 5. 📁 የተነኩ ፋይሎች
+
+### 🆕 አዲስ ተፈጠረ
+| ፋይል | ምንድነው |
+|---|---|
+| `.kiro/work/STEP4-TASK9.5.md` | ይህ የኦዲት ሰነድ |
+
+### ✏️ ተቀየረ
+| ፋይል | ምን ተቀየረ |
+|---|---|
+| `.kiro/work/SIDE_TASKS.md` | `O128` → ✅ በባለቤቱ ትዕዛዝ ተዘግቷል (ባለቤቱ በስልክ ሞክሯል) |
+| `.kiro/MASTER_GUIDE.md` | Task 9.5 የኦዲት ንዑስ ስራ ላይ ሊንክ ብቻ |
+| `.kiro/PROGRESS.md` | አንድ ረድፍ |
+
+### 📋 ለውጭ ግምገማ የሚያስፈልጉ
+1. `.kiro/work/STEP4-TASK9.5.md`
+
+---
+
+## 6. ✅ የተረጋገጠ vs 📋 ያልተረጋገጠ
+
+| | ምን |
+|---|---|
+| ✅ **በእውነት ተፈትኗል** | የኮድ ፍለጋ (grep) እና rules ማንበብ ብቻ |
+| 📋 **ያልተረጋገጠ** | በ Firestore ውስጥ ያለው **እውነተኛ ዳታ** (ስንት abandoned ሱቅ፣ የቆዩ paymentEvents፣ appVersions/appContent ባዶ መሆናቸው) — የ Console መዳረሻ ያስፈልጋል · ግኝት 1 የ Dart መቀበያ ዛሬ ረድፍ ይጽፋል ወይ · ግኝት 5 |
+| 🧪 **ባለቤቱ የሚሞክረው** | Firebase Console → Firestore → በግራ በኩል ያሉትን ኮሌክሽኖች ከ §3 ጋር አወዳድር፤ `appVersions`፣ `appContent`፣ `payments`፣ `pin_attempts`፣ `owners` ውስጥ ስንት ሰነድ እንዳለ ንገረኝ |
+
+---
+
+## 7. 💎 Premium / 🔴 Crash / ደህንነት
+
+ኮድ አልተቀየረም — ምንም entitlement አልተነበበም፣ ምንም ቁጥር አልተጻፈም፣ try/catch አልተነካም፣ rules አልላሉም።
+
+## 7b. ክፍል 2 — ውጤት (2026-12-01፣ ባለቤቱ «አዎ ጀምር»)
+
+**የባለቤት ውሳኔ፦ `owners/{uid}` ይቆይ** (D6 «ይወገድ» ተቀይሯል)። ምክንያቱም የሱቅ ምዝገባ እና rules (`firebase_service.dart:607-614`) ይጠቀሙበታል።
+
+**ማቆም የነበረባቸው ያረጁ ኮዶች ቀድሞውኑ አይሮጡም — ኮድ አልተቀየረም፦**
+
+| ኮድ | ለምን አይሮጥም | ማስረጃ |
+|---|---|---|
+| Dart sync → `businesses/{id}/payment_events` | Kotlin ለ Dart ሁልጊዜ ባዶ ዝርዝር ይመልሳል፣ የ background callback ደግሞ stub ነው → የ Dart local `payment_events` table አይሞላም። ከቆየ ስሪት የቀረ ረድፍ ካለ አንድ ጊዜ ይሞከራል፤ `permission-denied` "terminal" ስለሆነ ወዲያው እንደ failed ይመዘገባል፣ ደግሞ አይሞከርም | `MainActivity.kt:622,625` · `sync_queue_service.dart:588-591,609-616` |
+| `PaymentLimitService` → `users/{uid}/payments` | `initialize()` እና `addPayment()` የሚጠራቸው የለም (`SharedTransactionService.addTransaction()` ራሱ ተጠሪ የለውም) | `grep` በ `lib/` እና `test/` — 0 ጠሪ |
+
+**`O37` በኮድ ተስተካክሏል፦** rules `users/{uid}` ላይ premium ፊልዶችን ይከለክላሉ (`firestore.rules:147-157,197-200`)፤ ገጾቹ ገደቡን ከ `EntitlementsService` ያነባሉ (`owner_dashboard_page.dart:464-467` · `today_payments_page.dart:496-497`)፤ `debugSetPremium` ችላ ይባላል። `O43` / `O49` ቀድመው ተዘግተዋል። የ SIDE_TASKS `O37` ረድፍ ያረጀ ጽሑፍ ነበረው።
+
+**ያልተደረገ (ሆን ተብሎ)፦** የሞተውን ኮድ መሰረዝ። ጉዳት አያደርስም፤ መሰረዙ ግን ብዙ ፋይሎችን ይነካል (ህግ 3)፣ AI ደግሞ build ማሄድ አይችልም (ህግ 14)። ለወደፊቱ የ `G21` ጽዳት ይቀራል።
+
+## 7c. ክፍል 3 — Rules (2026-12-01፣ ባለቤቱ «ክፍል 3 ጀምር … በደንብ እየፈተሽክ»)
+
+**መጀመሪያ ተፈትሿል፦** `O145` በ `main` ላይ ገና ክፍት ነበር — የሰራተኛ መልስ ክፍል `respondedAt`ን አይፈትሽም ነበር። `O128` ደግሞ ይሰራል (የ emulator ፈተናዎቹ `O128:` 3/3 አልፈዋል)።
+
+| ለውጥ | በፊት | አሁን |
+|---|---|---|
+| `O145` — `connections` የሰራተኛ መልስ (accept + reject) | ስልኩ የፈለገውን ሰዓት `respondedAt` ላይ መጻፍ ይችል ነበር | `respondedAt == request.time` ብቻ (የሰርቨር ሰዓት)። አፑ ቀድሞውኑ `serverTimestamp()` ስለሚጽፍ መደበኛ ተጠቃሚ ምንም ለውጥ አያይም |
+| `payments/{id}` rule | **ማንኛውም ሰራተኛ** ለማንኛውም `ownerId` ሰነድ መፍጠር ይችል ነበር (ኮድ አይጠቀመውም — የ Spark ኮታ ማባከኛ በር) | rule ተወግዷል → catch-all ይከለክላል |
+| `pin_attempts/{uid}` rule | ሁሉንም ይከለክል ነበር፣ ኮድ አይጠቀመውም | rule ተወግዷል → catch-all ያው ይከለክላል (ለውጥ የለም፣ ግልጽነት ብቻ) |
+| `isValidAmount` · `isRateLimited` | በ `payments` rule ብቻ ይጠሩ ነበር | ተወግደዋል |
+| `test/firestore_payments/` | የተወገደውን rule ብቻ ይፈትን ነበር (12) | ተሰርዟል፤ በምትኩ `Task 9.5:` ፈተና "ሁለቱም መንገዶች ይከለከላሉ" ይላል |
+
+**ፈተና (✅ በእውነት ተሄደ — Firestore emulator፣ Java 21፣ firebase-tools 13.35.1)፦**
+- `test/firestore_payment_requests`፦ በፊት 163/167 → አሁን 166/170። አዲሶቹ 3 (`O145:` ×2፣ `Task 9.5:` ×1) ያልፋሉ፤ የቀሩት 4 ውድቀቶች **ከለውጡ በፊትም ነበሩ** → `O150`።
+- **Mutation ፍተሻ፦** አዲሶቹ 3 ፈተናዎች በድሮው `firestore.rules` ሲሄዱ ይወድቃሉ — ቀዳዳውን በእውነት ይይዛሉ።
+- `test/firestore_entitlements`፦ 25/25 (በፊትም በኋላም)።
+- አፑ ተኳሃኝ ነው፦ ሰራተኛ የሚመልስባቸው ሁለት ቦታዎች ብቻ ናቸው፣ ሁለቱም `serverTimestamp()` ይጽፋሉ (`firebase_service.dart:1960-1962,2071-2073`)፤ Kotlin `connections` ላይ አይጽፍም።
+
+**📋 ያልተደረገ፦** rules ወደ Firebase **deploy አልተደረገም** (ባለቤቱ ያደርጋል)፤ በስልክ አልተሞከረም።
+
+**🧪 ባለቤቱ የሚሞክረው (ከ deploy በኋላ)፦** 1) አዲስ ሰራተኛ ጋብዝ → ሰራተኛው ይቀበል → በዝርዝሩ ውስጥ ይታይ። 2) ሌላ ግብዣ ላክ → ሰራተኛው አይቀበልም ይበል → ግብዣው ይዘጋ። ሁለቱም እንደበፊቱ ከሰሩ ✅።
+
+## 8. ⚠️ ያልተሰራ — ቀጣይ ክፍሎች (እያንዳንዱ የባለቤቱን ፈቃድ ይጠብቃል)
+
+- **ክፍል 2 — ✅ ተፈትሿል (§7b)፦** ምንም የሚሮጥ ያረጀ መጻፊያ አልተገኘም፤ D6 ተወስኗል (ይቆይ)። የቀረው፦ ባለቤቱ `O37`ን መዝጋት።
+- **ክፍል 3 — ✅ ተጽፎ ተፈትኗል (§7c)፤** deploy እና የስልክ ፈተና ይቀራሉ።
+- **ክፍል 4 — ዳታ ጽዳት (`O86`)፦** መጀመሪያ export (backup)፣ ከዚያ በዝርዝር የባለቤት ፈቃድ ብቻ።
+
+## 9. ➡️ ቀጣይ
+
+ባለቤቱ ክፍል 2ን እና የ D6 ውሳኔን ካጸደቀ በኋላ ክፍል 2።
+
+## 10. 📚 ትምህርት
+
+1. **Legacy path (ያረጀ መንገድ)** — ኮዱ ተቀይሮ የቀረ የቆየ መሳቢያ። ለምሳሌ ክፍያ ወደ `paymentEvents` መላክ ከ 2026-11-03 ቆሟል፣ መሳቢያው ግን አሁንም Console ላይ ይታያል።
+2. **Catch-all rule** — `firestore.rules` መጨረሻ ላይ "ያልተጠቀሰ ሁሉ ይከለከል" የሚል ህግ። ለዚህ ነው `payment_events` እና `users/{uid}/payments` መጻፍ የማይችሉት።

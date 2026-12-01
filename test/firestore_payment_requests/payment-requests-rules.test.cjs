@@ -376,12 +376,12 @@ async function seedR4({ employee3Owner = null, profile = true } = {}) {
 // Mirrors FirebaseService.acceptConnection: invitation + own profile + phone entry in one batch.
 // Owner 2026-11-07: an accept also claims an employee slot of the shop.
 function acceptBatch(db, invitation, ownerUid, { profile = true, profileOwner = ownerUid, status = 'accepted',
-  connId = invitation, role = 'employee', entry = true, slot = 1,
+  connId = invitation, role = 'employee', entry = true, slot = 1, respondedAt = serverTimestamp(),
   business = ownerUid === 'otherOwner' ? 'other' : 'shop' } = {}) {
   const batch = writeBatch(db);
   const claim = status === 'accepted' && slot > 0;
   batch.update(doc(db, `connections/${invitation}`), { employeeUid: 'employee3', employeeName: 'Abebe', status,
-    ...(claim ? { employeeSlot: slot } : {}), respondedAt: serverTimestamp() });
+    ...(claim ? { employeeSlot: slot } : {}), ...(respondedAt === null ? {} : { respondedAt }) });
   if (claim) batch.set(doc(db, `businesses/${business}/employeeSlots/${slot}`), { connectionId: invitation, createdAt: serverTimestamp() });
   if (profile) batch.update(doc(db, 'users/employee3'), { connectedOwnerUid: profileOwner,
     entitlementConnectionId: connId, role, updatedAt: serverTimestamp() });
@@ -458,6 +458,39 @@ test('R4: rejecting needs no free profile', async () => {
   await seedR4({ employee3Owner: 'otherOwner' });
   await assertSucceeds(updateDoc(doc(as('employee3', phone3), 'connections/invite3'),
     { status: 'rejected', employeeUid: 'employee3', respondedAt: serverTimestamp() }));
+});
+
+// ── O145: the employee's answer time is the server's (O54 first-connected order) ──
+test('O145: accept with a backdated or missing respondedAt is denied; server time goes', async () => {
+  await seedR4();
+  const me = as('employee3', phone3);
+  await assertFails(acceptInvite3(me, { respondedAt: Timestamp.fromMillis(1) }));
+  await assertFails(acceptInvite3(me, { respondedAt: Timestamp.fromMillis(Date.now() - 60 * 60 * 1000) }));
+  await assertFails(acceptInvite3(me, { respondedAt: null }));
+  await assertSucceeds(acceptInvite3(me));
+});
+test('O145: reject with a backdated or missing respondedAt is denied; server time goes', async () => {
+  await seedR4();
+  const ref = doc(as('employee3', phone3), 'connections/invite3');
+  await assertFails(updateDoc(ref, { status: 'rejected', employeeUid: 'employee3', respondedAt: Timestamp.fromMillis(1) }));
+  await assertFails(updateDoc(ref, { status: 'rejected', employeeUid: 'employee3' }));
+  await assertSucceeds(updateDoc(ref, { status: 'rejected', employeeUid: 'employee3', respondedAt: serverTimestamp() }));
+});
+
+// ── Task 9.5: legacy paths without a rule are denied by the catch-all ──
+test('Task 9.5: legacy payments/{id} and pin_attempts/{uid} are denied to everyone', async () => {
+  const payment = { cashierId: 'employee', cashierName: 'E', ownerId: 'owner', amount: 10, status: 'pending',
+    createdAt: serverTimestamp(), queueNumber: 1 };
+  await admin(async db => {
+    await setDoc(doc(db, 'users/employee'), { role: 'employee', phoneNumber: phone, fullName: 'Abebe', createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(db, 'payments/old'), { ...payment, createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(db, 'pin_attempts/employee'), { count: 1 });
+  });
+  await assertFails(setDoc(doc(as(), 'payments/new'), payment));
+  await assertFails(getDoc(doc(as(), 'payments/old')));
+  await assertFails(getDoc(doc(as('owner', null), 'payments/old')));
+  await assertFails(getDoc(doc(as(), 'pin_attempts/employee')));
+  await assertFails(setDoc(doc(as(), 'pin_attempts/employee'), { count: 0 }));
 });
 
 // ── O106: shop pointers follow a live accepted invitation only ──

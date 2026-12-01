@@ -199,7 +199,7 @@ appVersions/{doc} · appContent/{doc}                     ← read-only
 | `businesses/{id}/payment_events/` | snake_case — የተሳሳተ። `paymentEvents` ነው ትክክለኛው |
 | `users/{uid}/payments/` | **ሶስተኛ** የክፍያ path። rules ይከለክሉታል |
 | `payments/` (top-level) | legacy። ኮድ አይጠቀመውም |
-| `owners/{uid}` | D6 "ይወገድ" ☑ — አዲስ ኮድ አይጽፈው |
+| `owners/{uid}` | D6 "ይወገድ" ☑ — አዲስ ኮድ አይጽፈው · **2026-12-01 ባለቤቱ፦ ይቆይ** (የሱቅ ምዝገባ pointer፣ rules ይጠይቁታል — [STEP4-TASK9.5](work/STEP4-TASK9.5.md))። የክፍያ መንገድ አይደለም |
 
 | # | 📜 POLICY |
 |---|---|
