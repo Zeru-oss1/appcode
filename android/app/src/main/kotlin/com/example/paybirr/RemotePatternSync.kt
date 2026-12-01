@@ -2,6 +2,11 @@ package com.example.paybirr
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
@@ -32,6 +37,14 @@ import java.util.concurrent.Executors
  *   screens' "Try again" button so unlocked apps recover immediately without waiting for cache expiry.
  * - O97: also the only owner of the Force/Soft app-update keys (one Remote Config instance, one
  *   settings object, one listener).
+ * - After a Real-time Listener stream error (`CONFIG_UPDATE_STREAM_ERROR` only), re-attaches ONLY
+ *   the listener with exponential backoff (5 s, 10 s, ... in-process only, at most 6 consecutive
+ *   attempts; after that the throttled resume check re-attaches). No extra fetch: on reconnect the
+ *   listener sends the cached template version and Firebase delivers any newer one, so updates
+ *   published while it was down still arrive while the app stays open.
+ * - Once those retries are exhausted, ONE default-network callback (registered once) recovers when
+ *   a network becomes available: resets the retry budget, re-attaches the listener and runs the
+ *   normal 30-minute-throttled `fetchAndActivate` (at most once per 60 s; no polling/timers).
  * - Disables/re-enables Firestore network access during Maintenance so neither native matching
  *   nor Dart listeners generate cloud traffic while Maintenance is active, while keeping local
  *   SQLite SMS capture intact on the owner's phone (Rule 6).
@@ -59,10 +72,25 @@ object RemotePatternSync {
     private const val RETRY_COOLDOWN_MS = 15_000L
     // Background self-heal fetch interval while Maintenance is active on a headless listener phone.
     private const val MAINTENANCE_BG_CHECK_MS = 15L * 60L * 1000L
+    // Real-time listener re-attach after onError: 5 s, 10 s, 20 s, ... capped at 5 minutes.
+    private const val REATTACH_BASE_DELAY_MS = 5_000L
+    private const val REATTACH_MAX_DELAY_MS = 5L * 60L * 1000L
+    // 5 s shl 6 = 320 s > cap, so the backoff shift never needs to grow beyond this.
+    private const val REATTACH_MAX_SHIFT = 6
+    // Finite retries: after this many consecutive automatic re-attaches without a successful
+    // onUpdate (5+10+20+40+80+160 s), stop and rely on the throttled checkBackupOnResume path
+    // or the network-available recovery below.
+    private const val REATTACH_MAX_ATTEMPTS = 6
+    // Network-available recovery after the retry cap: at most one recovery per 60 s.
+    private const val NETWORK_RECOVERY_DEBOUNCE_MS = 60_000L
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "paybirr-remote-config").apply { isDaemon = true }
     }
+
+    // Only used to delay a re-attach; the runnable immediately hops back onto [executor].
+    // Handler messages die with the process, so re-attach never outlives the app process.
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private val initLock = Any()
     @Volatile private var appContext: Context? = null
@@ -79,6 +107,19 @@ object RemotePatternSync {
     @Volatile private var lastMaintBgCheckElapsedMs: Long = -MAINTENANCE_BG_CHECK_MS
     @Volatile private var appVersionCode: Long = 0L
     @Volatile private var firestoreNetworkPausedByMaintenance: Boolean = false
+    // Real-time listener re-attach state (written on [executor]; onUpdate only resets the attempt
+    // and the exhausted flag).
+    @Volatile private var listenerGeneration: Int = 0
+    @Volatile private var reattachAttempt: Int = 0
+    // Each scheduled re-attach carries this token; cancel/replace/any attach bumps it so an
+    // already-queued old retry is skipped on [executor] instead of bypassing the next backoff.
+    @Volatile private var reattachToken: Int = 0
+    @Volatile private var pendingReattachRunnable: Runnable? = null
+    // True once [REATTACH_MAX_ATTEMPTS] is reached; only then may a network-available event recover.
+    @Volatile private var reattachExhausted: Boolean = false
+    private val networkRecoveryLock = Any()
+    @Volatile private var networkRecoveryCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastNetworkRecoveryElapsedMs: Long = -NETWORK_RECOVERY_DEBOUNCE_MS
 
     /** Idempotent startup entry point; safe from MainActivity and NotificationListenerService. */
     fun start(context: Context) {
@@ -98,6 +139,8 @@ object RemotePatternSync {
                 if (maintenanceState.enabled) {
                     setFirestoreNetworkPaused(app, paused = true)
                 }
+                // ONE network callback; it acts only after the re-attach retry cap is reached.
+                registerNetworkRecoveryCallback(app)
                 val rc = FirebaseRemoteConfig.getInstance()
                 val settings = FirebaseRemoteConfigSettings.Builder()
                     .setMinimumFetchIntervalInSeconds(BACKUP_FETCH_INTERVAL_SECONDS)
@@ -132,7 +175,7 @@ object RemotePatternSync {
                             // Attach ONE real-time listener for instant push updates.
                             attachRealtimeListener(app, rc)
 
-                            // Non-blocking backup fetch (honors 12h interval via Firebase SDK).
+                            // Non-blocking backup fetch (honors 30 minutes interval via Firebase SDK).
                             rc.fetchAndActivate()
                                 .addOnCompleteListener(executor) { task ->
                                     if (task.isSuccessful) {
@@ -178,6 +221,11 @@ object RemotePatternSync {
                 val rc = FirebaseRemoteConfig.getInstance()
                 if (listenerRegistration == null) {
                     attachRealtimeListener(app, rc)
+                    if (listenerRegistration != null) {
+                        // Resume re-attached: a later stream error gets a fresh retry budget.
+                        reattachAttempt = 0
+                        reattachExhausted = false
+                    }
                 }
                 rc.fetchAndActivate()
                     .addOnCompleteListener(executor) { task ->
@@ -428,9 +476,14 @@ object RemotePatternSync {
 
     private fun attachRealtimeListener(app: Context, rc: FirebaseRemoteConfig) {
         if (listenerRegistration != null) return
+        // Always called on [executor]; lets onError ignore callbacks from a replaced listener.
+        val generation = ++listenerGeneration
         try {
             listenerRegistration = rc.addOnConfigUpdateListener(object : ConfigUpdateListener {
                 override fun onUpdate(configUpdate: ConfigUpdate) {
+                    // Stream delivered an update, so it is healthy: next error backs off from 5 s again.
+                    reattachAttempt = 0
+                    reattachExhausted = false
                     Log.i(TAG, "REMOTE_CONFIG_REALTIME_UPDATE keys=${configUpdate.updatedKeys.size}")
                     rc.activate().addOnCompleteListener(executor) { task ->
                         if (task.isSuccessful) {
@@ -443,20 +496,225 @@ object RemotePatternSync {
 
                 override fun onError(error: FirebaseRemoteConfigException) {
                     Log.w(TAG, "REMOTE_CONFIG_LISTENER_ERROR code=${error.code.name}")
-                    // Clear dead registration off-callback so resume/network/SMS checks re-attach cleanly.
+                    // Only a stream (connection) error needs a tear-down and re-attach; other codes
+                    // keep the current registration and schedule nothing.
+                    if (error.code != FirebaseRemoteConfigException.Code.CONFIG_UPDATE_STREAM_ERROR) {
+                        return
+                    }
+                    // Clear dead registration off-callback, then schedule a backoff re-attach so the
+                    // listener comes back while the app stays open (resume/network/SMS checks still
+                    // re-attach too; whichever runs first wins, the other early-returns).
                     executor.execute {
                         try {
-                            listenerRegistration?.remove()
+                            // Ignore errors from a listener that was already replaced or cleared.
+                            if (generation != listenerGeneration || listenerRegistration == null) {
+                                return@execute
+                            }
+                            try {
+                                listenerRegistration?.remove()
+                            } catch (e: Exception) {
+                                Log.w(TAG, "REMOTE_CONFIG_LISTENER_REMOVE_FAILED error=${e.javaClass.simpleName}")
+                            }
+                            listenerRegistration = null
+                            // Counter resets only on onUpdate or a resume re-attach, so retries stay finite.
+                            scheduleRealtimeReattach()
                         } catch (e: Exception) {
-                            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REMOVE_FAILED error=${e.javaClass.simpleName}")
+                            Log.w(TAG, "REMOTE_CONFIG_LISTENER_ERROR_HANDLING_FAILED error=${e.javaClass.simpleName}")
                         }
-                        listenerRegistration = null
                     }
                 }
             })
+            cancelPendingReattach()
             Log.i(TAG, "REMOTE_CONFIG_REALTIME_LISTENER_ATTACHED")
         } catch (e: Exception) {
             Log.w(TAG, "REMOTE_CONFIG_LISTENER_ATTACH_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Runs on [executor]. Posts ONE delayed re-attach (replacing and invalidating any pending one),
+     * or stops after [REATTACH_MAX_ATTEMPTS] consecutive attempts without a successful update.
+     */
+    private fun scheduleRealtimeReattach() {
+        if (reattachAttempt >= REATTACH_MAX_ATTEMPTS) {
+            // Leave no retry queued; checkBackupOnResume re-attaches (throttled) on the next resume,
+            // or the network callback recovers when a network becomes available.
+            cancelPendingReattach()
+            reattachExhausted = true
+            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_GAVE_UP attempts=$reattachAttempt")
+            return
+        }
+        val shift = reattachAttempt.coerceIn(0, REATTACH_MAX_SHIFT)
+        val delayMs = (REATTACH_BASE_DELAY_MS shl shift).coerceAtMost(REATTACH_MAX_DELAY_MS)
+        reattachAttempt += 1
+        // Replace any pending retry and invalidate its token before posting the new one.
+        cancelPendingReattach()
+        val token = reattachToken
+        val runnable = Runnable {
+            try {
+                executor.execute { reattachRealtimeListener(token) }
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_REATTACH_DISPATCH_FAILED error=${e.javaClass.simpleName}")
+            }
+        }
+        try {
+            pendingReattachRunnable = runnable
+            val posted = mainHandler.postDelayed(runnable, delayMs)
+            Log.i(
+                TAG,
+                "REMOTE_CONFIG_LISTENER_REATTACH_SCHEDULED delayMs=$delayMs " +
+                    "attempt=$reattachAttempt posted=$posted",
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_SCHEDULE_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Runs on [executor]. Invalidates the current retry token and removes any pending retry. */
+    private fun cancelPendingReattach() {
+        reattachToken += 1
+        val pending = pendingReattachRunnable ?: return
+        pendingReattachRunnable = null
+        try {
+            mainHandler.removeCallbacks(pending)
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_CANCEL_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /** Runs on [executor] when a scheduled backoff re-attach fires. */
+    private fun reattachRealtimeListener(token: Int) {
+        try {
+            // A retry that was cancelled/replaced (or an attach happened) after it was queued must
+            // not run, otherwise it would bypass the next backoff step.
+            if (token != reattachToken) {
+                Log.d(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_SKIPPED reason=stale_token")
+                return
+            }
+            pendingReattachRunnable = null
+            val app = appContext
+            if (app == null) {
+                Log.w(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_SKIPPED reason=no_context")
+                return
+            }
+            // Keep the existing guard: another path (resume/network/SMS) may have re-attached already.
+            if (listenerRegistration != null) {
+                Log.d(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_SKIPPED reason=already_attached")
+                return
+            }
+            ensureLoadedSync(app)
+            if (FirebaseApp.getApps(app).isEmpty()) {
+                FirebaseApp.initializeApp(app)
+            }
+            val rc = FirebaseRemoteConfig.getInstance()
+            attachRealtimeListener(app, rc)
+            if (listenerRegistration == null) {
+                // Attach threw (already logged): try again at the next backoff step.
+                scheduleRealtimeReattach()
+                return
+            }
+            // No extra fetch here: the reconnected listener reports the cached template version and
+            // Firebase pushes any newer one through onUpdate (30-minute fetch interval unchanged).
+            Log.i(TAG, "REMOTE_CONFIG_LISTENER_REATTACHED")
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_LISTENER_REATTACH_FAILED error=${e.javaClass.simpleName}")
+            if (listenerRegistration == null) {
+                scheduleRealtimeReattach()
+            }
+        }
+    }
+
+    /**
+     * Registers ONE default-network callback for the process (guarded, API 24+ only). Its
+     * onAvailable does nothing unless the re-attach retry cap was reached, and then triggers at
+     * most one recovery per [NETWORK_RECOVERY_DEBOUNCE_MS]. No polling, no timers.
+     */
+    private fun registerNetworkRecoveryCallback(app: Context) {
+        if (networkRecoveryCallback != null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            // registerDefaultNetworkCallback needs API 24; the resume check still recovers.
+            Log.i(TAG, "REMOTE_CONFIG_NETWORK_CALLBACK_SKIPPED reason=api_level")
+            return
+        }
+        synchronized(networkRecoveryLock) {
+            if (networkRecoveryCallback != null) return
+            try {
+                val appCtx = app.applicationContext
+                val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                if (cm == null) {
+                    Log.w(TAG, "REMOTE_CONFIG_NETWORK_CALLBACK_SKIPPED reason=no_connectivity_service")
+                    return
+                }
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        onNetworkAvailableForRecovery()
+                    }
+                }
+                cm.registerDefaultNetworkCallback(cb)
+                networkRecoveryCallback = cb
+                Log.i(TAG, "REMOTE_CONFIG_NETWORK_CALLBACK_REGISTERED")
+            } catch (e: Exception) {
+                Log.w(TAG, "REMOTE_CONFIG_NETWORK_CALLBACK_REGISTER_FAILED error=${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** ConnectivityManager thread: gate on the exhausted flag + 60 s debounce, then hop to [executor]. */
+    private fun onNetworkAvailableForRecovery() {
+        try {
+            if (!reattachExhausted) return
+            synchronized(networkRecoveryLock) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastNetworkRecoveryElapsedMs < NETWORK_RECOVERY_DEBOUNCE_MS) {
+                    Log.d(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY_SKIPPED reason=debounce")
+                    return
+                }
+                lastNetworkRecoveryElapsedMs = now
+            }
+            executor.execute { recoverAfterNetworkAvailable() }
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY_DISPATCH_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Runs on [executor]. Resets the retry budget, re-attaches the listener if it is missing and
+     * runs the normal throttled `fetchAndActivate` (30-minute minimum interval; never fetch(0)).
+     */
+    private fun recoverAfterNetworkAvailable() {
+        try {
+            // Resume/onUpdate may have recovered while this was queued.
+            if (!reattachExhausted) return
+            val app = appContext
+            if (app == null) {
+                Log.w(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY_SKIPPED reason=no_context")
+                return
+            }
+            reattachAttempt = 0
+            reattachExhausted = false
+            ensureLoadedSync(app)
+            if (FirebaseApp.getApps(app).isEmpty()) {
+                FirebaseApp.initializeApp(app)
+            }
+            val rc = FirebaseRemoteConfig.getInstance()
+            if (listenerRegistration == null) {
+                attachRealtimeListener(app, rc)
+                if (listenerRegistration == null) {
+                    // Attach threw (already logged): use the normal finite backoff from 5 s.
+                    scheduleRealtimeReattach()
+                }
+            }
+            Log.i(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY attached=${listenerRegistration != null}")
+            rc.fetchAndActivate()
+                .addOnCompleteListener(executor) { task ->
+                    if (task.isSuccessful) {
+                        applyActivatedConfig(app, rc)
+                    } else {
+                        Log.w(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY_FETCH_FAILED")
+                    }
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "REMOTE_CONFIG_NETWORK_RECOVERY_FAILED error=${e.javaClass.simpleName}")
         }
     }
 

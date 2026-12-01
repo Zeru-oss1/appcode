@@ -4,6 +4,9 @@
     <!-- INTERNET: Required for Firestore sync via WorkManager -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- ACCESS_NETWORK_STATE: ConnectivityManager network callbacks (network-back recovery) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- RECEIVE_BOOT_COMPLETED: WorkManager reschedules pending tasks after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 

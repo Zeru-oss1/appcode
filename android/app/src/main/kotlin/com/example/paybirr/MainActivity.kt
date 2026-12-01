@@ -637,7 +637,7 @@ class MainActivity : FlutterActivity() {
         activityResumed = true
         // Activity resume is not proof of a screen reload; correlate with query markers.
         Log.i("PaybirrCaptureDiag", "UI_ACTIVITY_RESUMED")
-        // Task 9: backup check (12h SDK-throttled) + ensure real-time listener is attached.
+        // Task 9: backup check (30 minutes SDK-throttled) + ensure real-time listener is attached.
         try {
             RemotePatternSync.checkBackupOnResume(applicationContext)
         } catch (e: Exception) {
