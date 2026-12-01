@@ -49,6 +49,8 @@ class AppSession {
   static const keyBusinessName = 'business_name';
   static const keyBusinessId =
       'business_id'; // NEW: For Firebase tenant isolation
+  static const keyUserPaybirrId = 'user_paybirr_id';
+  static const keyShopPaybirrId = 'shop_paybirr_id';
   static const keyEmployeeName = 'employee_name';
   static const keyIsPremium = 'is_premium';
   static const keyShopSetupOpen = 'shop_setup_open';
@@ -72,6 +74,8 @@ class AppSession {
   static String role = '';
   static String businessName = '';
   static String businessId = ''; // NEW: Cached business_id from Firestore
+  static String userPaybirrId = '';
+  static String shopPaybirrId = '';
   /// §19: [businessId] names a shop still in setup (invitations only, no
   /// payment work). Cleared when the shop becomes active or is left.
   static bool shopSetupOpen = false;
@@ -568,6 +572,8 @@ class AppSession {
     role = prefs.getString(keyRole) ?? '';
     businessName = prefs.getString(keyBusinessName) ?? '';
     businessId = prefs.getString(keyBusinessId) ?? '';
+    userPaybirrId = prefs.getString(keyUserPaybirrId) ?? '';
+    shopPaybirrId = prefs.getString(keyShopPaybirrId) ?? '';
     shopSetupOpen = prefs.getBool(keyShopSetupOpen) ?? false;
     signedOutOnDevice = prefs.getBool(keySignedOutOnDevice) ?? false;
     _employeeConfirmedUid = prefs.getString(keyEmployeeConfirmedUid) ?? '';
@@ -615,6 +621,8 @@ class AppSession {
     await prefs.setString(keyRole, role);
     await prefs.setString(keyBusinessName, businessName);
     await prefs.setString(keyBusinessId, businessId);
+    await prefs.setString(keyUserPaybirrId, userPaybirrId);
+    await prefs.setString(keyShopPaybirrId, shopPaybirrId);
     await prefs.setBool(keyShopSetupOpen, shopSetupOpen);
     await prefs.setBool(keySignedOutOnDevice, signedOutOnDevice);
     await prefs.setString(keyEmployeeName, employeeName);
@@ -1026,6 +1034,7 @@ class AppSession {
     role = 'pending';
     businessId = '';
     businessName = '';
+    shopPaybirrId = '';
     await eraseHistory;
     try {
       await save();
@@ -1146,6 +1155,8 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
+    userPaybirrId = '';
+    shopPaybirrId = '';
     shopSetupOpen = false;
     signedOutOnDevice = false;
     employeeName = '';
@@ -1209,6 +1220,8 @@ class AppSession {
     await prefs.remove(keyRole);
     await prefs.remove(keyBusinessName);
     await prefs.remove(keyBusinessId);
+    await prefs.remove(keyUserPaybirrId);
+    await prefs.remove(keyShopPaybirrId);
     await prefs.remove(keyShopSetupOpen);
     await prefs.remove(keySignedOutOnDevice);
     await prefs.remove(keyEmployeeName);
@@ -1223,6 +1236,8 @@ class AppSession {
     role = '';
     businessName = '';
     businessId = '';
+    userPaybirrId = '';
+    shopPaybirrId = '';
     shopSetupOpen = false;
     signedOutOnDevice = false;
     employeeName = '';

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/core/app_colors.dart';
+import '../../../shared_widgets/paybirr_id_chip.dart';
 
 class ProfileSection extends StatelessWidget {
   final String ownerName;
@@ -7,6 +8,8 @@ class ProfileSection extends StatelessWidget {
   final String phoneNumber;
   final bool isAmharic;
   final ValueChanged<Map<String, String>> onProfileUpdated;
+  final String userPaybirrId;
+  final String shopPaybirrId;
 
   const ProfileSection({
     super.key,
@@ -15,6 +18,8 @@ class ProfileSection extends StatelessWidget {
     required this.phoneNumber,
     required this.isAmharic,
     required this.onProfileUpdated,
+    this.userPaybirrId = '',
+    this.shopPaybirrId = '',
   });
 
   void _openEditSheet(BuildContext context) {
@@ -223,6 +228,31 @@ class ProfileSection extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (userPaybirrId.isNotEmpty || shopPaybirrId.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (userPaybirrId.isNotEmpty)
+                        PaybirrIdChip(
+                          label: isAmharic ? 'መለያ' : 'ID',
+                          id: userPaybirrId,
+                          copiedMessage: isAmharic
+                              ? 'የተጠቃሚ ID ተቀድቷል'
+                              : 'User ID copied',
+                        ),
+                      if (shopPaybirrId.isNotEmpty)
+                        PaybirrIdChip(
+                          label: isAmharic ? 'ሱቅ' : 'Shop',
+                          id: shopPaybirrId,
+                          copiedMessage: isAmharic
+                              ? 'የሱቅ ID ተቀድቷል'
+                              : 'Shop ID copied',
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),

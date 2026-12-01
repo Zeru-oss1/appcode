@@ -146,7 +146,7 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 - **ክፍል 2 — ✅ ተፈትሿል (§7b)፦** ምንም የሚሮጥ ያረጀ መጻፊያ አልተገኘም፤ D6 ተወስኗል (ይቆይ)። የቀረው፦ ባለቤቱ `O37`ን መዝጋት።
 - **ክፍል 3 — ✅ ተጽፎ ተፈትኗል (§7c)፤** deploy እና የስልክ ፈተና ይቀራሉ።
 - **የ Console ዲዛይን — ደረጃ 1 — ✅ ተጽፎ ተፈትኗል (§7d)፤** PR review + deploy + የስልክ ፈተና ይቀራሉ።
-- **የ Console ዲዛይን — ደረጃ 2፦** `PB-XXXX-XXX` (ተጠቃሚ) እና `PBS-XXXX-XXX` (ሱቅ) አጭር IDs + በ `users/{uid}` ላይ የሱቅ ግንኙነት ዝርዝር።
+- **የ Console ዲዛይን — ደረጃ 2 — ✅ ተጽፎ ተፈትኗል (§7e)፤** PR review + rules deploy + `flutter test` / ስልክ ፈተና ይቀራሉ።
 - **ክፍል 4 — ዳታ ጽዳት (`O86`)፦** መጀመሪያ export (backup)፣ ከዚያ በዝርዝር የባለቤት ፈቃድ ብቻ።
 
 ## 7d. የ Console ዲዛይን — ደረጃ 1 (`_system/internal` መሰብሰብ · 2026-12-01)
@@ -172,9 +172,31 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 **🧪 ባለቤቱ የሚሞክረው (ከ merge + rules deploy + APK build በኋላ)፦** 1) አዲስ ባለቤት መመዝገብ + PIN ማስቀመጥ + ሱቅ መፍጠር። 2) ሰራተኛ መጋበዝ እና ሰራተኛው መቀበል። 3) Firebase Console ላይ `_system` ውስጥ 5ቱ መሳቢያዎች መግባታቸውን ማየት።
 
+## 7e. የ Console ዲዛይን — ደረጃ 2 (`PB-XXXX-XXXX` / `PBS-XXXX-XXXX` አጭር IDs + UI · 2026-12-01)
+
+ባለቤቱ 2026-12-01 ባጸደቀው ዕቅድ መሰረት ቋሚ አጭር የድጋፍ/ፍለጋ IDs ተጨምረዋል (ለማንነት ማረጋገጫ አይውሉም — Firestore rules አሁንም Firebase Auth UID እና doc ID ይጠቀማሉ)።
+
+| ቦታ | በፊት | አሁን |
+|---|---|---|
+| `users/{uid}` | ረጅም Firebase UID ብቻ | ቋሚ `paybirrId` (`PB-XXXX-XXXX`) + ከሱቅ ጋር ከተገናኘ `connectedBusinessId` / `primaryBusinessId` / `shopPaybirrId` / `businessName`። ሰራተኛ ሲወገድ (ወይም ባለቤት setup ሲተው) የሱቁ ፊልዶችና ሚና (`pending`) ይጸዳሉ፤ `PB-XXXX-XXXX` ግን ፈጽሞ አይቀየርም |
+| `businesses/{id}` | ረጅም doc ID ብቻ | ቋሚ `paybirrId` (`PBS-XXXX-XXXX`)፤ ለሰራተኛ GET allowlist ውስጥ ተጨምሯል፤ አንዴ ከተሰጠ ባለቤቱም መቀየር/መሰረዝ አይችልም |
+| `connections/{id}` | ስምና ስልክ ብቻ | `ownerPaybirrId` + `shopPaybirrId` (በግብዣ) እና `employeePaybirrId` (በመቀበል) |
+| More ገጽ (Owner & Employee UI) | ID አይታይም | በፕሮፋይል ካርዱ ውስጥ በ 1 ንካ **Copy** የሚደረጉ `PB-...` እና `PBS-...` ቺፖች |
+
+**የተነኩ ፋይሎች፦**
+- 🆕 `lib/services/paybirr_id.dart` · `lib/shared_widgets/paybirr_id_chip.dart` · `test/paybirr_id_test.dart`
+- ✏️ `firestore.rules` · `lib/services/app_session.dart` · `lib/services/firebase_service.dart` · `lib/owner_screens/more/widgets/profile_section.dart` · `lib/owner_screens/owner_more_page.dart` · `lib/employee_screens/more/employee_more_profile_card.dart` · `lib/employee_screens/more/employee_more_page.dart` · `test/firestore_payment_requests/payment-requests-rules.test.cjs` · `test/firestore_entitlements/entitlements-rules.test.cjs`
+- Kotlin / SMS / matching / offers / `ownerPhones` / `employeePhones` / `.macroscope/` አልተነኩም።
+
+**ፈተና (✅ በእውነት ተሄደ — Firestore emulator)፦**
+- `test/firestore_payment_requests`፦ **174 / 174** (2 አዲስ ፈተናዎች፦ `users.paybirrId`፣ `businesses.paybirrId`፣ `connections` IDs እና የሰራተኛ መወገድ)።
+- `test/firestore_entitlements`፦ **26 / 26** (1 አዲስ ፈተና፦ የተገናኘ ሰራተኛ `paybirrId` ያለውን ሱቅ ማንበብ + ቋሚነት)።
+- `node --check` እና `git diff --check` ✅።
+- 📋 `flutter test test/paybirr_id_test.dart` / `flutter analyze` / build / deploy / ስልክ ፈተና አልተሄዱም (ህግ 14)።
+
 ## 9. ➡️ ቀጣይ
 
-PR review + merge + rules deploy → ደረጃ 2 (`PB-` / `PBS-` አጭር IDs + `users/{uid}` የሱቅ መረጃ) → ደረጃ 3 (የቆዩ የሙከራ መሳቢያዎች ጽዳት)።
+PR review + merge + `firebase deploy --only firestore:rules` + `flutter test test/paybirr_id_test.dart` → ደረጃ 3 (የቆዩ የሙከራ መሳቢያዎች ጽዳት — ክፍል 4)።
 
 ## 10. 📚 ትምህርት
 

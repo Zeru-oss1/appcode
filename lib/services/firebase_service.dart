@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/entitlements.dart';
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
+import 'paybirr_id.dart';
 import 'shop_setup_state.dart';
 
 export 'shop_setup_state.dart';
@@ -289,6 +290,7 @@ class FirebaseService {
       if (existing.exists) {
         final data = existing.data() ?? const <String, dynamic>{};
         final existingRole = (data['role'] as String?) ?? '';
+        final existingPaybirrId = (data['paybirrId'] as String?)?.trim() ?? '';
 
         final updates = <String, dynamic>{
           'fullName': fullName,
@@ -296,6 +298,12 @@ class FirebaseService {
           'updatedAt': FieldValue.serverTimestamp(),
         };
 
+        final userPaybirrId = PaybirrId.isValidUserId(existingPaybirrId)
+            ? existingPaybirrId
+            : PaybirrId.generateUserId();
+        if (!PaybirrId.isValidUserId(existingPaybirrId)) {
+          updates['paybirrId'] = userPaybirrId;
+        }
         if (existingRole.isEmpty || existingRole == 'pending') {
           updates['role'] = role;
         }
@@ -304,19 +312,23 @@ class FirebaseService {
         }
 
         await docRef.update(updates);
+        AppSession.userPaybirrId = userPaybirrId;
         print('✅ Existing user profile updated (resumed onboarding)');
         return true;
       }
 
+      final userPaybirrId = PaybirrId.generateUserId();
       await docRef.set({
         'fullName': fullName,
         'phoneNumber': phoneNumber,
         'role': role,
         'businessName': businessName,
+        'paybirrId': userPaybirrId,
         'isActive': true,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      AppSession.userPaybirrId = userPaybirrId;
       return true;
     } catch (e) {
       print('Error creating user profile: $e');
@@ -555,7 +567,27 @@ class FirebaseService {
         }
 
         final shopRef = existing.reference;
-        var state = shopSetupStateOf(existing.data());
+        final existingData = existing.data();
+        var shopPaybirrId =
+            (existingData['paybirrId'] as String?)?.trim() ?? '';
+        if (!PaybirrId.isValidShopId(shopPaybirrId)) {
+          shopPaybirrId = PaybirrId.generateShopId();
+          try {
+            await shopRef
+                .update({
+                  'paybirrId': shopPaybirrId,
+                  'updatedAt': FieldValue.serverTimestamp(),
+                })
+                .timeout(_connectionTimeout);
+          } catch (e) {
+            print('   ⚠️ Shop paybirrId backfill failed: ${e.runtimeType}');
+            shopPaybirrId = '';
+          }
+        }
+        if (shopPaybirrId.isNotEmpty) {
+          AppSession.shopPaybirrId = shopPaybirrId;
+        }
+        var state = shopSetupStateOf(existingData);
         if (state == ShopSetupState.abandoned) {
           // The owner chose owner again after leaving the setup.
           await shopRef
@@ -572,7 +604,12 @@ class FirebaseService {
         }
         if (state == ShopSetupState.active) {
           if (activate) {
-            await _savePrimaryBusiness(ownerUid, existingBusinessId, businessName);
+            await _savePrimaryBusiness(
+              ownerUid,
+              existingBusinessId,
+              businessName,
+              shopPaybirrId: shopPaybirrId,
+            );
           }
           // Keep native payment processing in sync when the app recovers an
           // existing business instead of creating a new one.
@@ -596,10 +633,12 @@ class FirebaseService {
       // Step 1: Generate client-side businessId (standard Firestore 20-char ID)
       final businessRef = _firestore.collection('businesses').doc();
       final businessId = businessRef.id; // 20 alphanumeric characters
+      final shopPaybirrId = PaybirrId.generateShopId();
 
       // Step 2: V1 FLAT SCHEMA - no ownerUidHistory, no branchCount
       final businessData = {
         'businessId': businessId,
+        'paybirrId': shopPaybirrId,
         'ownerId': ownerUid,
         'ownerPhoneNumber': ownerPhoneNumber,
         'businessName': businessName,
@@ -635,12 +674,19 @@ class FirebaseService {
       print('   ✅ Server confirmed business document created');
 
       if (!activate) {
+        AppSession.shopPaybirrId = shopPaybirrId;
         // §19: setup only — no payment scope until the shop is active.
         print('   🧩 Shop created in setup');
         return OwnerShopResult(businessId, active: false);
       }
 
-      await _savePrimaryBusiness(ownerUid, businessId, businessName);
+      AppSession.shopPaybirrId = shopPaybirrId;
+      await _savePrimaryBusiness(
+        ownerUid,
+        businessId,
+        businessName,
+        shopPaybirrId: shopPaybirrId,
+      );
 
       // Step 7: ONLY NOW save to EncryptedSharedPreferences + arm SyncQueue
       print('   💾 Saving to local storage + arming SyncQueue...');
@@ -687,13 +733,18 @@ class FirebaseService {
     String ownerUid,
     String businessId,
     String businessName,
+    {String shopPaybirrId = ''}
   ) async {
     try {
-      await _firestore.collection('users').doc(ownerUid).update({
+      final updates = <String, dynamic>{
         'primaryBusinessId': businessId,
         'businessName': businessName,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (PaybirrId.isValidShopId(shopPaybirrId)) {
+        updates['shopPaybirrId'] = shopPaybirrId;
+      }
+      await _firestore.collection('users').doc(ownerUid).update(updates);
     } catch (e) {
       print('   ⚠️ User profile update failed (non-critical): ${e.runtimeType}');
     }
@@ -785,6 +836,10 @@ class FirebaseService {
         'role': 'pending',
         'connectedOwnerUid': FieldValue.delete(),
         'entitlementConnectionId': FieldValue.delete(),
+        'connectedBusinessId': FieldValue.delete(),
+        'primaryBusinessId': FieldValue.delete(),
+        'shopPaybirrId': FieldValue.delete(),
+        'businessName': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
       final phone = currentUser?.phoneNumber ?? '';
@@ -1091,6 +1146,11 @@ class FirebaseService {
       // Owner 2026-11-06: the invitation claims one of the phone's 3 open-
       // invitation slots in the same batch; rules refuse a slot that is in use.
       final newRef = _firestore.collection('connections').doc();
+      final ownerPaybirrId = await ensureUserPaybirrId(ownerUid);
+      final shopPaybirrId = await ensureShopPaybirrId(
+        ownerBusinessId,
+        canBackfill: true,
+      );
       var created = false;
       for (var slot = 1; slot <= maxOpenInvitations && !created; slot++) {
         final batch = _firestore.batch();
@@ -1104,6 +1164,10 @@ class FirebaseService {
           // O52: lets the employee address this shop's paymentRequests;
           // firestore.rules requires it and verifies the caller owns it.
           'ownerBusinessId': ownerBusinessId,
+          if (PaybirrId.isValidUserId(ownerPaybirrId))
+            'ownerPaybirrId': ownerPaybirrId,
+          if (PaybirrId.isValidShopId(shopPaybirrId))
+            'shopPaybirrId': shopPaybirrId,
           'inviteSlot': slot,
           'employeeUid': null,
           'employeeName': null,
@@ -1825,6 +1889,9 @@ class FirebaseService {
             'role': 'pending',
             'connectedOwnerUid': FieldValue.delete(),
             'entitlementConnectionId': FieldValue.delete(),
+            'connectedBusinessId': FieldValue.delete(),
+            'shopPaybirrId': FieldValue.delete(),
+            'businessName': FieldValue.delete(),
             'updatedAt': FieldValue.serverTimestamp(),
           })
           .timeout(const Duration(seconds: 8));
@@ -1908,15 +1975,18 @@ class FirebaseService {
         // Should exist from profile setup; firestore.rules need it before
         // the accept batch (one-shop check reads it).
         print('⚠️ Employee document does not exist, creating it...');
+        final generatedId = PaybirrId.generateUserId();
         await employeeRef
             .set({
               'fullName': employeeName,
               'phoneNumber': currentUserPhoneNumber ?? '',
               'role': 'employee',
+              'paybirrId': generatedId,
               'createdAt': FieldValue.serverTimestamp(),
               'updatedAt': FieldValue.serverTimestamp(),
             })
             .timeout(_connectionTimeout);
+        AppSession.userPaybirrId = generatedId;
       } else {
         // One number = one role: an owner account can never accept.
         if (employeeDoc.data()?['role'] == 'owner') {
@@ -1954,6 +2024,18 @@ class FirebaseService {
       final businessId = (requestData['ownerBusinessId'] as String? ?? '')
           .trim();
       if (businessId.isEmpty) return InviteAnswer.refused;
+      final existingEmpPaybirrId = employeeDoc.exists
+          ? (employeeDoc.data()?['paybirrId'] as String? ?? '').trim()
+          : AppSession.userPaybirrId;
+      final needsEmpPaybirrBackfill =
+          employeeDoc.exists && !PaybirrId.isValidUserId(existingEmpPaybirrId);
+      final employeePaybirrId = PaybirrId.isValidUserId(existingEmpPaybirrId)
+          ? existingEmpPaybirrId
+          : PaybirrId.generateUserId();
+      final inviteShopPaybirrId =
+          (requestData['shopPaybirrId'] as String? ?? '').trim();
+      final inviteShopName =
+          (requestData['ownerBusinessName'] as String? ?? '').trim();
       final maxSlots = Entitlements.premium().maxEmployees;
       for (var slot = 1; slot <= maxSlots; slot++) {
         // Invitation + own profile in one atomic batch. firestore.rules
@@ -1962,6 +2044,8 @@ class FirebaseService {
         batch.update(requestRef, {
           'employeeUid': employeeUid,
           'employeeName': employeeName,
+          if (PaybirrId.isValidUserId(employeePaybirrId))
+            'employeePaybirrId': employeePaybirrId,
           'status': 'accepted',
           'employeeSlot': slot,
           'respondedAt': FieldValue.serverTimestamp(),
@@ -1971,6 +2055,12 @@ class FirebaseService {
         batch.update(employeeRef, {
           'connectedOwnerUid': ownerUid,
           'entitlementConnectionId': requestId,
+          'connectedBusinessId': businessId,
+          if (needsEmpPaybirrBackfill) 'paybirrId': employeePaybirrId,
+          if (PaybirrId.isValidShopId(inviteShopPaybirrId))
+            'shopPaybirrId': inviteShopPaybirrId,
+          if (inviteShopName.length >= 3 && inviteShopName.length <= 100)
+            'businessName': inviteShopName,
           'role': 'employee',
           'updatedAt': FieldValue.serverTimestamp(),
         });
@@ -1997,6 +2087,11 @@ class FirebaseService {
         });
         try {
           await batch.commit().timeout(_connectionTimeout);
+          AppSession.userPaybirrId = employeePaybirrId;
+          if (PaybirrId.isValidShopId(inviteShopPaybirrId)) {
+            AppSession.shopPaybirrId = inviteShopPaybirrId;
+          }
+          unawaited(AppSession.save());
           print('✅ Connection accepted successfully!');
           return InviteAnswer.done;
         } on FirebaseException catch (e) {
@@ -2180,6 +2275,97 @@ class FirebaseService {
     } catch (e) {
       print('Error getting connected owner info: $e');
       return null;
+    }
+  }
+
+  /// Task 9.5 stage 2: reads or backfills the signed-in user's permanent
+  /// `PB-XXXX-XXXX` support ID. Best-effort: returns `''` on offline/error.
+  static Future<String> ensureUserPaybirrId(String uid) async {
+    if (uid.isEmpty) return '';
+    if (PaybirrId.isValidUserId(AppSession.userPaybirrId) &&
+        AppSession.authUid == uid) {
+      return AppSession.userPaybirrId;
+    }
+    try {
+      final ref = _firestore.collection('users').doc(uid);
+      final snap = await ref.get().timeout(_connectionTimeout);
+      if (!snap.exists) return '';
+      final existing = (snap.data()?['paybirrId'] as String? ?? '').trim();
+      if (PaybirrId.isValidUserId(existing)) {
+        if (AppSession.authUid == uid) {
+          AppSession.userPaybirrId = existing;
+          unawaited(AppSession.save());
+        }
+        return existing;
+      }
+      if (_auth.currentUser?.uid != uid) return '';
+      final generated = PaybirrId.generateUserId();
+      await ref
+          .update({
+            'paybirrId': generated,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      if (AppSession.authUid == uid) {
+        AppSession.userPaybirrId = generated;
+        unawaited(AppSession.save());
+      }
+      return generated;
+    } catch (e) {
+      print('⚠️ [ensureUserPaybirrId] failed: ${e.runtimeType}');
+      return '';
+    }
+  }
+
+  /// Task 9.5 stage 2: reads (and for owners, backfills once) the shop's
+  /// permanent `PBS-XXXX-XXXX` support ID. Best-effort: returns `''` on error.
+  static Future<String> ensureShopPaybirrId(
+    String businessId, {
+    bool canBackfill = false,
+  }) async {
+    if (businessId.isEmpty) return '';
+    if (PaybirrId.isValidShopId(AppSession.shopPaybirrId) &&
+        AppSession.businessId == businessId) {
+      return AppSession.shopPaybirrId;
+    }
+    try {
+      final ref = _firestore.collection('businesses').doc(businessId);
+      final snap = await ref.get().timeout(_connectionTimeout);
+      if (!snap.exists) return '';
+      final data = snap.data() ?? const <String, dynamic>{};
+      final existing = (data['paybirrId'] as String? ?? '').trim();
+      if (PaybirrId.isValidShopId(existing)) {
+        if (AppSession.businessId == businessId) {
+          AppSession.shopPaybirrId = existing;
+          unawaited(AppSession.save());
+        }
+        return existing;
+      }
+      final uid = _auth.currentUser?.uid ?? '';
+      if (!canBackfill || uid.isEmpty || data['ownerId'] != uid) return '';
+      final generated = PaybirrId.generateShopId();
+      await ref
+          .update({
+            'paybirrId': generated,
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_connectionTimeout);
+      try {
+        await _firestore.collection('users').doc(uid).update({
+          'shopPaybirrId': generated,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (e) {
+        print('⚠️ [ensureShopPaybirrId] user mirror failed: ${e.runtimeType}');
+      }
+      if (AppSession.businessId == businessId) {
+        AppSession.shopPaybirrId = generated;
+        unawaited(AppSession.save());
+      }
+      return generated;
+    } catch (e) {
+      print('⚠️ [ensureShopPaybirrId] failed: ${e.runtimeType}');
+      return '';
     }
   }
 }

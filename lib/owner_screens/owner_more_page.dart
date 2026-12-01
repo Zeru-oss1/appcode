@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
 import '../shared/more/help/shared_help_support_card.dart';
@@ -63,6 +64,8 @@ class _OwnerMorePageState extends State<OwnerMorePage>
   late String _phoneNumber;
   late String _ownerNameLocal;
   late String _businessNameLocal;
+  String _userPaybirrId = '';
+  String _shopPaybirrId = '';
 
   @override
   void initState() {
@@ -76,10 +79,13 @@ class _OwnerMorePageState extends State<OwnerMorePage>
         : widget.businessName;
     // No placeholder number: nobody can sign in without a phone number.
     _phoneNumber = AppSession.phoneNumber;
+    _userPaybirrId = AppSession.userPaybirrId;
+    _shopPaybirrId = AppSession.shopPaybirrId;
 
     _premiumSessionGeneration = AppSession.scopeGeneration;
     _premiumSessionUid =
         FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    unawaited(_loadPaybirrIds());
     WidgetsBinding.instance.addObserver(this);
     try {
       _refreshPremium(rebuild: false);
@@ -112,6 +118,27 @@ class _OwnerMorePageState extends State<OwnerMorePage>
       AppSession.role == 'owner' &&
       AppSession.authUid == _premiumSessionUid &&
       FirebaseAuth.instance.currentUser?.uid == _premiumSessionUid;
+
+  Future<void> _loadPaybirrIds() async {
+    try {
+      final uid = _premiumSessionUid;
+      if (uid.isEmpty) return;
+      final userId = await FirebaseService.ensureUserPaybirrId(uid);
+      final bid = AppSession.businessId;
+      final shopId = bid.isNotEmpty
+          ? await FirebaseService.ensureShopPaybirrId(bid, canBackfill: true)
+          : '';
+      if (!mounted || !_hasCurrentPremiumSession) return;
+      if (userId != _userPaybirrId || shopId != _shopPaybirrId) {
+        setState(() {
+          if (userId.isNotEmpty) _userPaybirrId = userId;
+          if (shopId.isNotEmpty) _shopPaybirrId = shopId;
+        });
+      }
+    } catch (e) {
+      debugPrint('[OwnerMorePage] loadPaybirrIds failed: ${e.runtimeType}');
+    }
+  }
 
   void _refreshPremium({bool rebuild = true}) {
     if (!mounted) return;
@@ -240,6 +267,8 @@ class _OwnerMorePageState extends State<OwnerMorePage>
                 businessName: _businessNameLocal,
                 phoneNumber: _phoneNumber,
                 isAmharic: isAmharic,
+                userPaybirrId: _userPaybirrId,
+                shopPaybirrId: _shopPaybirrId,
                 onProfileUpdated: (data) async {
                   setState(() {
                     _ownerNameLocal = data['name'] ?? _ownerNameLocal;

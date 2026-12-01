@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
+import '../../services/firebase_service.dart';
 import '../../services/internet_connection_monitor.dart';
 import '../../shared/more/help/shared_help_support_card.dart';
 import '../../shared/more/about/shared_about_legal_card.dart';
@@ -41,6 +44,10 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
   // Shop name: will come from AppSession.businessName once employee is connected.
   // TODO: Replace with Firebase Auth / Firestore.
   late String _shopName;
+  String _userPaybirrId = '';
+  String _shopPaybirrId = '';
+  late final int _sessionGeneration;
+  late final String _sessionUid;
 
   @override
   void initState() {
@@ -57,6 +64,45 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
     _shopName = AppSession.businessName.isNotEmpty
         ? AppSession.businessName
         : 'አቢሲኒያ ንግድ';
+    _userPaybirrId = AppSession.userPaybirrId;
+    _shopPaybirrId = AppSession.shopPaybirrId;
+    _sessionGeneration = AppSession.scopeGeneration;
+    _sessionUid = _resolveCurrentUid();
+    unawaited(_loadPaybirrIds());
+  }
+
+  String _resolveCurrentUid() {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid ?? AppSession.authUid;
+    } catch (e) {
+      debugPrint('[EmployeeMorePage] auth uid read failed: ${e.runtimeType}');
+      return AppSession.authUid;
+    }
+  }
+
+  Future<void> _loadPaybirrIds() async {
+    try {
+      final uid = _sessionUid;
+      if (uid.isEmpty) return;
+      final userId = await FirebaseService.ensureUserPaybirrId(uid);
+      final bid = AppSession.businessId;
+      final shopId = bid.isNotEmpty
+          ? await FirebaseService.ensureShopPaybirrId(bid)
+          : '';
+      if (!mounted ||
+          _sessionGeneration != AppSession.scopeGeneration ||
+          _resolveCurrentUid() != uid) {
+        return;
+      }
+      if (userId != _userPaybirrId || shopId != _shopPaybirrId) {
+        setState(() {
+          if (userId.isNotEmpty) _userPaybirrId = userId;
+          if (shopId.isNotEmpty) _shopPaybirrId = shopId;
+        });
+      }
+    } catch (e) {
+      debugPrint('[EmployeeMorePage] loadPaybirrIds failed: ${e.runtimeType}');
+    }
   }
 
   @override
@@ -86,6 +132,8 @@ class _EmployeeMorePageState extends State<EmployeeMorePage> {
             phoneNumber: _phoneNumber,
             internetMonitor: widget.internetMonitor,
             isAmharic: widget.isAmharic,
+            userPaybirrId: _userPaybirrId,
+            shopPaybirrId: _shopPaybirrId,
           ),
           const SizedBox(height: 20),
           // የቋንቋ ክፍል — shared with Owner

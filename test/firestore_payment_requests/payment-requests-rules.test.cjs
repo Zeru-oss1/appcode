@@ -1183,3 +1183,108 @@ test('Task 9.5 stage 1: _system/internal doc and removed top-level paths are den
   await assertFails(setDoc(doc(owner, `inviteSlots/${phone4}_1`), { connectionId: 'i1', createdAt: serverTimestamp() }));
   await assertFails(setDoc(doc(owner, `inviteOwners/${phone4}_owner`), { connectionId: 'i1', createdAt: serverTimestamp() }));
 });
+
+// ── Task 9.5 stage 2: PB-XXXX-XXXX (user) and PBS-XXXX-XXXX (shop) short IDs ──
+test('Task 9.5 stage 2: user paybirrId format, one-time backfill, and immutability', async () => {
+  const u = as('u_pb', '+251988888881');
+  const ref = doc(u, 'users/u_pb');
+  const base = { fullName: 'Abebe', phoneNumber: '+251988888881', role: 'pending', createdAt: serverTimestamp() };
+  await assertFails(setDoc(ref, { ...base, paybirrId: 'PBS-1234-5678' })); // shop prefix rejected
+  await assertFails(setDoc(ref, { ...base, paybirrId: 'PB-1001' }));       // bad format
+  await assertFails(setDoc(ref, { ...base, connectedBusinessId: 'shop' })); // blocked on create
+  await assertFails(setDoc(ref, { ...base, shopPaybirrId: 'PBS-1234-5678' })); // blocked on create
+  await assertSucceeds(setDoc(ref, base)); // legacy create without paybirrId still works
+  await assertFails(updateDoc(ref, { paybirrId: 'PB-1234-567A' }));
+  await assertSucceeds(updateDoc(ref, { paybirrId: 'PB-4829-1735', updatedAt: serverTimestamp() })); // one-time backfill
+  await assertFails(updateDoc(ref, { paybirrId: 'PB-0000-1111' })); // immutable
+  await assertFails(updateDoc(ref, { paybirrId: deleteField() }));  // cannot remove
+});
+
+test('Task 9.5 stage 2: shop paybirrId on create, connections IDs, and employee shop-link clear on removal', async () => {
+  const ownerPhone = '+251988888882';
+  const empPhone = '+251988888883';
+  await admin(async d => {
+    await setDoc(doc(d, 'users/owner_pb'), {
+      role: 'owner', phoneNumber: ownerPhone, fullName: 'Owner PB',
+      paybirrId: 'PB-1111-2222', createdAt: Timestamp.fromMillis(1),
+    });
+    await setDoc(doc(d, 'users/emp_pb'), {
+      role: 'employee', phoneNumber: empPhone, fullName: 'Emp PB',
+      paybirrId: 'PB-3333-4444', createdAt: Timestamp.fromMillis(1),
+    });
+  });
+  const ownerDb = as('owner_pb', ownerPhone);
+  const badShop = writeBatch(ownerDb);
+  badShop.set(doc(ownerDb, 'businesses/shop_pb'), {
+    businessId: 'shop_pb', ownerId: 'owner_pb', businessName: 'PB Shop', isPremium: false,
+    setupState: 'active', paybirrId: 'PB-9999-8888', todayEventCount: 0, createdAt: serverTimestamp(),
+  });
+  badShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
+  await assertFails(badShop.commit()); // wrong prefix on shop create
+
+  const okShop = writeBatch(ownerDb);
+  okShop.set(doc(ownerDb, 'businesses/shop_pb'), {
+    businessId: 'shop_pb', ownerId: 'owner_pb', businessName: 'PB Shop', isPremium: false,
+    setupState: 'active', paybirrId: 'PBS-5555-6666', todayEventCount: 0, createdAt: serverTimestamp(),
+  });
+  okShop.set(doc(ownerDb, '_system/internal/owners/owner_pb'), { businessId: 'shop_pb', createdAt: serverTimestamp() });
+  await assertSucceeds(okShop.commit());
+
+  // Invite with ownerPaybirrId + shopPaybirrId
+  assert.strictEqual(await countLookup(ownerDb, 'owner_pb', empPhone), true);
+  const inv = writeBatch(ownerDb);
+  inv.set(doc(ownerDb, 'connections/inv_pb'), {
+    ownerUid: 'owner_pb', ownerName: 'Owner PB', ownerBusinessName: 'PB Shop',
+    ownerPhoneNumber: ownerPhone, employeePhoneNumber: empPhone, ownerBusinessId: 'shop_pb',
+    ownerPaybirrId: 'PB-1111-2222', shopPaybirrId: 'PBS-5555-6666',
+    inviteSlot: 1, employeeUid: null, employeeName: null, status: 'pending',
+    requestedAt: serverTimestamp(), respondedAt: null, note: null,
+  });
+  inv.set(doc(ownerDb, `_system/internal/inviteSlots/${empPhone}_1`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  inv.set(doc(ownerDb, `_system/internal/inviteOwners/${empPhone}_owner_pb`), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  await assertSucceeds(inv.commit());
+
+  // Employee accepts: forged connectedBusinessId denied; matching batch succeeds
+  const empDb = as('emp_pb', empPhone);
+  const badAcc = writeBatch(empDb);
+  badAcc.update(doc(empDb, 'connections/inv_pb'), {
+    employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-3333-4444',
+    status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
+  });
+  badAcc.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  badAcc.update(doc(empDb, 'users/emp_pb'), {
+    connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
+    connectedBusinessId: 'other', shopPaybirrId: 'PBS-5555-6666', businessName: 'PB Shop',
+    role: 'employee', updatedAt: serverTimestamp(),
+  });
+  badAcc.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
+  await assertFails(badAcc.commit());
+
+  const okAcc = writeBatch(empDb);
+  okAcc.update(doc(empDb, 'connections/inv_pb'), {
+    employeeUid: 'emp_pb', employeeName: 'Emp PB', employeePaybirrId: 'PB-3333-4444',
+    status: 'accepted', employeeSlot: 1, respondedAt: serverTimestamp(),
+  });
+  okAcc.set(doc(empDb, 'businesses/shop_pb/employeeSlots/1'), { connectionId: 'inv_pb', createdAt: serverTimestamp() });
+  okAcc.update(doc(empDb, 'users/emp_pb'), {
+    connectedOwnerUid: 'owner_pb', entitlementConnectionId: 'inv_pb',
+    connectedBusinessId: 'shop_pb', shopPaybirrId: 'PBS-5555-6666', businessName: 'PB Shop',
+    role: 'employee', updatedAt: serverTimestamp(),
+  });
+  okAcc.set(doc(empDb, `employeePhones/${empPhone}`), { ownerUid: 'owner_pb', connectionId: 'inv_pb', updatedAt: serverTimestamp() });
+  await assertSucceeds(okAcc.commit());
+
+  // Owner removes employee; leaving must clear connectedBusinessId & shopPaybirrId while keeping PB-3333-4444
+  await assertSucceeds(updateDoc(doc(ownerDb, 'connections/inv_pb'), { status: 'removed', removedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(empDb, 'users/emp_pb'), {
+    role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(doc(empDb, 'users/emp_pb'), {
+    role: 'pending',
+    connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(),
+    connectedBusinessId: deleteField(), shopPaybirrId: deleteField(), businessName: deleteField(),
+    updatedAt: serverTimestamp(),
+  }));
+  const after = await getDoc(doc(empDb, 'users/emp_pb'));
+  assert.strictEqual(after.data().paybirrId, 'PB-3333-4444');
+});

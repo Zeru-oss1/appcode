@@ -120,3 +120,11 @@ test('O128: an ordinary owner update still works; an employee still cannot touch
  await assertSucceeds(updateDoc(doc(employee('owner'),'businesses/shop'),{businessName:'New name'}));
  await assertFails(updateDoc(doc(employee(),'businesses/shop'),{premiumExpiresAt:deleteField()}));
 });
+test('Task 9.5 stage 2: connected employee may GET business with paybirrId; owner cannot change paybirrId once set', async () => {
+ const shop = doc(employee('owner'),'businesses/shop');
+ await assertFails(updateDoc(shop,{paybirrId:'PB-1234-5678'})); // wrong prefix
+ await assertSucceeds(updateDoc(shop,{paybirrId:'PBS-4829-1735'})); // one-time backfill
+ await assertSucceeds(getDoc(doc(employee(),'businesses/shop'))); // allowlisted for employee
+ await assertFails(updateDoc(shop,{paybirrId:'PBS-9999-0000'})); // immutable once set
+ await assertFails(updateDoc(shop,{paybirrId:deleteField()})); // cannot remove
+});

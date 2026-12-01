@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/core/app_colors.dart';
 import '../../owner_screens/widgets/home/status_indicators/connection_badge.dart';
+import '../../shared_widgets/paybirr_id_chip.dart';
 
 class EmployeeMoreProfileCard extends StatelessWidget {
   final String fullName;
@@ -8,6 +9,8 @@ class EmployeeMoreProfileCard extends StatelessWidget {
   final InternetConnectionMonitor internetMonitor;
   final String? avatarUrl;
   final bool isAmharic;
+  final String userPaybirrId;
+  final String shopPaybirrId;
 
   const EmployeeMoreProfileCard({
     super.key,
@@ -16,6 +19,8 @@ class EmployeeMoreProfileCard extends StatelessWidget {
     required this.internetMonitor,
     this.avatarUrl,
     this.isAmharic = false,
+    this.userPaybirrId = '',
+    this.shopPaybirrId = '',
   });
 
   Color _statusColor(NetStatus status) => switch (status) {
@@ -140,6 +145,31 @@ class EmployeeMoreProfileCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (userPaybirrId.isNotEmpty || shopPaybirrId.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (userPaybirrId.isNotEmpty)
+                        PaybirrIdChip(
+                          label: isAmharic ? 'መለያ' : 'ID',
+                          id: userPaybirrId,
+                          copiedMessage: isAmharic
+                              ? 'የተጠቃሚ ID ተቀድቷል'
+                              : 'User ID copied',
+                        ),
+                      if (shopPaybirrId.isNotEmpty)
+                        PaybirrIdChip(
+                          label: isAmharic ? 'ሱቅ' : 'Shop',
+                          id: shopPaybirrId,
+                          copiedMessage: isAmharic
+                              ? 'የሱቅ ID ተቀድቷል'
+                              : 'Shop ID copied',
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
