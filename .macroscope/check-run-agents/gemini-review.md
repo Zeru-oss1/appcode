@@ -1,6 +1,6 @@
 ---
 title: Gemini review
-model: gpt-6-2-sol
+model: gemini-4-neon
 reasoning: high
 input: incremental
 thread: persistent
