@@ -30,6 +30,14 @@ class PinSecurityService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
+  // Task 9.5: PIN verifiers live under `_system/internal/userSecurity/{uid}`.
+  static DocumentReference<Map<String, dynamic>> _securityDoc(String uid) =>
+      _firestore
+          .collection('_system')
+          .doc('internal')
+          .collection('userSecurity')
+          .doc(uid);
+
   // PBKDF2 parameters
   static const int _iterations = 10000;
   static const int _saltBytes = 32;
@@ -84,8 +92,8 @@ class PinSecurityService {
     // Compute PBKDF2 verifier
     final verifier = _computePBKDF2(pin, salt);
 
-    // Store in Firestore (user_security/{uid})
-    await _firestore.collection('user_security').doc(user.uid).set({
+    // Store in Firestore (_system/internal/userSecurity/{uid})
+    await _securityDoc(user.uid).set({
       'verifier': _toBase64(verifier),
       'salt': _toBase64(salt),
       'algorithm': 'PBKDF2-HMAC-SHA256',
@@ -120,9 +128,7 @@ class PinSecurityService {
       // Use transaction for atomic read-modify-write
       return await _firestore.runTransaction<Map<String, dynamic>>(
         (transaction) async {
-          final securityRef = _firestore
-              .collection('user_security')
-              .doc(user.uid);
+          final securityRef = _securityDoc(user.uid);
 
           final securityDoc = await transaction.get(securityRef);
 
@@ -278,7 +284,7 @@ class PinSecurityService {
 
     final salt = _generateSalt();
     final verifier = await _derive(pin, salt);
-    final ref = _firestore.collection('user_security').doc(uid);
+    final ref = _securityDoc(uid);
 
     _openWrites++;
     final write = _firestore
@@ -324,9 +330,7 @@ class PinSecurityService {
   /// false = it holds another PIN / no record, null = unknown (offline).
   static Future<bool?> serverMatches(String pin, {required String uid}) async {
     try {
-      final snap = await _firestore
-          .collection('user_security')
-          .doc(uid)
+      final snap = await _securityDoc(uid)
           .get(const GetOptions(source: Source.server))
           .timeout(_readTimeout);
       final data = snap.data();
@@ -418,10 +422,7 @@ class PinSecurityService {
     if (user == null) return false;
 
     try {
-      final doc = await _firestore
-          .collection('user_security')
-          .doc(user.uid)
-          .get();
+      final doc = await _securityDoc(user.uid).get();
       return doc.exists;
     } catch (e) {
       print('❌ Error checking security record: $e');
@@ -439,10 +440,7 @@ class PinSecurityService {
     }
 
     // Check if security record exists
-    final securityDoc = await _firestore
-        .collection('user_security')
-        .doc(user.uid)
-        .get();
+    final securityDoc = await _securityDoc(user.uid).get();
 
     if (!securityDoc.exists) {
       throw Exception('No security record found');
@@ -453,7 +451,7 @@ class PinSecurityService {
     final verifier = _computePBKDF2(newPin, salt);
 
     // Update security record (atomic)
-    await _firestore.collection('user_security').doc(user.uid).update({
+    await _securityDoc(user.uid).update({
       'verifier': _toBase64(verifier),
       'salt': _toBase64(salt),
       'failedAttempts': 0,
@@ -474,10 +472,7 @@ class PinSecurityService {
     if (user == null) return null;
 
     try {
-      final doc = await _firestore
-          .collection('user_security')
-          .doc(user.uid)
-          .get();
+      final doc = await _securityDoc(user.uid).get();
 
       if (!doc.exists) return null;
 

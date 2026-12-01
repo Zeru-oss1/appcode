@@ -17,6 +17,17 @@ class FirebaseService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
+  // Task 9.5: technical state lives under `_system/internal/...` to keep
+  // top-level Firebase Console collections focused on operational records.
+  static DocumentReference<Map<String, dynamic>> _systemDoc(
+    String subcollection,
+    String docId,
+  ) => _firestore
+      .collection('_system')
+      .doc('internal')
+      .collection(subcollection)
+      .doc(docId);
+
   // R4: read caps for `connections` lists (Spark quota is shared by all
   // shops). Live rows (pending + accepted) never exceed the largest plan's
   // employee count; double it so a duplicate/legacy row cannot hide a real one.
@@ -530,7 +541,7 @@ class FirebaseService {
       if (existingBusinesses.docs.isNotEmpty) {
         final existing = existingBusinesses.docs.first;
         final existingBusinessId = existing.id;
-        final ownerPointer = _firestore.collection('owners').doc(ownerUid);
+        final ownerPointer = _systemDoc('owners', ownerUid);
         final ownerPointerSnapshot = await ownerPointer.get();
 
         // Recover the pointer if an earlier registration was interrupted
@@ -604,7 +615,7 @@ class FirebaseService {
       // interrupted registration never leaves a shop without its pointer.
       // WAITS FOR SERVER CONFIRMATION.
       print('   ⏳ Writing to Firestore (BLOCKING until server confirms)...');
-      final pointerRef = _firestore.collection('owners').doc(ownerUid);
+      final pointerRef = _systemDoc('owners', ownerUid);
       final batch = _firestore.batch();
       batch.set(businessRef, businessData);
       batch.set(pointerRef, {
@@ -1106,16 +1117,12 @@ class FirebaseService {
           'createdAt': FieldValue.serverTimestamp(),
         };
         batch.set(
-          _firestore
-              .collection('inviteSlots')
-              .doc('${employeePhoneNumber}_$slot'),
+          _systemDoc('inviteSlots', '${employeePhoneNumber}_$slot'),
           marker,
         );
         // One open invitation per owner and phone (rules).
         batch.set(
-          _firestore
-              .collection('inviteOwners')
-              .doc('${employeePhoneNumber}_$ownerUid'),
+          _systemDoc('inviteOwners', '${employeePhoneNumber}_$ownerUid'),
           marker,
         );
         try {
@@ -1268,7 +1275,7 @@ class FirebaseService {
   /// every refusal (e.g. a server profile left at 'pending') read as "you
   /// tried many numbers" for a brand-new owner (phone test 2026-11-06).
   static Future<_Count> _countLookup(String ownerUid, String phone) async {
-    final ref = _firestore.collection('lookupCounters').doc(ownerUid);
+    final ref = _systemDoc('lookupCounters', ownerUid);
     if (await _tryCount(ref, phone)) return _Count.ok;
 
     var counterReadable = true;
@@ -1345,9 +1352,7 @@ class FirebaseService {
   static Future<bool> _countStillCovers(String ownerUid, String phone) async {
     try {
       final counter =
-          (await _firestore
-                  .collection('lookupCounters')
-                  .doc(ownerUid)
+          (await _systemDoc('lookupCounters', ownerUid)
                   .get(const GetOptions(source: Source.server))
                   .timeout(_step))
               .data();

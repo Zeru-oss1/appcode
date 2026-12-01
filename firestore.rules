@@ -56,10 +56,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/employeePhones/$(phone);
     }
     function inviteSlotPath(phone, n) {
-      return /databases/$(database)/documents/inviteSlots/$(phone + '_' + string(n));
+      return /databases/$(database)/documents/_system/internal/inviteSlots/$(phone + '_' + string(n));
     }
     function inviteOwnerPath(phone, ownerUid) {
-      return /databases/$(database)/documents/inviteOwners/$(phone + '_' + ownerUid);
+      return /databases/$(database)/documents/_system/internal/inviteOwners/$(phone + '_' + ownerUid);
     }
     function employeeSlotPath(bid, n) {
       return /databases/$(database)/documents/businesses/$(bid)/employeeSlots/$(string(n));
@@ -81,8 +81,11 @@ service cloud.firestore {
     function ownerPhonePath(phone) {
       return /databases/$(database)/documents/ownerPhones/$(phone);
     }
+    function ownerPointerPath(uid) {
+      return /databases/$(database)/documents/_system/internal/owners/$(uid);
+    }
     function lookupCounterPath(uid) {
-      return /databases/$(database)/documents/lookupCounters/$(uid);
+      return /databases/$(database)/documents/_system/internal/lookupCounters/$(uid);
     }
     // R4: the caller counted this number within the last 60 minutes.
     // No counter document = error = denied (fail closed); one call only.
@@ -106,7 +109,7 @@ service cloud.firestore {
     }
     // The owner's shop is left (abandoned) in this same batch.
     function isSetupLeftAfter(uid) {
-      let bid = get(/databases/$(database)/documents/owners/$(uid)).data.businessId;
+      let bid = get(ownerPointerPath(uid)).data.businessId;
       return setupStateOf(getAfter(businessPath(bid)).data) == 'abandoned';
     }
     // The profile holds no live shop except invitation connId. When the
@@ -205,7 +208,7 @@ service cloud.firestore {
                         // role choice (owner mark removed in the same batch).
                         (resource.data.role == 'owner' &&
                          request.resource.data.role == 'pending' &&
-                         (!exists(/databases/$(database)/documents/owners/$(userId)) ||
+                         (!exists(ownerPointerPath(userId)) ||
                           isSetupLeftAfter(userId)) &&
                          !existsAfter(ownerPhonePath(resource.data.phoneNumber)))) &&
                        // O106: no free hand on the shop pointers
@@ -475,38 +478,7 @@ service cloud.firestore {
                                request.resource.data.updatedAt == request.time;
     }
 
-    // Rate limit for the lookup above: at most 5 different numbers per
-    // 60 minutes per owner (owner 2026-11-06). Write-only counter.
-    match /lookupCounters/{uid} {
-      function isNewLookupWindow() {
-        let d = request.resource.data;
-        return d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
-               isValidPhone(d.phone) &&
-               d.count == 1 &&
-               d.windowStart == request.time &&
-               (resource == null ||
-                request.time > resource.data.windowStart + duration.value(60, 'm'));
-      }
-      function isNextLookup() {
-        let d = request.resource.data;
-        return resource != null &&
-               d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
-               isValidPhone(d.phone) &&
-               request.time <= resource.data.windowStart + duration.value(60, 'm') &&
-               d.windowStart == resource.data.windowStart &&
-               d.count == resource.data.count + 1 &&
-               d.count <= 5;
-      }
-      // The owner may read his own counter (count, his last typed number,
-      // window start) to tell "limit reached" from another refusal.
-      allow get: if isOwner(uid);
-      allow list, delete: if false;
-      allow create, update: if isOwner(uid) && hasRole('owner') &&
-                               (isNewLookupWindow() || isNextLookup());
-    }
-
-    // Open-invitation markers (see claimsInviteSlot). Write-only. A marker
-    // is free when missing or its invitation is no longer pending.
+    // Open-invitation marker helpers (used under _system/internal).
     function isFreeInviteMarker() {
       return resource == null ||
              !exists(connectionPath(resource.data.connectionId)) ||
@@ -525,72 +497,98 @@ service cloud.firestore {
     function invitationAfter() {
       return getAfter(connectionPath(request.resource.data.connectionId)).data;
     }
-    match /inviteSlots/{slotId} {
-      allow read, delete: if false;
-      function isOwnSlot(conn) {
-        return isOwnPendingInvitation(conn) &&
-               slotId == conn.employeePhoneNumber + '_' + string(conn.inviteSlot);
-      }
-      allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
-                               isOwnSlot(invitationAfter());
-    }
-    match /inviteOwners/{markId} {
-      allow read, delete: if false;
-      function isOwnMark(conn) {
-        return isOwnPendingInvitation(conn) &&
-               markId == conn.employeePhoneNumber + '_' + request.auth.uid;
-      }
-      allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
-                               isOwnMark(invitationAfter());
-    }
 
     // ========================================================================
-    // APP VERSION COLLECTION (For force update feature)
+    // _SYSTEM (Internal technical state — grouped out of top-level Console)
+    // Task 9.5 (owner 2026-12-01): lookupCounters, inviteSlots, inviteOwners,
+    // owners, and userSecurity live here; unused appVersions/appContent removed.
     // ========================================================================
-    
-    match /appVersions/{versionDoc} {
-      // Allow read: Everyone (to check for updates)
-      allow read: if true;
-      
-      // Allow write: Never (managed via Firebase Console only)
-      allow write: if false;
-    }
-    
-    // ========================================================================
-    // APP CONTENT COLLECTION (For dynamic More page content)
-    // ========================================================================
-    
-    match /appContent/{contentId} {
-      // Allow read: Everyone
-      allow read: if true;
-      
-      // Allow write: Never (managed via Firebase Console only)
-      allow write: if false;
-    }
-    
-    
-    // ========================================================================
-    // OWNERS COLLECTION - Pointer Document (Recovery & Immutability)
-    // ========================================================================
-    
-    match /owners/{ownerUid} {
-      // Allow create: Only if document doesn't exist and user is authenticated
-      allow create: if isSignedIn() &&
-                       request.auth.uid == ownerUid &&
-                       !exists(/databases/$(database)/documents/owners/$(ownerUid)) &&
-                       request.resource.data.keys().hasAll(['businessId', 'createdAt']);
-      
-      // Allow update: ONLY if referenced business document doesn't exist (dead pointer)
-      // This allows retry after rollback but prevents changing pointer if business exists
-      allow update: if isSignedIn() &&
-                       request.auth.uid == ownerUid &&
-                       !exists(/databases/$(database)/documents/businesses/$(resource.data.businessId));
-      
-      // Allow read: Owner only
-      allow read: if isSignedIn() && request.auth.uid == ownerUid;
-      
-      // No delete: Pointer must persist for audit trail
-      allow delete: if false;
+
+    match /_system/internal {
+      allow read, write: if false;
+
+      // Rate limit for phone lookups: at most 5 different numbers per 60 minutes per owner.
+      match /lookupCounters/{uid} {
+        function isNewLookupWindow() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
+                 isValidPhone(d.phone) &&
+                 d.count == 1 &&
+                 d.windowStart == request.time &&
+                 (resource == null ||
+                  request.time > resource.data.windowStart + duration.value(60, 'm'));
+        }
+        function isNextLookup() {
+          let d = request.resource.data;
+          return resource != null &&
+                 d.keys().hasOnly(['count', 'phone', 'windowStart']) &&
+                 isValidPhone(d.phone) &&
+                 request.time <= resource.data.windowStart + duration.value(60, 'm') &&
+                 d.windowStart == resource.data.windowStart &&
+                 d.count == resource.data.count + 1 &&
+                 d.count <= 5;
+        }
+        allow get: if isOwner(uid);
+        allow list, delete: if false;
+        allow create, update: if isOwner(uid) && hasRole('owner') &&
+                                 (isNewLookupWindow() || isNextLookup());
+      }
+
+      match /inviteSlots/{slotId} {
+        allow read, delete: if false;
+        function isOwnSlot(conn) {
+          return isOwnPendingInvitation(conn) &&
+                 slotId == conn.employeePhoneNumber + '_' + string(conn.inviteSlot);
+        }
+        allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
+                                 isOwnSlot(invitationAfter());
+      }
+
+      match /inviteOwners/{markId} {
+        allow read, delete: if false;
+        function isOwnMark(conn) {
+          return isOwnPendingInvitation(conn) &&
+                 markId == conn.employeePhoneNumber + '_' + request.auth.uid;
+        }
+        allow create, update: if hasRole('owner') && isFreeInviteMarker() && newInviteMarker() &&
+                                 isOwnMark(invitationAfter());
+      }
+
+      // Pointer document (Recovery & Immutability)
+      match /owners/{ownerUid} {
+        allow create: if isSignedIn() &&
+                         request.auth.uid == ownerUid &&
+                         !exists(ownerPointerPath(ownerUid)) &&
+                         request.resource.data.keys().hasAll(['businessId', 'createdAt']);
+        allow update: if isSignedIn() &&
+                         request.auth.uid == ownerUid &&
+                         !exists(/databases/$(database)/documents/businesses/$(resource.data.businessId));
+        allow read: if isSignedIn() && request.auth.uid == ownerUid;
+        allow delete: if false;
+      }
+
+      // PIN Verifier - V1 (formerly top-level user_security)
+      match /userSecurity/{userId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         request.resource.data.keys().hasAll(['verifier', 'salt', 'algorithm', 'iterations']) &&
+                         request.resource.data.algorithm == 'PBKDF2-HMAC-SHA256' &&
+                         request.resource.data.iterations == 10000 &&
+                         request.resource.data.failedAttempts == 0 &&
+                         request.resource.data.lockoutUntil == null &&
+                         request.resource.data.createdAt == request.time;
+        allow update: if isOwner(userId) &&
+                         ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                           request.resource.data.failedAttempts >= resource.data.failedAttempts) ||
+                          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                           request.resource.data.failedAttempts == 0) ||
+                          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifier', 'salt', 'failedAttempts', 'lockoutUntil', 'updatedAt']) &&
+                           request.resource.data.algorithm == resource.data.algorithm &&
+                           request.resource.data.iterations == resource.data.iterations &&
+                           request.resource.data.failedAttempts == 0 &&
+                           request.resource.data.lockoutUntil == null));
+        allow delete: if false;
+      }
     }
     
     // ========================================================================
@@ -735,8 +733,8 @@ service cloud.firestore {
                        // pointer (which ends "back to role choice"), and a
                        // delayed write after a role release/accept is refused.
                        hasRole('owner') &&
-                       existsAfter(/databases/$(database)/documents/owners/$(request.auth.uid)) &&
-                       getAfter(/databases/$(database)/documents/owners/$(request.auth.uid)).data.businessId == businessId &&
+                       existsAfter(ownerPointerPath(request.auth.uid)) &&
+                       getAfter(ownerPointerPath(request.auth.uid)).data.businessId == businessId &&
                        request.resource.data.keys().hasAll(['ownerId', 'businessId', 'isPremium', 'createdAt']) &&
                        request.resource.data.createdAt == request.time &&
                        // §19: a new shop starts in setup (or active after
@@ -1534,46 +1532,10 @@ service cloud.firestore {
     }
     
     // ========================================================================
-    // USER SECURITY COLLECTION (PIN Verifier - V1)
-    // ========================================================================
-    
-    match /user_security/{userId} {
-      // Allow read: Only authenticated user can read their own security record
-      allow read: if isOwner(userId);
-      
-      // Allow create: Only during profile setup with valid verifier structure
-      allow create: if isOwner(userId) &&
-                       request.resource.data.keys().hasAll(['verifier', 'salt', 'algorithm', 'iterations']) &&
-                       request.resource.data.algorithm == 'PBKDF2-HMAC-SHA256' &&
-                       request.resource.data.iterations == 10000 &&
-                       request.resource.data.failedAttempts == 0 &&
-                       request.resource.data.lockoutUntil == null &&
-                       request.resource.data.createdAt == request.time;
-      
-      // Allow update: Only for attempt tracking and PIN reset
-      // Prevent arbitrary verifier/salt changes without proper flow
-      allow update: if isOwner(userId) &&
-                       // Attempt tracking updates (increment failedAttempts, set lockoutUntil)
-                       ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
-                         request.resource.data.failedAttempts >= resource.data.failedAttempts) ||
-                        // Reset after successful verification (clear attempts)
-                        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['failedAttempts', 'lockoutUntil', 'updatedAt']) &&
-                         request.resource.data.failedAttempts == 0) ||
-                        // PIN reset (Forgot PIN flow - changes verifier, salt, resets attempts)
-                        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifier', 'salt', 'failedAttempts', 'lockoutUntil', 'updatedAt']) &&
-                         request.resource.data.algorithm == resource.data.algorithm &&
-                         request.resource.data.iterations == resource.data.iterations &&
-                         request.resource.data.failedAttempts == 0 &&
-                         request.resource.data.lockoutUntil == null));
-      
-      // Allow delete: Never (keep security audit trail)
-      allow delete: if false;
-    }
-    
-    // ========================================================================
     // DEFAULT: Deny everything else
     // Task 9.5 (owner 2026-12-01): the unused legacy `payments/{id}` and
-    // `pin_attempts/{uid}` rules were removed; both paths fall here (denied).
+    // `pin_attempts/{uid}`, `appVersions`, `appContent` rules and moved top-level
+    // internal paths were removed; all fall here (denied).
     // ========================================================================
     
     match /{document=**} {

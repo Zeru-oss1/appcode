@@ -605,14 +605,14 @@ async function invite(db, ownerUid, business, id, slot, phone = phone4, { count 
     ownerPhoneNumber: '+251900000000', employeePhoneNumber: phone, ownerBusinessId: business,
     ...(slot ? { inviteSlot: slot } : {}), employeeUid: null, employeeName: null, status: 'pending',
     requestedAt: serverTimestamp(), respondedAt: null, note: null });
-  if (slot) batch.set(doc(db, `inviteSlots/${phone}_${slot}`), { connectionId: id, createdAt: serverTimestamp() });
-  if (mark) batch.set(doc(db, `inviteOwners/${phone}_${ownerUid}`), { connectionId: id, createdAt: serverTimestamp() });
+  if (slot) batch.set(doc(db, `_system/internal/inviteSlots/${phone}_${slot}`), { connectionId: id, createdAt: serverTimestamp() });
+  if (mark) batch.set(doc(db, `_system/internal/inviteOwners/${phone}_${ownerUid}`), { connectionId: id, createdAt: serverTimestamp() });
   return batch.commit();
 }
 // Mirrors FirebaseService._countLookup: increment, else start a new window.
 async function countLookup(db, uid, phone) {
-  try { await updateDoc(doc(db, `lookupCounters/${uid}`), { count: increment(1), phone }); return true; } catch (e) { /* new window */ }
-  try { await setDoc(doc(db, `lookupCounters/${uid}`), { count: 1, phone, windowStart: serverTimestamp() }); return true; } catch (e) { return false; }
+  try { await updateDoc(doc(db, `_system/internal/lookupCounters/${uid}`), { count: increment(1), phone }); return true; } catch (e) { /* new window */ }
+  try { await setDoc(doc(db, `_system/internal/lookupCounters/${uid}`), { count: 1, phone, windowStart: serverTimestamp() }); return true; } catch (e) { return false; }
 }
 const entryOf = (db, phone) => getDoc(doc(db, `employeePhones/${phone}`));
 
@@ -643,18 +643,18 @@ test('R4 lookup: at most 5 numbers per 60 minutes; a new window starts after tha
   const db = as('owner', null);
   for (let i = 1; i <= 5; i++) assert.strictEqual(await countLookup(db, 'owner', `+25191000000${i}`), true);
   assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), false);
-  await admin(d => updateDoc(doc(d, 'lookupCounters/owner'), { windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) }));
+  await admin(d => updateDoc(doc(d, '_system/internal/lookupCounters/owner'), { windowStart: Timestamp.fromMillis(Date.now() - 61 * 60 * 1000) }));
   assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), true);
 });
 test('R4 lookup: counter cannot be faked, reset early, read by another, or used by a non-owner', async () => {
   await seedOwners();
   const db = as('owner', null);
   assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), true);
-  await assertFails(updateDoc(doc(db, 'lookupCounters/owner'), { count: 0, phone: '+251910000002' }));
-  await assertFails(setDoc(doc(db, 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
-  await assertFails(getDoc(doc(as('otherOwner', null), 'lookupCounters/owner')));
-  await assertFails(setDoc(doc(as('otherOwner', null), 'lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
-  await assertFails(setDoc(doc(as('employee', phone), 'lookupCounters/employee'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db, '_system/internal/lookupCounters/owner'), { count: 0, phone: '+251910000002' }));
+  await assertFails(setDoc(doc(db, '_system/internal/lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+  await assertFails(getDoc(doc(as('otherOwner', null), '_system/internal/lookupCounters/owner')));
+  await assertFails(setDoc(doc(as('otherOwner', null), '_system/internal/lookupCounters/owner'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('employee', phone), '_system/internal/lookupCounters/employee'), { count: 1, phone: '+251910000002', windowStart: serverTimestamp() }));
 });
 test('R4 lookup: a phone entry is written only by that phone for its own accepted invitation', async () => {
   await seedR4(); await seedOwners();
@@ -692,9 +692,9 @@ test('R4 invite: no slot, a slot of another phone, or a 4th slot id is refused',
   const batch = writeBatch(db);
   batch.set(doc(db, 'connections/i1'), { ownerUid: 'owner', employeePhoneNumber: phone4, ownerBusinessId: 'shop',
     inviteSlot: 1, employeeUid: null, status: 'pending', requestedAt: serverTimestamp() });
-  batch.set(doc(db, `inviteSlots/${phone3}_1`), { connectionId: 'i1', createdAt: serverTimestamp() });
+  batch.set(doc(db, `_system/internal/inviteSlots/${phone3}_1`), { connectionId: 'i1', createdAt: serverTimestamp() });
   await assertFails(batch.commit());
-  await assertFails(getDoc(doc(db, `inviteSlots/${phone4}_1`)));
+  await assertFails(getDoc(doc(db, `_system/internal/inviteSlots/${phone4}_1`)));
 });
 test('R4 invite: an employee lists at most 3 open invitations', async () => {
   await seedOwners();
@@ -737,17 +737,17 @@ test('R4 lookup: an owner reads only his own counter (limit vs other refusal)', 
   const db = as('owner', null);
   for (let i = 1; i <= 5; i++) assert.strictEqual(await countLookup(db, 'owner', `+25191000000${i}`), true);
   assert.strictEqual(await countLookup(db, 'owner', '+251910000006'), false);
-  const snap = await assertSucceeds(getDoc(doc(db, 'lookupCounters/owner')));
+  const snap = await assertSucceeds(getDoc(doc(db, '_system/internal/lookupCounters/owner')));
   assert.strictEqual(snap.data().count, 5);
-  await assertFails(getDoc(doc(as('otherOwner', null), 'lookupCounters/owner')));
-  await assertFails(getDocs(query(collection(db, 'lookupCounters'), limit(1))));
+  await assertFails(getDoc(doc(as('otherOwner', null), '_system/internal/lookupCounters/owner')));
+  await assertFails(getDocs(query(collection(db, '_system/internal/lookupCounters'), limit(1))));
 });
 test('R4 lookup: a profile left at pending is refused; after pending -> owner the count works', async () => {
   await seedOwners();
   await admin(db => updateDoc(doc(db, 'users/owner'), { role: 'pending' }));
   const db = as('owner', null);
   assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), false);
-  const snap = await assertSucceeds(getDoc(doc(db, 'lookupCounters/owner')));
+  const snap = await assertSucceeds(getDoc(doc(db, '_system/internal/lookupCounters/owner')));
   assert.strictEqual(snap.exists(), false); // not a full window: a different cause
   await assertSucceeds(updateDoc(doc(db, 'users/owner'), { role: 'owner', updatedAt: serverTimestamp() }));
   assert.strictEqual(await countLookup(db, 'owner', '+251910000001'), true);
@@ -903,7 +903,7 @@ test('role: an owner whose shop exists can never go back', async () => {
   await admin(async d => {
     await setDoc(doc(d, 'users/o8'), { role: 'owner', phoneNumber: p, fullName: 'O', createdAt: Timestamp.fromMillis(1) });
     await setDoc(doc(d, `ownerPhones/${p}`), { updatedAt: Timestamp.fromMillis(1) });
-    await setDoc(doc(d, 'owners/o8'), { businessId: 'shop8' });
+    await setDoc(doc(d, '_system/internal/owners/o8'), { businessId: 'shop8' });
   });
   const db = as('o8', p);
   const back = writeBatch(db);
@@ -953,7 +953,7 @@ function newShop(db, uid, shopId, { pointer = true, pointTo = shopId, setupState
   batch.set(doc(db, `businesses/${shopId}`), { businessId: shopId, ownerId: uid, businessName: 'New', isPremium: false,
     ...(setupState === null ? {} : { setupState }),
     todayEventCount: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-  if (pointer) batch.set(doc(db, `owners/${uid}`), { businessId: pointTo, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  if (pointer) batch.set(doc(db, `_system/internal/owners/${uid}`), { businessId: pointTo, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
   return batch.commit();
 }
 test('shop: created only by a final owner, together with its owner pointer', async () => {
@@ -999,9 +999,9 @@ async function seedSetup({ state = 'setup' } = {}) {
   await admin(async d => {
     await updateDoc(doc(d, 'businesses/shop5'), { setupState: state });
     await setDoc(doc(d, 'users/owner5'), { role: 'owner', phoneNumber: ownerPhone5, fullName: 'O', createdAt: Timestamp.fromMillis(1) });
-    await setDoc(doc(d, 'owners/owner5'), { businessId: 'shop5' });
+    await setDoc(doc(d, '_system/internal/owners/owner5'), { businessId: 'shop5' });
     await setDoc(doc(d, `ownerPhones/${ownerPhone5}`), { updatedAt: Timestamp.fromMillis(1) });
-    await setDoc(doc(d, 'inviteOwners/+251961000001_owner5'), { connectionId: 'inv1', createdAt: Timestamp.fromMillis(1) });
+    await setDoc(doc(d, '_system/internal/inviteOwners/+251961000001_owner5'), { connectionId: 'inv1', createdAt: Timestamp.fromMillis(1) });
   });
 }
 function leaveSetup(db = as('owner5', ownerPhone5), { role = true, shop = true, mark = true } = {}) {
@@ -1062,11 +1062,11 @@ function inviteFromShop5(phone, id) {
   const b = writeBatch(owner);
   b.set(doc(owner, `connections/${id}`), { ownerUid: 'owner5', employeePhoneNumber: phone, ownerBusinessId: 'shop5',
     inviteSlot: 1, status: 'pending', requestedAt: serverTimestamp() });
-  b.set(doc(owner, `inviteSlots/${phone}_1`), { connectionId: id, createdAt: serverTimestamp() });
-  b.set(doc(owner, `inviteOwners/${phone}_owner5`), { connectionId: id, createdAt: serverTimestamp() });
+  b.set(doc(owner, `_system/internal/inviteSlots/${phone}_1`), { connectionId: id, createdAt: serverTimestamp() });
+  b.set(doc(owner, `_system/internal/inviteOwners/${phone}_owner5`), { connectionId: id, createdAt: serverTimestamp() });
   return b.commit();
 }
-const countFor = phone => admin(d => setDoc(doc(d, 'lookupCounters/owner5'), { phone, windowStart: Timestamp.now(), count: 1 }));
+const countFor = phone => admin(d => setDoc(doc(d, '_system/internal/lookupCounters/owner5'), { phone, windowStart: Timestamp.now(), count: 1 }));
 test('§19 left shop: no new invitation; the invited phone may read it (message), not a setup one', async () => {
   await seedSetup();
   await countFor('+251961000004');
@@ -1141,4 +1141,45 @@ test('§19 review: worst-case accept batch stays inside the rules access limits'
   });
   await assertSucceeds(acceptInto(1, 1, { activate: true }));
   assert.strictEqual(await shopState(), 'active');
+});
+
+// ── Task 9.5 stage 1: _system/internal grouping + unused appVersions/appContent removed ──
+test('Task 9.5 stage 1: _system/internal/userSecurity enforces owner-only PIN verifier rules', async () => {
+  const emp = as('employee', phone);
+  const other = as('owner', null);
+  const ref = doc(emp, '_system/internal/userSecurity/employee');
+  const verifier = {
+    verifier: 'v1', salt: 's1', algorithm: 'PBKDF2-HMAC-SHA256', iterations: 10000,
+    failedAttempts: 0, lockoutUntil: null, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  };
+  await assertFails(setDoc(doc(other, '_system/internal/userSecurity/employee'), verifier));
+  await assertSucceeds(setDoc(ref, verifier));
+  await assertSucceeds(getDoc(ref));
+  await assertFails(getDoc(doc(other, '_system/internal/userSecurity/employee')));
+  await assertSucceeds(updateDoc(ref, { failedAttempts: 1, lockoutUntil: null, updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { verifier: 'v2', salt: 's2', failedAttempts: 0, lockoutUntil: null, updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(ref));
+});
+
+test('Task 9.5 stage 1: _system/internal doc and removed top-level paths are denied', async () => {
+  await admin(async d => {
+    await setDoc(doc(d, '_system/internal'), { note: 'internal' });
+    await setDoc(doc(d, 'appVersions/v1'), { min: '1.0.0' });
+    await setDoc(doc(d, 'appContent/faq'), { title: 'FAQ' });
+    await setDoc(doc(d, 'owners/owner'), { businessId: 'shop' });
+    await setDoc(doc(d, 'user_security/employee'), { verifier: 'old' });
+    await setDoc(doc(d, 'lookupCounters/owner'), { count: 1, phone: phone4, windowStart: Timestamp.now() });
+  });
+  const owner = as('owner', null);
+  const emp = as('employee', phone);
+  const anon = env.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(owner, '_system/internal')));
+  await assertFails(setDoc(doc(owner, '_system/internal'), { note: 'x' }));
+  await assertFails(getDoc(doc(anon, 'appVersions/v1')));
+  await assertFails(getDoc(doc(anon, 'appContent/faq')));
+  await assertFails(getDoc(doc(owner, 'owners/owner')));
+  await assertFails(getDoc(doc(emp, 'user_security/employee')));
+  await assertFails(getDoc(doc(owner, 'lookupCounters/owner')));
+  await assertFails(setDoc(doc(owner, `inviteSlots/${phone4}_1`), { connectionId: 'i1', createdAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(owner, `inviteOwners/${phone4}_owner`), { connectionId: 'i1', createdAt: serverTimestamp() }));
 });

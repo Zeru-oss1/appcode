@@ -145,11 +145,36 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 - **ክፍል 2 — ✅ ተፈትሿል (§7b)፦** ምንም የሚሮጥ ያረጀ መጻፊያ አልተገኘም፤ D6 ተወስኗል (ይቆይ)። የቀረው፦ ባለቤቱ `O37`ን መዝጋት።
 - **ክፍል 3 — ✅ ተጽፎ ተፈትኗል (§7c)፤** deploy እና የስልክ ፈተና ይቀራሉ።
+- **የ Console ዲዛይን — ደረጃ 1 — ✅ ተጽፎ ተፈትኗል (§7d)፤** PR review + deploy + የስልክ ፈተና ይቀራሉ።
+- **የ Console ዲዛይን — ደረጃ 2፦** `PB-XXXX-XXX` (ተጠቃሚ) እና `PBS-XXXX-XXX` (ሱቅ) አጭር IDs + በ `users/{uid}` ላይ የሱቅ ግንኙነት ዝርዝር።
 - **ክፍል 4 — ዳታ ጽዳት (`O86`)፦** መጀመሪያ export (backup)፣ ከዚያ በዝርዝር የባለቤት ፈቃድ ብቻ።
+
+## 7d. የ Console ዲዛይን — ደረጃ 1 (`_system/internal` መሰብሰብ · 2026-12-01)
+
+ባለቤቱ 2026-12-01 ባጸደቀው ዕቅድ መሰረት (1 የሙከራ ስልክ ብቻ፣ ገበያ ገና አልወጣም) 5ቱ ቴክኒካል መሳቢያዎች ወደ `_system/internal/...` ተሰበሰቡ፤ ጥቅም ላይ ያልዋሉት `appVersions` እና `appContent` ተወገዱ። ከላይ የሚታዩት **6 ንጹሕ ዋና መሳቢያዎች ብቻ** ሆኑ (`businesses` · `users` · `connections` · `ownerPhones` · `employeePhones` · `_system`)።
+
+| በፊት (12 ዋና መሳቢያዎች) | አሁን (6 ዋና መሳቢያዎች) |
+|---|---|
+| `lookupCounters/{uid}` | `_system/internal/lookupCounters/{uid}` |
+| `inviteSlots/{slotId}` | `_system/internal/inviteSlots/{slotId}` |
+| `inviteOwners/{markId}` | `_system/internal/inviteOwners/{markId}` |
+| `owners/{ownerUid}` | `_system/internal/owners/{ownerUid}` |
+| `user_security/{userId}` | `_system/internal/userSecurity/{userId}` |
+| `appVersions` · `appContent` (ጥቅም ላይ አልዋሉም) | ተወግደዋል (catch-all ይከለክላል) |
+
+**የተነኩ ፋይሎች፦** `firestore.rules` · `lib/services/firebase_service.dart` · `lib/services/pin_security_service.dart` · `test/firestore_payment_requests/payment-requests-rules.test.cjs`። Kotlin / SMS / matching / offers አልተነኩም።
+
+**ፈተና (✅ በእውነት ተሄደ — Firestore emulator)፦**
+- `test/firestore_payment_requests`፦ **172 / 172** (2 አዲስ ፈተናዎች፦ `_system/internal/userSecurity` ህጎች + የድሮ ዋና መንገዶች እና `_system/internal` ሰነድ መከልከላቸው)።
+- `test/firestore_entitlements`፦ **25 / 25**።
+- `node --check` እና `git diff --check` ✅።
+- 📋 `flutter analyze` / build / deploy / ስልክ ፈተና አልተሄዱም (ህግ 14)።
+
+**🧪 ባለቤቱ የሚሞክረው (ከ merge + rules deploy + APK build በኋላ)፦** 1) አዲስ ባለቤት መመዝገብ + PIN ማስቀመጥ + ሱቅ መፍጠር። 2) ሰራተኛ መጋበዝ እና ሰራተኛው መቀበል። 3) Firebase Console ላይ `_system` ውስጥ 5ቱ መሳቢያዎች መግባታቸውን ማየት።
 
 ## 9. ➡️ ቀጣይ
 
-ባለቤቱ ክፍል 2ን እና የ D6 ውሳኔን ካጸደቀ በኋላ ክፍል 2።
+PR review + merge + rules deploy → ደረጃ 2 (`PB-` / `PBS-` አጭር IDs + `users/{uid}` የሱቅ መረጃ) → ደረጃ 3 (የቆዩ የሙከራ መሳቢያዎች ጽዳት)።
 
 ## 10. 📚 ትምህርት
 
