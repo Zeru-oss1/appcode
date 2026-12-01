@@ -33,13 +33,6 @@ service cloud.firestore {
              phone.matches('^\\+251[0-9]{9}$');
     }
     
-    // Validate payment amount (1 - 100,000 ETB)
-    function isValidAmount(amount) {
-      return amount is number &&
-             amount > 0 &&
-             amount <= 100000;
-    }
-    
     // Validate business name (3-100 characters)
     function isValidBusinessName(name) {
       return name is string &&
@@ -52,13 +45,6 @@ service cloud.firestore {
       return name is string &&
              name.size() >= 2 &&
              name.size() <= 50;
-    }
-    
-    // Check rate limiting (max 100 operations per day per user)
-    function isRateLimited(userId) {
-      // TODO: Implement with Cloud Functions + Firestore counter
-      // For now, return false (no rate limiting)
-      return false;
     }
 
     // R4/O106: an employee's shop pointer (users.connectedOwnerUid +
@@ -234,64 +220,6 @@ service cloud.firestore {
     }
     
     // ========================================================================
-    // PAYMENTS COLLECTION
-    // ========================================================================
-    
-    match /payments/{paymentId} {
-      // Issue #14: `resource` is null when the payment document does not
-      // exist, so reading resource.data on a missing document stops the rule
-      // with a null value error instead of a verdict. Guard it: a missing
-      // payment is denied cleanly (no evaluation error).
-      // Allow read: Owner or cashier (employee) involved in the payment
-      allow read: if isSignedIn() &&
-                     resource != null &&
-                     (request.auth.uid == resource.data.ownerId ||
-                      request.auth.uid == resource.data.cashierId);
-      
-      // Allow create: Only employees with valid payment data
-      allow create: if hasRole('employee') &&
-                       // Cashier must be the authenticated user
-                       request.auth.uid == request.resource.data.cashierId &&
-                       // Amount validation
-                       isValidAmount(request.resource.data.amount) &&
-                       // Status must be 'pending'
-                       request.resource.data.status == 'pending' &&
-                       // Timestamps must be current
-                       request.resource.data.createdAt == request.time &&
-                       // Required fields present
-                       request.resource.data.keys().hasAll([
-                         'cashierId', 'cashierName', 'ownerId', 
-                         'amount', 'status', 'createdAt', 'queueNumber'
-                       ]) &&
-                       // Rate limiting check
-                       !isRateLimited(request.auth.uid);
-      
-      // Allow update: Owner to confirm/reject, employee to cancel
-      allow update: if isSignedIn() &&
-                       resource != null &&
-                       (
-                         // Owner confirming/rejecting payment
-                         (request.auth.uid == resource.data.ownerId &&
-                          request.resource.data.status in ['confirmed', 'rejected'] &&
-                          resource.data.status == 'pending') ||
-                         
-                         // Employee canceling their own pending payment
-                         (request.auth.uid == resource.data.cashierId &&
-                          request.resource.data.status == 'cancelled' &&
-                          resource.data.status == 'pending')
-                       ) &&
-                       // Cannot change amount or IDs after creation
-                       request.resource.data.diff(resource.data).unchangedKeys().hasAll([
-                         'amount', 'cashierId', 'ownerId', 'createdAt'
-                       ]) &&
-                       // Update timestamp
-                       request.resource.data.updatedAt == request.time;
-      
-      // Allow delete: Never (keep records for audit/reports)
-      allow delete: if false;
-    }
-    
-    // ========================================================================
     // CONNECTIONS COLLECTION (Owner-Employee pairing)
     // ========================================================================
     
@@ -433,6 +361,9 @@ service cloud.firestore {
                           request.auth.token.phone_number == resource.data.employeePhoneNumber &&
                           request.resource.data.status in ['accepted', 'rejected'] &&
                           resource.data.status == 'pending' &&
+                          // O145: answer time is the server's, never a backdated
+                          // phone value (O54 keeps the first-connected employee).
+                          request.resource.data.respondedAt == request.time &&
                           (request.resource.data.status == 'rejected' ||
                            (isFreeToAccept() && claimsEmployeeSlot()))) ||
                          
@@ -1603,16 +1534,6 @@ service cloud.firestore {
     }
     
     // ========================================================================
-    // PIN_ATTEMPTS COLLECTION (Server-Only - Rate Limiting)
-    // ========================================================================
-    
-    match /pin_attempts/{userId} {
-      // Server-only writes via Admin SDK (Cloud Functions)
-      // Clients cannot read or write (prevents bypass attacks)
-      allow read, write: if false;
-    }
-
-    // ========================================================================
     // USER SECURITY COLLECTION (PIN Verifier - V1)
     // ========================================================================
     
@@ -1651,6 +1572,8 @@ service cloud.firestore {
     
     // ========================================================================
     // DEFAULT: Deny everything else
+    // Task 9.5 (owner 2026-12-01): the unused legacy `payments/{id}` and
+    // `pin_attempts/{uid}` rules were removed; both paths fall here (denied).
     // ========================================================================
     
     match /{document=**} {
