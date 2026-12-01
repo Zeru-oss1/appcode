@@ -471,7 +471,7 @@ void main() {
     expect(find.text('Not now'), findsOneWidget);
   });
 
-  testWidgets('Soft notice: Later hides it; waits while a pop-up is open',
+  testWidgets('Soft notice: Not now hides it; waits while a pop-up is open',
       (tester) async {
     final s = AppUpdateService(usePlatformChannel: false);
     addTearDown(s.dispose);

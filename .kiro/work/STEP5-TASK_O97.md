@@ -135,6 +135,7 @@ Firebase Console → **Run → Remote Config** (Project `paybirr-e2f5b`)፦ ቁ�
 |---|---|---|
 | **Build number (versionCode)** | እያንዳንዱ APK የሚይዘው ሙሉ ቁጥር (`pubspec.yaml` ላይ ከ`+` በኋላ)። አፑ «እኔ ቁጥር ስንት ነኝ» ብሎ ራሱን የሚያውቀው በዚህ ነው። | Force/Soft ውሳኔ |
 | **Fail open** | ቅንብሩ ሲበላሽ «ዝጋ» ሳይሆን «ክፈት» መምረጥ — የConsole ስህተት ሁሉንም ሱቆች እንዳያስር። | min > latest፣ ባዶ/መጥፎ ሊንክ |
+| **Cold start** | አፑ ከRecent Apps ተጠፍቶ ከዜሮ ሲከፈት። የመጨረሻው Force ዋጋ በስልኩ ስለተቀመጠ ኢንተርኔት ባይኖርም ከመጀመሪያው ንክኪ ይዘጋል። | `ensureLoadedSync` + `isReady` |
 
 ---
 
@@ -149,5 +150,3 @@ Firebase Console → **Run → Remote Config** (Project `paybirr-e2f5b`)፦ ቁ�
 | Soft ቁልፎች | `[በኋላ] [አዘምን]` በአንድ መስመር (ሁለቱም የጽሁፍ ቁልፍ) | «አዘምን» ከላይ — እንደ Force ገጹ ሰማያዊ የተሞላ ቁልፍ (`AppColors.blue`፣ አንድ የጋራ style)፤ «ለጊዜው ተወው» (EN "Not now") ከስሩ የጽሁፍ ቁልፍ |
 
 **አልተቀየረም፦** `app_update_message_am`/`_en` ሲኖር እሱ ይታያል · የባለቤቱ «ክፍያዎች … መመዝገባቸውን ይቀጥላሉ» መስመር · Force «አዘምን»/«እንደገና ሞክር» · «ለጊዜው ተወው» = 24 ሰዓት (ያው `snoozeSoft`) · Kotlin/SMS/SQLite/matching። `test/o97_app_update_test.dart` ተዘምኗል። `O97` `[x]` (`SIDE_TASKS.md` · `PROGRESS.md`)።
-
-| **Cold start** | አፑ ከRecent Apps ተጠፍቶ ከዜሮ ሲከፈት። የመጨረሻው Force ዋጋ በስልኩ ስለተቀመጠ ኢንተርኔት ባይኖርም ከመጀመሪያው ንክኪ ይዘጋል። | `ensureLoadedSync` + `isReady` |
