@@ -206,8 +206,7 @@ test('O56: cancelled invitation cannot be revived; a fresh invitation can be cre
   });
   const owner = as('owner', null);
   await assertFails(updateDoc(doc(owner, 'connections/cancelledInv'), { status: 'pending', requestedAt: serverTimestamp() }));
-  await assertSucceeds(setDoc(doc(owner, 'connections/freshInv'), { ownerUid: 'owner', employeePhoneNumber: '+251933333333',
-    ownerBusinessId: 'shop', employeeUid: null, status: 'pending', requestedAt: serverTimestamp() }));
+  await assertSucceeds(invite(owner, 'owner', 'shop', 'freshInv', 1, '+251933333333'));
 });
 
 test('Rule 18: another shop of the SAME owner is denied (invitation names one shop)', async () => {
@@ -229,7 +228,7 @@ test('O60: removed employee can no longer create requests', async () => {
   await assertSucceeds(updateDoc(doc(as('owner', null), 'connections/invitation'), { status: 'removed', removedAt: serverTimestamp() }));
   await assertFails(create(as(), { slot: 1 }).commit);
 });
-test('O60: employee → pending only when shop pointers are dropped; never → owner', async () => {
+test('O60: employee → pending only when shop pointers are dropped after removal; never → owner', async () => {
   const { deleteField } = require('firebase/firestore');
   await admin(db => setDoc(doc(db, 'users/employee'), { role: 'employee', phoneNumber: phone, fullName: 'Abebe',
     createdAt: Timestamp.fromMillis(1), connectedOwnerUid: 'owner', entitlementConnectionId: 'invitation' }));
@@ -237,6 +236,9 @@ test('O60: employee → pending only when shop pointers are dropped; never → o
   await assertFails(updateDoc(me, { role: 'owner', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField() }));
   await assertFails(updateDoc(me, { role: 'pending' }));
   await assertFails(updateDoc(me, { role: 'pending', connectedOwnerUid: deleteField() }));
+  // O106: cannot drop pointers while the invitation is still accepted
+  await assertFails(updateDoc(me, { role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(as('owner', null), 'connections/invitation'), { status: 'removed', removedAt: serverTimestamp() }));
   await assertSucceeds(updateDoc(me, { role: 'pending', connectedOwnerUid: deleteField(), entitlementConnectionId: deleteField(), updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(doc(as('employee2', phone2), 'users/employee'), { role: 'employee' }));
 });

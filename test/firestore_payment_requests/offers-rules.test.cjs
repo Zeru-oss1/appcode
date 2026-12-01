@@ -777,10 +777,11 @@ test('§7k claimedEntry: an older app (no claimedEntry) keeps the earlier rule; 
   await assertSucceeds(claimWith(employee(), id, 'r1', undefined, { dayWrong: 1, streak: 2 }));
   await seedRequest('r2');
   const t = await seedOffer('E3', { mode: 'one_tap', requests: ['r2'], payerName: 'ZERIHUN' });
-  const b = writeBatch(employee());
-  b.update(doc(employee(), `businesses/shop/offers/${t}`), { status: 'claimed', claimedRequestId: 'r2', claimedBy: 'employee',
+  const emp = employee();
+  const b = writeBatch(emp);
+  b.update(doc(emp, `businesses/shop/offers/${t}`), { status: 'claimed', claimedRequestId: 'r2', claimedBy: 'employee',
     claimedAt: serverTimestamp(), updatedAt: serverTimestamp(), claimedEntry: 1 });
-  b.update(doc(employee(), reqPath('r2')), { status: 'confirmed', matchedOfferId: t, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.update(doc(emp, reqPath('r2')), { status: 'confirmed', matchedOfferId: t, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
   await assertFails(b.commit());
 });
 
@@ -891,10 +892,11 @@ test('§7n claim: after the request time, inside the offer window yes, after it 
   // ONE_TAP: no code, no counter; same window.
   await seedRequest('c', { minutesAgo: 9 });
   const t = await seedOffer('W3', { requests: ['c'], mode: 'one_tap', payerName: 'ABEBE', createdMinAgo: 2 });
-  const b = writeBatch(employee());
-  b.update(doc(employee(), `businesses/shop/offers/${t}`), { status: 'claimed', claimedRequestId: 'c', claimedBy: 'employee',
+  const emp = employee();
+  const b = writeBatch(emp);
+  b.update(doc(emp, `businesses/shop/offers/${t}`), { status: 'claimed', claimedRequestId: 'c', claimedBy: 'employee',
     claimedAt: serverTimestamp(), updatedAt: serverTimestamp() });
-  b.update(doc(employee(), reqPath('c')), { status: 'confirmed', matchedOfferId: t, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  b.update(doc(emp, reqPath('c')), { status: 'confirmed', matchedOfferId: t, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
   await assertSucceeds(b.commit());
 });
 
