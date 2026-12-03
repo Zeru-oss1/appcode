@@ -1,5 +1,6 @@
 package com.example.paybirr
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.google.android.gms.tasks.Task
@@ -47,6 +48,7 @@ object OfferPublisher {
     // Requests named by earlier offers, read to tell live competitors from closed ones
     // (owner 2026-10-29). Over budget → unread → treated as live (fail closed).
     private const val MAX_OTHER_REQUEST_READS = 10
+    private const val STATE_DISPLACED_ABORT = "DISPLACED_ABORT"
 
     class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false, val reached: Boolean = false)
 
@@ -71,13 +73,14 @@ object OfferPublisher {
     }
 
     suspend fun publishPending(
+        context: Context,
         firestore: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
         businessId: String,
         authUid: String,
     ): PublishResult {
         return try {
-            publishInternal(firestore, sqliteDb, businessId, authUid)
+            publishInternal(context, firestore, sqliteDb, businessId, authUid)
         } catch (e: CancellationException) {
             if (e is TimeoutCancellationException) PublishResult(0, true, failed = true) else throw e
         } catch (e: Exception) {
@@ -88,6 +91,7 @@ object OfferPublisher {
     }
 
     private suspend fun publishInternal(
+        context: Context,
         firestore: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
         businessId: String,
@@ -115,7 +119,12 @@ object OfferPublisher {
             val res = if (offset == null) {
                 retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
             } else {
-                publishOne(firestore, row, businessId, offset, attempts)
+                publishOne(context, firestore, row, businessId, authUid, offset, attempts)
+            }
+            if (res.state == STATE_DISPLACED_ABORT) {
+                // PR 1: account moved to another owner phone; capture is now stopped
+                // and local SQLite rows remain untouched (G1).
+                return PublishResult(saved, more = false, failed = false, reached = true)
             }
             reached = reached || res.reached
             val (state, offerId, nextAt, nextAttempts) = res
@@ -164,9 +173,11 @@ object OfferPublisher {
     }
 
     private suspend fun publishOne(
+        context: Context,
         firestore: FirebaseFirestore,
         row: Map<String, Any?>,
         businessId: String,
+        authUid: String,
         offset: Long,
         attempts: Int,
     ): RowResult {
@@ -224,6 +235,10 @@ object OfferPublisher {
             throw e
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                if (OwnerDeviceDisplacement.checkAndHandleIfDisplaced(context, firestore, authUid)) {
+                    Log.w(TAG, "OFFER_PUBLISH_STOPPED reason=OWNER_DISPLACED")
+                    return RowResult(STATE_DISPLACED_ABORT, null, null, attempts, reached = true)
+                }
                 // Rules refused (daily limit, or anything else) → owner review. Q3 must still hold.
                 Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
                 if (safetyDowngrade(firestore, refs, offset, code)) {
@@ -605,6 +620,8 @@ object OfferPublisher {
         val unsafe: Boolean = false,
         /** §7t: who confirmed it, when [offerStatus] is claimed. */
         val claimedBy: String? = null,
+        /** PR 1: true when another owner phone took over; stop all remaining work. */
+        val displaced: Boolean = false,
     )
 
     /**
@@ -614,8 +631,10 @@ object OfferPublisher {
      * (isOwnerCandidateAppend) re-checks every condition. Never throws.
      */
     suspend fun appendCandidate(
+        context: Context,
         firestore: FirebaseFirestore,
         businessId: String,
+        authUid: String,
         offerId: String,
         c: OfferPlanner.Candidate,
         offset: Long,
@@ -699,6 +718,10 @@ object OfferPublisher {
             AppendResult(false, null, failed = true)
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                if (OwnerDeviceDisplacement.checkAndHandleIfDisplaced(context, firestore, authUid)) {
+                    Log.w(TAG, "OFFER_APPEND_STOPPED reason=OWNER_DISPLACED")
+                    return AppendResult(false, null, displaced = true)
+                }
                 // The rules said no (raced with a claim, employee removed …): nothing changed;
                 // only this request is skipped.
                 Log.w(TAG, "OFFER_APPEND_DENIED")

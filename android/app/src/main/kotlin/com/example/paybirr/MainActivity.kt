@@ -160,6 +160,58 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "getOwnerDeviceIdentity" -> {
+                    val uid = (call.argument<String>("uid") ?: FirebaseAuth.getInstance().currentUser?.uid ?: "").trim()
+                    val app = applicationContext
+                    captureControlExecutor.execute {
+                        try {
+                            val deviceId = EncryptedPrefsManager.getOrCreateOwnerDeviceId(app, uid)
+                            val deviceLabel = EncryptedPrefsManager.buildDeviceLabel()
+                            runOnUiThread {
+                                result.success(
+                                    mapOf(
+                                        "deviceId" to deviceId,
+                                        "deviceLabel" to deviceLabel,
+                                    ),
+                                )
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "OWNER_DEVICE_IDENTITY_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread {
+                                result.error("DEVICE_IDENTITY_ERROR", null, null)
+                            }
+                        }
+                    }
+                }
+
+                "consumeDisplacementNotice" -> {
+                    val app = applicationContext
+                    captureControlExecutor.execute {
+                        try {
+                            val label = EncryptedPrefsManager.consumeDisplacementNotice(app)
+                            OwnerDeviceDisplacement.dismissNotification(app)
+                            runOnUiThread { result.success(label) }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "CONSUME_DISPLACEMENT_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread { result.success(null) }
+                        }
+                    }
+                }
+
+                "clearDisplacementNotice" -> {
+                    val app = applicationContext
+                    captureControlExecutor.execute {
+                        try {
+                            EncryptedPrefsManager.clearDisplacementNotice(app)
+                            OwnerDeviceDisplacement.dismissNotification(app)
+                            runOnUiThread { result.success(true) }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "CLEAR_DISPLACEMENT_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread { result.success(false) }
+                        }
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }

@@ -1,0 +1,559 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../auth_screens/login/login_page.dart';
+import '../core/core/app_colors.dart';
+import 'app_session.dart';
+
+enum OwnerActivationOutcome { proceed, cancelledSignedOut, failed }
+
+/// Global navigator key so live owner displacement can route to [LoginPage]
+/// cleanly even from nested owner pages or the PIN lock screen.
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+/// PR 1 — Single Active Owner Device (foreground claim, migration backfill,
+/// and real-time displacement watcher).
+///
+/// Stores active-device metadata exclusively on `_system/internal/owners/{uid}`
+/// (never on `businesses/{id}`), keeping employee `hasOnly` rules intact and
+/// hiding owner device metadata from employees.
+class OwnerDeviceSessionService {
+  OwnerDeviceSessionService._();
+
+  static final OwnerDeviceSessionService instance =
+      OwnerDeviceSessionService._();
+
+  static const MethodChannel _encryptedPrefsChannel = MethodChannel(
+    'com.example.paybirr/encrypted_prefs',
+  );
+  static const Duration _networkTimeout = Duration(seconds: 10);
+  static const String _fallbackDeviceKeyPrefix = 'pb_fallback_owner_dev_';
+  static final RegExp _deviceIdRegex = RegExp(r'^[A-Za-z0-9_-]{16,64}$');
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _watchSub;
+  String? _watchedUid;
+  int? _watchedGeneration;
+  bool _displacementRunning = false;
+  bool _backfillAttemptedForWatch = false;
+
+  /// Pure helper (exposed for unit tests): true when this device's session is
+  /// displaced by the server's active owner record.
+  @visibleForTesting
+  static bool isSessionDisplaced({
+    required int? myAuthTimeSec,
+    required String localDeviceId,
+    required int? serverAuthTimeSec,
+    required String serverDeviceId,
+  }) {
+    if (serverAuthTimeSec == null || serverAuthTimeSec <= 0) return false;
+    if (myAuthTimeSec == null || myAuthTimeSec <= 0) return false;
+    if (myAuthTimeSec < serverAuthTimeSec) return true;
+    if (serverDeviceId.isNotEmpty &&
+        localDeviceId.isNotEmpty &&
+        serverDeviceId != localDeviceId &&
+        myAuthTimeSec <= serverAuthTimeSec) {
+      return true;
+    }
+    return false;
+  }
+
+  @visibleForTesting
+  static String sanitizeDeviceLabel(String? raw, {required bool isAmharic}) {
+    final cleaned = (raw ?? '')
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.isEmpty) {
+      return isAmharic ? 'ሌላ ስልክ' : 'another phone';
+    }
+    return cleaned.length > 60 ? cleaned.substring(0, 60).trim() : cleaned;
+  }
+
+  DocumentReference<Map<String, dynamic>> _ownerPointerRef(String uid) =>
+      FirebaseFirestore.instance
+          .collection('_system')
+          .doc('internal')
+          .collection('owners')
+          .doc(uid);
+
+  /// Reads `(deviceId, deviceLabel)` from native Android `EncryptedPrefsManager`,
+  /// with a deterministic SharedPreferences fallback for tests/non-Android.
+  Future<({String deviceId, String deviceLabel})> getLocalDeviceIdentity(
+    String uid,
+  ) async {
+    try {
+      final res = await _encryptedPrefsChannel
+          .invokeMapMethod<String, dynamic>('getOwnerDeviceIdentity', {
+            'uid': uid,
+          })
+          .timeout(const Duration(seconds: 4));
+      final id = (res?['deviceId'] as String? ?? '').trim();
+      final label = (res?['deviceLabel'] as String? ?? '').trim();
+      if (_deviceIdRegex.hasMatch(id)) {
+        return (
+          deviceId: id,
+          deviceLabel: sanitizeDeviceLabel(label, isAmharic: false),
+        );
+      }
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] native identity fallback: ${e.runtimeType}',
+      );
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_fallbackDeviceKeyPrefix$uid';
+    var saved = (prefs.getString(key) ?? '').trim();
+    if (!_deviceIdRegex.hasMatch(saved)) {
+      final rng = Random.secure();
+      final hex = List<String>.generate(
+        28,
+        (_) => rng.nextInt(16).toRadixString(16),
+      ).join();
+      saved = 'dev_$hex';
+      await prefs.setString(key, saved);
+    }
+    return (deviceId: saved, deviceLabel: 'Android Phone');
+  }
+
+  /// Extracts Firebase ID token `auth_time` in integer Unix seconds.
+  Future<int?> getTokenAuthTimeSeconds(
+    User user, {
+    bool forceRefresh = false,
+  }) async {
+    final token = await user
+        .getIdTokenResult(forceRefresh)
+        .timeout(_networkTimeout);
+    final claimVal = token.claims?['auth_time'];
+    if (claimVal is int && claimVal > 0) return claimVal;
+    if (claimVal is num && claimVal > 0) return claimVal.toInt();
+    final dt = token.authTime;
+    if (dt != null) {
+      final sec = dt.millisecondsSinceEpoch ~/ 1000;
+      if (sec > 0) return sec;
+    }
+    return null;
+  }
+
+  /// Returns non-empty device label if native background `OfferPublisher`
+  /// stopped capture due to takeover while the Flutter UI was closed.
+  Future<String?> consumeNativeDisplacementNotice() async {
+    try {
+      final label = await _encryptedPrefsChannel
+          .invokeMethod<String>('consumeDisplacementNotice')
+          .timeout(const Duration(seconds: 3));
+      final trimmed = (label ?? '').trim();
+      return trimmed.isEmpty ? null : trimmed;
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] consumeDisplacementNotice skipped: ${e.runtimeType}',
+      );
+      return null;
+    }
+  }
+
+  Future<void> clearNativeDisplacementNotice() async {
+    try {
+      await _encryptedPrefsChannel
+          .invokeMethod<bool>('clearDisplacementNotice')
+          .timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] clearDisplacementNotice skipped: ${e.runtimeType}',
+      );
+    }
+  }
+
+  /// Builds the 4 active-owner fields for `FirebaseService.createOwnerBusiness`
+  /// when creating a brand-new shop so single-device protection starts at once.
+  Future<Map<String, dynamic>> buildInitialPointerFields(
+    String ownerUid,
+  ) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null || user.uid != ownerUid) return const {};
+      final authTime = await getTokenAuthTimeSeconds(user, forceRefresh: false);
+      if (authTime == null || authTime <= 0) return const {};
+      final identity = await getLocalDeviceIdentity(ownerUid);
+      return {
+        'activeOwnerAuthTime': authTime,
+        'activeOwnerDeviceId': identity.deviceId,
+        'activeOwnerDeviceLabel': identity.deviceLabel,
+        'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+      };
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] initial pointer fields skipped: ${e.runtimeType}',
+      );
+      return const {};
+    }
+  }
+
+  /// Requirement 3: called right after OTP + PIN succeeds for an owner.
+  /// If another phone is currently active, asks for explicit confirmation.
+  /// Choosing `[ተወው]` immediately runs `signOutFully(clearRememberedPhone: true)`
+  /// without touching the existing active phone.
+  Future<OwnerActivationOutcome> ensureActiveAfterOtpPin(
+    BuildContext context, {
+    required bool isAmharic,
+    String knownBusinessId = '',
+  }) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return OwnerActivationOutcome.failed;
+    final uid = user.uid;
+
+    try {
+      final authTime = await getTokenAuthTimeSeconds(user, forceRefresh: true);
+      if (authTime == null || authTime <= 0) {
+        return OwnerActivationOutcome.failed;
+      }
+      final identity = await getLocalDeviceIdentity(uid);
+      final ref = _ownerPointerRef(uid);
+      final snap = await ref
+          .get(const GetOptions(source: Source.server))
+          .timeout(_networkTimeout);
+
+      if (!snap.exists) {
+        // Brand-new owner who has not created a shop yet: `createOwnerBusiness`
+        // creates `_system/internal/owners/{uid}` atomically with the shop.
+        if (knownBusinessId.trim().isEmpty) {
+          await clearNativeDisplacementNotice();
+          return OwnerActivationOutcome.proceed;
+        }
+        // Legacy active shop missing its pointer document: create pointer +
+        // active device fields together.
+        await ref
+            .set({
+              'businessId': knownBusinessId.trim(),
+              'createdAt': FieldValue.serverTimestamp(),
+              'updatedAt': FieldValue.serverTimestamp(),
+              'activeOwnerAuthTime': authTime,
+              'activeOwnerDeviceId': identity.deviceId,
+              'activeOwnerDeviceLabel': identity.deviceLabel,
+              'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_networkTimeout);
+        await clearNativeDisplacementNotice();
+        return OwnerActivationOutcome.proceed;
+      }
+
+      final data = snap.data() ?? const <String, dynamic>{};
+      final prevAuthTime = (data['activeOwnerAuthTime'] as num?)?.toInt();
+      final prevDeviceId = (data['activeOwnerDeviceId'] as String? ?? '')
+          .trim();
+      final prevLabel = sanitizeDeviceLabel(
+        data['activeOwnerDeviceLabel'] as String?,
+        isAmharic: isAmharic,
+      );
+
+      // Idempotent retry in the exact same OTP session on this exact phone.
+      if (prevAuthTime == authTime && prevDeviceId == identity.deviceId) {
+        await clearNativeDisplacementNotice();
+        return OwnerActivationOutcome.proceed;
+      }
+
+      final otherDeviceActive =
+          prevAuthTime != null &&
+          prevAuthTime > 0 &&
+          prevDeviceId.isNotEmpty &&
+          prevDeviceId != identity.deviceId;
+
+      if (otherDeviceActive) {
+        if (!context.mounted) return OwnerActivationOutcome.failed;
+        final confirmed = await _showTakeoverConfirmDialog(
+          context,
+          deviceLabel: prevLabel,
+          isAmharic: isAmharic,
+        );
+        if (!confirmed) {
+          await AppSession.signOutFully(clearRememberedPhone: true);
+          if (context.mounted) {
+            Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+              MaterialPageRoute(builder: (_) => const LoginPage()),
+              (route) => false,
+            );
+          }
+          return OwnerActivationOutcome.cancelledSignedOut;
+        }
+      }
+
+      if (prevAuthTime != null && authTime <= prevAuthTime) {
+        // Another phone completed a newer/same-second OTP while this screen waited.
+        await AppSession.signOutFully(clearRememberedPhone: true);
+        if (context.mounted) {
+          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => LoginPage(displacedByDeviceLabel: prevLabel),
+            ),
+            (route) => false,
+          );
+        }
+        return OwnerActivationOutcome.cancelledSignedOut;
+      }
+
+      await ref
+          .update({
+            'activeOwnerAuthTime': authTime,
+            'activeOwnerDeviceId': identity.deviceId,
+            'activeOwnerDeviceLabel': identity.deviceLabel,
+            'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          .timeout(_networkTimeout);
+      await clearNativeDisplacementNotice();
+      return OwnerActivationOutcome.proceed;
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] ensureActiveAfterOtpPin failed: ${e.runtimeType}',
+      );
+      return OwnerActivationOutcome.failed;
+    }
+  }
+
+  Future<bool> _showTakeoverConfirmDialog(
+    BuildContext context, {
+    required String deviceLabel,
+    required bool isAmharic,
+  }) async {
+    final choice = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          isAmharic ? 'በሌላ ስልክ ገብተዋል' : 'Signed in on another phone',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+        ),
+        content: Text(
+          isAmharic
+              ? 'አስቀድሞ በሌላ ስልክ ($deviceLabel) ላይ ገብተዋል። ይህን ስልክ ንቁ ማድረግ ይፈልጋሉ? ሌላው ስልክ ንቁነቱን ያጣል።'
+              : 'You are already signed in on another phone ($deviceLabel). Make this phone active? The other phone will lose active access.',
+          style: const TextStyle(fontSize: 14, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(
+              isAmharic ? 'ተወው' : 'Cancel',
+              style: const TextStyle(
+                color: AppColors.greyDark,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.blue,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              isAmharic ? 'ይህን ስልክ ንቁ አድርግ' : 'Activate this phone',
+              style: const TextStyle(
+                color: AppColors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return choice == true;
+  }
+
+  /// Attaches 1 real-time listener on `_system/internal/owners/{uid}` for the
+  /// signed-in owner. Handles both:
+  /// - Silent migration backfill for pre-existing shops without `activeOwnerAuthTime`.
+  /// - Immediate capture stop + `signOutFully` + redirect to `LoginPage` when
+  ///   another phone becomes active.
+  void startWatchingActiveDevice() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null ||
+        AppSession.signedOutOnDevice ||
+        AppSession.role != 'owner' ||
+        AppSession.businessId.isEmpty) {
+      return;
+    }
+    final uid = user.uid;
+    final generation = AppSession.scopeGeneration;
+    if (_watchSub != null &&
+        _watchedUid == uid &&
+        _watchedGeneration == generation) {
+      return;
+    }
+    stopWatching();
+    _watchedUid = uid;
+    _watchedGeneration = generation;
+    _backfillAttemptedForWatch = false;
+
+    _watchSub = _ownerPointerRef(uid)
+        .snapshots(includeMetadataChanges: true)
+        .listen(
+          (snap) {
+            unawaited(_onOwnerPointerSnapshot(snap, uid, generation));
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrint(
+              '[OwnerDeviceSession] watch error: ${error.runtimeType}',
+            );
+          },
+        );
+  }
+
+  void stopWatching() {
+    final sub = _watchSub;
+    _watchSub = null;
+    _watchedUid = null;
+    _watchedGeneration = null;
+    _backfillAttemptedForWatch = false;
+    if (sub != null) {
+      unawaited(
+        sub.cancel().catchError((Object e) {
+          debugPrint(
+            '[OwnerDeviceSession] watch cancel error: ${e.runtimeType}',
+          );
+        }),
+      );
+    }
+  }
+
+  Future<void> _onOwnerPointerSnapshot(
+    DocumentSnapshot<Map<String, dynamic>> snap,
+    String expectedUid,
+    int expectedGeneration,
+  ) async {
+    if (_displacementRunning) return;
+    if (AppSession.scopeGeneration != expectedGeneration) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid != expectedUid || AppSession.role != 'owner') {
+      return;
+    }
+    // Act only on server-confirmed snapshots so offline cache never triggers a
+    // false sign-out or premature backfill.
+    if (snap.metadata.isFromCache || snap.metadata.hasPendingWrites) return;
+
+    final data = snap.data();
+    final serverAuthTime = (data?['activeOwnerAuthTime'] as num?)?.toInt();
+    final serverDeviceId = (data?['activeOwnerDeviceId'] as String? ?? '')
+        .trim();
+
+    // Migration backfill for pre-existing shops without activeOwnerAuthTime.
+    if (serverAuthTime == null || serverAuthTime <= 0) {
+      if (!_backfillAttemptedForWatch && AppSession.businessId.isNotEmpty) {
+        _backfillAttemptedForWatch = true;
+        await _backfillExistingOwnerIfUnset(
+          user: user,
+          pointerExists: snap.exists,
+          businessId: AppSession.businessId,
+        );
+      }
+      return;
+    }
+
+    try {
+      final myAuthTime = await getTokenAuthTimeSeconds(
+        user,
+        forceRefresh: false,
+      );
+      final identity = await getLocalDeviceIdentity(expectedUid);
+      if (AppSession.scopeGeneration != expectedGeneration) return;
+
+      if (isSessionDisplaced(
+        myAuthTimeSec: myAuthTime,
+        localDeviceId: identity.deviceId,
+        serverAuthTimeSec: serverAuthTime,
+        serverDeviceId: serverDeviceId,
+      )) {
+        final isAmharic = AppSession.language != 'English';
+        final label = sanitizeDeviceLabel(
+          data?['activeOwnerDeviceLabel'] as String?,
+          isAmharic: isAmharic,
+        );
+        await _handleForegroundDisplacement(label);
+      }
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] snapshot check failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  Future<void> _backfillExistingOwnerIfUnset({
+    required User user,
+    required bool pointerExists,
+    required String businessId,
+  }) async {
+    try {
+      final authTime = await getTokenAuthTimeSeconds(user, forceRefresh: false);
+      if (authTime == null || authTime <= 0) return;
+      final identity = await getLocalDeviceIdentity(user.uid);
+      final ref = _ownerPointerRef(user.uid);
+      if (pointerExists) {
+        await ref
+            .update({
+              'activeOwnerAuthTime': authTime,
+              'activeOwnerDeviceId': identity.deviceId,
+              'activeOwnerDeviceLabel': identity.deviceLabel,
+              'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+              'updatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_networkTimeout);
+      } else {
+        await ref
+            .set({
+              'businessId': businessId,
+              'createdAt': FieldValue.serverTimestamp(),
+              'updatedAt': FieldValue.serverTimestamp(),
+              'activeOwnerAuthTime': authTime,
+              'activeOwnerDeviceId': identity.deviceId,
+              'activeOwnerDeviceLabel': identity.deviceLabel,
+              'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_networkTimeout);
+      }
+      debugPrint('[OwnerDeviceSession] backfilled activeOwnerAuthTime');
+    } catch (e) {
+      // Offline or raced with another phone's claim (snapshot listener will
+      // immediately deliver the winning server document).
+      debugPrint('[OwnerDeviceSession] backfill skipped: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _handleForegroundDisplacement(String deviceLabel) async {
+    if (_displacementRunning) return;
+    _displacementRunning = true;
+    try {
+      stopWatching();
+      await clearNativeDisplacementNotice();
+      final res = await AppSession.signOutFully(clearRememberedPhone: true);
+      if (!res.firebaseSignedOut) {
+        debugPrint(
+          '[OwnerDeviceSession] displacement signOutFully retry needed',
+        );
+      }
+      final nav = appNavigatorKey.currentState;
+      if (nav != null) {
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => LoginPage(displacedByDeviceLabel: deviceLabel),
+          ),
+          (route) => false,
+        );
+      }
+    } catch (e) {
+      debugPrint(
+        '[OwnerDeviceSession] foreground displacement failed: ${e.runtimeType}',
+      );
+    } finally {
+      _displacementRunning = false;
+    }
+  }
+}

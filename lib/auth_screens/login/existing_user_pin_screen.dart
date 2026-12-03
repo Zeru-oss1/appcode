@@ -1,10 +1,14 @@
 import 'dart:async';
+
 import '../../employee_screens/employee_start_route.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
+import '../../services/owner_device_session_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
 import '../../services/profile_fields.dart';
@@ -183,10 +187,40 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       await AppSession.save();
 
+      final needsSetup =
+          AppSession.role == 'owner' &&
+          await AppSession.ownerNeedsSetup() == true;
+
+      // PR 1 (Single Active Owner Device): after OTP + PIN, confirm takeover if
+      // another phone is active and claim `_system/internal/owners/{uid}` before
+      // binding local capture scope.
+      if (AppSession.role == 'owner') {
+        if (!mounted) return;
+        final outcome = await OwnerDeviceSessionService.instance
+            .ensureActiveAfterOtpPin(
+              context,
+              isAmharic: isAmharic,
+              knownBusinessId: needsSetup ? '' : AppSession.businessId,
+            );
+        if (!mounted) return;
+        if (outcome == OwnerActivationOutcome.cancelledSignedOut) {
+          return;
+        }
+        if (outcome == OwnerActivationOutcome.failed) {
+          setState(() {
+            _isVerifying = false;
+            _hasError = true;
+            _errorMessage = isAmharic
+                ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+                : 'Could not verify active device. Check your internet and try again.';
+          });
+          return;
+        }
+      }
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
-      if (AppSession.role == 'owner' &&
-          await AppSession.ownerNeedsSetup() == true) {
+      if (needsSetup) {
         if (!mounted) return;
         setState(() => _isVerifying = false);
         _openOwnerSetup();
@@ -208,6 +242,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
           });
           return;
         }
+        OwnerDeviceSessionService.instance.startWatchingActiveDevice();
       }
 
       debugPrint(
@@ -358,7 +393,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       // FIX: RenderFlex overflow (◢◤ hazard-stripe artifact) when the
       // keyboard opens. The Column below uses a Spacer() to push the info
       // box to the bottom, which needs a bounded height ancestor. Wrapping
-      // it in SingleChildScrollView + ConstrainedBox(minHeight) + 
+      // it in SingleChildScrollView + ConstrainedBox(minHeight) +
       // IntrinsicHeight keeps the original "info box pinned to bottom"
       // look when there's room, but allows scrolling instead of
       // overflowing once the keyboard (or an error/loading widget) makes
@@ -374,179 +409,181 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                 ),
                 child: IntrinsicHeight(
                   child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const SizedBox(height: 40),
-
-              // Lock Icon
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppColors.blue.withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.lock_outline,
-                  size: 64,
-                  color: AppColors.blue,
-                ),
-              ),
-
-              const SizedBox(height: 32),
-
-              // Title
-              Text(
-                isAmharic ? 'እንኳን ደህና መጡ!' : 'Welcome Back!',
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.black,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              // Subtitle
-              Text(
-                isAmharic
-                    ? 'የእርስዎን መለያ ለመመለስ የቀድሞ PIN ያስገቡ'
-                    : 'Enter your previous PIN to restore your account',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: AppColors.greyDark,
-                  height: 1.5,
-                ),
-              ),
-
-              const SizedBox(height: 48),
-
-              // PIN Input Fields
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(4, (index) {
-                  return Container(
-                    width: 60,
-                    height: 60,
-                    margin: const EdgeInsets.symmetric(horizontal: 8),
-                    child: TextField(
-                      controller: _controllers[index],
-                      focusNode: _focusNodes[index],
-                      textAlign: TextAlign.center,
-                      keyboardType: TextInputType.number,
-                      maxLength: 1,
-                      obscureText: true,
-                      enabled: !_isVerifying,
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.blue,
-                      ),
-                      decoration: InputDecoration(
-                        counterText: '',
-                        filled: true,
-                        fillColor: _hasError
-                            ? AppColors.error.withOpacity(0.1)
-                            : AppColors.blue.withOpacity(0.05),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(
-                            color: _hasError
-                                ? AppColors.error
-                                : AppColors.blue.withOpacity(0.3),
-                            width: 2,
-                          ),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(
-                            color: AppColors.blue,
-                            width: 2,
-                          ),
-                        ),
-                      ),
-                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                      onChanged: (value) => _onPinChanged(value, index),
-                    ),
-                  );
-                }),
-              ),
-
-              const SizedBox(height: 24),
-
-              // Error Message
-              if (_hasError && _errorMessage != null)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.error.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Icon(
-                        Icons.error_outline,
-                        color: AppColors.error,
-                        size: 20,
+                      const SizedBox(height: 40),
+
+                      // Lock Icon
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: AppColors.blue.withOpacity(0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.lock_outline,
+                          size: 64,
+                          color: AppColors.blue,
+                        ),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _errorMessage!,
-                          style: const TextStyle(
-                            color: AppColors.error,
-                            fontSize: 14,
+
+                      const SizedBox(height: 32),
+
+                      // Title
+                      Text(
+                        isAmharic ? 'እንኳን ደህና መጡ!' : 'Welcome Back!',
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.black,
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      // Subtitle
+                      Text(
+                        isAmharic
+                            ? 'የእርስዎን መለያ ለመመለስ የቀድሞ PIN ያስገቡ'
+                            : 'Enter your previous PIN to restore your account',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          color: AppColors.greyDark,
+                          height: 1.5,
+                        ),
+                      ),
+
+                      const SizedBox(height: 48),
+
+                      // PIN Input Fields
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(4, (index) {
+                          return Container(
+                            width: 60,
+                            height: 60,
+                            margin: const EdgeInsets.symmetric(horizontal: 8),
+                            child: TextField(
+                              controller: _controllers[index],
+                              focusNode: _focusNodes[index],
+                              textAlign: TextAlign.center,
+                              keyboardType: TextInputType.number,
+                              maxLength: 1,
+                              obscureText: true,
+                              enabled: !_isVerifying,
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.blue,
+                              ),
+                              decoration: InputDecoration(
+                                counterText: '',
+                                filled: true,
+                                fillColor: _hasError
+                                    ? AppColors.error.withOpacity(0.1)
+                                    : AppColors.blue.withOpacity(0.05),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide(
+                                    color: _hasError
+                                        ? AppColors.error
+                                        : AppColors.blue.withOpacity(0.3),
+                                    width: 2,
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                    color: AppColors.blue,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              inputFormatters: [
+                                FilteringTextInputFormatter.digitsOnly,
+                              ],
+                              onChanged: (value) => _onPinChanged(value, index),
+                            ),
+                          );
+                        }),
+                      ),
+
+                      const SizedBox(height: 24),
+
+                      // Error Message
+                      if (_hasError && _errorMessage != null)
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.error.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
                           ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.error_outline,
+                                color: AppColors.error,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _errorMessage!,
+                                  style: const TextStyle(
+                                    color: AppColors.error,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                      // Loading Indicator
+                      if (_isVerifying)
+                        const Padding(
+                          padding: EdgeInsets.all(16.0),
+                          child: CircularProgressIndicator(),
+                        ),
+
+                      const Spacer(),
+
+                      // Info Box
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: AppColors.blue.withOpacity(0.05),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppColors.blue.withOpacity(0.2),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.info_outline,
+                              color: AppColors.blue.withOpacity(0.7),
+                              size: 20,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                isAmharic
+                                    ? 'ይህ የእርስዎ ቀደም ያለ መለያ ነው። ቀድሞ የነበረውን PIN ያስገቡ።'
+                                    : 'This is your existing account. Enter the PIN you created before.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.greyDark,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
-                ),
-
-              // Loading Indicator
-              if (_isVerifying)
-                const Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: CircularProgressIndicator(),
-                ),
-
-              const Spacer(),
-
-              // Info Box
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.blue.withOpacity(0.05),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: AppColors.blue.withOpacity(0.2),
-                    width: 1,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      color: AppColors.blue.withOpacity(0.7),
-                      size: 20,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        isAmharic
-                            ? 'ይህ የእርስዎ ቀደም ያለ መለያ ነው። ቀድሞ የነበረውን PIN ያስገቡ።'
-                            : 'This is your existing account. Enter the PIN you created before.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.greyDark,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
                   ),
                 ),
               ),

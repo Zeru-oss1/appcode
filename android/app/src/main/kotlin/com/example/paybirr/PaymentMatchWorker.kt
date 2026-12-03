@@ -214,6 +214,11 @@ class PaymentMatchWorker(
             val loopStart = SystemClock.elapsedRealtime()
             val startedAt = System.currentTimeMillis()
             var (result, nextAt) = runOnce(businessId, authUid)
+            if (FirebaseAuth.getInstance().currentUser?.uid != authUid ||
+                EncryptedPrefsManager.getScopedBusinessId(applicationContext, authUid) != businessId
+            ) {
+                return ListenableWorker.Result.success()
+            }
             // Fast first retries while Android says the network works (slow / flaky link).
             for (wait in QUICK_RETRY_MS) {
                 if (!result.failed || !MatchKick.networkValidated(applicationContext)) break
@@ -222,6 +227,11 @@ class PaymentMatchWorker(
                 val next = runOnce(businessId, authUid)
                 result = next.first
                 nextAt = next.second
+                if (FirebaseAuth.getInstance().currentUser?.uid != authUid ||
+                    EncryptedPrefsManager.getScopedBusinessId(applicationContext, authUid) != businessId
+                ) {
+                    return ListenableWorker.Result.success()
+                }
             }
             // A new payment captured meanwhile is picked up by the next pass of this loop.
             while (!result.failed && nextAt != null) {
@@ -234,6 +244,11 @@ class PaymentMatchWorker(
                 val next = runOnce(businessId, authUid)
                 result = next.first
                 nextAt = next.second
+                if (FirebaseAuth.getInstance().currentUser?.uid != authUid ||
+                    EncryptedPrefsManager.getScopedBusinessId(applicationContext, authUid) != businessId
+                ) {
+                    return ListenableWorker.Result.success()
+                }
             }
             val db = NativePaymentDatabase(applicationContext)
             try {
