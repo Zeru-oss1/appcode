@@ -1,8 +1,8 @@
 ---
-title: GPT review
-model: gpt-6-2-sol
+title: Gemini review
+model: gemini-4-neon
 reasoning: high
-input: incremental
+input: full_diff
 thread: persistent
 maxBudgetPerPR: 5
 ---
@@ -29,7 +29,10 @@ Review the PR on two levels:
    - Point out unnecessary complexity, duplication, missing tests, and risks for future maintenance.
 
 Output:
-- Post findings as inline comments with file and line references.
-- Add a short high-level summary written in Amharic only (no English text or translation). Do not repeat the inline comments in the summary.
-- Level 1 findings (bugs and rule violations) are blocking. Level 2 findings (design suggestions) are non-blocking.
-- If an incremental push introduces no new issues, state that in the check result without adding extra PR comments.
+- Post findings as inline comments with file:line references. Level 1 findings (bugs and `CLAUDE.md` rule violations) are blocking. Level 2 findings (design suggestions) are non-blocking.
+- Write the summary in simple Amharic only, and ONLY in the check result. Do not post a separate PR conversation comment for the summary. The summary must have exactly 3 sections:
+  1. "የCLAUDE.md ህጎች ፍተሻ": list only the rules relevant to this change, each marked ✅ or ❌, with file:line for every ❌.
+  2. "የተሻለ ሃሳብ": if a better approach exists, write "እንደዚህ ቢሆን ይሻላል… ምክንያቱም…". If the current approach is right, write "አሁን ያለው አቀራረብ ትክክል ነው" and explain why. Do not invent suggestions just to have one.
+  3. "ውሳኔ": either "merge ይቻላል" or "ከmerge በፊት ይስተካከል፦ …" listing the items to fix.
+- Avoid repeating inline comments already posted on unchanged lines in earlier runs. This de-duplication applies only to comments: any still-unfixed Level 1 issue must still be listed in the "ውሳኔ" section.
+- Never suggest editing files under `.macroscope/`.
