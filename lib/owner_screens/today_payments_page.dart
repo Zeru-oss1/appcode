@@ -19,6 +19,8 @@ import 'widgets/home/employee_status_section.dart';
 import 'widgets/home/recent_messages_section.dart';
 import 'widgets/home/bank_chips_section.dart';
 import '../services/app_session.dart';
+import '../services/owner_sim_lock_service.dart';
+import 'widgets/owner_session_actions.dart';
 import '../services/ethiopian_date_formatter.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
@@ -157,6 +159,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   );
   bool? _notificationEnabled;
   bool? _backgroundRunning; // true = battery saver may NOT stop the app
+  bool _simPermissionNeeded = false; // PR 2: owner SIM lock paused capture
   int? _yesterdayCount; // null = could not be read (no fake 0)
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
@@ -263,11 +266,40 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Future<void> _checkSystemHealth() async {
     final bool notif = await _askNative('isNotificationListenerEnabled');
     final bool battery = await _askNative('isBatteryUnrestricted');
+    // PR 2: also enforces the SIM rule (a new SIM signs out right here).
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final simStatus = AppSession.role == 'owner'
+        ? await OwnerSimLockService.instance.check(uid)
+        : 'unknown';
     if (!mounted) return;
     setState(() {
       _notificationEnabled = notif;
       _backgroundRunning = battery;
+      _simPermissionNeeded = OwnerSimLockService.permissionNeededStatuses
+          .contains(simStatus);
     });
+  }
+
+  /// PR 2 health-card button: Android permission (Settings when blocked). If
+  /// this phone's SIMs are not registered yet, the PIN is asked once (App Lock
+  /// screen → PIN) and the SIMs are registered there.
+  Future<void> _fixSimPermission() async {
+    final sim = OwnerSimLockService.instance;
+    final status = await sim.requestPermission();
+    if (!mounted) return;
+    if (status == 'blocked') {
+      await sim.openAppSettings();
+      return;
+    }
+    if (status != 'granted') return;
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final simStatus = await sim.check(uid);
+    if (!mounted) return;
+    if (OwnerSimLockService.enrolNeededStatuses.contains(simStatus)) {
+      await lockOwnerApp(context);
+      return;
+    }
+    unawaited(_checkSystemHealth());
   }
 
   // ── Task 4 B: today's shared-payment counter (owner only) ──
@@ -594,6 +626,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                     SystemStatusBanner(
                       notificationEnabled: _notificationEnabled,
                       backgroundRunning: _backgroundRunning,
+                      simPermissionNeeded: _simPermissionNeeded,
+                      onFixSimPermission: _fixSimPermission,
                       isAmharic: isAmharic,
                       onFixNotification: () => _openHealthSettings(
                         'openNotificationListenerSettings',

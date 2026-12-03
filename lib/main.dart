@@ -9,6 +9,7 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
 import 'services/owner_device_session_service.dart';
+import 'services/owner_sim_lock_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
@@ -22,6 +23,7 @@ import 'auth_screens/pin_login_screen.dart';
 RecoveryState? _recoveryState;
 List<Map<String, dynamic>>? _pendingEvents;
 String? _startupDisplacedByDeviceLabel;
+bool _startupSimChanged = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +45,13 @@ void main() async {
       .consumeNativeDisplacementNotice();
   if (_startupDisplacedByDeviceLabel != null) {
     await AppSession.signOutFully(clearRememberedPhone: true);
+  }
+
+  // PR 2: owner SIM lock — enforce now (works offline); if a new SIM signed
+  // this owner out (now or while the app was closed), finish it in Dart.
+  OwnerSimLockService.instance.bindNativeEvents();
+  if (_startupDisplacedByDeviceLabel == null) {
+    _startupSimChanged = await OwnerSimLockService.instance.checkAtStartup();
   }
 
   final startupUid = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -198,6 +207,7 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
         OwnerDeviceSessionService.instance
             .checkPendingNativeDisplacementOnResume(),
       );
+      unawaited(OwnerSimLockService.instance.checkOnResume());
     }
   }
 
@@ -275,6 +285,11 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     if (displacedLabel != null) {
       _startupDisplacedByDeviceLabel = null;
       return LoginPage(displacedByDeviceLabel: displacedLabel);
+    }
+    if (_startupSimChanged ||
+        OwnerSimLockService.instance.consumePendingStartupNotice()) {
+      _startupSimChanged = false;
+      return const LoginPage(securityNotice: LoginSecurityNotice.simChanged);
     }
 
     // ═══════════════════════════════════════════════════════════════

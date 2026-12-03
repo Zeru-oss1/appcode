@@ -12,6 +12,7 @@ import '../auth_screens/login/login_page.dart';
 import '../core/core/app_colors.dart';
 import 'app_session.dart';
 import 'firebase_service.dart';
+import 'owner_sim_lock_service.dart';
 import 'profile_fields.dart';
 
 enum OwnerActivationOutcome { proceed, cancelledSignedOut, failed }
@@ -341,6 +342,26 @@ class OwnerDeviceSessionService {
   /// Choosing `[ተወው]` immediately runs `signOutFully(clearRememberedPhone: true)`
   /// without touching the existing active phone.
   Future<OwnerActivationOutcome> ensureActiveAfterOtpPin(
+    BuildContext context, {
+    required bool isAmharic,
+    String knownBusinessId = '',
+  }) async {
+    final outcome = await _ensureActiveAfterOtpPin(
+      context,
+      isAmharic: isAmharic,
+      knownBusinessId: knownBusinessId,
+    );
+    // PR 2: this phone is now the active owner phone → register its SIMs.
+    if (outcome == OwnerActivationOutcome.proceed && context.mounted) {
+      await OwnerSimLockService.instance.enrolAfterOtpPin(
+        context,
+        isAmharic: isAmharic,
+      );
+    }
+    return outcome;
+  }
+
+  Future<OwnerActivationOutcome> _ensureActiveAfterOtpPin(
     BuildContext context, {
     required bool isAmharic,
     String knownBusinessId = '',

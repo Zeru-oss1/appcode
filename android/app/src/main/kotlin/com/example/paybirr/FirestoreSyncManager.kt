@@ -46,7 +46,8 @@ object FirestoreSyncManager {
             if (currentUid.isNullOrBlank() || currentUid != authUid) {
                 false
             } else {
-                EncryptedPrefsManager.getScopedBusinessId(context, currentUid) == businessId
+                EncryptedPrefsManager.getScopedBusinessId(context, currentUid) == businessId &&
+                    OwnerSimLock.isCaptureAllowed(context, currentUid)
             }
         } catch (e: Exception) {
             Log.w(TAG, "SYNC_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")

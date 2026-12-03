@@ -10,6 +10,9 @@
     <!-- RECEIVE_BOOT_COMPLETED: WorkManager reschedules pending tasks after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- READ_PHONE_STATE: PR 2 owner SIM lock (active subscription IDs only; never the SIM number) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
     <!-- POST_NOTIFICATIONS: Required for Android 13+ (WorkManager expedited) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     

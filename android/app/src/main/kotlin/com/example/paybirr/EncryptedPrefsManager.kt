@@ -35,6 +35,7 @@ object EncryptedPrefsManager {
     private const val DISPLACEMENT_PREFS = "paybirr_owner_displacement"
     private const val KEY_DISPLACED_BY_LABEL = "displaced_by_label"
     private const val KEY_DISPLACED_AT_MS = "displaced_at_ms"
+    private const val KEY_OWNER_SIM_IDS_PREFIX = "owner_sim_ids_"
     private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_-]{16,64}$")
     private val memoryDeviceIds = HashMap<String, String>()
     private val captureWriteLock = Any()
@@ -307,4 +308,24 @@ object EncryptedPrefsManager {
 
     /** Legacy name kept for existing callers; clears the whole scope atomically. */
     fun clearPersistentBusinessId(context: Context): Boolean = clearBusinessScope(context)
+
+    /** PR 2 SIM lock: the owner's registered subscription IDs (this phone only, per uid). */
+    fun saveOwnerSimIds(context: Context, uid: String, ids: Set<Int>): Boolean = try {
+        getPrefs(context).edit()
+            .putString(KEY_OWNER_SIM_IDS_PREFIX + uid, ids.sorted().joinToString(","))
+            .commit()
+    } catch (e: Exception) {
+        Log.w(TAG, "OWNER_SIM_IDS_SAVE_FAILED error=${e.javaClass.simpleName}")
+        false
+    }
+
+    /** null when nothing valid is stored (the caller fails closed for an enrolled owner). */
+    fun readOwnerSimIds(context: Context, uid: String): Set<Int>? = try {
+        val raw = getPrefs(context).getString(KEY_OWNER_SIM_IDS_PREFIX + uid, null)
+        val ids = raw?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.filter { it >= 0 }?.toSet()
+        ids?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        Log.w(TAG, "OWNER_SIM_IDS_READ_FAILED error=${e.javaClass.simpleName}")
+        null
+    }
 }

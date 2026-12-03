@@ -8,6 +8,7 @@ import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
+import '../services/owner_sim_lock_service.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/global_error_handler.dart';
@@ -47,6 +48,11 @@ class PinLoginScreen extends StatefulWidget {
   /// that still had a local PIN, so active-owner takeover check runs before
   /// capture resumes. False on normal offline-capable cold start / App Lock.
   final bool fromOtp;
+
+  /// PR 2 (owner 2026-12-03): the owner's 4th wrong PIN in a row is treated as
+  /// a suspicious event → full sign-out; OTP + PIN is needed again. Employees
+  /// keep the existing timed lockout (decided separately).
+  static const int ownerWrongPinSignOutAttempts = 4;
 
   const PinLoginScreen({
     super.key,
@@ -206,6 +212,15 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       }
 
       if (AppSession.role == 'owner' && !_opensOwnerSetup) {
+        // PR 2: owners from before the SIM lock (or who declined it) are
+        // asked once here; a no-op for an already enrolled owner.
+        if (!mustVerifyOwnerActivation) {
+          await OwnerSimLockService.instance.enrolIfNeededOnPin(
+            context,
+            isAmharic: isAmharicMsg,
+          );
+          if (!mounted) return;
+        }
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
         if (!bound) {
@@ -260,6 +275,8 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         // cost unless one is pending; never throws).
         unawaited(PinSecurityService.reconcileWithLocalPin(pin));
       }
+    } else if (_ownerMustSignOutAfterWrongPin(result.attemptCount)) {
+      await _signOutAfterTooManyWrongPins();
     } else if (result.isLockedOut) {
       // Show lockout message
       final isAmharic = widget.language == 'አማርኛ';
@@ -287,6 +304,34 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
   }
 
   bool _recoveryOpening = false;
+
+  bool _ownerMustSignOutAfterWrongPin(int? attemptCount) =>
+      AppSession.role == 'owner' &&
+      (attemptCount ?? 0) >= PinLoginScreen.ownerWrongPinSignOutAttempts;
+
+  Future<void> _signOutAfterTooManyWrongPins() async {
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (!res.firebaseSignedOut) {
+      if (!mounted) return;
+      _showError(
+        widget.language == 'አማርኛ'
+            ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Sign out failed. Please try again.',
+      );
+      return;
+    }
+    // The next OTP + PIN starts with a fresh counter (no instant repeat).
+    await PinService.resetFailedAttempts();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const LoginPage(
+          securityNotice: LoginSecurityNotice.tooManyWrongPins,
+        ),
+      ),
+      (route) => false,
+    );
+  }
 
   /// O14 / O22: "Forgot PIN?" → real OTP for THIS account → new PIN.
   /// The current PIN is NOT deleted first: a failed, slow or abandoned OTP

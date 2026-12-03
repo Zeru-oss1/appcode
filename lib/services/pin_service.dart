@@ -267,6 +267,17 @@ class PinService {
     }
   }
 
+  /// PR 2: clears the wrong-PIN counter and lockout (PIN itself unchanged).
+  /// Used after the owner's security sign-out so OTP + PIN starts fresh.
+  static Future<void> resetFailedAttempts() async {
+    try {
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+    } catch (e) {
+      debugPrint('❌ PIN attempt reset failed: ${e.runtimeType}');
+    }
+  }
+
   /// Delete PIN (logout/reset)
   static Future<void> deletePin() async {
     try {

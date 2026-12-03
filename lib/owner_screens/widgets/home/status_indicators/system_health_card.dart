@@ -11,6 +11,10 @@ class SystemStatusBanner extends StatelessWidget {
   final VoidCallback onFixNotification;
   final VoidCallback onFixBackground;
 
+  /// PR 2: owner SIM-lock permission missing → capture and sharing are stopped.
+  final bool simPermissionNeeded;
+  final VoidCallback? onFixSimPermission;
+
   const SystemStatusBanner({
     super.key,
     required this.notificationEnabled,
@@ -18,9 +22,14 @@ class SystemStatusBanner extends StatelessWidget {
     required this.isAmharic,
     required this.onFixNotification,
     required this.onFixBackground,
+    this.simPermissionNeeded = false,
+    this.onFixSimPermission,
   });
 
-  bool get _hasIssue => notificationEnabled == false || backgroundRunning == false;
+  bool get _showSim => simPermissionNeeded && onFixSimPermission != null;
+
+  bool get _hasIssue =>
+      notificationEnabled == false || backgroundRunning == false || _showSim;
 
   @override
   Widget build(BuildContext context) {
@@ -29,9 +38,11 @@ class SystemStatusBanner extends StatelessWidget {
       curve: Curves.easeInOut,
       child: _hasIssue
           ? _HealthCard(
+              showSimPermission: _showSim,
               showNotification: notificationEnabled == false,
               showBackground: backgroundRunning == false,
               isAmharic: isAmharic,
+              onFixSimPermission: onFixSimPermission,
               onFixNotification: onFixNotification,
               onFixBackground: onFixBackground,
             )
@@ -42,13 +53,17 @@ class SystemStatusBanner extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────────────────────
 class _HealthCard extends StatefulWidget {
+  final bool showSimPermission;
   final bool showNotification;
   final bool showBackground;
   final bool isAmharic;
+  final VoidCallback? onFixSimPermission;
   final VoidCallback onFixNotification;
   final VoidCallback onFixBackground;
 
   const _HealthCard({
+    this.showSimPermission = false,
+    this.onFixSimPermission,
     required this.showNotification,
     required this.showBackground,
     required this.isAmharic,
@@ -113,6 +128,20 @@ class _HealthCardState extends State<_HealthCard>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.showSimPermission && widget.onFixSimPermission != null)
+                _IssueRow(
+                  icon: Icons.sim_card_alert_rounded,
+                  iconColor: AppColors.error,
+                  iconBg: AppColors.greyBackground,
+                  label: widget.isAmharic
+                      ? 'የሲም ፍቃድ የለም — ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'
+                      : 'SIM permission missing — payment reading and sharing are stopped',
+                  buttonLabel: widget.isAmharic
+                      ? 'ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ'
+                      : 'Allow to detect payments and confirm them to your employee',
+                  onFix: widget.onFixSimPermission!,
+                  showDivider: widget.showNotification || widget.showBackground,
+                ),
               if (widget.showNotification)
                 _IssueRow(
                   icon: Icons.notifications_off_rounded,
@@ -193,10 +222,11 @@ class _IssueRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            // Fix button
+            // Fix button (long labels wrap instead of squeezing the issue text)
             GestureDetector(
               onTap: onFix,
               child: Container(
+                constraints: const BoxConstraints(maxWidth: 150),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 7,
@@ -214,6 +244,7 @@ class _IssueRow extends StatelessWidget {
                 ),
                 child: Text(
                   buttonLabel,
+                  textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

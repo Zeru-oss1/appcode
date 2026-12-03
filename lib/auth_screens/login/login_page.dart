@@ -11,6 +11,9 @@ import '../pin_login_screen.dart';
 import 'otp_verification_screen.dart';
 import 'contact_support_page.dart';
 
+/// PR 2: why this phone was signed out (empty number box, OTP + PIN needed).
+enum LoginSecurityNotice { simChanged, tooManyWrongPins }
+
 class LoginPage extends StatefulWidget {
   /// O14 / O22: opened from "Forgot PIN?" on the PIN screen. Always sends a
   /// real OTP, only for the locked account's own number, and leads to a
@@ -21,14 +24,53 @@ class LoginPage extends StatefulWidget {
   /// activated the account (foreground listener or background notification tap).
   final String? displacedByDeviceLabel;
 
+  /// PR 2: opened by «አፑን ቆልፍ» (owner). Capture keeps running; the remembered
+  /// number is shown masked and «ቀጥል» goes straight to the PIN screen.
+  final bool appLock;
+
+  /// PR 2: security sign-out reason shown above the empty number box.
+  final LoginSecurityNotice? securityNotice;
+
   const LoginPage({
     super.key,
     this.pinRecovery = false,
     this.displacedByDeviceLabel,
+    this.appLock = false,
+    this.securityNotice,
   });
+
+  /// PR 2: `+2519XXXXXXXX` → `9******89` (shown after the fixed +251 prefix).
+  /// null when the remembered number is not a valid Ethiopian mobile number.
+  @visibleForTesting
+  static String? maskOwnerPhone(String e164) {
+    if (!RegExp(r'^\+2519\d{8}$').hasMatch(e164)) return null;
+    final local = e164.substring(4);
+    return '${local[0]}******${local.substring(7)}';
+  }
 
   @override
   State<LoginPage> createState() => _LoginPageState();
+}
+
+/// PR 2: while the masked number is shown, ANY edit (Back, a digit, paste)
+/// clears the whole box; the owner must then type the full number. The masked
+/// text itself is never sent anywhere.
+@visibleForTesting
+class MaskedPhoneGuardFormatter extends TextInputFormatter {
+  MaskedPhoneGuardFormatter({required this.isMasked, required this.onUnmask});
+
+  final bool Function() isMasked;
+  final VoidCallback onUnmask;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    if (!isMasked() || newValue.text == oldValue.text) return newValue;
+    onUnmask();
+    return TextEditingValue.empty;
+  }
 }
 
 class _LoginPageState extends State<LoginPage> {
@@ -39,6 +81,7 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _phoneController = TextEditingController();
   bool isLoading = false;
   bool _displacementDialogShown = false;
+  bool _masked = false;
 
   final Map<String, Map<String, String>> texts = {
     'አማርኛ': {
@@ -87,6 +130,17 @@ class _LoginPageState extends State<LoginPage> {
         phone.startsWith('+251') &&
         phone.length == 13) {
       _phoneController.text = '0${phone.substring(4)}';
+    }
+    // PR 2 App Lock: masked remembered number (never after a security sign-out).
+    if (widget.appLock &&
+        !widget.pinRecovery &&
+        widget.displacedByDeviceLabel == null &&
+        widget.securityNotice == null) {
+      final masked = LoginPage.maskOwnerPhone(phone);
+      if (masked != null) {
+        _masked = true;
+        _phoneController.text = masked;
+      }
     }
     if (widget.displacedByDeviceLabel != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -165,7 +219,100 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: const TextStyle(color: AppColors.white),
+          ),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// Same trusted device AND same account → PIN only, no OTP (see _sendOTP).
+  Future<bool> _isSameTrustedAccount(
+    User? currentUser,
+    String fullPhone,
+  ) async {
+    if (currentUser == null) return false;
+    final hasLocalPin = await PinService.hasPinForUid(currentUser.uid);
+    return hasLocalPin &&
+        AppSession.fullName.isNotEmpty &&
+        AppSession.phoneNumber.isNotEmpty &&
+        AppSession.phoneNumber == fullPhone &&
+        currentUser.phoneNumber == fullPhone &&
+        AppSession.authUid.isNotEmpty &&
+        AppSession.authUid == currentUser.uid;
+  }
+
+  void _openPinScreen(String fullPhone) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PinLoginScreen(
+          language: selectedLanguage,
+          fullName: AppSession.fullName,
+          phoneNumber: fullPhone,
+          onSuccess: () {},
+        ),
+      ),
+    );
+  }
+
+  void _unmask() {
+    _masked = false;
+    _phoneController.clear();
+    if (mounted) setState(() {});
+  }
+
+  /// PR 2: «ቀጥል» on the masked App Lock number. The real number comes from
+  /// AppSession, never from the box. If the session is no longer trusted
+  /// (e.g. signed out meanwhile), the box is cleared and the full number is
+  /// required — no OTP is ever sent to a hidden number.
+  Future<void> _continueFromAppLock() async {
+    final fullPhone = AppSession.phoneNumber;
+    final trusted = await _isSameTrustedAccount(
+      FirebaseAuth.instance.currentUser,
+      fullPhone,
+    );
+    if (!mounted) return;
+    if (trusted) {
+      _openPinScreen(fullPhone);
+      return;
+    }
+    _unmask();
+    _showSnack(
+      selectedLanguage == 'አማርኛ'
+          ? 'እባክዎ ሙሉ ስልክ ቁጥርዎን ይጻፉ።'
+          : 'Please type your full phone number.',
+    );
+  }
+
+  /// PR 2: owner-approved wording for a security sign-out.
+  String _securityNoticeText(LoginSecurityNotice notice) {
+    final am = selectedLanguage == 'አማርኛ';
+    switch (notice) {
+      case LoginSecurityNotice.simChanged:
+        return am
+            ? 'አዲስ መለያ ወይም ሲም ገብቷል እባክዎ እንደገና ይግቡ'
+            : 'A new account or SIM was inserted. Please sign in again.';
+      case LoginSecurityNotice.tooManyWrongPins:
+        return am
+            ? 'ብዙ ጊዜ የተሳሳተ PIN ስለገባ ለደህንነት ወጥተዋል። እባክዎ በOTP + PIN እንደገና ይግቡ'
+            : 'Too many wrong PINs, so you were signed out for safety. Please sign in again with OTP + PIN.';
+    }
+  }
+
   void _sendOTP() async {
+    if (_masked) {
+      await _continueFromAppLock();
+      return;
+    }
     final raw = _phoneController.text.trim();
 
     bool isValid = false;
@@ -243,36 +390,38 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
     final currentUser = FirebaseAuth.instance.currentUser;
-    final hasLocalPin = currentUser == null || widget.pinRecovery
-        ? false
-        : await PinService.hasPinForUid(currentUser.uid);
     final isSameTrustedAccount =
-        currentUser != null &&
-        hasLocalPin &&
-        AppSession.fullName.isNotEmpty &&
-        AppSession.phoneNumber.isNotEmpty &&
-        AppSession.phoneNumber == fullPhone &&
-        currentUser.phoneNumber == fullPhone &&
-        AppSession.authUid.isNotEmpty &&
-        AppSession.authUid == currentUser.uid;
+        !widget.pinRecovery &&
+        await _isSameTrustedAccount(currentUser, fullPhone);
 
     if (isSameTrustedAccount) {
       debugPrint(
         '[LoginPage] Same trusted device/account detected - skipping OTP',
       );
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => PinLoginScreen(
-            language: selectedLanguage,
-            fullName: AppSession.fullName,
-            phoneNumber: fullPhone,
-            onSuccess: () {},
-          ),
-        ),
-      );
+      _openPinScreen(fullPhone);
       return;
+    }
+
+    // PR 2: someone types ANOTHER number while this owner is still signed in
+    // (e.g. on the App Lock screen) → stop the old owner's capture with a full
+    // sign-out BEFORE any OTP starts.
+    if (!widget.pinRecovery &&
+        currentUser != null &&
+        AppSession.role == 'owner' &&
+        (currentUser.phoneNumber ?? '') != fullPhone) {
+      setState(() => isLoading = true);
+      final res = await AppSession.signOutFully(clearRememberedPhone: true);
+      if (!mounted) return;
+      if (!res.firebaseSignedOut) {
+        setState(() => isLoading = false);
+        _showSnack(
+          selectedLanguage == 'አማርኛ'
+              ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+              : 'Sign out failed. Please try again.',
+        );
+        return;
+      }
     }
 
     setState(() {
@@ -511,6 +660,43 @@ class _LoginPageState extends State<LoginPage> {
                                       ),
                                     ),
                                   ],
+                                  if (widget.securityNotice != null)
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(12),
+                                      margin: const EdgeInsets.only(bottom: 18),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF3CD),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: const Color(0xFFFFC107),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(
+                                            Icons.sim_card_alert_outlined,
+                                            color: Color(0xFF856404),
+                                            size: 20,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              _securityNoticeText(
+                                                widget.securityNotice!,
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 12.5,
+                                                color: Color(0xFF533F03),
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   RichText(
                                     text: const TextSpan(
                                       children: [
@@ -600,6 +786,20 @@ class _LoginPageState extends State<LoginPage> {
                                                     TextInputType.phone,
                                                 maxLength: 10,
                                                 inputFormatters: [
+                                                  MaskedPhoneGuardFormatter(
+                                                    isMasked: () => _masked,
+                                                    onUnmask: () {
+                                                      _masked = false;
+                                                      WidgetsBinding.instance
+                                                          .addPostFrameCallback(
+                                                            (_) {
+                                                              if (mounted) {
+                                                                setState(() {});
+                                                              }
+                                                            },
+                                                          );
+                                                    },
+                                                  ),
                                                   FilteringTextInputFormatter
                                                       .digitsOnly,
                                                 ],

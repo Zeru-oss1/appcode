@@ -135,6 +135,11 @@ object PaymentMatchRunner {
                 if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     return@withLock RunResult(0, false, failed = true, reached = true)
                 }
+                // PR 2: SIM lock paused → nothing is matched or shared with the employee.
+                if (!OwnerSimLock.isCaptureAllowed(context, authUid)) {
+                    Log.i(TAG, "MATCH_RUN_SKIPPED reason=SIM_LOCK")
+                    return@withLock RunResult(0, false, failed = false, reached = true)
+                }
                 val t0 = SystemClock.elapsedRealtime()
                 val matched = try {
                     runInternal(context, firestore, sqliteDb, businessId, authUid)

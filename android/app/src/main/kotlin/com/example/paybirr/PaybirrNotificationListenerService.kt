@@ -113,6 +113,11 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        /** PR 2: SIM lock reopened (registered SIM back / permission returned). */
+        internal fun requestRecoveryAfterSimLockResume() {
+            if (connectedListener != null) requestRecovery()
+        }
+
         /** Never blocks. If the queue is full, the busy worker runs the scan when it drains. */
         private fun requestRecovery() {
             recoveryPending.set(true)
@@ -183,6 +188,11 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 diagnosticFailure("CAPTURE_SCOPE_MISSING")
                 return null
             }
+            // PR 2: owner SIM lock (unregistered SIM, 0 SIM, missing permission) → nothing read.
+            if (!OwnerSimLock.isCaptureAllowed(applicationContext, authUid)) {
+                diagnosticFailure("CAPTURE_SIM_LOCKED")
+                return null
+            }
             diagnostic("CAPTURE_SCOPE_PRESENT")
             scope
         } catch (e: Exception) {
@@ -201,7 +211,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             current != null &&
                 current.ownerUid == scope.ownerUid &&
                 current.businessId == scope.businessId &&
-                current.establishedAtMs == scope.establishedAtMs
+                current.establishedAtMs == scope.establishedAtMs &&
+                OwnerSimLock.isCaptureAllowed(applicationContext, current.ownerUid)
         } catch (e: Exception) {
             diagnosticFailure("CAPTURE_SCOPE_CHECK_FAILED error=${e.javaClass.simpleName}")
             false
@@ -316,6 +327,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         // pick up payment SMS still showing that were never stored (on the capture worker).
         connectedListener = this
         requestRecovery()
+        // PR 2 check 1: SIM-change callback (owner SIM lock), one per process.
+        OwnerSimLock.startWatching(applicationContext)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -376,6 +389,12 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             // Runs BEFORE any notification content is read. Logged out, no business,
             // incomplete scope or another owner's scope -> drop: nothing read, stored,
             // queued or synced.
+            // PR 2 check 2: SIM state at this very moment, before any content is read
+            // (some phones deliver the SIM-change callback late). New SIM → sign-out.
+            if (!OwnerSimLock.isCaptureDecision(OwnerSimLock.enforce(applicationContext, work.uidAtPost))) {
+                diagnosticFailure("CAPTURE_SIM_LOCKED action=DROP")
+                return
+            }
             val scope = resolveCaptureScope() ?: return
             when (queuedScopeDecision(work.uidAtPost, work.sbn.postTime, scope.ownerUid, scope.establishedAtMs)) {
                 QueuedScopeDecision.STORE -> captureFromNotification(work.sbn, scope)
