@@ -18,6 +18,18 @@ class OwnerDeviceDisplacementTest {
         assertFalse(OwnerDeviceDisplacement.isDisplacedByAuthTime(1700000300L, 1700000200L))
         // Older local token vs newer server activeOwnerAuthTime IS displaced.
         assertTrue(OwnerDeviceDisplacement.isDisplacedByAuthTime(1700000100L, 1700000200L))
+        assertEquals(
+            OwnerDeviceDisplacement.DenialStatus.NOT_DISPLACED,
+            OwnerDeviceDisplacement.classifyAuthTimeVsServer(1700000200L, 1700000200L),
+        )
+        assertEquals(
+            OwnerDeviceDisplacement.DenialStatus.PENDING_ACTIVATION,
+            OwnerDeviceDisplacement.classifyAuthTimeVsServer(1700000300L, 1700000200L),
+        )
+        assertEquals(
+            OwnerDeviceDisplacement.DenialStatus.DISPLACED,
+            OwnerDeviceDisplacement.classifyAuthTimeVsServer(1700000100L, 1700000200L),
+        )
     }
 
     @Test

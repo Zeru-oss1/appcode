@@ -235,9 +235,17 @@ object OfferPublisher {
             throw e
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                if (OwnerDeviceDisplacement.checkAndHandleIfDisplaced(context, firestore, authUid)) {
-                    Log.w(TAG, "OFFER_PUBLISH_STOPPED reason=OWNER_DISPLACED")
-                    return RowResult(STATE_DISPLACED_ABORT, null, null, attempts, reached = true)
+                when (OwnerDeviceDisplacement.classifyDenialAndHandleIfDisplaced(context, firestore, authUid)) {
+                    OwnerDeviceDisplacement.DenialStatus.DISPLACED -> {
+                        Log.w(TAG, "OFFER_PUBLISH_STOPPED reason=OWNER_DISPLACED")
+                        return RowResult(STATE_DISPLACED_ABORT, null, null, attempts, reached = true)
+                    }
+                    OwnerDeviceDisplacement.DenialStatus.PENDING_ACTIVATION -> {
+                        // Same phone mid-PIN/Forgot-PIN OTP flow before pointer claim finishes:
+                        // retry transiently without marking OFFER_DENIED.
+                        return retryOrFail(attempts, System.currentTimeMillis(), arrivalOf(row))
+                    }
+                    OwnerDeviceDisplacement.DenialStatus.NOT_DISPLACED -> Unit
                 }
                 // Rules refused (daily limit, or anything else) → owner review. Q3 must still hold.
                 Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
@@ -718,9 +726,15 @@ object OfferPublisher {
             AppendResult(false, null, failed = true)
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                if (OwnerDeviceDisplacement.checkAndHandleIfDisplaced(context, firestore, authUid)) {
-                    Log.w(TAG, "OFFER_APPEND_STOPPED reason=OWNER_DISPLACED")
-                    return AppendResult(false, null, displaced = true)
+                when (OwnerDeviceDisplacement.classifyDenialAndHandleIfDisplaced(context, firestore, authUid)) {
+                    OwnerDeviceDisplacement.DenialStatus.DISPLACED -> {
+                        Log.w(TAG, "OFFER_APPEND_STOPPED reason=OWNER_DISPLACED")
+                        return AppendResult(false, null, displaced = true)
+                    }
+                    OwnerDeviceDisplacement.DenialStatus.PENDING_ACTIVATION -> {
+                        return AppendResult(false, null, failed = true)
+                    }
+                    OwnerDeviceDisplacement.DenialStatus.NOT_DISPLACED -> Unit
                 }
                 // The rules said no (raced with a claim, employee removed …): nothing changed;
                 // only this request is skipped.

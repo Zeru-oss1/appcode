@@ -11,8 +11,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../auth_screens/login/login_page.dart';
 import '../core/core/app_colors.dart';
 import 'app_session.dart';
+import 'firebase_service.dart';
+import 'profile_fields.dart';
 
 enum OwnerActivationOutcome { proceed, cancelledSignedOut, failed }
+
+/// Resolved owner shop state used across OTP+PIN and Forgot-PIN recovery flows.
+class ResolvedOwnerShop {
+  final String businessId;
+  final String businessName;
+  final bool needsSetup;
+  final bool failed;
+
+  const ResolvedOwnerShop({
+    required this.businessId,
+    required this.businessName,
+    required this.needsSetup,
+    this.failed = false,
+  });
+
+  const ResolvedOwnerShop.failed()
+    : businessId = '',
+      businessName = '',
+      needsSetup = false,
+      failed = true;
+}
 
 /// Global navigator key so live owner displacement can route to [LoginPage]
 /// cleanly even from nested owner pages or the PIN lock screen.
@@ -45,6 +68,15 @@ class OwnerDeviceSessionService {
   bool _displacementRunning = false;
   bool _backfillAttemptedForWatch = false;
   bool _resumeCheckRunning = false;
+  String? _pendingStartupDisplacedLabel;
+
+  /// Returns and clears any displacement label recorded before [MaterialApp]
+  /// finished mounting `appNavigatorKey`.
+  String? consumePendingStartupDisplacedLabel() {
+    final v = _pendingStartupDisplacedLabel;
+    _pendingStartupDisplacedLabel = null;
+    return v;
+  }
 
   /// Marks that [uid] just completed OTP and still must pass
   /// [ensureActiveAfterOtpPin] before PIN unlock can resume capture (survives
@@ -103,8 +135,10 @@ class OwnerDeviceSessionService {
     }
   }
 
-  /// Pure helper (exposed for unit tests): true when this device's session is
-  /// displaced by the server's active owner record.
+  /// Pure helper (exposed for unit tests): true ONLY when the server's
+  /// `activeOwnerAuthTime` is strictly newer than this token's `auth_time`.
+  /// Never compares `deviceId` on equal `auth_time`, avoiding false
+  /// self-displacement if a slow device ever hit a MethodChannel timeout.
   @visibleForTesting
   static bool isSessionDisplaced({
     required int? myAuthTimeSec,
@@ -114,14 +148,7 @@ class OwnerDeviceSessionService {
   }) {
     if (serverAuthTimeSec == null || serverAuthTimeSec <= 0) return false;
     if (myAuthTimeSec == null || myAuthTimeSec <= 0) return false;
-    if (myAuthTimeSec < serverAuthTimeSec) return true;
-    if (serverDeviceId.isNotEmpty &&
-        localDeviceId.isNotEmpty &&
-        serverDeviceId != localDeviceId &&
-        myAuthTimeSec <= serverAuthTimeSec) {
-      return true;
-    }
-    return false;
+    return myAuthTimeSec < serverAuthTimeSec;
   }
 
   @visibleForTesting
@@ -143,11 +170,15 @@ class OwnerDeviceSessionService {
           .collection('owners')
           .doc(uid);
 
-  /// Reads `(deviceId, deviceLabel)` from native Android `EncryptedPrefsManager`,
-  /// with a deterministic SharedPreferences fallback for tests/non-Android.
+  /// Reads `(deviceId, deviceLabel)` from native Android `EncryptedPrefsManager`
+  /// and caches `deviceId` in Dart `SharedPreferences` so slow Android Go
+  /// timeouts always reuse the exact same ID.
   Future<({String deviceId, String deviceLabel})> getLocalDeviceIdentity(
     String uid,
   ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_fallbackDeviceKeyPrefix$uid';
+    final cachedId = (prefs.getString(key) ?? '').trim();
     try {
       final res = await _encryptedPrefsChannel
           .invokeMapMethod<String, dynamic>('getOwnerDeviceIdentity', {
@@ -157,6 +188,9 @@ class OwnerDeviceSessionService {
       final id = (res?['deviceId'] as String? ?? '').trim();
       final label = (res?['deviceLabel'] as String? ?? '').trim();
       if (_deviceIdRegex.hasMatch(id)) {
+        if (cachedId != id) {
+          await prefs.setString(key, id);
+        }
         return (
           deviceId: id,
           deviceLabel: sanitizeDeviceLabel(label, isAmharic: false),
@@ -167,9 +201,7 @@ class OwnerDeviceSessionService {
         '[OwnerDeviceSession] native identity fallback: ${e.runtimeType}',
       );
     }
-    final prefs = await SharedPreferences.getInstance();
-    final key = '$_fallbackDeviceKeyPrefix$uid';
-    var saved = (prefs.getString(key) ?? '').trim();
+    var saved = cachedId;
     if (!_deviceIdRegex.hasMatch(saved)) {
       final rng = Random.secure();
       final hex = List<String>.generate(
@@ -180,6 +212,55 @@ class OwnerDeviceSessionService {
       await prefs.setString(key, saved);
     }
     return (deviceId: saved, deviceLabel: 'Android Phone');
+  }
+
+  /// Shared helper for `ExistingUserPinScreen` and `ForgotPinScreen` (Finding 9):
+  /// resolves the owner's `businessId`, `businessName`, and `needsSetup` state
+  /// from profile + server before asking for takeover confirmation.
+  Future<ResolvedOwnerShop> resolveOwnerShopForLogin({
+    required String uid,
+    required Map<String, dynamic> profile,
+    required bool keepLocalShop,
+  }) async {
+    var candidateBusinessId = ProfileFields.businessId(
+      profile,
+      fallback: keepLocalShop ? AppSession.businessId : '',
+    );
+    var candidateBusinessName = ProfileFields.nonEmptyOr(
+      profile['businessName'],
+      keepLocalShop ? AppSession.businessName : '',
+    );
+    if (candidateBusinessId.isNotEmpty) {
+      return ResolvedOwnerShop(
+        businessId: candidateBusinessId,
+        businessName: candidateBusinessName,
+        needsSetup: keepLocalShop ? AppSession.shopSetupOpen : false,
+      );
+    }
+    final shop = await FirebaseService.findOwnerShopOnServer(uid);
+    if (shop.failed) return const ResolvedOwnerShop.failed();
+    if (shop.exists && shop.state == ShopSetupState.active) {
+      candidateBusinessId = shop.businessId;
+      if (candidateBusinessName.isEmpty) {
+        candidateBusinessName = shop.businessName;
+      }
+      return ResolvedOwnerShop(
+        businessId: candidateBusinessId,
+        businessName: candidateBusinessName,
+        needsSetup: false,
+      );
+    }
+    if (shop.exists && shop.state == ShopSetupState.setup) {
+      candidateBusinessId = shop.businessId;
+      if (candidateBusinessName.isEmpty) {
+        candidateBusinessName = shop.businessName;
+      }
+    }
+    return ResolvedOwnerShop(
+      businessId: candidateBusinessId,
+      businessName: candidateBusinessName,
+      needsSetup: true,
+    );
   }
 
   /// Extracts Firebase ID token `auth_time` in integer Unix seconds.
@@ -321,6 +402,23 @@ class OwnerDeviceSessionService {
         return OwnerActivationOutcome.proceed;
       }
 
+      // Check stale OTP BEFORE showing the confirmation dialog (Finding 10):
+      // if another phone already completed a newer/same-second OTP, sign out
+      // cleanly right away instead of asking the user to confirm first.
+      if (prevAuthTime != null && authTime <= prevAuthTime) {
+        await clearPendingOtpActivation();
+        await AppSession.signOutFully(clearRememberedPhone: true);
+        if (context.mounted) {
+          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => LoginPage(displacedByDeviceLabel: prevLabel),
+            ),
+            (route) => false,
+          );
+        }
+        return OwnerActivationOutcome.cancelledSignedOut;
+      }
+
       final otherDeviceActive =
           prevAuthTime != null &&
           prevAuthTime > 0 &&
@@ -347,30 +445,52 @@ class OwnerDeviceSessionService {
         }
       }
 
-      if (prevAuthTime != null && authTime <= prevAuthTime) {
-        // Another phone completed a newer/same-second OTP while this screen waited.
-        await clearPendingOtpActivation();
-        await AppSession.signOutFully(clearRememberedPhone: true);
-        if (context.mounted) {
-          Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-            MaterialPageRoute(
-              builder: (_) => LoginPage(displacedByDeviceLabel: prevLabel),
-            ),
-            (route) => false,
-          );
+      try {
+        await ref
+            .update({
+              'activeOwnerAuthTime': authTime,
+              'activeOwnerDeviceId': identity.deviceId,
+              'activeOwnerDeviceLabel': identity.deviceLabel,
+              'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
+              'updatedAt': FieldValue.serverTimestamp(),
+            })
+            .timeout(_networkTimeout);
+      } on FirebaseException catch (e) {
+        if (e.code == 'permission-denied') {
+          // Another phone claimed with a newer OTP while the dialog was open.
+          String winningLabel = prevLabel;
+          try {
+            final latest = await ref
+                .get(const GetOptions(source: Source.server))
+                .timeout(const Duration(seconds: 5));
+            final latestAuth = (latest.data()?['activeOwnerAuthTime'] as num?)
+                ?.toInt();
+            if (latestAuth != null && latestAuth >= authTime) {
+              winningLabel = sanitizeDeviceLabel(
+                latest.data()?['activeOwnerDeviceLabel'] as String?,
+                isAmharic: isAmharic,
+              );
+              await clearPendingOtpActivation();
+              await AppSession.signOutFully(clearRememberedPhone: true);
+              if (context.mounted) {
+                Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        LoginPage(displacedByDeviceLabel: winningLabel),
+                  ),
+                  (route) => false,
+                );
+              }
+              return OwnerActivationOutcome.cancelledSignedOut;
+            }
+          } catch (reReadErr) {
+            debugPrint(
+              '[OwnerDeviceSession] race re-read failed: ${reReadErr.runtimeType}',
+            );
+          }
         }
-        return OwnerActivationOutcome.cancelledSignedOut;
+        rethrow;
       }
-
-      await ref
-          .update({
-            'activeOwnerAuthTime': authTime,
-            'activeOwnerDeviceId': identity.deviceId,
-            'activeOwnerDeviceLabel': identity.deviceLabel,
-            'activeOwnerActivatedAt': FieldValue.serverTimestamp(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          })
-          .timeout(_networkTimeout);
       await clearPendingOtpActivation();
       await clearNativeDisplacementNotice();
       return OwnerActivationOutcome.proceed;
@@ -613,6 +733,11 @@ class OwnerDeviceSessionService {
           ),
           (route) => false,
         );
+      } else {
+        // MaterialApp has not mounted yet: keep the label so startup routing
+        // opens LoginPage(displacedByDeviceLabel: deviceLabel) instead of a
+        // plain LoginPage.
+        _pendingStartupDisplacedLabel = deviceLabel;
       }
     } catch (e) {
       debugPrint(

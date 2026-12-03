@@ -45,31 +45,43 @@ void main() async {
     await AppSession.signOutFully(clearRememberedPhone: true);
   }
 
+  final startupUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  final pendingOtpActivation =
+      startupUid.isNotEmpty &&
+      await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
+        startupUid,
+      );
+  final hasSaved = await AppSession.hasSavedUser;
+
   // DIRECTIVE 3: CRASH RECOVERY (MANDATORY)
   // Scenario: App crashed after Firestore write but before MethodChannel save
   // Result: businessId exists in Firestore but NOT in EncryptedSharedPreferences
   // Solution: Recover businessId from Firestore on startup
-  if (AppSession.signedOutOnDevice) {
+  // PR 1: never recover or arm capture while OTP takeover confirmation or local
+  // PIN setup is still incomplete (`pendingOtpActivation` or `!hasSaved`).
+  if (AppSession.signedOutOnDevice || pendingOtpActivation || !hasSaved) {
     _recoveryState = RecoveryState.success;
   } else {
     await _recoverBusinessIdIfNeeded();
   }
 
   // Debug: session state
-  final hasSaved = await AppSession.hasSavedUser;
   debugPrint('─── AppSession.load() complete ───');
   debugPrint('  hasSavedUser : $hasSaved');
   debugPrint('  phoneNumber  : "${AppSession.phoneNumber}"');
   debugPrint('  role         : "${AppSession.role}"');
   debugPrint('  businessId   : "${AppSession.businessId}"');
   debugPrint('  signedOut    : ${AppSession.signedOutOnDevice}');
+  debugPrint('  pendingOtp   : $pendingOtpActivation');
   debugPrint('──────────────────────────────────');
 
   // Only the business owner's phone reads SMS/bank notifications
-  if (!AppSession.signedOutOnDevice && hasSaved && AppSession.role == 'owner') {
+  if (!AppSession.signedOutOnDevice &&
+      !pendingOtpActivation &&
+      hasSaved &&
+      AppSession.role == 'owner') {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
-    OwnerDeviceSessionService.instance.startWatchingActiveDevice();
 
     // Background sync handled entirely by Native Kotlin WorkManager
     // NO Dart polling - Flutter engine dies when app is backgrounded
@@ -155,6 +167,22 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Start active-device watcher AFTER MaterialApp mounts `appNavigatorKey`
+    // so an immediate displacement snapshot always navigates with the warning.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!AppSession.signedOutOnDevice && AppSession.role == 'owner') {
+        final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        unawaited(
+          OwnerDeviceSessionService.instance.hasPendingOtpActivation(uid).then((
+            pending,
+          ) {
+            if (!pending && AppSession.role == 'owner') {
+              OwnerDeviceSessionService.instance.startWatchingActiveDevice();
+            }
+          }),
+        );
+      }
+    });
   }
 
   @override
@@ -240,7 +268,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
 
   /// CRITICAL: Local-First Startup Logic (Rule 24: Minimize Firestore Reads)
   Future<Widget> _determineStartupRoute() async {
-    final displacedLabel = _startupDisplacedByDeviceLabel;
+    final displacedLabel =
+        _startupDisplacedByDeviceLabel ??
+        OwnerDeviceSessionService.instance
+            .consumePendingStartupDisplacedLabel();
     if (displacedLabel != null) {
       _startupDisplacedByDeviceLabel = null;
       return LoginPage(displacedByDeviceLabel: displacedLabel);
@@ -262,6 +293,35 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
 
     if (AppSession.signedOutOnDevice) {
       debugPrint('[STARTUP] Signed out on device → LoginPage');
+      return const LoginPage();
+    }
+
+    // PR 1: if the app was closed after OTP before PIN + takeover confirmation
+    // completed, never sync businessId or arm native capture on cold start.
+    if (await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
+      currentUser.uid,
+    )) {
+      if (await AppSession.hasSavedUser &&
+          AppSession.authUid == currentUser.uid) {
+        debugPrint(
+          '[STARTUP] Pending OTP activation with local PIN → PinLoginScreen(fromOtp: true)',
+        );
+        return PinLoginScreen(
+          language: AppSession.language.isEmpty
+              ? 'English'
+              : AppSession.language,
+          fullName: AppSession.fullName.isEmpty ? 'Owner' : AppSession.fullName,
+          phoneNumber: AppSession.phoneNumber.isEmpty
+              ? (currentUser.phoneNumber ?? '')
+              : AppSession.phoneNumber,
+          fromOtp: true,
+          onSuccess: () {},
+        );
+      }
+      debugPrint(
+        '[STARTUP] Incomplete OTP activation without local PIN → signOutFully → LoginPage',
+      );
+      await AppSession.signOutFully(clearRememberedPhone: true);
       return const LoginPage();
     }
 
@@ -411,7 +471,11 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
       }
 
       // G1: bind the native capture scope to THIS uid + business (fail closed).
-      await AppSession.ensureOwnerCaptureScope();
+      if (await AppSession.hasSavedUser) {
+        await AppSession.ensureOwnerCaptureScope();
+      } else {
+        return const LoginPage();
+      }
     } else if (AppSession.role == 'employee') {
       // The local shop name can be missing although the employee is still
       // connected (older builds wiped it). Ask the server before routing.

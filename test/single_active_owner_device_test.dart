@@ -51,17 +51,20 @@ void main() {
       );
     });
 
-    test('different deviceId with <= serverAuthTime is displaced', () {
-      expect(
-        OwnerDeviceSessionService.isSessionDisplaced(
-          myAuthTimeSec: 1700000200,
-          localDeviceId: 'dev_phone_a_000000000001',
-          serverAuthTimeSec: 1700000200,
-          serverDeviceId: 'dev_phone_b_000000000002',
-        ),
-        isTrue,
-      );
-    });
+    test(
+      'equal auth_time never self-displaces on transient deviceId mismatch',
+      () {
+        expect(
+          OwnerDeviceSessionService.isSessionDisplaced(
+            myAuthTimeSec: 1700000200,
+            localDeviceId: 'dev_phone_a_000000000001',
+            serverAuthTimeSec: 1700000200,
+            serverDeviceId: 'dev_phone_b_000000000002',
+          ),
+          isFalse,
+        );
+      },
+    );
 
     test(
       'device label sanitizer strips control chars and falls back cleanly',

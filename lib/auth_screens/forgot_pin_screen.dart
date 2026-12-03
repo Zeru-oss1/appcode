@@ -7,11 +7,9 @@ import '../core/core/app_colors.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
-import '../services/firebase_service.dart';
 import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
 import '../services/input_validator.dart';
-import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
@@ -181,47 +179,26 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       final role = (profile['role'] as String?) ?? '';
       final isOwner = role == 'owner';
       final keepLocalShop = sameAccount && AppSession.role == role;
-      var candidateBusinessId = isOwner
-          ? ProfileFields.businessId(
-              profile,
-              fallback: keepLocalShop ? AppSession.businessId : '',
-            )
-          : (keepLocalShop ? AppSession.businessId : '');
-      var candidateBusinessName = isOwner
-          ? ProfileFields.nonEmptyOr(
-              profile['businessName'],
-              keepLocalShop ? AppSession.businessName : '',
-            )
-          : (keepLocalShop ? AppSession.businessName : '');
+      var candidateBusinessId = keepLocalShop ? AppSession.businessId : '';
+      var candidateBusinessName = keepLocalShop ? AppSession.businessName : '';
       var needsSetup = false;
       if (isOwner) {
-        if (candidateBusinessId.isNotEmpty) {
-          needsSetup = keepLocalShop ? AppSession.shopSetupOpen : false;
-        } else {
-          final shop = await FirebaseService.findOwnerShopOnServer(uid);
-          if (!stillCurrent() || shop.failed) {
-            throw Exception(
-              isAmharic
-                  ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
-                  : 'Could not verify active device. Check your internet and try again.',
+        final resolved = await OwnerDeviceSessionService.instance
+            .resolveOwnerShopForLogin(
+              uid: uid,
+              profile: profile,
+              keepLocalShop: keepLocalShop,
             );
-          }
-          if (shop.exists && shop.state == ShopSetupState.active) {
-            candidateBusinessId = shop.businessId;
-            if (candidateBusinessName.isEmpty) {
-              candidateBusinessName = shop.businessName;
-            }
-            needsSetup = false;
-          } else {
-            if (shop.exists && shop.state == ShopSetupState.setup) {
-              candidateBusinessId = shop.businessId;
-              if (candidateBusinessName.isEmpty) {
-                candidateBusinessName = shop.businessName;
-              }
-            }
-            needsSetup = true;
-          }
+        if (!stillCurrent() || resolved.failed) {
+          throw Exception(
+            isAmharic
+                ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+                : 'Could not verify active device. Check your internet and try again.',
+          );
         }
+        candidateBusinessId = resolved.businessId;
+        candidateBusinessName = resolved.businessName;
+        needsSetup = resolved.needsSetup;
 
         // PR 1: ask takeover confirmation BEFORE mutating the shared server PIN
         // so tapping [ተወው] leaves the active phone's PIN untouched.
