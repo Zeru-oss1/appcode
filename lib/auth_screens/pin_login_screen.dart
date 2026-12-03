@@ -1,11 +1,9 @@
 import '../employee_screens/employee_start_route.dart';
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/notification_listener_service.dart';
@@ -138,22 +136,17 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     // Verify PIN using secure storage
     final result = await PinService.verifyPin(pin);
 
-    if (!mounted ||
-        FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
       return;
     }
     if (result.isValid) {
       final wasUiLocked = AppSession.uiLocked;
-      final resumed = await AppSession.finishTrustedExitAfterPin(
-        signedInUser.uid,
-      );
+      final resumed = await AppSession.finishTrustedExitAfterPin(signedInUser.uid);
       if (!mounted) return;
       if (!resumed) {
-        _showError(
-          isAmharicMsg
-              ? 'መመለስ አልተቻለም። እባክዎ ደግመው ይሞክሩ።'
-              : 'Could not resume. Please try again.',
-        );
+        _showError(isAmharicMsg
+            ? 'መመለስ አልተቻለም። እባክዎ ደግመው ይሞክሩ።'
+            : 'Could not resume. Please try again.');
         return;
       }
       // Call the external callback (no-op in FLOW B, fine either way).
@@ -231,12 +224,8 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         // Idempotent: ensures listener is attached even after a cold restart
         // that landed on LoginPage while signedOutOnDevice was true.
         unawaited(
-          NotificationListenerService.instance.initialize().catchError((
-            Object e,
-          ) {
-            debugPrint(
-              '[PIN] notification listener init failed: ${e.runtimeType}',
-            );
+          NotificationListenerService.instance.initialize().catchError((Object e) {
+            debugPrint('[PIN] notification listener init failed: ${e.runtimeType}');
           }),
         );
         OwnerDeviceSessionService.instance.startWatchingActiveDevice();
@@ -259,8 +248,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       if (currentUser != null) {
         // Skip repeat users/{uid} read when unlocking an already live-verified
         // locked employee session (its invitation listener stayed attached).
-        final reuseLiveEmployeeScope =
-            wasUiLocked &&
+        final reuseLiveEmployeeScope = wasUiLocked &&
             AppSession.role == 'employee' &&
             AppSession.employeeScopeIsLive;
         if (!reuseLiveEmployeeScope) {
@@ -342,10 +330,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
-          content: Text(
-            message,
-            style: const TextStyle(color: AppColors.white),
-          ),
+          content: Text(message, style: const TextStyle(color: AppColors.white)),
           backgroundColor: AppColors.black,
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 3),
@@ -355,10 +340,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
 
   /// Background validation (runs after navigation)
   /// NON-BLOCKING: Allows offline usage, only acts on critical errors
-  void _performBackgroundValidation(
-    String uid,
-    NavigatorState navigator,
-  ) async {
+  void _performBackgroundValidation(String uid, NavigatorState navigator) async {
     try {
       debugPrint('🔄 [PIN] Background validation started (non-blocking)');
 

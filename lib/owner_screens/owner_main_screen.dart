@@ -1,9 +1,7 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-
 import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/bank_filter_service.dart';
@@ -111,9 +109,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       _premiumSub = _entitlementsService.stream.listen(
         (_) => _refreshPremium(),
         onError: (Object error, StackTrace stackTrace) {
-          debugPrint(
-            '[OwnerMainScreen] entitlements error: ${error.runtimeType}',
-          );
+          debugPrint('[OwnerMainScreen] entitlements error: ${error.runtimeType}');
           _applyPremium(Entitlements.free);
         },
       );
@@ -256,9 +252,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
 
               // ✅ FIX: Use data from the connection document instead of fetching from 'users' collection.
               // Firestore rules prevent owners from reading employee user profiles directly.
-              final employeeName =
-                  (data['employeeDisplayName'] ?? data['employeeName'])
-                      as String?;
+              final employeeName = (data['employeeDisplayName'] ??
+                  data['employeeName']) as String?;
               final fullName = employeeName ?? 'Unknown';
               final phoneNumber = employeePhone ?? 'N/A';
 
@@ -269,14 +264,13 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 'id': employeeUid,
                 'name': fullName,
                 for (final key in const [
-                  'workStartHour',
-                  'workStartMinute',
-                  'workEndHour',
-                  'workEndMinute',
+                  'workStartHour', 'workStartMinute', 'workEndHour', 'workEndMinute',
                 ])
                   if (data[key] is int) key: data[key],
                 'phone': phoneNumber,
-                'role': data['role'] as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
+                'role':
+                    data['role']
+                        as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
                 'isPending': false, // Since status is not pending
                 'isOnline': false, // TODO: Add online status tracking
                 'isPaused': data['isPaused'] == true,
@@ -355,22 +349,16 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       final value = _hasCurrentPremiumSession
           ? AppSession.ownerPlanView.plan
           : Entitlements.free;
-      _applyPremium(
-        value,
-        checking: !_hasCurrentPremiumSession || AppSession.ownerPlanChecking,
-        rebuild: rebuild,
-      );
+      _applyPremium(value,
+          checking: !_hasCurrentPremiumSession || AppSession.ownerPlanChecking,
+          rebuild: rebuild);
     } catch (e) {
       debugPrint('[OwnerMainScreen] premium refresh failed: ${e.runtimeType}');
       _applyPremium(Entitlements.free, rebuild: rebuild);
     }
   }
 
-  void _applyPremium(
-    Entitlements value, {
-    bool checking = true,
-    bool rebuild = true,
-  }) {
+  void _applyPremium(Entitlements value, {bool checking = true, bool rebuild = true}) {
     if (!mounted) return;
     if (!checking) {
       final bankService = BankFilterService();
@@ -393,9 +381,7 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
       _isPremium = value.isPremium;
       _planChecking = checking;
     }
-
-    if (rebuild &&
-        (_isPremium != value.isPremium || _planChecking != checking)) {
+    if (rebuild && (_isPremium != value.isPremium || _planChecking != checking)) {
       setState(update);
     } else {
       update();
@@ -432,7 +418,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     _reminderWindowTimer?.cancel();
     _reminderWindowTimer = null;
     final nowMs = (nowUtc ?? DateTime.now().toUtc()).millisecondsSinceEpoch;
-    final untilWindowMs = expiresAtMs - nowMs - Duration.millisecondsPerDay;
+    final untilWindowMs =
+        expiresAtMs - nowMs - Duration.millisecondsPerDay;
     if (untilWindowMs <= 0) return;
     // Cap individual timer delay to 24h so Dart timers stay bounded; wakes
     // again cleanly until the final 24h window arrives.
@@ -967,7 +954,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                     businessName: displayBusinessName,
                     isPremium: _isPremium,
                     planChecking: _planChecking,
-                    onLogout: () {}, // actual logout is handled inside the drawer tile
+                    onLogout:
+                        () {}, // actual logout is handled inside the drawer tile
                     onGoToPremium: () => _showUpgradeTeaser(context),
                   )
                 : null,

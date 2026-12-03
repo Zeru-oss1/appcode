@@ -1,9 +1,7 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-
 import 'firebase_options.dart';
 import 'services/app_session.dart';
 import 'services/app_update_service.dart';
@@ -203,7 +201,9 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
           // O97: Force update sits above Maintenance — updating is the only
           // thing the user can fix themselves.
           return AppUpdateGate(
-            child: MaintenanceGate(child: child ?? const SizedBox.shrink()),
+            child: MaintenanceGate(
+              child: child ?? const SizedBox.shrink(),
+            ),
           );
         },
         home: RecoveryWrapper(
@@ -393,15 +393,15 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
       if (AppSession.businessId.isEmpty || AppSession.shopSetupOpen) {
         // Review 2026-11-07: this page opened without the PIN, like the
         // employee page did. PIN first; then shop setup.
-        debugPrint(
-          '[STARTUP] Owner without businessId → PIN → OwnerDashboardPage',
-        );
+        debugPrint('[STARTUP] Owner without businessId → PIN → OwnerDashboardPage');
         if (!await AppSession.hasSavedUser) return const LoginPage();
         return PinLoginScreen(
           language: AppSession.language.isEmpty
               ? 'English'
               : AppSession.language,
-          fullName: AppSession.fullName.isEmpty ? 'Owner' : AppSession.fullName,
+          fullName: AppSession.fullName.isEmpty
+              ? 'Owner'
+              : AppSession.fullName,
           phoneNumber: AppSession.phoneNumber.isEmpty
               ? (currentUser.phoneNumber ?? '')
               : AppSession.phoneNumber,

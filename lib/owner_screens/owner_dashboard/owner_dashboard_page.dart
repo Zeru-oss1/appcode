@@ -3,9 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart'; // MethodChannel, PlatformException
-
 import '../../models/entitlements.dart';
-
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
 import '../owner_main_screen.dart';
@@ -69,9 +67,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           ? _entitlementsService.currentForBusiness(AppSession.businessId)
           : Entitlements.free;
     } catch (e) {
-      debugPrint(
-        '[OwnerDashboardPage] entitlement read failed: ${e.runtimeType}',
-      );
+      debugPrint('[OwnerDashboardPage] entitlement read failed: ${e.runtimeType}');
       return Entitlements.free;
     }
   }
@@ -84,9 +80,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         _entitlementsService.init(businessId);
       }
     } catch (e) {
-      debugPrint(
-        '[OwnerDashboardPage] entitlement init failed: ${e.runtimeType}',
-      );
+      debugPrint('[OwnerDashboardPage] entitlement init failed: ${e.runtimeType}');
     }
   }
 
@@ -288,9 +282,7 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           content: Text(message, style: const TextStyle(color: Colors.white)),
           backgroundColor: color,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           margin: const EdgeInsets.all(16),
         ),
       );

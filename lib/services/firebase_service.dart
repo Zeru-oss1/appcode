@@ -643,7 +643,9 @@ class FirebaseService {
             if (ownerBackfill.isNotEmpty) {
               ownerBackfill['updatedAt'] = FieldValue.serverTimestamp();
               try {
-                await shopRef.update(ownerBackfill).timeout(_connectionTimeout);
+                await shopRef
+                    .update(ownerBackfill)
+                    .timeout(_connectionTimeout);
               } catch (e) {
                 print(
                   '   ⚠️ Shop owner display backfill failed: ${e.runtimeType}',
@@ -699,8 +701,7 @@ class FirebaseService {
       final businessRef = _firestore.collection('businesses').doc();
       final businessId = businessRef.id; // 20 alphanumeric characters
       final resolvedOwnerName =
-          (ownerName.trim().isNotEmpty ? ownerName : AppSession.fullName)
-              .trim();
+          (ownerName.trim().isNotEmpty ? ownerName : AppSession.fullName).trim();
       final ownerPaybirrId = await _readConfirmedUserPaybirrId(
         ownerUid,
         timeout: _connectionTimeout,
@@ -778,7 +779,8 @@ class FirebaseService {
       final snapshot = await businessRef
           .get(const GetOptions(source: Source.server))
           .timeout(_connectionTimeout);
-      if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites) {
+      if (snapshot.metadata.isFromCache ||
+          snapshot.metadata.hasPendingWrites) {
         throw Exception(
           'Server confirmation failed - write may be cached/offline',
         );
@@ -847,9 +849,9 @@ class FirebaseService {
   static Future<void> _savePrimaryBusiness(
     String ownerUid,
     String businessId,
-    String businessName, {
-    String shopPaybirrId = '',
-  }) async {
+    String businessName,
+    {String shopPaybirrId = ''}
+  ) async {
     try {
       final updates = <String, dynamic>{
         'businessId': businessId,
@@ -867,9 +869,7 @@ class FirebaseService {
           .update(updates)
           .timeout(_connectionTimeout);
     } catch (e) {
-      print(
-        '   ⚠️ User profile update failed (non-critical): ${e.runtimeType}',
-      );
+      print('   ⚠️ User profile update failed (non-critical): ${e.runtimeType}');
     }
   }
 
@@ -1545,10 +1545,11 @@ class FirebaseService {
   /// Unreadable counter = cannot tell → true (keep the old answer).
   static Future<bool> _countStillCovers(String ownerUid, String phone) async {
     try {
-      final counter = (await _systemDoc(
-        'lookupCounters',
-        ownerUid,
-      ).get(const GetOptions(source: Source.server)).timeout(_step)).data();
+      final counter =
+          (await _systemDoc('lookupCounters', ownerUid)
+                  .get(const GetOptions(source: Source.server))
+                  .timeout(_step))
+              .data();
       return counter?['phone'] == phone;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
@@ -1646,10 +1647,7 @@ class FirebaseService {
   /// no owners/{uid}); the owner mark goes in the same batch. Employee: only
   /// without a live shop (rules: pointers must be stale or absent).
   /// false = refused (finished role); network errors propagate.
-  static Future<bool> releaseUnfinishedRole(
-    String uid,
-    String serverRole,
-  ) async {
+  static Future<bool> releaseUnfinishedRole(String uid, String serverRole) async {
     final ref = _firestore.collection('users').doc(uid);
     final batch = _firestore.batch();
     batch.update(ref, {
@@ -1723,10 +1721,7 @@ class FirebaseService {
         // Rules older than this app refuse the mark: save the role alone;
         // OwnerMainScreen adds the mark later (ensureOwnerPhoneEntry).
         await ref
-            .update({
-              'role': 'owner',
-              'updatedAt': FieldValue.serverTimestamp(),
-            })
+            .update({'role': 'owner', 'updatedAt': FieldValue.serverTimestamp()})
             .timeout(_connectionTimeout);
       }
       return const RoleChoice(RoleChoiceState.saved);
@@ -1856,9 +1851,7 @@ class FirebaseService {
   }) async {
     if (currentUserId == null || businessId.isEmpty) return;
     final pending =
-        legacyConnectionIds
-            .where((id) => !_legacySlotsDone.contains(id))
-            .toList()
+        legacyConnectionIds.where((id) => !_legacySlotsDone.contains(id)).toList()
           ..sort();
     if (pending.isEmpty) return;
     final maxSlots = Entitlements.premium().maxEmployees;
@@ -1921,7 +1914,8 @@ class FirebaseService {
 
   /// Shared by cancel / remove: [from] → [to] in one server transaction.
   static Future<bool> _changeConnectionOnServer(
-    String connectionId, {
+    String connectionId,
+    {
     required String from,
     required String to,
     required Map<String, Object> extra,
@@ -2041,9 +2035,7 @@ class FirebaseService {
         return await runRemoval(updateSlot: true, clearUserShop: false);
       } on FirebaseException catch (e3) {
         if (e3.code != 'not-found' && e3.code != 'permission-denied') {
-          print(
-            '❌ [connection removed] slot fallback failed: ${e3.runtimeType}',
-          );
+          print('❌ [connection removed] slot fallback failed: ${e3.runtimeType}');
           return false;
         }
       } catch (e3) {
@@ -2270,8 +2262,8 @@ class FirebaseService {
           : '';
       final inviteShopPaybirrId =
           (requestData['shopPaybirrId'] as String? ?? '').trim();
-      final inviteShopName = (requestData['ownerBusinessName'] as String? ?? '')
-          .trim();
+      final inviteShopName =
+          (requestData['ownerBusinessName'] as String? ?? '').trim();
       final maxSlots = Entitlements.premium().maxEmployees;
       for (var slot = 1; slot <= maxSlots; slot++) {
         // Invitation + own profile in one atomic batch. firestore.rules
@@ -2618,8 +2610,7 @@ class FirebaseService {
               confirmed.metadata.hasPendingWrites) {
             return '';
           }
-          final value = (confirmed.data()?['paybirrId'] as String? ?? '')
-              .trim();
+          final value = (confirmed.data()?['paybirrId'] as String? ?? '').trim();
           return PaybirrId.isValidUserId(value) ? value : '';
         } on FirebaseException catch (e) {
           if (e.code != 'permission-denied' && e.code != 'already-exists') {
@@ -2693,8 +2684,7 @@ class FirebaseService {
               confirmed.metadata.hasPendingWrites) {
             return '';
           }
-          final value = (confirmed.data()?['paybirrId'] as String? ?? '')
-              .trim();
+          final value = (confirmed.data()?['paybirrId'] as String? ?? '').trim();
           if (!PaybirrId.isValidShopId(value)) return '';
           try {
             await _firestore
