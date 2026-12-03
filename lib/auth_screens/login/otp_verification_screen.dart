@@ -213,6 +213,17 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
 
       if (FirebaseService.isProfileComplete(userProfile)) {
         final profile = userProfile!;
+        final isOwnerProfile =
+            (profile['role'] as String?) == 'owner' ||
+            AppSession.role == 'owner';
+        if (isOwnerProfile) {
+          // PR 1: record pending OTP activation BEFORE routing to ForgotPinScreen,
+          // PinLoginScreen, or ExistingUserPinScreen so force-closing the app
+          // mid-flow can never bypass takeover confirmation on next launch.
+          await OwnerDeviceSessionService.instance.markPendingOtpActivation(
+            user.uid,
+          );
+        }
 
         // O14: "Forgot PIN?" → straight to a new PIN, only for the SAME
         // account that was locked here (a different uid was cleared above
@@ -279,14 +290,6 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
 
           if (!mounted) return;
 
-          if ((profile['role'] as String?) == 'owner' ||
-              AppSession.role == 'owner') {
-            await OwnerDeviceSessionService.instance.markPendingOtpActivation(
-              user.uid,
-            );
-          }
-          if (!mounted) return;
-
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (_) => PinLoginScreen(
@@ -305,7 +308,11 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
           '✅ [OTP] Existing user, no local PIN for this account - OLD PIN recovery required',
         );
 
-        await AppSession.clearSignedOutOnDevice(resumeUid: user.uid);
+        // For owners, defer resuming native capture until ExistingUserPinScreen
+        // verifies PIN and confirms active-device takeover.
+        await AppSession.clearSignedOutOnDevice(
+          resumeUid: isOwnerProfile ? null : user.uid,
+        );
         if (!mounted) return;
 
         // Navigate to PIN verification screen

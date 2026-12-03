@@ -769,10 +769,20 @@ service cloud.firestore {
           let prev = resource.data;
           return !('activeOwnerAuthTime' in prev)
                  ? (!hasAnyActiveOwnerKey(d) || validActiveOwnerFields(d))
-                 : (validActiveOwnerFields(d) &&
-                    prev.activeOwnerAuthTime is int &&
-                    ((d.activeOwnerAuthTime > prev.activeOwnerAuthTime) ||
-                     (d.activeOwnerAuthTime == prev.activeOwnerAuthTime &&
+                 : (prev.activeOwnerAuthTime is int &&
+                    ((validActiveOwnerFields(d) &&
+                      d.activeOwnerAuthTime > prev.activeOwnerAuthTime) ||
+                     (d.keys().hasAll([
+                        'activeOwnerAuthTime',
+                        'activeOwnerDeviceId',
+                        'activeOwnerDeviceLabel',
+                        'activeOwnerActivatedAt'
+                      ]) &&
+                      'auth_time' in request.auth.token &&
+                      request.auth.token.auth_time is number &&
+                      d.activeOwnerAuthTime is int &&
+                      d.activeOwnerAuthTime == prev.activeOwnerAuthTime &&
+                      d.activeOwnerAuthTime == request.auth.token.auth_time &&
                       d.activeOwnerDeviceId == prev.activeOwnerDeviceId &&
                       d.activeOwnerDeviceLabel == prev.activeOwnerDeviceLabel &&
                       d.activeOwnerActivatedAt == prev.activeOwnerActivatedAt)));
@@ -874,10 +884,12 @@ service cloud.firestore {
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
       }
 
-      // PR 1 (Single Active Owner Device): owner payment-sharing writes are
-      // permitted only when request.auth.token.auth_time >= activeOwnerAuthTime.
-      // Migration-safe: pre-existing shops without activeOwnerAuthTime continue
-      // sharing payments uninterrupted until their owner app backfills it.
+      // PR 1 (Single Active Owner Device): fail-closed single-session ownership.
+      // Owner payment-sharing writes are permitted ONLY when
+      // request.auth.token.auth_time == activeOwnerAuthTime (so any newer OTP
+      // session must first claim `_system/internal/owners/{uid}`, immediately
+      // locking out and alerting the previous phone). Migration-safe for
+      // pre-existing shops without activeOwnerAuthTime.
       function isActiveOwnerSession() {
         let p = ownerPointerPath(request.auth.uid);
         return !exists(p) ||
@@ -885,7 +897,7 @@ service cloud.firestore {
                ('auth_time' in request.auth.token &&
                 request.auth.token.auth_time is number &&
                 get(p).data.activeOwnerAuthTime is int &&
-                request.auth.token.auth_time >= get(p).data.activeOwnerAuthTime);
+                request.auth.token.auth_time == get(p).data.activeOwnerAuthTime);
       }
       
       // Helper: one of the caller's three request slots (RDP §8.7)

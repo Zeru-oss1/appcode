@@ -51,7 +51,7 @@ void main() {
       );
     });
 
-    test('different deviceId with <= serverAuthTime is displaced', () {
+    test('equal auth_time never self-displaces on transient deviceId mismatch', () {
       expect(
         OwnerDeviceSessionService.isSessionDisplaced(
           myAuthTimeSec: 1700000200,
@@ -59,7 +59,7 @@ void main() {
           serverAuthTimeSec: 1700000200,
           serverDeviceId: 'dev_phone_b_000000000002',
         ),
-        isTrue,
+        isFalse,
       );
     });
 

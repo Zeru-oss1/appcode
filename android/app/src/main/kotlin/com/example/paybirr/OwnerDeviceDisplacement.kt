@@ -43,11 +43,30 @@ object OwnerDeviceDisplacement {
     private var lastCheckedUid: String? = null
     private var lastNotDisplacedAtElapsedMs: Long = 0L
 
+    enum class DenialStatus {
+        /** Confirmed `myAuthTimeSec < serverAuthTimeSec`: capture stopped & signed out. */
+        DISPLACED,
+        /** Same-phone OTP refreshed `myAuthTimeSec > serverAuthTimeSec` before claim completed (e.g. Forgot PIN): transient retry, NOT `OFFER_DENIED`. */
+        PENDING_ACTIVATION,
+        /** Active session matches server (e.g. 20/50 daily limit or Q3): normal denial handling. */
+        NOT_DISPLACED,
+    }
+
     /** True only when the server's activeOwnerAuthTime is strictly newer than this token's auth_time. */
     internal fun isDisplacedByAuthTime(myAuthTimeSec: Long?, serverAuthTimeSec: Long?): Boolean {
         if (myAuthTimeSec == null || myAuthTimeSec <= 0L) return false
         if (serverAuthTimeSec == null || serverAuthTimeSec <= 0L) return false
         return myAuthTimeSec < serverAuthTimeSec
+    }
+
+    internal fun classifyAuthTimeVsServer(myAuthTimeSec: Long?, serverAuthTimeSec: Long?): DenialStatus {
+        if (myAuthTimeSec == null || myAuthTimeSec <= 0L) return DenialStatus.NOT_DISPLACED
+        if (serverAuthTimeSec == null || serverAuthTimeSec <= 0L) return DenialStatus.NOT_DISPLACED
+        return when {
+            myAuthTimeSec < serverAuthTimeSec -> DenialStatus.DISPLACED
+            myAuthTimeSec > serverAuthTimeSec -> DenialStatus.PENDING_ACTIVATION
+            else -> DenialStatus.NOT_DISPLACED
+        }
     }
 
     internal fun formatDeviceLabel(manufacturerRaw: String?, modelRaw: String?): String {
@@ -79,17 +98,18 @@ object OwnerDeviceDisplacement {
 
     /**
      * Called when OfferPublisher receives PERMISSION_DENIED.
-     * Returns true ONLY if this phone was displaced (or its scope is already gone),
-     * after stopping capture and posting the local notification.
+     * Distinguishes true takeover (`DISPLACED`), mid-login OTP refresh on the
+     * same phone (`PENDING_ACTIVATION`), and ordinary rules refusals such as
+     * the 20/50 daily limit (`NOT_DISPLACED`).
      */
-    suspend fun checkAndHandleIfDisplaced(
+    suspend fun classifyDenialAndHandleIfDisplaced(
         context: Context,
         firestore: FirebaseFirestore,
         authUid: String,
-    ): Boolean {
+    ): DenialStatus {
         val app = context.applicationContext
-        if (authUid.isBlank()) return true
-        if (EncryptedPrefsManager.getValidScope(app, authUid) == null) return true
+        if (authUid.isBlank()) return DenialStatus.DISPLACED
+        if (EncryptedPrefsManager.getValidScope(app, authUid) == null) return DenialStatus.DISPLACED
 
         val nowElapsed = SystemClock.elapsedRealtime()
         synchronized(cacheLock) {
@@ -97,20 +117,20 @@ object OwnerDeviceDisplacement {
                 lastNotDisplacedAtElapsedMs > 0L &&
                 nowElapsed - lastNotDisplacedAtElapsedMs < NOT_DISPLACED_CACHE_MS
             ) {
-                return false
+                return DenialStatus.NOT_DISPLACED
             }
         }
 
         return try {
             val user = FirebaseAuth.getInstance().currentUser
-            if (user == null || user.uid != authUid) return true
+            if (user == null || user.uid != authUid) return DenialStatus.DISPLACED
 
             val tokenResult = withTimeout(CHECK_TIMEOUT_MS) {
                 user.getIdToken(false).await()
             }
             val myAuthTimeSec = (tokenResult.claims["auth_time"] as? Number)?.toLong()
                 ?: tokenResult.authTimestamp.takeIf { it > 0L }
-            if (myAuthTimeSec == null || myAuthTimeSec <= 0L) return false
+            if (myAuthTimeSec == null || myAuthTimeSec <= 0L) return DenialStatus.NOT_DISPLACED
 
             val snap = withTimeout(CHECK_TIMEOUT_MS) {
                 firestore.collection("_system")
@@ -121,38 +141,48 @@ object OwnerDeviceDisplacement {
                     .await()
             }
             val serverAuthTimeSec = snap.getLong("activeOwnerAuthTime")
-            if (isDisplacedByAuthTime(myAuthTimeSec, serverAuthTimeSec)) {
-                // Re-verify the exact same OTP session is still current before
-                // tearing down scope or signing out Firebase (prevents a slow
-                // read from killing a fresh OTP login completed meanwhile).
-                val currentUserNow = FirebaseAuth.getInstance().currentUser
-                if (currentUserNow == null || currentUserNow.uid != authUid) return true
-                val latestToken = withTimeout(CHECK_TIMEOUT_MS) {
-                    currentUserNow.getIdToken(false).await()
+            when (classifyAuthTimeVsServer(myAuthTimeSec, serverAuthTimeSec)) {
+                DenialStatus.DISPLACED -> {
+                    // Re-verify the exact same OTP session is still current before
+                    // tearing down scope or signing out Firebase (prevents a slow
+                    // read from killing a fresh OTP login completed meanwhile).
+                    val currentUserNow = FirebaseAuth.getInstance().currentUser
+                    if (currentUserNow == null || currentUserNow.uid != authUid) {
+                        return DenialStatus.DISPLACED
+                    }
+                    val latestToken = withTimeout(CHECK_TIMEOUT_MS) {
+                        currentUserNow.getIdToken(false).await()
+                    }
+                    val latestAuthTimeSec = (latestToken.claims["auth_time"] as? Number)?.toLong()
+                        ?: latestToken.authTimestamp.takeIf { it > 0L }
+                    val recheck = classifyAuthTimeVsServer(latestAuthTimeSec, serverAuthTimeSec)
+                    if (recheck != DenialStatus.DISPLACED) {
+                        return recheck
+                    }
+                    val label = sanitizeDeviceLabel(snap.getString("activeOwnerDeviceLabel"))
+                    Log.w(TAG, "OWNER_DISPLACED_CONFIRMED action=STOP_CAPTURE_AND_NOTIFY")
+                    handleBackgroundDisplacement(app, authUid, label)
+                    DenialStatus.DISPLACED
                 }
-                val latestAuthTimeSec = (latestToken.claims["auth_time"] as? Number)?.toLong()
-                    ?: latestToken.authTimestamp.takeIf { it > 0L }
-                if (!isDisplacedByAuthTime(latestAuthTimeSec, serverAuthTimeSec)) {
-                    return false
+                DenialStatus.PENDING_ACTIVATION -> {
+                    Log.i(TAG, "OWNER_SESSION_AWAITING_CLAIM action=TRANSIENT_RETRY")
+                    DenialStatus.PENDING_ACTIVATION
                 }
-                val label = sanitizeDeviceLabel(snap.getString("activeOwnerDeviceLabel"))
-                Log.w(TAG, "OWNER_DISPLACED_CONFIRMED action=STOP_CAPTURE_AND_NOTIFY")
-                handleBackgroundDisplacement(app, authUid, label)
-                true
-            } else {
-                synchronized(cacheLock) {
-                    lastCheckedUid = authUid
-                    lastNotDisplacedAtElapsedMs = SystemClock.elapsedRealtime()
+                DenialStatus.NOT_DISPLACED -> {
+                    synchronized(cacheLock) {
+                        lastCheckedUid = authUid
+                        lastNotDisplacedAtElapsedMs = SystemClock.elapsedRealtime()
+                    }
+                    DenialStatus.NOT_DISPLACED
                 }
-                false
             }
         } catch (e: CancellationException) {
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             Log.w(TAG, "DISPLACEMENT_CHECK_TIMEOUT action=KEEP_ACTIVE")
-            false
+            DenialStatus.NOT_DISPLACED
         } catch (e: Exception) {
             Log.w(TAG, "DISPLACEMENT_CHECK_FAILED error=${e.javaClass.simpleName} action=KEEP_ACTIVE")
-            false
+            DenialStatus.NOT_DISPLACED
         }
     }
 
@@ -246,7 +276,7 @@ object OwnerDeviceDisplacement {
             val title = "የPayBirr መለያ በሌላ ስልክ ተከፍቷል"
             val text = "መለያዎ በአዲስ ስልክ ($safeLabel) ላይ ተከፍቷል። እርስዎ ካልሆኑ ይህን ይንኩ"
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.mipmap.launcher_icon)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))

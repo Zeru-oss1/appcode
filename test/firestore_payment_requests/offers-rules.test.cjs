@@ -1065,7 +1065,7 @@ test('PR1: activeOwnerAuthTime must match token.auth_time, strictly increase, an
   }));
 });
 
-test('PR1: displaced phone (auth_time < activeOwnerAuthTime) cannot write offers, hints, receipts, or updates; active phone and employee succeed', async () => {
+test('PR1: only exact activeOwnerAuthTime session (auth_time == activeOwnerAuthTime) can write offers; both older and unclaimed newer OTP sessions are denied', async () => {
   await admin(db => setDoc(doc(db, '_system/internal/owners/owner'), {
     businessId: 'shop',
     createdAt: Timestamp.now(),
@@ -1078,9 +1078,11 @@ test('PR1: displaced phone (auth_time < activeOwnerAuthTime) cannot write offers
 
   const oldPhone = ownerAt(1700000100);
   const activePhone = ownerAt(1700000200);
+  const unclaimedNewerOtpPhone = ownerAt(1700000300);
 
-  // Displaced old phone cannot publish offers.
+  // Displaced old phone AND an unclaimed newer OTP session (before PIN + takeover claim) cannot publish offers.
   await assertFails(publish(oldPhone, { ref: 'OLD1', count: 1 }).commit);
+  await assertFails(publish(unclaimedNewerOtpPhone, { ref: 'UNCLAIMED1', count: 1 }).commit);
   // Active new phone publishes offers, hints, and receipts.
   const pub = publish(activePhone, { ref: 'NEW1', count: 1 });
   await assertSucceeds(pub.commit);
@@ -1134,5 +1136,41 @@ test('PR1: displaced phone (auth_time < activeOwnerAuthTime) cannot write offers
     return b;
   };
   await assertFails(makeAutoBatch(oldPhone, 2).commit());
+  await assertFails(makeAutoBatch(unclaimedNewerOtpPhone, 2).commit());
   await assertSucceeds(makeAutoBatch(activePhone, 2).commit());
+});
+
+test('PR1: abandoned-shop pointer update preserves exact active-owner fields at equal auth_time or advances with strictly newer auth_time', async () => {
+  const activatedAt = Timestamp.fromMillis(Date.now() - 60000);
+  // No businesses/gone_shop document exists → pointer update branch is evaluated.
+  await admin(db => setDoc(doc(db, '_system/internal/owners/owner'), {
+    businessId: 'gone_shop',
+    createdAt: activatedAt,
+    activeOwnerAuthTime: 1700000200,
+    activeOwnerDeviceId: 'dev_samsung_a145f_0001',
+    activeOwnerDeviceLabel: 'Samsung SM-A145F',
+    activeOwnerActivatedAt: activatedAt,
+  }));
+
+  // Preserving exact activeOwner* fields with matching token.auth_time succeeds.
+  await assertSucceeds(setDoc(doc(ownerAt(1700000200), '_system/internal/owners/owner'), {
+    businessId: 'rebuilt_shop',
+    createdAt: activatedAt,
+    updatedAt: serverTimestamp(),
+    activeOwnerAuthTime: 1700000200,
+    activeOwnerDeviceId: 'dev_samsung_a145f_0001',
+    activeOwnerDeviceLabel: 'Samsung SM-A145F',
+    activeOwnerActivatedAt: activatedAt,
+  }));
+
+  // Changing deviceId/label at equal auth_time is denied.
+  await assertFails(setDoc(doc(ownerAt(1700000200), '_system/internal/owners/owner'), {
+    businessId: 'rebuilt_shop_2',
+    createdAt: activatedAt,
+    updatedAt: serverTimestamp(),
+    activeOwnerAuthTime: 1700000200,
+    activeOwnerDeviceId: 'dev_spoofed_device_9999',
+    activeOwnerDeviceLabel: 'Spoofed',
+    activeOwnerActivatedAt: activatedAt,
+  }));
 });

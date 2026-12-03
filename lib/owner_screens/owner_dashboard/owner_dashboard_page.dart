@@ -638,12 +638,15 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
 
       print('🏢 [$logTag] Creating business...');
       // §19: Continue/Skip makes the shop active (final).
+      // PR 1: do NOT arm native capture inside createOwnerBusiness yet —
+      // confirm active-device ownership via ensureActiveAfterOtpPin first.
       final shop = await FirebaseService.createOwnerBusiness(
         ownerUid: user.uid,
         businessName: sanitizedName,
         ownerPhoneNumber: ownerPhone,
         ownerName: widget.ownerName,
         activate: true,
+        armNativeCapture: false,
       );
       final businessId = shop.businessId;
 

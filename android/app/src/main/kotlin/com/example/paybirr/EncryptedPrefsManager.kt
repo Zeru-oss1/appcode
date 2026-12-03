@@ -30,6 +30,7 @@ object EncryptedPrefsManager {
     private const val NO_TIMESTAMP = 0L
     private const val CAPTURE_CONTROL_PREFS = "paybirr_capture_controls"
     private const val CAPTURE_PAUSED = -1L
+    private const val OWNER_DEVICE_ID_PREFS = "paybirr_owner_device_identity"
     private const val KEY_OWNER_DEVICE_ID_PREFIX = "owner_device_id_"
     private const val DISPLACEMENT_PREFS = "paybirr_owner_displacement"
     private const val KEY_DISPLACED_BY_LABEL = "displaced_by_label"
@@ -41,18 +42,23 @@ object EncryptedPrefsManager {
     private fun captureControls(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(CAPTURE_CONTROL_PREFS, Context.MODE_PRIVATE)
 
+    private fun deviceIdPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(OWNER_DEVICE_ID_PREFS, Context.MODE_PRIVATE)
+
     private fun displacementPrefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(DISPLACEMENT_PREFS, Context.MODE_PRIVATE)
 
     /**
      * PR 1 (Single Active Owner Device): returns a stable, UID-scoped random
-     * device ID for this installation. Never logged.
+     * device ID for this installation. Stored in dedicated plain SharedPreferences
+     * (non-sensitive random ID) so transient Android Keystore errors on weak
+     * devices can never rotate the ID or cause false self-displacement.
      */
     fun getOrCreateOwnerDeviceId(context: Context, uid: String): String = synchronized(captureWriteLock) {
         if (uid.isBlank()) return@synchronized ""
         val key = "$KEY_OWNER_DEVICE_ID_PREFIX$uid"
         try {
-            val prefs = getPrefs(context)
+            val prefs = deviceIdPrefs(context)
             val existing = prefs.getString(key, null)
             if (!existing.isNullOrBlank() && DEVICE_ID_REGEX.matches(existing)) {
                 memoryDeviceIds[uid] = existing

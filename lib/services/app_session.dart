@@ -1223,7 +1223,7 @@ class AppSession {
       prefsCleared = await prefs.remove(keyShopSetupOpen) && prefsCleared;
       prefsCleared = await prefs.remove(keySignedOutOnDevice) && prefsCleared;
       if (clearRememberedPhone) {
-        prefsCleared = await prefs.remove(keyPhone) && prefsCleared;
+        prefsCleared = await prefs.remove(keyPhoneNumber) && prefsCleared;
         await OwnerDeviceSessionService.instance.clearPendingOtpActivation();
       }
       prefsCleared = await prefs.remove(keyUserPaybirrId) && prefsCleared;

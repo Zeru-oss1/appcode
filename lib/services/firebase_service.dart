@@ -568,6 +568,7 @@ class FirebaseService {
     required String ownerPhoneNumber,
     String ownerName = '',
     required bool activate,
+    bool armNativeCapture = true,
   }) async {
     // Owner 2026-11-07: the role becomes final here, before the shop.
     final lock = await lockOwnerRole(ownerUid);
@@ -678,14 +679,16 @@ class FirebaseService {
               shopPaybirrId: shopPaybirrId,
             );
           }
-          // Keep native payment processing in sync when the app recovers an
-          // existing business instead of creating a new one.
-          const platform = MethodChannel(
-            'com.example.paybirr/notification_listener',
-          );
-          await platform.invokeMethod('setBusinessId', {
-            'businessId': existingBusinessId,
-          });
+          if (armNativeCapture) {
+            // Keep native payment processing in sync when the app recovers an
+            // existing business instead of creating a new one.
+            const platform = MethodChannel(
+              'com.example.paybirr/notification_listener',
+            );
+            await platform.invokeMethod('setBusinessId', {
+              'businessId': existingBusinessId,
+            });
+          }
         }
 
         print('   ✅ Reusing existing business ($state)');
@@ -805,13 +808,17 @@ class FirebaseService {
         shopPaybirrId: shopPaybirrId,
       );
 
-      // Step 7: ONLY NOW save to EncryptedSharedPreferences + arm SyncQueue
-      print('   💾 Saving to local storage + arming SyncQueue...');
-      const platform = MethodChannel(
-        'com.example.paybirr/notification_listener',
-      );
-      await platform.invokeMethod('setBusinessId', {'businessId': businessId});
-      print('   ✅ Local storage saved + FirestoreSyncWorker scheduled');
+      if (armNativeCapture) {
+        // Step 7: ONLY NOW save to EncryptedSharedPreferences + arm SyncQueue
+        print('   💾 Saving to local storage + arming SyncQueue...');
+        const platform = MethodChannel(
+          'com.example.paybirr/notification_listener',
+        );
+        await platform.invokeMethod('setBusinessId', {
+          'businessId': businessId,
+        });
+        print('   ✅ Local storage saved + FirestoreSyncWorker scheduled');
+      }
 
       print('   🎉 Business creation complete (ONLINE-GATED)');
       return OwnerShopResult(businessId, active: true);

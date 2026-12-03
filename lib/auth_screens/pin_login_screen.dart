@@ -181,7 +181,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
           AppSession.role == 'owner' &&
           (widget.fromOtp ||
               await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
-                uid,
+                signedInUser.uid,
               ));
       if (!mounted) return;
       if (mustVerifyOwnerActivation) {
