@@ -712,14 +712,104 @@ service cloud.firestore {
       }
 
       // Pointer document (Recovery & Immutability)
+      // PR 1 (Single Active Owner Device): also stores owner-only active-device
+      // state (activeOwnerAuthTime, activeOwnerDeviceId, activeOwnerDeviceLabel,
+      // activeOwnerActivatedAt) out of businesses/{id} so employee hasOnly rules
+      // stay intact and employees never read owner device metadata.
       match /owners/{ownerUid} {
+        function hasAnyActiveOwnerKey(d) {
+          return d.keys().hasAny([
+            'activeOwnerAuthTime',
+            'activeOwnerDeviceId',
+            'activeOwnerDeviceLabel',
+            'activeOwnerActivatedAt'
+          ]);
+        }
+        function validActiveOwnerFields(d) {
+          return d.keys().hasAll([
+                   'activeOwnerAuthTime',
+                   'activeOwnerDeviceId',
+                   'activeOwnerDeviceLabel',
+                   'activeOwnerActivatedAt'
+                 ]) &&
+                 'auth_time' in request.auth.token &&
+                 request.auth.token.auth_time is number &&
+                 request.auth.token.auth_time > 0 &&
+                 d.activeOwnerAuthTime is int &&
+                 d.activeOwnerAuthTime > 0 &&
+                 d.activeOwnerAuthTime == request.auth.token.auth_time &&
+                 d.activeOwnerDeviceId is string &&
+                 d.activeOwnerDeviceId.matches('^[A-Za-z0-9_-]{16,64}$') &&
+                 d.activeOwnerDeviceLabel is string &&
+                 d.activeOwnerDeviceLabel.size() >= 1 &&
+                 d.activeOwnerDeviceLabel.size() <= 80 &&
+                 d.activeOwnerActivatedAt == request.time;
+        }
+        function isOwnerActiveDeviceClaim() {
+          let d = request.resource.data;
+          let prev = resource.data;
+          let changed = d.diff(prev).affectedKeys();
+          return d.businessId == prev.businessId &&
+                 d.createdAt == prev.createdAt &&
+                 changed.hasOnly([
+                   'activeOwnerAuthTime',
+                   'activeOwnerDeviceId',
+                   'activeOwnerDeviceLabel',
+                   'activeOwnerActivatedAt',
+                   'updatedAt'
+                 ]) &&
+                 validActiveOwnerFields(d) &&
+                 (!('updatedAt' in changed) || d.updatedAt == request.time) &&
+                 (!('activeOwnerAuthTime' in prev) ||
+                  (prev.activeOwnerAuthTime is int &&
+                   d.activeOwnerAuthTime > prev.activeOwnerAuthTime));
+        }
+        function preservesOrAdvancesActiveOwner() {
+          let d = request.resource.data;
+          let prev = resource.data;
+          return !('activeOwnerAuthTime' in prev)
+                 ? (!hasAnyActiveOwnerKey(d) || validActiveOwnerFields(d))
+                 : (validActiveOwnerFields(d) &&
+                    prev.activeOwnerAuthTime is int &&
+                    d.activeOwnerAuthTime >= prev.activeOwnerAuthTime);
+        }
         allow create: if isSignedIn() &&
                          request.auth.uid == ownerUid &&
                          !exists(ownerPointerPath(ownerUid)) &&
-                         request.resource.data.keys().hasAll(['businessId', 'createdAt']);
+                         request.resource.data.keys().hasAll(['businessId', 'createdAt']) &&
+                         request.resource.data.keys().hasOnly([
+                           'businessId',
+                           'createdAt',
+                           'updatedAt',
+                           'activeOwnerAuthTime',
+                           'activeOwnerDeviceId',
+                           'activeOwnerDeviceLabel',
+                           'activeOwnerActivatedAt'
+                         ]) &&
+                         request.resource.data.businessId is string &&
+                         request.resource.data.businessId.size() > 0 &&
+                         request.resource.data.createdAt == request.time &&
+                         (!('updatedAt' in request.resource.data) ||
+                          request.resource.data.updatedAt == request.time) &&
+                         (!hasAnyActiveOwnerKey(request.resource.data) ||
+                          validActiveOwnerFields(request.resource.data));
         allow update: if isSignedIn() &&
                          request.auth.uid == ownerUid &&
-                         !exists(/databases/$(database)/documents/businesses/$(resource.data.businessId));
+                         (isOwnerActiveDeviceClaim() ||
+                          (!exists(/databases/$(database)/documents/businesses/$(resource.data.businessId)) &&
+                           request.resource.data.keys().hasAll(['businessId', 'createdAt']) &&
+                           request.resource.data.keys().hasOnly([
+                             'businessId',
+                             'createdAt',
+                             'updatedAt',
+                             'activeOwnerAuthTime',
+                             'activeOwnerDeviceId',
+                             'activeOwnerDeviceLabel',
+                             'activeOwnerActivatedAt'
+                           ]) &&
+                           request.resource.data.businessId is string &&
+                           request.resource.data.businessId.size() > 0 &&
+                           preservesOrAdvancesActiveOwner()));
         allow read: if isSignedIn() && request.auth.uid == ownerUid;
         allow delete: if false;
       }
@@ -778,6 +868,20 @@ service cloud.firestore {
       function isBusinessOwner() {
         return isSignedIn() && 
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
+      }
+
+      // PR 1 (Single Active Owner Device): owner payment-sharing writes are
+      // permitted only when request.auth.token.auth_time >= activeOwnerAuthTime.
+      // Migration-safe: pre-existing shops without activeOwnerAuthTime continue
+      // sharing payments uninterrupted until their owner app backfills it.
+      function isActiveOwnerSession() {
+        let p = ownerPointerPath(request.auth.uid);
+        return !exists(p) ||
+               !('activeOwnerAuthTime' in get(p).data) ||
+               ('auth_time' in request.auth.token &&
+                request.auth.token.auth_time is number &&
+                get(p).data.activeOwnerAuthTime is int &&
+                request.auth.token.auth_time >= get(p).data.activeOwnerAuthTime);
       }
       
       // Helper: one of the caller's three request slots (RDP §8.7)
@@ -1148,6 +1252,7 @@ service cloud.firestore {
                            isEntryWrite(1) || isEntryWrite(2) || isEntryWrite(3) ||
                            isClaimConfirm(false))) ||
                          (isBusinessOwner() &&
+                          isActiveOwnerSession() &&
                           resource.data.status == 'pending' &&
                           request.resource.data.updatedAt == request.time &&
                           isClaimConfirm(true));
@@ -1559,8 +1664,8 @@ service cloud.firestore {
         allow list: if isBusinessOwner() ||
                        (isSignedIn() && request.query.limit <= 10 &&
                         request.auth.uid in resource.data.candidateEmployeeIds);
-        allow create: if isBusinessOwner() && isShopActive() && isValidNewOffer(offerId) && countsThisOffer(offerId);
-        allow update: if (isBusinessOwner() && (isOwnerOfferUpdate() || isOwnerCandidateAppend())) ||
+        allow create: if isBusinessOwner() && isActiveOwnerSession() && isShopActive() && isValidNewOffer(offerId) && countsThisOffer(offerId);
+        allow update: if (isBusinessOwner() && isActiveOwnerSession() && (isOwnerOfferUpdate() || isOwnerCandidateAppend())) ||
                          (isSignedIn() && (isEmployeeClaim(offerId) || isEmployeeReject()));
         allow delete: if false;
       }
@@ -1570,6 +1675,7 @@ service cloud.firestore {
       match /offerSecrets/{offerId} {
         allow read: if isBusinessOwner();
         allow create: if isBusinessOwner() &&
+                         isActiveOwnerSession() &&
                          request.resource.data.keys().hasOnly(['kind', 'code']) &&
                          request.resource.data.keys().hasAll(['kind', 'code']) &&
                          request.resource.data.code is string &&
@@ -1602,6 +1708,7 @@ service cloud.firestore {
                       (isSignedIn() && exists(offerPath(offerId)) && hintReadable());
         allow list: if false;
         allow create: if isBusinessOwner() &&
+                         isActiveOwnerSession() &&
                          request.resource.data.keys().hasOnly(['firstName', 'createdAt']) &&
                          request.resource.data.keys().hasAll(['firstName', 'createdAt']) &&
                          request.resource.data.firstName is string &&
@@ -1634,6 +1741,7 @@ service cloud.firestore {
         // account (≤ 4 first + "****" + 4 last digits) — readable only as above (after the
         // claim, by the claimer), so the account's last 4 never help a claim.
         allow create: if isBusinessOwner() &&
+                         isActiveOwnerSession() &&
                          request.resource.data.keys().hasOnly(['refTail', 'reference', 'payerName',
                                                                'payerAccount', 'createdAt']) &&
                          request.resource.data.keys().hasAll(['refTail', 'createdAt']) &&
@@ -1680,6 +1788,7 @@ service cloud.firestore {
                       (isSignedIn() && counterId == 'offers' && isCounterEmployee());
         allow list: if isBusinessOwner();
         allow create, update: if isBusinessOwner() &&
+                                 isActiveOwnerSession() &&
                                  counterId == 'offers' &&
                                  request.resource.data.keys().hasOnly(['day', 'count', 'lastOfferId', 'updatedAt']) &&
                                  request.resource.data.keys().hasAll(['day', 'count', 'lastOfferId', 'updatedAt']) &&
@@ -1697,6 +1806,7 @@ service cloud.firestore {
       match /offerIndex/{indexKey} {
         allow read: if isBusinessOwner();
         allow create, update: if isBusinessOwner() &&
+                                 isActiveOwnerSession() &&
                                  request.resource.data.keys().hasOnly(['entries', 'overflowUntil', 'updatedAt']) &&
                                  request.resource.data.keys().hasAll(['entries', 'updatedAt']) &&
                                  request.resource.data.entries is list &&
