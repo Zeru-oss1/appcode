@@ -67,7 +67,7 @@ object MatchKick {
     @Volatile private var lastValidated = false
     @Volatile private var lastNetworkKickAt = 0L
 
-    internal class Scope(val businessId: String, val authUid: String)
+    internal data class Scope(val businessId: String, val authUid: String)
 
     /** Signed-in owner + his own bound shop (G1 / O12), else null: nothing runs, nothing shows. */
     internal fun resolveScope(context: Context): Scope? = try {
@@ -149,6 +149,7 @@ object MatchKick {
                 PaymentMatchRunner.RunResult(0, true)
             }
             Log.i(TAG, "KICK_RUN_DONE reason=$reason ms=${SystemClock.elapsedRealtime() - t0} decided=${result.decided} failed=${result.failed}")
+            if (resolveScope(app) != s) return
             PaymentMatchWorker.scheduleFollowUp(app, db, s.businessId, s.authUid, result, startedAt)
             OwnerWaitNotice.afterRun(app, db, s, result.failed, result.reached)
             RequestWatch.update(app, db, s)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../../services/app_session.dart';
@@ -16,7 +17,15 @@ class LoginPage extends StatefulWidget {
   /// new PIN. The current PIN stays valid until the new one is saved.
   final bool pinRecovery;
 
-  const LoginPage({super.key, this.pinRecovery = false});
+  /// PR 1: non-null when this owner phone was signed out because another phone
+  /// activated the account (foreground listener or background notification tap).
+  final String? displacedByDeviceLabel;
+
+  const LoginPage({
+    super.key,
+    this.pinRecovery = false,
+    this.displacedByDeviceLabel,
+  });
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -29,6 +38,7 @@ class _LoginPageState extends State<LoginPage> {
       : 'አማርኛ';
   final TextEditingController _phoneController = TextEditingController();
   bool isLoading = false;
+  bool _displacementDialogShown = false;
 
   final Map<String, Map<String, String>> texts = {
     'አማርኛ': {
@@ -36,8 +46,7 @@ class _LoginPageState extends State<LoginPage> {
       'button': 'ቀጥል',
       'login_title': 'ይግቡ',
       'tagline1': 'ለቢዝነስዎ ቅልጥፍና እና አመቺነት',
-      'tagline2':
-          'የቢዝነስ ባለቤቱ ንግዱን የሚቆጣጠርበት እና ሰራተኛው የባለቤቱን ዋና ሂሳብ ሳያይ በሞባይል የተከፈሉ ክፍያዎችን በራሱ የሚያረጋግጥበት ነው።',
+      'tagline2': 'የቢዝነስ ባለቤቱ ንግዱን የሚቆጣጠርበት እና ሰራተኛው የባለቤቱን ዋና ሂሳብ ሳያይ በሞባይል የተከፈሉ ክፍያዎችን በራሱ የሚያረጋግጥበት ነው።',
       'read_more': 'ተጨማሪ ያንብቡ',
       'help': 'እገዛ',
       'close': 'ዝጋ',
@@ -54,8 +63,7 @@ class _LoginPageState extends State<LoginPage> {
       'button': 'Next',
       'login_title': 'Login',
       'tagline1': 'For your business\'s efficiency and convenience',
-      'tagline2':
-          'Where the business owner oversees operations, and employees can verify mobile payments themselves without seeing the owner\'s main account.',
+      'tagline2': 'Where the business owner oversees operations, and employees can verify mobile payments themselves without seeing the owner\'s main account.',
       'read_more': 'Read more',
       'help': 'Help',
       'close': 'Close',
@@ -63,8 +71,7 @@ class _LoginPageState extends State<LoginPage> {
       'error': 'An error occurred: ',
       'invalid_otp': 'The code you entered is incorrect!',
       'recovery_title': 'Reset PIN',
-      'recovery_wrong_phone':
-          'This is not this account\'s phone number. Please enter your account\'s number.',
+      'recovery_wrong_phone': 'This is not this account\'s phone number. Please enter your account\'s number.',
       'back': 'Back',
     },
   };
@@ -73,10 +80,83 @@ class _LoginPageState extends State<LoginPage> {
   void initState() {
     super.initState();
     // Recovery: prefill the locked account's number (+2519XXXXXXXX → 09…).
+    // Never prefill when displaced by another owner phone (OTP required).
     final phone = AppSession.phoneNumber;
-    if (widget.pinRecovery && phone.startsWith('+251') && phone.length == 13) {
+    if (widget.displacedByDeviceLabel == null &&
+        widget.pinRecovery &&
+        phone.startsWith('+251') &&
+        phone.length == 13) {
       _phoneController.text = '0${phone.substring(4)}';
     }
+    if (widget.displacedByDeviceLabel != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_displacementDialogShown) {
+          _displacementDialogShown = true;
+          _showDisplacedSecurityDialog();
+        }
+      });
+    }
+  }
+
+  void _showDisplacedSecurityDialog() {
+    final isAmharic = selectedLanguage == 'አማርኛ';
+    final device = (widget.displacedByDeviceLabel ?? '').trim().isEmpty
+        ? (isAmharic ? 'ሌላ ስልክ' : 'another phone')
+        : widget.displacedByDeviceLabel!.trim();
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isAmharic
+                    ? 'መለያዎ በሌላ ስልክ ተከፍቷል'
+                    : 'Account opened on another phone',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          isAmharic
+              ? 'መለያዎ በአዲስ ስልክ ($device) ላይ ስለተከፈተ በዚህ ስልክ ክፍያ ማንበብና ማጋራት ወዲያው ቆሟል።\n\n'
+                    'እርስዎ ካልሆኑ፦\n'
+                    '1. ወዲያው ለሰራተኛዎ ይደውሉና እስኪያስተካክሉ ድረስ በPayBirr ክፍያ እንዳይቀበል ይንገሩት።\n'
+                    '2. ስልክ ቁጥርዎን እዚህ አስገብተው በOTP + PIN እንደገና ይግቡ — ሲገቡ ሌላው ስልክ ወዲያው ከሰርቨር ይዘጋል።'
+              : 'Your account was activated on a new phone ($device), so payment capture and sharing have stopped on this phone.\n\n'
+                    'If this was not you:\n'
+                    '1. Immediately tell your employee not to accept PayBirr payments until you secure your account.\n'
+                    '2. Enter your phone number here and sign in with OTP + PIN to immediately lock out the other phone.',
+          style: const TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.blue,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(
+              isAmharic ? 'ተረድቻለሁ (በOTP ልግባ)' : 'Understood (Sign in with OTP)',
+              style: const TextStyle(
+                color: AppColors.white,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -389,6 +469,48 @@ class _LoginPageState extends State<LoginPage> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
+                                  if (widget.displacedByDeviceLabel !=
+                                      null) ...[
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.all(12),
+                                      margin: const EdgeInsets.only(bottom: 18),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF3CD),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: const Color(0xFFFFC107),
+                                        ),
+                                      ),
+                                      child: InkWell(
+                                        onTap: _showDisplacedSecurityDialog,
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Icon(
+                                              Icons.info_outline,
+                                              color: Color(0xFF856404),
+                                              size: 20,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                selectedLanguage == 'አማርኛ'
+                                                    ? 'መለያዎ በአዲስ ስልክ (${widget.displacedByDeviceLabel}) ላይ ስለተከፈተ እዚህ ክፍያ ማጋራት ቆሟል። መልሰው ለማንቃት በOTP ይግቡ።'
+                                                    : 'Account opened on (${widget.displacedByDeviceLabel}). Sign in with OTP to reactivate this phone.',
+                                                style: const TextStyle(
+                                                  fontSize: 12.5,
+                                                  color: Color(0xFF533F03),
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                   RichText(
                                     text: const TextSpan(
                                       children: [

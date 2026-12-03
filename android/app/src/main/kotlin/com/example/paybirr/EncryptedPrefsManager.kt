@@ -2,9 +2,11 @@ package com.example.paybirr
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.security.SecureRandom
 
 /**
  * EncryptedSharedPreferences helper for the UID-bound business capture scope.
@@ -28,10 +30,102 @@ object EncryptedPrefsManager {
     private const val NO_TIMESTAMP = 0L
     private const val CAPTURE_CONTROL_PREFS = "paybirr_capture_controls"
     private const val CAPTURE_PAUSED = -1L
+    private const val KEY_OWNER_DEVICE_ID_PREFIX = "owner_device_id_"
+    private const val DISPLACEMENT_PREFS = "paybirr_owner_displacement"
+    private const val KEY_DISPLACED_BY_LABEL = "displaced_by_label"
+    private const val KEY_DISPLACED_AT_MS = "displaced_at_ms"
+    private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_-]{16,64}$")
+    private val memoryDeviceIds = HashMap<String, String>()
     private val captureWriteLock = Any()
 
     private fun captureControls(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(CAPTURE_CONTROL_PREFS, Context.MODE_PRIVATE)
+
+    private fun displacementPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(DISPLACEMENT_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * PR 1 (Single Active Owner Device): returns a stable, UID-scoped random
+     * device ID for this installation. Never logged.
+     */
+    fun getOrCreateOwnerDeviceId(context: Context, uid: String): String = synchronized(captureWriteLock) {
+        if (uid.isBlank()) return@synchronized ""
+        val key = "$KEY_OWNER_DEVICE_ID_PREFIX$uid"
+        try {
+            val prefs = getPrefs(context)
+            val existing = prefs.getString(key, null)
+            if (!existing.isNullOrBlank() && DEVICE_ID_REGEX.matches(existing)) {
+                memoryDeviceIds[uid] = existing
+                return@synchronized existing
+            }
+            val generated = generateRandomDeviceId()
+            if (prefs.edit().putString(key, generated).commit()) {
+                memoryDeviceIds[uid] = generated
+                return@synchronized generated
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "OWNER_DEVICE_ID_PREFS_FAILED error=${e.javaClass.simpleName}")
+        }
+        memoryDeviceIds.getOrPut(uid) { generateRandomDeviceId() }
+    }
+
+    private fun generateRandomDeviceId(): String {
+        val bytes = ByteArray(14)
+        SecureRandom().nextBytes(bytes)
+        val sb = StringBuilder("dev_")
+        for (b in bytes) {
+            sb.append(String.format("%02x", b.toInt() and 0xFF))
+        }
+        return sb.toString() // 32 chars: "dev_" + 28 hex
+    }
+
+    /** Human-readable phone model label (e.g. "Samsung SM-A145F"), bounded to <= 60 chars. */
+    fun buildDeviceLabel(): String = OwnerDeviceDisplacement.formatDeviceLabel(
+        Build.MANUFACTURER,
+        Build.MODEL,
+    )
+
+    /** Persists non-sensitive displacement label so Flutter can show guidance on open. */
+    fun recordDisplacementNotice(context: Context, rawDeviceLabel: String): Boolean = synchronized(captureWriteLock) {
+        try {
+            val safeLabel = OwnerDeviceDisplacement.sanitizeDeviceLabel(rawDeviceLabel)
+            displacementPrefs(context).edit()
+                .putString(KEY_DISPLACED_BY_LABEL, safeLabel)
+                .putLong(KEY_DISPLACED_AT_MS, System.currentTimeMillis())
+                .commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "DISPLACEMENT_NOTICE_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Atomically reads and clears any pending background displacement notice. */
+    fun consumeDisplacementNotice(context: Context): String? = synchronized(captureWriteLock) {
+        try {
+            val prefs = displacementPrefs(context)
+            val label = prefs.getString(KEY_DISPLACED_BY_LABEL, null)?.trim()
+            if (label.isNullOrEmpty()) return@synchronized null
+            prefs.edit()
+                .remove(KEY_DISPLACED_BY_LABEL)
+                .remove(KEY_DISPLACED_AT_MS)
+                .commit()
+            OwnerDeviceDisplacement.sanitizeDeviceLabel(label)
+        } catch (e: Exception) {
+            Log.w(TAG, "DISPLACEMENT_NOTICE_CONSUME_FAILED error=${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    fun clearDisplacementNotice(context: Context) = synchronized(captureWriteLock) {
+        try {
+            displacementPrefs(context).edit()
+                .remove(KEY_DISPLACED_BY_LABEL)
+                .remove(KEY_DISPLACED_AT_MS)
+                .commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "DISPLACEMENT_NOTICE_CLEAR_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
 
     // Independent of the encrypted scope: a Keystore error cannot reopen capture.
     fun pauseCapture(context: Context, uid: String): Boolean = synchronized(captureWriteLock) {

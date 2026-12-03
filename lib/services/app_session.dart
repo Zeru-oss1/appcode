@@ -1,18 +1,23 @@
 // TODO: Replace SharedPreferences with Firebase Auth/Firestore later.
 
 import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import 'employee_entitlement_scope.dart';
 import 'employee_confirmed_history.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'entitlements_service.dart';
 import 'firebase_service.dart' as fb;
 import 'paybirr_id.dart';
 import 'payment_limit_service.dart';
 import '../models/entitlements.dart';
+import 'owner_device_session_service.dart';
 import 'payment_messages_service.dart';
 import 'pin_service.dart';
 import 'plan_hint.dart';
@@ -63,6 +68,7 @@ class AppSession {
   static const keyEmployeeConfirmedShop = 'employee_confirmed_shop';
   static const keyEmployeePhoneSynced = 'employee_phone_synced_v1';
   static bool _trustedExitInProgress = false;
+
   /// True while UI is behind PIN from [lockApp] (not sign-out).
   static bool uiLocked = false;
   static String _employeeConfirmedUid = '';
@@ -133,9 +139,7 @@ class AppSession {
     required int generation,
   }) async {
     if (uid.isEmpty || bid.isEmpty || !PaybirrId.isValidShopId(id)) return;
-    if (generation != scopeGeneration ||
-        authUid != uid ||
-        businessId != bid) {
+    if (generation != scopeGeneration || authUid != uid || businessId != bid) {
       return;
     }
     if (_shopPaybirrId == id &&
@@ -166,13 +170,17 @@ class AppSession {
     _shopPaybirrIdUid = '';
     _shopPaybirrIdBusinessId = '';
     unawaited(
-      SharedPreferences.getInstance().then((prefs) async {
-        await prefs.remove(keyShopPaybirrId);
-        await prefs.remove(keyShopPaybirrIdUid);
-        await prefs.remove(keyShopPaybirrIdBusinessId);
-      }).catchError((Object e) {
-        debugPrint('[AppSession] clearShopPaybirrId failed: ${e.runtimeType}');
-      }),
+      SharedPreferences.getInstance()
+          .then((prefs) async {
+            await prefs.remove(keyShopPaybirrId);
+            await prefs.remove(keyShopPaybirrIdUid);
+            await prefs.remove(keyShopPaybirrIdBusinessId);
+          })
+          .catchError((Object e) {
+            debugPrint(
+              '[AppSession] clearShopPaybirrId failed: ${e.runtimeType}',
+            );
+          }),
     );
   }
 
@@ -183,6 +191,7 @@ class AppSession {
     _shopPaybirrIdUid = '';
     _shopPaybirrIdBusinessId = '';
   }
+
   /// §19: [businessId] names a shop still in setup (invitations only, no
   /// payment work). Cleared when the shop becomes active or is left.
   static bool shopSetupOpen = false;
@@ -231,12 +240,16 @@ class AppSession {
     _employeeConfirmedUid = uid;
     _employeeConfirmedShop = shop;
     unawaited(
-      SharedPreferences.getInstance().then((prefs) async {
-        await prefs.setString(keyEmployeeConfirmedUid, uid);
-        await prefs.setString(keyEmployeeConfirmedShop, shop);
-      }).catchError((Object e) {
-        debugPrint('[AppSession] confirmed shop save failed: ${e.runtimeType}');
-      }),
+      SharedPreferences.getInstance()
+          .then((prefs) async {
+            await prefs.setString(keyEmployeeConfirmedUid, uid);
+            await prefs.setString(keyEmployeeConfirmedShop, shop);
+          })
+          .catchError((Object e) {
+            debugPrint(
+              '[AppSession] confirmed shop save failed: ${e.runtimeType}',
+            );
+          }),
     );
   }
 
@@ -245,13 +258,17 @@ class AppSession {
     _employeeConfirmedShop = '';
     _employeePhoneSynced = '';
     unawaited(
-      SharedPreferences.getInstance().then((prefs) async {
-        await prefs.remove(keyEmployeeConfirmedUid);
-        await prefs.remove(keyEmployeeConfirmedShop);
-        await prefs.remove(keyEmployeePhoneSynced);
-      }).catchError((Object e) {
-        debugPrint('[AppSession] confirmed shop clear failed: ${e.runtimeType}');
-      }),
+      SharedPreferences.getInstance()
+          .then((prefs) async {
+            await prefs.remove(keyEmployeeConfirmedUid);
+            await prefs.remove(keyEmployeeConfirmedShop);
+            await prefs.remove(keyEmployeePhoneSynced);
+          })
+          .catchError((Object e) {
+            debugPrint(
+              '[AppSession] confirmed shop clear failed: ${e.runtimeType}',
+            );
+          }),
     );
   }
 
@@ -315,24 +332,31 @@ class AppSession {
   static Map<String, String>? get employeeOwnerContact =>
       employeeScopeIsLive ? _employeeOwnerContact : null;
 
-  static Future<fb.EmployeeConnectionCheck?> checkEmployeeConnection(String uid) async {
+  static Future<fb.EmployeeConnectionCheck?> checkEmployeeConnection(
+    String uid,
+  ) async {
     if (!_isCurrentEmployee(uid)) return null;
     final pending = ensureEmployeeEntitlementScope();
     final token = _employeeScopeToken;
     await pending;
     return token == _employeeScopeToken && _isCurrentEmployee(uid)
-        ? _employeeConnectionResult : null;
+        ? _employeeConnectionResult
+        : null;
   }
 
-  static bool _isCurrentEmployee(String uid) => uid.isNotEmpty &&
-      !signedOutOnDevice && role == 'employee' && authUid == uid &&
+  static bool _isCurrentEmployee(String uid) =>
+      uid.isNotEmpty &&
+      !signedOutOnDevice &&
+      role == 'employee' &&
+      authUid == uid &&
       FirebaseAuth.instance.currentUser?.uid == uid;
 
   static void _publishEmployeeContact(
     EmployeeEntitlementScope scope,
     Map<String, dynamic> data,
   ) {
-    String text(String key) => data[key] is String ? (data[key] as String).trim() : '';
+    String text(String key) =>
+        data[key] is String ? (data[key] as String).trim() : '';
     final contact = fb.EmployeeConnectionCheck(
       fb.EmployeeConnectionState.connected,
       ownerName: text('ownerName'),
@@ -374,20 +398,27 @@ class AppSession {
   static void _employeeScopeEnded({bool revoked = false}) {
     final uid = _employeeScopeUid;
     final lossKey = uid == null ? null : (uid, scopeGeneration);
-    final repeatedUncertainLoss = !revoked && lossKey != null &&
-        lossKey == _employeeScopeLossKey && _employeeScopeLossWatch.isRunning &&
+    final repeatedUncertainLoss =
+        !revoked &&
+        lossKey != null &&
+        lossKey == _employeeScopeLossKey &&
+        _employeeScopeLossWatch.isRunning &&
         _employeeScopeLossWatch.elapsed < _employeeScopeLossGap;
     _stopEmployeeEntitlementScope();
     if (!revoked && lossKey != null) {
       _employeeScopeLossKey = lossKey;
-      _employeeScopeLossWatch..reset()..start();
+      _employeeScopeLossWatch
+        ..reset()
+        ..start();
       if (repeatedUncertainLoss) {
         // If a server query succeeds but attaching the live watch keeps
         // failing, an automatic check must not start another read loop.
         _employeeScopeUid = lossKey.$1;
         _employeeScopeGeneration = lossKey.$2;
         _employeeScopeBinding = Future<bool>.value(false);
-        _employeeScopeRetryWatch..reset()..start();
+        _employeeScopeRetryWatch
+          ..reset()
+          ..start();
       }
     }
     if (revoked) {
@@ -403,7 +434,9 @@ class AppSession {
   static void _stopEmployeeEntitlementScope() {
     ++_employeeScopeToken;
     _employeeScopeBinding = null;
-    _employeeScopeRetryWatch..stop()..reset();
+    _employeeScopeRetryWatch
+      ..stop()
+      ..reset();
     _employeeConnectionResult = null;
     _employeeOwnerContact = null;
     _employeeScopeUid = null;
@@ -414,7 +447,8 @@ class AppSession {
     _employeeHistory.detach();
     final planSubscription = _employeeHistoryPlanSubscription;
     _employeeHistoryPlanSubscription = null;
-    if (planSubscription != null) unawaited(_cancelEmployeeScopeSubscription(planSubscription));
+    if (planSubscription != null)
+      unawaited(_cancelEmployeeScopeSubscription(planSubscription));
     if (role == 'employee') businessId = '';
     if (employeeBoundBusinessId.value.isNotEmpty) {
       employeeBoundBusinessId.value = '';
@@ -447,8 +481,9 @@ class AppSession {
       if (employeeScopeIsLive) return Future.value(true);
       // Concurrent callers share the in-flight answer. After failure, an
       // immediate second caller also gets that answer, not another server read.
-      if (pending != null && (!_employeeScopeRetryWatch.isRunning ||
-          _employeeScopeRetryWatch.elapsed < _employeeScopeRetryGap)) {
+      if (pending != null &&
+          (!_employeeScopeRetryWatch.isRunning ||
+              _employeeScopeRetryWatch.elapsed < _employeeScopeRetryGap)) {
         return pending;
       }
     }
@@ -472,7 +507,9 @@ class AppSession {
         if (ready) {
           _employeeScopeBinding = null;
         } else {
-          _employeeScopeRetryWatch..reset()..start();
+          _employeeScopeRetryWatch
+            ..reset()
+            ..start();
         }
       }),
     );
@@ -493,8 +530,10 @@ class AppSession {
           .limit(2)
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent() || invitations.metadata.isFromCache ||
-          invitations.metadata.hasPendingWrites) return false;
+      if (!isCurrent() ||
+          invitations.metadata.isFromCache ||
+          invitations.metadata.hasPendingWrites)
+        return false;
       final profileRef = db.collection('users').doc(uid);
       if (invitations.docs.isEmpty) {
         // A successful server answer with no accepted invitation is evidence
@@ -503,8 +542,10 @@ class AppSession {
         final profile = await profileRef
             .get(const GetOptions(source: Source.server))
             .timeout(_scopeRecoveryTimeout);
-        if (!isCurrent() || profile.metadata.isFromCache ||
-            profile.metadata.hasPendingWrites) return false;
+        if (!isCurrent() ||
+            profile.metadata.isFromCache ||
+            profile.metadata.hasPendingWrites)
+          return false;
         final owner = profile.data()?['connectedOwnerUid'];
         _employeeConnectionResult = fb.EmployeeConnectionCheck(
           owner is String && owner.trim().isNotEmpty
@@ -534,12 +575,18 @@ class AppSession {
       final profile = await profileRef
           .get(const GetOptions(source: Source.server))
           .timeout(_scopeRecoveryTimeout);
-      if (!isCurrent() || profile.metadata.isFromCache ||
-          profile.metadata.hasPendingWrites) return false;
+      if (!isCurrent() ||
+          profile.metadata.isFromCache ||
+          profile.metadata.hasPendingWrites)
+        return false;
       final serverRole = profile.data()?['role'];
       if (serverRole != 'employee') {
-        _denyEmployeeScope(revoked: !profile.exists ||
-            serverRole == 'owner' || serverRole == 'pending');
+        _denyEmployeeScope(
+          revoked:
+              !profile.exists ||
+              serverRole == 'owner' ||
+              serverRole == 'pending',
+        );
         return false;
       }
       if (profile.data()?['entitlementConnectionId'] != scope.connectionId) {
@@ -561,8 +608,10 @@ class AppSession {
           .snapshots(includeMetadataChanges: true)
           .listen(
             (snapshot) {
-              if (!isCurrent() || snapshot.metadata.isFromCache ||
-                  snapshot.metadata.hasPendingWrites) return;
+              if (!isCurrent() ||
+                  snapshot.metadata.isFromCache ||
+                  snapshot.metadata.hasPendingWrites)
+                return;
               final liveData = snapshot.data();
               final current = EmployeeEntitlementScope.fromConnection(
                 connectionId: snapshot.id,
@@ -576,9 +625,15 @@ class AppSession {
                 final status = liveData?['status'];
                 // A failed or malformed check hides history. Only a clear
                 // server result (ended invitation or changed shop) can erase it.
-                _employeeScopeEnded(revoked: !snapshot.exists ||
-                    status == 'removed' || status == 'cancelled' ||
-                    status == 'rejected' || status == 'declined' || current != null);
+                _employeeScopeEnded(
+                  revoked:
+                      !snapshot.exists ||
+                      status == 'removed' ||
+                      status == 'cancelled' ||
+                      status == 'rejected' ||
+                      status == 'declined' ||
+                      current != null,
+                );
               } else if (liveData != null) {
                 _publishEmployeeContact(current, liveData);
               }
@@ -601,19 +656,26 @@ class AppSession {
       plans.init(scope.businessId, rememberForUid: uid);
       _employeeHistory.bind(
         EmployeeHistoryScope(uid, scope.businessId, scopeGeneration),
-        authorized: () => isCurrent() && employeeScopeIsLive &&
-            businessId == scope.businessId && !signedOutOnDevice && !uiLocked &&
+        authorized: () =>
+            isCurrent() &&
+            employeeScopeIsLive &&
+            businessId == scope.businessId &&
+            !signedOutOnDevice &&
+            !uiLocked &&
             !plans.hasTerminalPlanFailureFor(scope.businessId),
-        retentionPlan: () => plans.employeeHistoryRetentionPlan(uid, scope.businessId),
+        retentionPlan: () =>
+            plans.employeeHistoryRetentionPlan(uid, scope.businessId),
         confirmedRetentionPlan: () =>
             plans.employeeConfirmedRetentionPlan(uid, scope.businessId),
       );
       _employeeHistoryPlanSubscription = plans.stream.listen(
         (_) {
-          if (isCurrent()) unawaited(_employeeHistory.refresh(planChanged: true));
+          if (isCurrent())
+            unawaited(_employeeHistory.refresh(planChanged: true));
         },
-        onError: (Object e) =>
-            debugPrint('[AppSession] history plan signal failed: ${e.runtimeType}'),
+        onError: (Object e) => debugPrint(
+          '[AppSession] history plan signal failed: ${e.runtimeType}',
+        ),
       );
       return isCurrent();
     } catch (e) {
@@ -774,8 +836,11 @@ class AppSession {
   /// ባዶ catch የተከለከለ — ሁሌም log (Rule 8)። log ላይ payload/raw SMS አይገባም።
   static void _stopPaymentListeners(String reason) {
     _employeeScopeLossKey = null;
-    _employeeScopeLossWatch..stop()..reset();
+    _employeeScopeLossWatch
+      ..stop()
+      ..reset();
     _stopEmployeeEntitlementScope();
+    OwnerDeviceSessionService.instance.stopWatching();
     try {
       PaymentMessagesService().stop();
       debugPrint('[AppSession] Firestore payment listener stopped — $reason');
@@ -796,26 +861,37 @@ class AppSession {
 
   /// Non-authoritative owner UI state, scoped to the current signed-in shop.
   static EmployeePlanView get ownerPlanView {
-    if (role != 'owner' || authUid.isEmpty ||
+    if (role != 'owner' ||
+        authUid.isEmpty ||
         FirebaseAuth.instance.currentUser?.uid != authUid) {
       return EmployeePlanView.checking;
     }
-    return EntitlementsService().ownerPlanView(uid: authUid, businessId: businessId);
+    return EntitlementsService().ownerPlanView(
+      uid: authUid,
+      businessId: businessId,
+    );
   }
 
   static bool get ownerPlanChecking =>
       ownerPlanView.state == PlanDisplayState.checking;
 
-  static String ownerPlanCheckingLabel(bool isAmharic) => isAmharic
-      ? 'የሱቁ ዕቅድ እየተረጋገጠ ነው…'
-      : 'Checking the shop plan…';
+  static String ownerPlanCheckingLabel(bool isAmharic) =>
+      isAmharic ? 'የሱቁ ዕቅድ እየተረጋገጠ ነው…' : 'Checking the shop plan…';
 
   /// Keep one shop-plan listener for the signed-in owner. Starting it again
   /// for the same UID and shop is a no-op, including after app lock.
   static void ensureOwnerPlanListening() {
-    if (role != 'owner' || authUid.isEmpty || businessId.isEmpty || shopSetupOpen ||
-        FirebaseAuth.instance.currentUser?.uid != authUid) return;
-    EntitlementsService().init(businessId, rememberForUid: authUid, forOwner: true);
+    if (role != 'owner' ||
+        authUid.isEmpty ||
+        businessId.isEmpty ||
+        shopSetupOpen ||
+        FirebaseAuth.instance.currentUser?.uid != authUid)
+      return;
+    EntitlementsService().init(
+      businessId,
+      rememberForUid: authUid,
+      forOwner: true,
+    );
   }
 
   static void _startPaymentListeners(String reason) {
@@ -934,16 +1010,16 @@ class AppSession {
     if (businessId.isEmpty) {
       String? recovered;
       try {
-        recovered = await fb.FirebaseService.getUserBusinessId(
-          user.uid,
-        ).timeout(_scopeRecoveryTimeout);
+        recovered = await fb.FirebaseService.getUserBusinessId(user.uid)
+            .timeout(_scopeRecoveryTimeout);
       } catch (e) {
         debugPrint(
           '[AppSession] CAPTURE_SCOPE_RECOVERY_FAILED error=${e.runtimeType}',
         );
         return false;
       }
-      if (_trustedExitInProgress || !_isScopeBindCurrent(generation, user.uid)) {
+      if (_trustedExitInProgress ||
+          !_isScopeBindCurrent(generation, user.uid)) {
         debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=RECOVERY');
         return false;
       }
@@ -973,7 +1049,8 @@ class AppSession {
         'businessId': businessId,
         'ownerUid': user.uid,
       });
-      if (_trustedExitInProgress || !_isScopeBindCurrent(generation, user.uid)) {
+      if (_trustedExitInProgress ||
+          !_isScopeBindCurrent(generation, user.uid)) {
         debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=AFTER_NATIVE');
         if (FirebaseAuth.instance.currentUser == null) {
           await _clearNativeCaptureScope('ensureOwnerCaptureScope() stale');
@@ -1031,7 +1108,9 @@ class AppSession {
     final uid = user.uid;
     final generation = scopeGeneration;
     final owner = role == 'owner';
-    bool isCurrent() => generation == scopeGeneration && authUid == uid &&
+    bool isCurrent() =>
+        generation == scopeGeneration &&
+        authUid == uid &&
         FirebaseAuth.instance.currentUser?.uid == uid;
     _trustedExitInProgress = true;
     try {
@@ -1063,7 +1142,8 @@ class AppSession {
   /// Called after the existing secure PIN verifier (or Forgot PIN reset)
   /// succeeds for the live UID.
   static Future<bool> finishTrustedExitAfterPin(String verifiedUid) async {
-    bool signedIn() => FirebaseAuth.instance.currentUser?.uid == verifiedUid &&
+    bool signedIn() =>
+        FirebaseAuth.instance.currentUser?.uid == verifiedUid &&
         (authUid.isEmpty || authUid == verifiedUid);
     if (!signedIn() || _trustedExitInProgress) return false;
     try {
@@ -1100,13 +1180,14 @@ class AppSession {
       if (resumeUid != null &&
           resumeUid.isNotEmpty &&
           FirebaseAuth.instance.currentUser?.uid == resumeUid) {
-        await _nativeChannel.invokeMethod<bool>(
-          'resumeOwnerCaptureAfterPin',
-          {'ownerUid': resumeUid},
-        );
+        await _nativeChannel.invokeMethod<bool>('resumeOwnerCaptureAfterPin', {
+          'ownerUid': resumeUid,
+        });
       }
     } catch (e) {
-      debugPrint('[AppSession] capture watermark clear failed: ${e.runtimeType}');
+      debugPrint(
+        '[AppSession] capture watermark clear failed: ${e.runtimeType}',
+      );
     }
     signedOutOnDevice = false;
     if (uiLocked) {
@@ -1117,7 +1198,9 @@ class AppSession {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(keySignedOutOnDevice);
     } catch (e) {
-      debugPrint('[AppSession] signedOutOnDevice clear failed: ${e.runtimeType}');
+      debugPrint(
+        '[AppSession] signedOutOnDevice clear failed: ${e.runtimeType}',
+      );
     }
   }
 
@@ -1136,6 +1219,12 @@ class AppSession {
       return;
     }
     _stopPaymentListeners('lockApp()');
+    // PR 1: App Lock keeps owner capture active, so keep watching
+    // `_system/internal/owners/{uid}` while locked to stop capture immediately
+    // if another phone takes over.
+    if (role == 'owner' && businessId.isNotEmpty) {
+      OwnerDeviceSessionService.instance.startWatchingActiveDevice();
+    }
     debugPrint('[AppSession.lockApp()] UI locked — session and capture kept');
   }
 
@@ -1174,7 +1263,19 @@ class AppSession {
   /// 5. In-memory + persisted businessId cleared. role / authUid / name / phone /
   ///    PIN are kept for same-uid routing after the next OTP.
   /// Local payment rows are never deleted, rewritten or uploaded here.
-  static Future<FullSignOutResult> signOutFully() async {
+  /// When [clearRememberedPhone] is true (PR 1 device displacement or takeover
+  /// cancel), native capture scope is cleared before/with Firebase sign-out and
+  /// `phoneNumber` is removed so [LoginPage] opens blank and requires OTP.
+  static Future<FullSignOutResult> signOutFully({
+    bool clearRememberedPhone = false,
+  }) async {
+    var preClearedNative = false;
+    if (clearRememberedPhone) {
+      OwnerDeviceSessionService.instance.stopWatching();
+      preClearedNative = await _clearNativeCaptureScope(
+        'signOutFully(displaced)',
+      );
+    }
     try {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
@@ -1193,7 +1294,8 @@ class AppSession {
     _stopPaymentListeners('signOutFully()');
     _clearEmployeeConfirmedShop();
     EntitlementsService().forgetHint();
-    final nativeCleared = await _clearNativeCaptureScope('signOutFully()');
+    final nativeCleared =
+        preClearedNative || await _clearNativeCaptureScope('signOutFully()');
 
     var prefsCleared = true;
     try {
@@ -1201,6 +1303,10 @@ class AppSession {
       prefsCleared = await prefs.remove(keyBusinessId);
       prefsCleared = await prefs.remove(keyShopSetupOpen) && prefsCleared;
       prefsCleared = await prefs.remove(keySignedOutOnDevice) && prefsCleared;
+      if (clearRememberedPhone) {
+        prefsCleared = await prefs.remove(keyPhone) && prefsCleared;
+        await OwnerDeviceSessionService.instance.clearPendingOtpActivation();
+      }
       prefsCleared = await prefs.remove(keyUserPaybirrId) && prefsCleared;
       prefsCleared = await prefs.remove(keyUserPaybirrIdUid) && prefsCleared;
       prefsCleared = await prefs.remove(keyShopPaybirrId) && prefsCleared;
@@ -1217,6 +1323,9 @@ class AppSession {
     _clearAllPaybirrIdsMemory();
     shopSetupOpen = false;
     signedOutOnDevice = false;
+    if (clearRememberedPhone) {
+      phoneNumber = '';
+    }
 
     final complete = nativeCleared && prefsCleared;
     debugPrint(

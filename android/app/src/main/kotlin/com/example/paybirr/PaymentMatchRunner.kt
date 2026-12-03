@@ -152,7 +152,11 @@ object PaymentMatchRunner {
                 val published = if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     OfferPublisher.PublishResult(0, false, failed = true)
                 } else {
-                    OfferPublisher.publishPending(firestore, sqliteDb, businessId, authUid)
+                    OfferPublisher.publishPending(context, firestore, sqliteDb, businessId, authUid)
+                }
+                if (EncryptedPrefsManager.getValidScope(context, authUid) == null) {
+                    Log.i(TAG, "MATCH_RUN_STOPPED reason=SCOPE_CLEARED")
+                    return@withLock RunResult(matched.decided + published.saved, false, failed = false, reached = true)
                 }
                 // O91 (owner 2026-11-03): a request made just after a payment was published.
                 // Its progress / failure / leftover work schedules the next run like the rest.
@@ -162,7 +166,7 @@ object PaymentMatchRunner {
                 val appended = when {
                     QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L -> skipped
                     newWork -> RunResult(0, true)
-                    else -> appendLeftovers(firestore, sqliteDb, businessId, authUid)
+                    else -> appendLeftovers(context, firestore, sqliteDb, businessId, authUid)
                 }
                 val t3 = SystemClock.elapsedRealtime()
                 // §7t timing only: no id, name, amount or code.
@@ -217,6 +221,7 @@ object PaymentMatchRunner {
      * marks a payment paid — the employee still verifies with the code (rules decide).
      */
     private suspend fun appendLeftovers(
+        context: Context,
         firestore: FirebaseFirestore,
         sqliteDb: NativePaymentDatabase,
         businessId: String,
@@ -279,7 +284,10 @@ object PaymentMatchRunner {
                         break
                     }
                     val c = OfferPlanner.Candidate(r.requestId, r.employeeId)
-                    val result = OfferPublisher.appendCandidate(firestore, businessId, o.offerId, c, offset)
+                    val result = OfferPublisher.appendCandidate(context, firestore, businessId, authUid, o.offerId, c, offset)
+                    if (result.displaced) {
+                        return RunResult(appended + claimedSeen, false, failed = false, reached = true)
+                    }
                     if (result.failed) {
                         Log.i(TAG, "OFFER_APPEND_DONE added=$appended stopped=true")
                         return RunResult(appended + claimedSeen, true, failed = true, reached = true)

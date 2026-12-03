@@ -1,13 +1,16 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import 'firebase_options.dart';
 import 'services/app_session.dart';
 import 'services/app_update_service.dart';
 import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
+import 'services/owner_device_session_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
@@ -20,6 +23,7 @@ import 'auth_screens/pin_login_screen.dart';
 // Global recovery state (Phase 3)
 RecoveryState? _recoveryState;
 List<Map<String, dynamic>>? _pendingEvents;
+String? _startupDisplacedByDeviceLabel;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +37,15 @@ void main() async {
 
   // Load AppSession
   await AppSession.load();
+
+  // PR 1: if background OfferPublisher stopped capture because another owner
+  // phone activated while Flutter was closed, finish local sign-out + phone
+  // cleanup now and show emergency guidance on LoginPage.
+  _startupDisplacedByDeviceLabel = await OwnerDeviceSessionService.instance
+      .consumeNativeDisplacementNotice();
+  if (_startupDisplacedByDeviceLabel != null) {
+    await AppSession.signOutFully(clearRememberedPhone: true);
+  }
 
   // DIRECTIVE 3: CRASH RECOVERY (MANDATORY)
   // Scenario: App crashed after Firestore write but before MethodChannel save
@@ -58,6 +71,7 @@ void main() async {
   if (!AppSession.signedOutOnDevice && hasSaved && AppSession.role == 'owner') {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
+    OwnerDeviceSessionService.instance.startWatchingActiveDevice();
 
     // Background sync handled entirely by Native Kotlin WorkManager
     // NO Dart polling - Flutter engine dies when app is backgrounded
@@ -131,13 +145,41 @@ Future<void> _recoverBusinessIdIfNeeded() async {
   }
 }
 
-class PayBirrApp extends StatelessWidget {
+class PayBirrApp extends StatefulWidget {
   const PayBirrApp({super.key});
+
+  @override
+  State<PayBirrApp> createState() => _PayBirrAppState();
+}
+
+class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        OwnerDeviceSessionService.instance
+            .checkPendingNativeDisplacementOnResume(),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaintenanceBackGuard(
       child: MaterialApp(
+        navigatorKey: appNavigatorKey,
         debugShowCheckedModeBanner: false,
         title: 'PayBirr',
         theme: ThemeData(
@@ -161,9 +203,7 @@ class PayBirrApp extends StatelessWidget {
           // O97: Force update sits above Maintenance — updating is the only
           // thing the user can fix themselves.
           return AppUpdateGate(
-            child: MaintenanceGate(
-              child: child ?? const SizedBox.shrink(),
-            ),
+            child: MaintenanceGate(child: child ?? const SizedBox.shrink()),
           );
         },
         home: RecoveryWrapper(
@@ -200,6 +240,12 @@ class PayBirrApp extends StatelessWidget {
 
   /// CRITICAL: Local-First Startup Logic (Rule 24: Minimize Firestore Reads)
   Future<Widget> _determineStartupRoute() async {
+    final displacedLabel = _startupDisplacedByDeviceLabel;
+    if (displacedLabel != null) {
+      _startupDisplacedByDeviceLabel = null;
+      return LoginPage(displacedByDeviceLabel: displacedLabel);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // STEP 1: Firebase Auth Check
     // ═══════════════════════════════════════════════════════════════
@@ -347,15 +393,15 @@ class PayBirrApp extends StatelessWidget {
       if (AppSession.businessId.isEmpty || AppSession.shopSetupOpen) {
         // Review 2026-11-07: this page opened without the PIN, like the
         // employee page did. PIN first; then shop setup.
-        debugPrint('[STARTUP] Owner without businessId → PIN → OwnerDashboardPage');
+        debugPrint(
+          '[STARTUP] Owner without businessId → PIN → OwnerDashboardPage',
+        );
         if (!await AppSession.hasSavedUser) return const LoginPage();
         return PinLoginScreen(
           language: AppSession.language.isEmpty
               ? 'English'
               : AppSession.language,
-          fullName: AppSession.fullName.isEmpty
-              ? 'Owner'
-              : AppSession.fullName,
+          fullName: AppSession.fullName.isEmpty ? 'Owner' : AppSession.fullName,
           phoneNumber: AppSession.phoneNumber.isEmpty
               ? (currentUser.phoneNumber ?? '')
               : AppSession.phoneNumber,

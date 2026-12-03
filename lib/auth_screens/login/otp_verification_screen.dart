@@ -1,11 +1,14 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pinput/pinput.dart';
+
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/app_session.dart';
+import '../../services/owner_device_session_service.dart';
 import '../../services/global_error_handler.dart';
 import '../../services/profile_fields.dart';
 import '../profile_setup_screen.dart';
@@ -153,7 +156,10 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
-          content: Text(message, style: const TextStyle(color: AppColors.white)),
+          content: Text(
+            message,
+            style: const TextStyle(color: AppColors.white),
+          ),
           backgroundColor: AppColors.black,
           behavior: SnackBarBehavior.floating,
         ),
@@ -278,6 +284,14 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
 
           if (!mounted) return;
 
+          if ((profile['role'] as String?) == 'owner' ||
+              AppSession.role == 'owner') {
+            await OwnerDeviceSessionService.instance.markPendingOtpActivation(
+              user.uid,
+            );
+          }
+          if (!mounted) return;
+
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
               builder: (_) => PinLoginScreen(
@@ -285,6 +299,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
                 fullName: AppSession.fullName,
                 phoneNumber: widget.phoneNumber,
                 onSuccess: () {},
+                fromOtp: true,
               ),
             ),
           );
@@ -357,9 +372,7 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       });
 
       _showError(
-        isAmharic
-            ? 'መለያዎን ማረጋገጥ አልተቻለም። እባክዎ ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።'
-            : 'Could not verify your account. Please check your connection and try again.',
+        isAmharic ? 'መለያዎን ማረጋገጥ አልተቻለም። እባክዎ ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።' : 'Could not verify your account. Please check your connection and try again.',
       );
     }
   }

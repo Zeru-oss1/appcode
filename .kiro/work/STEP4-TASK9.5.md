@@ -209,9 +209,16 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 - ✅ `node --check` · `git diff --check` · 1 ዙር `gpt-6.2-sol` ግምገማ (2 Blocking + 3 Non-blocking ተገኝተው ሁሉም ተስተካክለዋል)።
 - 📋 Firestore emulator በባለቤቱ ትዕዛዝ **አልተሄደም** · `flutter test` / `flutter analyze` / rules deploy / ስልክ ፈተና በባለቤቱ ይከናወናሉ።
 
+### §7g — PR 1፦ አንድ ንቁ የባለቤት ስልክ ብቻ (Single Active Owner Device — 2026-12-03, branch `feat/single-active-owner-device`)
+- **የመረጃ ቦታ (`_system/internal/owners/{ownerUid}` ብቻ)፦** `activeOwnerAuthTime` (`request.auth.token.auth_time`)፣ `activeOwnerDeviceId` (random ID)፣ `activeOwnerDeviceLabel` (ለምሳሌ `Samsung SM-A145F`) እና `activeOwnerActivatedAt` በባለቤት ብቻ ሰነድ ላይ ተቀመጡ፤ በ `businesses/{id}` ላይ እንዳይጻፉም በ rules ተከለከሉ (`isConnectedEmployee()` `hasOnly` አይሰበርም፤ ሰራተኛ የባለቤት መሳሪያ መረጃ አያነብም)።
+- **የሰርቨር ቁልፍ (`firestore.rules`)፦** ንቁ ስልክ መጠየቅ የሚቻለው `activeOwnerAuthTime == request.auth.token.auth_time` እና ከቀድሞው `>` ሲሆን ብቻ ነው (መቀነስ/እኩል መድገም/`null`/ማጥፋት ክልክል)። የባለቤት ክፍያ ማጋራት (`offers`, `offerSecrets`, `offerHints`, `offerReceipts`, `dailyCounters`, `offerIndex`, auto-claim `paymentRequests`) `request.auth.token.auth_time >= activeOwnerAuthTime` ይጠይቃል፤ ነባር ሱቆች ገና ሳይኖራቸው ስራቸው አይቆምም (migration backfill ሲከፈት በራሱ ይሞላል)።
+- **አዲስ ስልክ (ስልክ ለ) ርክክብ፦** ከOTP + PIN በኋላ ሌላ ስልክ ንቁ ከሆነ በአማርኛ `[ይህን ስልክ ንቁ አድርግ]` / `[ተወው]` ይጠይቃል፤ `[ተወው]` ሲጫን የቀድሞውን ሳይነካ `signOutFully(clearRememberedPhone: true)` ያደርጋል።
+- **የቀድሞው ስልክ (ስልክ ሀ) መዘጋት፦** አፑ ክፍት/ቆልፎ ከሆነ real-time listener ሲያውቅ ወዲያው capture አቁሞ `signOutFully` + ባዶ `LoginPage` + የአደጋ ማስጠንቀቂያ ያሳያል። ከጀርባ `OfferPublisher.kt` ላይ `PERMISSION_DENIED` ሲመጣ በጭፍን አያስወጣም (20/50 ገደብ/Q3 ሊሆን ስለሚችል)፤ `myAuthTimeSec < serverAuthTimeSec` መሆኑን ካረጋገጠ ብቻ capture እና WorkManager አቁሞ Spark ኮታ ይጠብቃል + የአማርኛ local notification ያሳያል፤ የአካባቢ SQLite ክፍያዎች አይጠፉም (G1)።
+- **ማረጋገጫ፦** ✅ `dart format -o none` · `node --check` · `git diff --check` · 1 ዙር `gpt-6.2-sol` ግምገማ (8 Blocking + 3 Non-blocking ተገኝተው ሁሉም ተስተካክለዋል)። 📋 `flutter test`/`analyze`፣ Gradle/Kotlin compile፣ Firestore emulator፣ rules deploy እና የ2-ስልክ ፈተና በባለቤቱ ይከናወናሉ።
+
 ## 9. ➡️ ቀጣይ
 
-**ለቀጣዩ AI መነሻ (Handoff — 2026-12-01)፦** Task 9.5 በባለቤቱ ትዕዛዝ ተዘግቷል (`main` `ccc5c3b`)። ቀጣዩ የባለቤቱ የታቀደ ስራ **«ሁለት ስልክ በአንድ የባለቤት መለያ ሲገባ»** ንድፍ ነው (አንድ ባለቤት በሁለት ስልክ ቢገባ አንዱን ለሌላ ሰው ቢሰጥ የሚፈጠር አደጋን የሚከላከል፣ ነገር ግን ዋናው ስልኩ ቢበላሽ ባለቤቱን ራሱን የማይዘጋ ቀላል ንድፍ) — ከመጀመሩ በፊት `PROGRESS.md` የመጨረሻ ረድፍ፣ `SIDE_TASKS.md` እና `STEP4-TASK9.5.md` ን አንብቦ ሙሉ ዕቅድ ለባለቤቱ አቅርቦ ፈቃድ ይጠብቅ።
+**ለቀጣዩ AI መነሻ (Handoff — 2026-12-03)፦** PR 1 («አንድ ንቁ የባለቤት ስልክ ብቻ») በ `feat/single-active-owner-device` ላይ ተጽፎ በ `gpt-6.2-sol` ተገምግሟል፤ ባለቤቱ merge + `firebase deploy --only firestore:rules` + የ2-ስልክ ፈተና ካደረገ በኋላ፣ ቀጣዩ የተለየው ስራ **PR 2፦ የሲም ካርድ መቆለፊያ (`subscriptionId`) + የ«አፑን ቆልፍ» `LoginPage` ስልክ ቁጥር መሸፈኛ** ነው (ከመጀመርህ በፊት ለባለቤቱ ዕቅድ አቅርበህ ፈቃድ ጠብቅ)።
 
 ## 10. 📚 ትምህርት
 

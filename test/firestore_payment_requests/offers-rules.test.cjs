@@ -988,3 +988,151 @@ test('O85: the receipt may carry the full reference, full name and a masked acco
   await assertSucceeds(getDoc(doc(employee(), receiptPath(id))));
   await assertFails(getDoc(doc(employee2(), receiptPath(id))));
 });
+
+// ── PR 1: Single Active Owner Device (_system/internal/owners/{ownerUid}) ───
+const ownerAt = authTime =>
+  env.authenticatedContext('owner', { auth_time: authTime }).firestore();
+
+test('PR1: existing shop without activeOwnerAuthTime keeps publishing offers (migration-safe)', async () => {
+  await admin(db => setDoc(doc(db, '_system/internal/owners/owner'), {
+    businessId: 'shop', createdAt: Timestamp.now(),
+  }));
+  await assertSucceeds(publish(ownerAt(1700000100), { ref: 'MIG1', count: 1 }).commit);
+  // Employees never read _system/internal/owners/{ownerUid}, and still read businesses/shop.
+  await assertFails(getDoc(doc(employee(), '_system/internal/owners/owner')));
+  await assertSucceeds(getDoc(doc(employee(), 'businesses/shop')));
+});
+
+test('PR1: activeOwnerAuthTime must match token.auth_time, strictly increase, and never null/decrease', async () => {
+  const pointerPath = '_system/internal/owners/owner';
+  await admin(db => setDoc(doc(db, pointerPath), {
+    businessId: 'shop', createdAt: Timestamp.now(),
+  }));
+  const devA = 'dev_samsung_a145f_0001';
+  const devB = 'dev_tecno_spark10_0002';
+
+  // Wrong auth_time (mismatch with JWT auth_time) is denied.
+  await assertFails(updateDoc(doc(ownerAt(1700000100), pointerPath), {
+    activeOwnerAuthTime: 1700000999,
+    activeOwnerDeviceId: devA,
+    activeOwnerDeviceLabel: 'Samsung SM-A145F',
+    activeOwnerActivatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Initial backfill succeeds when activeOwnerAuthTime == token.auth_time.
+  await assertSucceeds(updateDoc(doc(ownerAt(1700000100), pointerPath), {
+    activeOwnerAuthTime: 1700000100,
+    activeOwnerDeviceId: devA,
+    activeOwnerDeviceLabel: 'Samsung SM-A145F',
+    activeOwnerActivatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Equal, lower, null, or deleted activeOwnerAuthTime is denied.
+  await assertFails(updateDoc(doc(ownerAt(1700000100), pointerPath), {
+    activeOwnerAuthTime: 1700000100,
+    activeOwnerDeviceId: devB,
+    activeOwnerDeviceLabel: 'Tecno Spark 10',
+    activeOwnerActivatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(ownerAt(1700000050), pointerPath), {
+    activeOwnerAuthTime: 1700000050,
+    activeOwnerDeviceId: devB,
+    activeOwnerDeviceLabel: 'Tecno Spark 10',
+    activeOwnerActivatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(ownerAt(1700000200), pointerPath), {
+    activeOwnerAuthTime: null,
+    activeOwnerDeviceId: devB,
+    activeOwnerDeviceLabel: 'Tecno Spark 10',
+    activeOwnerActivatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(doc(ownerAt(1700000200), pointerPath), {
+    activeOwnerAuthTime: deleteField(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Strictly newer OTP session (T2 > T1) succeeds and displaces T1.
+  await assertSucceeds(updateDoc(doc(ownerAt(1700000200), pointerPath), {
+    activeOwnerAuthTime: 1700000200,
+    activeOwnerDeviceId: devB,
+    activeOwnerDeviceLabel: 'Tecno Spark 10',
+    activeOwnerActivatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test('PR1: displaced phone (auth_time < activeOwnerAuthTime) cannot write offers, hints, receipts, or updates; active phone and employee succeed', async () => {
+  await admin(db => setDoc(doc(db, '_system/internal/owners/owner'), {
+    businessId: 'shop',
+    createdAt: Timestamp.now(),
+    activeOwnerAuthTime: 1700000200,
+    activeOwnerDeviceId: 'dev_tecno_spark10_0002',
+    activeOwnerDeviceLabel: 'Tecno Spark 10',
+    activeOwnerActivatedAt: Timestamp.now(),
+  }));
+  await seedRequest('r1');
+
+  const oldPhone = ownerAt(1700000100);
+  const activePhone = ownerAt(1700000200);
+
+  // Displaced old phone cannot publish offers.
+  await assertFails(publish(oldPhone, { ref: 'OLD1', count: 1 }).commit);
+  // Active new phone publishes offers, hints, and receipts.
+  const pub = publish(activePhone, { ref: 'NEW1', count: 1 });
+  await assertSucceeds(pub.commit);
+  await assertFails(setDoc(doc(oldPhone, `businesses/shop/offerHints/${pub.id}`), {
+    firstName: 'ZERIHUN', createdAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(oldPhone, receiptPath(pub.id)), {
+    refTail: 'UW8P', createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(activePhone, `businesses/shop/offerHints/${pub.id}`), {
+    firstName: 'ZERIHUN', createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(activePhone, receiptPath(pub.id)), {
+    refTail: 'UW8P', createdAt: serverTimestamp(),
+  }));
+
+  // Displaced old phone cannot downgrade/update an open offer; employee can still claim/reject.
+  await assertFails(updateDoc(doc(oldPhone, offerPath(pub.id)), {
+    mode: 'last_four', payerName: deleteField(), updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(doc(employee(), offerPath(pub.id)), {
+    status: 'owner_review', reviewReason: 'not_mine', updatedAt: serverTimestamp(),
+  }));
+
+  // Active-device fields are forbidden on businesses/{businessId} (create/update).
+  await assertFails(updateDoc(doc(activePhone, 'businesses/shop'), {
+    activeOwnerAuthTime: 1700000200,
+  }));
+
+  // Owner auto-claim (offer + secret + counter + offerIndex + request confirm in 1 batch)
+  // stays well within the 10-get() limit with activeOwnerAuthTime enabled, and fails for oldPhone.
+  await seedRequest('r_auto', { extra: withEntry('9988') });
+  const autoId = oid('AUTO_PR1');
+  const makeAutoBatch = (db, countVal) => {
+    const b = writeBatch(db);
+    b.set(doc(db, offerPath(autoId)), offerData(autoId, {
+      mode: 'last_four', payerName: undefined, candidateRequestIds: ['r_auto'],
+      status: 'claimed', claimedRequestId: 'r_auto', claimedBy: 'employee',
+      claimedAt: serverTimestamp(), autoMatched: true,
+    }));
+    b.set(doc(db, `businesses/shop/offerSecrets/${autoId}`), { kind: 'phone', code: '9988' });
+    b.set(doc(db, 'businesses/shop/dailyCounters/offers'), {
+      day: today(), count: countVal, lastOfferId: autoId, updatedAt: serverTimestamp(),
+    });
+    b.set(doc(db, 'businesses/shop/offerIndex/10000_telebirr'), {
+      entries: [{ id: autoId, at: Timestamp.now() }], updatedAt: serverTimestamp(),
+    });
+    b.update(doc(db, 'businesses/shop/paymentRequests/r_auto'), {
+      status: 'confirmed', matchedOfferId: autoId, updatedAt: serverTimestamp(),
+    });
+    return b;
+  };
+  await assertFails(makeAutoBatch(oldPhone, 2).commit());
+  await assertSucceeds(makeAutoBatch(activePhone, 2).commit());
+});

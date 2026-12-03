@@ -1,13 +1,18 @@
 import 'dart:async';
+
 import '../employee_screens/employee_start_route.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+
 import '../core/core/app_colors.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
+import '../services/firebase_service.dart';
 import '../services/notification_listener_service.dart';
+import '../services/owner_device_session_service.dart';
 import '../services/input_validator.dart';
 import '../services/profile_fields.dart';
 import 'role_selection_page.dart';
@@ -174,6 +179,74 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
           generation == AppSession.scopeGeneration &&
           FirebaseAuth.instance.currentUser?.uid == uid;
 
+      final profile = widget.userProfile;
+      final sameAccount = AppSession.authUid == user.uid;
+      final role = (profile['role'] as String?) ?? '';
+      final isOwner = role == 'owner';
+      final keepLocalShop = sameAccount && AppSession.role == role;
+      var candidateBusinessId = isOwner
+          ? ProfileFields.businessId(
+              profile,
+              fallback: keepLocalShop ? AppSession.businessId : '',
+            )
+          : (keepLocalShop ? AppSession.businessId : '');
+      var candidateBusinessName = isOwner
+          ? ProfileFields.nonEmptyOr(
+              profile['businessName'],
+              keepLocalShop ? AppSession.businessName : '',
+            )
+          : (keepLocalShop ? AppSession.businessName : '');
+      var needsSetup = false;
+      if (isOwner) {
+        if (candidateBusinessId.isNotEmpty) {
+          needsSetup = keepLocalShop ? AppSession.shopSetupOpen : false;
+        } else {
+          final shop = await FirebaseService.findOwnerShopOnServer(uid);
+          if (!stillCurrent() || shop.failed) {
+            throw Exception(
+              isAmharic
+                  ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+                  : 'Could not verify active device. Check your internet and try again.',
+            );
+          }
+          if (shop.exists && shop.state == ShopSetupState.active) {
+            candidateBusinessId = shop.businessId;
+            if (candidateBusinessName.isEmpty) {
+              candidateBusinessName = shop.businessName;
+            }
+            needsSetup = false;
+          } else {
+            if (shop.exists && shop.state == ShopSetupState.setup) {
+              candidateBusinessId = shop.businessId;
+              if (candidateBusinessName.isEmpty) {
+                candidateBusinessName = shop.businessName;
+              }
+            }
+            needsSetup = true;
+          }
+        }
+
+        // PR 1: ask takeover confirmation BEFORE mutating the shared server PIN
+        // so tapping [ተወው] leaves the active phone's PIN untouched.
+        if (!mounted) return;
+        final outcome = await OwnerDeviceSessionService.instance
+            .ensureActiveAfterOtpPin(
+              context,
+              isAmharic: isAmharic,
+              knownBusinessId: needsSetup ? '' : candidateBusinessId,
+            );
+        if (!mounted) return;
+        if (outcome == OwnerActivationOutcome.cancelledSignedOut) {
+          setState(() => _isResetting = false);
+          return;
+        }
+        if (outcome == OwnerActivationOutcome.failed) {
+          throw Exception(
+            isAmharic ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።' : 'Could not verify active device. Check your internet and try again.',
+          );
+        }
+      }
+
       // O14: online only. The server is changed and read back first; the
       // phone saves the new PIN only after that proof. Otherwise the
       // phone PIN is untouched and the user is told.
@@ -195,47 +268,29 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       }
 
       // Load existing profile into AppSession
-      final profile = widget.userProfile;
-      // O14: local shop values may fill gaps only for this same account.
-      final sameAccount = AppSession.authUid == user.uid;
-
       AppSession.language = widget.language;
       AppSession.fullName = profile['fullName'] ?? '';
       AppSession.phoneNumber = widget.phoneNumber;
       AppSession.authUid = user.uid;
-      // Review 2026-11-07: shop values belong to one role; an employee
-      // never takes the profile's (old owner) shop name.
-      final keepLocalShop =
-          sameAccount && AppSession.role == (profile['role'] ?? '');
-      AppSession.role = profile['role'] ?? '';
-      final isOwner = AppSession.role == 'owner';
-      AppSession.businessId = isOwner
-          ? ProfileFields.businessId(
-              profile,
-              fallback: keepLocalShop ? AppSession.businessId : '',
-            )
-          : (keepLocalShop ? AppSession.businessId : '');
-      AppSession.businessName = isOwner
-          ? ProfileFields.nonEmptyOr(
-              profile['businessName'],
-              keepLocalShop ? AppSession.businessName : '',
-            )
-          : (keepLocalShop ? AppSession.businessName : '');
+      AppSession.role = role;
+      AppSession.businessId = candidateBusinessId;
+      AppSession.businessName = candidateBusinessName;
+      AppSession.shopSetupOpen =
+          isOwner && needsSetup && candidateBusinessId.isNotEmpty;
       AppSession.employeeName = profile['employeeName'] ?? '';
 
       await AppSession.save();
       // This flow already verified OTP and saved the new PIN for this UID.
       // An earlier trusted sign-out must not block capture after recovery.
       if (!stillCurrent() || !await AppSession.finishTrustedExitAfterPin(uid)) {
-        throw Exception(isAmharic
-            ? 'መለያውን መመለስ አልተቻለም። ደግመው ይሞክሩ።'
-            : 'Could not resume the account. Please try again.');
+        throw Exception(
+          isAmharic
+              ? 'መለያውን መመለስ አልተቻለም። ደግመው ይሞክሩ።'
+              : 'Could not resume the account. Please try again.',
+        );
       }
 
-      // §19: a shop still in setup (or none yet) reopens the setup page;
-      // no payment scope is bound for it.
-      if (AppSession.role == 'owner' &&
-          await AppSession.ownerNeedsSetup() == true) {
+      if (needsSetup) {
         if (!mounted) return;
         setState(() => _isResetting = false);
         _openOwnerSetup();
@@ -256,10 +311,15 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
           );
         }
         unawaited(
-          NotificationListenerService.instance.initialize().catchError((Object e) {
-            debugPrint('[ForgotPin] notification listener init failed: ${e.runtimeType}');
+          NotificationListenerService.instance.initialize().catchError((
+            Object e,
+          ) {
+            debugPrint(
+              '[ForgotPin] notification listener init failed: ${e.runtimeType}',
+            );
           }),
         );
+        OwnerDeviceSessionService.instance.startWatchingActiveDevice();
       }
 
       debugPrint('✅ [ForgotPin] PIN reset & account restored');
@@ -396,147 +456,147 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
               // Keep the error and button above the keyboard on short screens.
               final errorMaxHeight = constraints.maxHeight * 0.4;
               final footerGap = _hasError && _errorMessage != null
-                  ? ((constraints.maxHeight - errorMaxHeight - 50) / 3)
-                      .clamp(0.0, 16.0)
+                  ? ((constraints.maxHeight - errorMaxHeight - 50) / 3).clamp(
+                      0.0,
+                      16.0,
+                    )
                   : 16.0;
               return Column(
-              children: [
-                // Only the form scrolls; error + button stay pinned above the
-                // keyboard so they are always reachable.
-                Expanded(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                      const SizedBox(height: 20),
-                      Text(
-                        isAmharic
-                            ? 'የመለያዎን ደህንነት ለመጠበቅ አዲስ 4 አሃዝ PIN ያዘጋጁ።'
-                            : 'Create a new 4-digit PIN to secure your account.',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          color: Colors.black54,
-                          height: 1.5,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 40),
-
-                      // New PIN Entry
-                      Text(
-                        isAmharic ? 'አዲስ PIN' : 'New PIN',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: List.generate(
-                          4,
-                          (index) => _buildPinField(index, false),
-                        ),
-                      ),
-
-                      const SizedBox(height: 32),
-
-                      // Confirm PIN Entry
-                      Text(
-                        isAmharic ? 'PIN ያረጋግጡ' : 'Confirm PIN',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: List.generate(
-                          4,
-                          (index) => _buildPinField(index, true),
-                        ),
-                      ),
-                      ],
-                    ),
-                  ),
-                ),
-                SizedBox(height: footerGap),
-                // Error Message
-                if (_hasError && _errorMessage != null) ...[
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: errorMaxHeight,
-                    ),
+                children: [
+                  // Only the form scrolls; error + button stay pinned above the
+                  // keyboard so they are always reachable.
+                  Expanded(
                     child: SingleChildScrollView(
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.greyLight,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.error_outline,
-                              color: Colors.red.shade700,
-                              size: 20,
+                      child: Column(
+                        children: [
+                          const SizedBox(height: 20),
+                          Text(
+                            isAmharic
+                                ? 'የመለያዎን ደህንነት ለመጠበቅ አዲስ 4 አሃዝ PIN ያዘጋጁ።'
+                                : 'Create a new 4-digit PIN to secure your account.',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Colors.black54,
+                              height: 1.5,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _errorMessage!,
-                                style: TextStyle(
-                                  color: Colors.red.shade700,
-                                  fontSize: 14,
-                                ),
-                              ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 40),
+
+                          // New PIN Entry
+                          Text(
+                            isAmharic ? 'አዲስ PIN' : 'New PIN',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.black87,
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: List.generate(
+                              4,
+                              (index) => _buildPinField(index, false),
+                            ),
+                          ),
+
+                          const SizedBox(height: 32),
+
+                          // Confirm PIN Entry
+                          Text(
+                            isAmharic ? 'PIN ያረጋግጡ' : 'Confirm PIN',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.black87,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: List.generate(
+                              4,
+                              (index) => _buildPinField(index, true),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                   SizedBox(height: footerGap),
-                ],
-
-                // Reset Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    onPressed: _isResetting ? null : _resetPin,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.blue,
-                      disabledBackgroundColor: Colors.grey.shade300,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                  // Error Message
+                  if (_hasError && _errorMessage != null) ...[
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: errorMaxHeight),
+                      child: SingleChildScrollView(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.greyLight,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.error_outline,
+                                color: Colors.red.shade700,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _errorMessage!,
+                                  style: TextStyle(
+                                    color: Colors.red.shade700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                    child: _isResetting
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Colors.white,
+                    SizedBox(height: footerGap),
+                  ],
+
+                  // Reset Button
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: _isResetting ? null : _resetPin,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.blue,
+                        disabledBackgroundColor: Colors.grey.shade300,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: _isResetting
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor: AlwaysStoppedAnimation<Color>(
+                                  Colors.white,
+                                ),
+                              ),
+                            )
+                          : Text(
+                              isAmharic ? 'PIN ይቀይሩ' : 'Reset PIN',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                          )
-                        : Text(
-                            isAmharic ? 'PIN ይቀይሩ' : 'Reset PIN',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                    ),
                   ),
-                ),
-                SizedBox(height: footerGap),
-              ],
+                  SizedBox(height: footerGap),
+                ],
               );
             },
           ),

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart'; // MethodChannel, PlatformException
+
 import '../../models/entitlements.dart';
+
 import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 
 import '../owner_main_screen.dart';
@@ -13,6 +15,7 @@ import '../../core/core/app_colors.dart';
 import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
+import '../../services/owner_device_session_service.dart';
 import '../widgets/employees/invite_flow.dart';
 import '../../auth_screens/role_selection_page.dart';
 import '../../services/global_error_handler.dart';
@@ -66,7 +69,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           ? _entitlementsService.currentForBusiness(AppSession.businessId)
           : Entitlements.free;
     } catch (e) {
-      debugPrint('[OwnerDashboardPage] entitlement read failed: ${e.runtimeType}');
+      debugPrint(
+        '[OwnerDashboardPage] entitlement read failed: ${e.runtimeType}',
+      );
       return Entitlements.free;
     }
   }
@@ -79,7 +84,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
         _entitlementsService.init(businessId);
       }
     } catch (e) {
-      debugPrint('[OwnerDashboardPage] entitlement init failed: ${e.runtimeType}');
+      debugPrint(
+        '[OwnerDashboardPage] entitlement init failed: ${e.runtimeType}',
+      );
     }
   }
 
@@ -281,7 +288,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
           content: Text(message, style: const TextStyle(color: Colors.white)),
           backgroundColor: color,
           behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           margin: const EdgeInsets.all(16),
         ),
       );
@@ -646,6 +655,29 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       );
       final businessId = shop.businessId;
 
+      // PR 1: if two phones entered setup concurrently and the other phone
+      // already created/claimed the shop, confirm takeover before binding
+      // native capture scope.
+      if (!mounted) return;
+      final activation = await OwnerDeviceSessionService.instance
+          .ensureActiveAfterOtpPin(
+            context,
+            isAmharic: widget.language == 'አማርኛ',
+            knownBusinessId: businessId,
+          );
+      if (!mounted) return;
+      if (activation == OwnerActivationOutcome.cancelledSignedOut) {
+        return;
+      }
+      if (activation == OwnerActivationOutcome.failed) {
+        _showSnack(
+          widget.language == 'አማርኛ'
+              ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+              : 'Could not verify active device. Check your internet and try again.',
+        );
+        return;
+      }
+
       print('✅ [$logTag] Business ready');
 
       // Keep the typed business name for the next screen and the next launch.
@@ -654,18 +686,18 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       AppSession.shopSetupOpen = false;
       await AppSession.save();
 
-      // Send to Native Kotlin (non-fatal)
-      try {
-        const platform = MethodChannel(
-          'com.example.paybirr/notification_listener',
+      // G1: bind UID-bound native capture scope before opening OwnerMainScreen.
+      final bound = await AppSession.ensureOwnerCaptureScope();
+      if (!mounted) return;
+      if (!bound) {
+        _showSnack(
+          widget.language == 'አማርኛ'
+              ? 'ክፍያ መቀበል መጀመር አልተቻለም። እባክዎ እንደገና ይሞክሩ።'
+              : 'Payment capture could not be started. Please try again.',
         );
-        await platform.invokeMethod('setBusinessId', {
-          'businessId': businessId,
-        });
-        print('   ✅ Native notified');
-      } catch (e) {
-        print('   ⚠️ Native notification failed: $e');
+        return;
       }
+      OwnerDeviceSessionService.instance.startWatchingActiveDevice();
 
       if (!mounted) return;
 
