@@ -1,6 +1,6 @@
 ---
-title: Gemini review
-model: gemini-4-neon
+title: Astra review
+model: gpt-6-2-astra
 reasoning: high
 input: full_diff
 thread: persistent
