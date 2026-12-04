@@ -1,0 +1,64 @@
+package com.example.paybirr
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** PR 2: the SIM-lock rule. Plain JVM; only a NEW unregistered SIM signs out. */
+class SimLockDecisionTest {
+    private fun decide(granted: Boolean, registered: Set<Int>?, active: Set<Int>?) =
+        SimLock.decide(granted, registered, active)
+
+    @Test
+    fun sameSimsKeepCapture() {
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(3), setOf(3)))
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(3, 5), setOf(3, 5)))
+    }
+
+    @Test
+    fun swappedSimSignsOut() {
+        assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, setOf(3), setOf(9)))
+    }
+
+    @Test
+    fun simAddedToEmptySecondSlotSignsOut() {
+        assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, setOf(3), setOf(3, 9)))
+    }
+
+    @Test
+    fun dualSimRebootWithLateSecondSimIsNotASignOut() {
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(3, 5), setOf(3)))
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(3, 5), setOf(5)))
+    }
+
+    @Test
+    fun noSimOrAirplaneEmptyListOnlyPauses() {
+        assertEquals(SimLock.Decision.PAUSE_NO_SIM, decide(true, setOf(3), emptySet()))
+    }
+
+    @Test
+    fun unreadableListOnlyPauses() {
+        assertEquals(SimLock.Decision.PAUSE_UNREADABLE, decide(true, setOf(3), null))
+    }
+
+    @Test
+    fun missingPermissionPausesEvenWithNewSim() {
+        assertEquals(SimLock.Decision.PAUSE_NO_PERMISSION, decide(false, setOf(3), setOf(9)))
+        assertEquals(SimLock.Decision.PAUSE_NO_PERMISSION, decide(false, null, null))
+    }
+
+    @Test
+    fun existingOwnerWithoutRegistrationPausesNeverSignsOut() {
+        assertEquals(SimLock.Decision.PAUSE_NOT_REGISTERED, decide(true, null, setOf(9)))
+    }
+
+    @Test
+    fun registeredWithNoSimThenAnySimSignsOut() {
+        assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, emptySet(), setOf(3)))
+    }
+
+    @Test
+    fun oldSimBackAfterReRegistrationSignsOut() {
+        // Owner re-logged with OTP + PIN on SIM 9 → list replaced by {9}; old SIM 3 is new again.
+        assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, setOf(9), setOf(3)))
+    }
+}

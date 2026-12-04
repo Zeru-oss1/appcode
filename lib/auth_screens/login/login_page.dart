@@ -10,6 +10,10 @@ import '../../services/pin_service.dart';
 import '../pin_login_screen.dart';
 import 'otp_verification_screen.dart';
 import 'contact_support_page.dart';
+import 'masked_phone.dart';
+
+/// PR 2: why LoginPage opened blank after a forced full sign-out.
+enum LoginNotice { none, simChanged, tooManyPinAttempts }
 
 class LoginPage extends StatefulWidget {
   /// O14 / O22: opened from "Forgot PIN?" on the PIN screen. Always sends a
@@ -21,10 +25,14 @@ class LoginPage extends StatefulWidget {
   /// activated the account (foreground listener or background notification tap).
   final String? displacedByDeviceLabel;
 
+  /// PR 2: new SIM or too many wrong PINs → blank box + one-time guidance.
+  final LoginNotice notice;
+
   const LoginPage({
     super.key,
     this.pinRecovery = false,
     this.displacedByDeviceLabel,
+    this.notice = LoginNotice.none,
   });
 
   @override
@@ -39,6 +47,10 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _phoneController = TextEditingController();
   bool isLoading = false;
   bool _displacementDialogShown = false;
+
+  /// PR 2 App Lock: the box shows the saved number partly hidden. Any edit
+  /// clears it ([MaskedPhoneGuardFormatter]); «ቀጥል» with the mask → PIN.
+  bool _maskedMode = false;
 
   final Map<String, Map<String, String>> texts = {
     'አማርኛ': {
@@ -88,6 +100,22 @@ class _LoginPageState extends State<LoginPage> {
         phone.length == 13) {
       _phoneController.text = '0${phone.substring(4)}';
     }
+    // PR 2: App Lock / app re-open with a live trusted session → masked own
+    // number. Never after a forced or full sign-out (no live session then).
+    final masked = maskedLockedPhone(phone);
+    if (masked != null &&
+        widget.displacedByDeviceLabel == null &&
+        !widget.pinRecovery &&
+        widget.notice == LoginNotice.none &&
+        _hasLiveSessionFor(phone)) {
+      _maskedMode = true;
+      _phoneController.text = masked;
+    }
+    if (widget.notice != LoginNotice.none) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showForcedSignOutNotice();
+      });
+    }
     if (widget.displacedByDeviceLabel != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_displacementDialogShown) {
@@ -96,6 +124,154 @@ class _LoginPageState extends State<LoginPage> {
         }
       });
     }
+  }
+
+  bool _hasLiveSessionFor(String phone) {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      return user != null &&
+          !AppSession.signedOutOnDevice &&
+          AppSession.authUid == user.uid &&
+          AppSession.fullName.isNotEmpty &&
+          user.phoneNumber == phone;
+    } catch (e) {
+      debugPrint('[LoginPage] session check failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  void _exitMaskedMode() {
+    _maskedMode = false;
+  }
+
+  void _showForcedSignOutNotice() {
+    final isAmharic = selectedLanguage == 'አማርኛ';
+    final message = widget.notice == LoginNotice.simChanged
+        ? (isAmharic
+              ? 'አዲስ መለያ ወይም ሲም ገብቷል እባክዎ እንደገና ይግቡ'
+              : 'A new account or SIM was detected. Please sign in again.')
+        : (isAmharic
+              ? 'PIN 5 ጊዜ ስለተሳሳተ ለደህንነትዎ ከመለያው ወጥተዋል። እባክዎ ስልክ ቁጥርዎን አስገብተው በOTP + PIN እንደገና ይግቡ።'
+              : 'The PIN was wrong 5 times, so you were signed out for your safety. Please sign in again with OTP + PIN.');
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                isAmharic ? 'እንደገና ይግቡ' : 'Sign in again',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(isAmharic ? 'እሺ' : 'OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// PR 2: a different number while another account is still signed in on
+  /// this phone. Nothing happens unless the user confirms (a typo can be
+  /// fixed); confirming fully signs the current account out before any OTP.
+  Future<bool> _confirmSwitchAccount() async {
+    final isAmharic = selectedLanguage == 'አማርኛ';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          isAmharic ? 'በሌላ ቁጥር ልግባ?' : 'Sign in with another number?',
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+        ),
+        content: Text(
+          isAmharic
+              ? 'ያስገቡት ቁጥር በዚህ ስልክ ላይ ካለው መለያ የተለየ ነው። ከቀጠሉ የአሁኑ መለያ ሙሉ በሙሉ ይወጣል (ክፍያ ማንበብ ይቆማል) እና ወደ አዲሱ ቁጥር OTP ይላካል። ቁጥሩን በስህተት ከጻፉ «ተመለስ» ይጫኑ።'
+              : 'This number is different from the account on this phone. If you continue, the current account is fully signed out (payment capture stops) and an OTP is sent to the new number. Tap "Back" if you mistyped.',
+          style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              isAmharic ? 'ተመለስ' : 'Back',
+              style: const TextStyle(color: AppColors.greyDark),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              isAmharic ? 'ቀጥል' : 'Continue',
+              style: const TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<bool> _isSameTrustedAccount(String fullPhone) async {
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final hasLocalPin = currentUser == null || widget.pinRecovery
+        ? false
+        : await PinService.hasPinForUid(currentUser.uid);
+    return currentUser != null &&
+        hasLocalPin &&
+        AppSession.fullName.isNotEmpty &&
+        AppSession.phoneNumber.isNotEmpty &&
+        AppSession.phoneNumber == fullPhone &&
+        currentUser.phoneNumber == fullPhone &&
+        AppSession.authUid.isNotEmpty &&
+        AppSession.authUid == currentUser.uid;
+  }
+
+  void _openPinScreen(String fullPhone) {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PinLoginScreen(
+          language: selectedLanguage,
+          fullName: AppSession.fullName,
+          phoneNumber: fullPhone,
+          onSuccess: () {},
+        ),
+      ),
+    );
+  }
+
+  /// «ቀጥል» while the masked own number is shown: same as typing it — the
+  /// same trusted account goes to the PIN screen without OTP.
+  Future<void> _continueWithMaskedNumber() async {
+    final fullPhone = AppSession.phoneNumber;
+    final trusted = await _isSameTrustedAccount(fullPhone);
+    if (!mounted) return;
+    if (!trusted) {
+      // Session changed meanwhile: the number must be typed (normal rules).
+      _maskedMode = false;
+      _phoneController.clear();
+      return;
+    }
+    debugPrint('[LoginPage] Masked own number - skipping OTP');
+    _openPinScreen(fullPhone);
   }
 
   void _showDisplacedSecurityDialog() {
@@ -166,6 +342,10 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   void _sendOTP() async {
+    if (_maskedMode) {
+      await _continueWithMaskedNumber();
+      return;
+    }
     final raw = _phoneController.text.trim();
 
     bool isValid = false;
@@ -243,36 +423,44 @@ class _LoginPageState extends State<LoginPage> {
       return;
     }
     final currentUser = FirebaseAuth.instance.currentUser;
-    final hasLocalPin = currentUser == null || widget.pinRecovery
-        ? false
-        : await PinService.hasPinForUid(currentUser.uid);
-    final isSameTrustedAccount =
-        currentUser != null &&
-        hasLocalPin &&
-        AppSession.fullName.isNotEmpty &&
-        AppSession.phoneNumber.isNotEmpty &&
-        AppSession.phoneNumber == fullPhone &&
-        currentUser.phoneNumber == fullPhone &&
-        AppSession.authUid.isNotEmpty &&
-        AppSession.authUid == currentUser.uid;
+    final isSameTrustedAccount = await _isSameTrustedAccount(fullPhone);
 
     if (isSameTrustedAccount) {
       debugPrint(
         '[LoginPage] Same trusted device/account detected - skipping OTP',
       );
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => PinLoginScreen(
-            language: selectedLanguage,
-            fullName: AppSession.fullName,
-            phoneNumber: fullPhone,
-            onSuccess: () {},
-          ),
-        ),
-      );
+      _openPinScreen(fullPhone);
       return;
+    }
+
+    // PR 2: another number while an account is still signed in here (e.g.
+    // App Lock) → confirm, then fully sign out BEFORE the new OTP so the
+    // previous owner's background capture can never continue.
+    if (!widget.pinRecovery &&
+        currentUser != null &&
+        currentUser.phoneNumber != fullPhone) {
+      if (!mounted) return;
+      if (!await _confirmSwitchAccount() || !mounted) return;
+      final signOut = await AppSession.signOutFully(clearRememberedPhone: true);
+      if (!mounted) return;
+      if (!signOut.firebaseSignedOut) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                selectedLanguage == 'አማርኛ'
+                    ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+                    : 'Sign out failed. Please try again.',
+                style: const TextStyle(color: AppColors.white),
+              ),
+              backgroundColor: AppColors.black,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        return;
+      }
     }
 
     setState(() {
@@ -600,6 +788,10 @@ class _LoginPageState extends State<LoginPage> {
                                                     TextInputType.phone,
                                                 maxLength: 10,
                                                 inputFormatters: [
+                                                  MaskedPhoneGuardFormatter(
+                                                    isMasked: () => _maskedMode,
+                                                    onCleared: _exitMaskedMode,
+                                                  ),
                                                   FilteringTextInputFormatter
                                                       .digitsOnly,
                                                 ],

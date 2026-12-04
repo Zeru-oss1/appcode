@@ -9,6 +9,7 @@ import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
 import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
+import '../services/sim_lock_service.dart';
 import '../services/input_validator.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
@@ -262,6 +263,17 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         throw Exception(isAmharic
             ? 'መለያውን መመለስ አልተቻለም። ደግመው ይሞክሩ።'
             : 'Could not resume the account. Please try again.');
+      }
+
+      // PR 2 SIM lock: OTP + new PIN → this phone's current SIMs are registered.
+      if (isOwner) {
+        if (!mounted) return;
+        await SimLockService.instance.prepareForCapture(
+          context,
+          afterOtp: true,
+          isAmharic: isAmharic,
+        );
+        if (!mounted) return;
       }
 
       // §19: a shop still in setup (or none yet) reopens the setup page;

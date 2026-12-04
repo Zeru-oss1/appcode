@@ -183,6 +183,14 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                 diagnosticFailure("CAPTURE_SCOPE_MISSING")
                 return null
             }
+            // PR 2 SIM lock (check 2): before any notification content is read. A new,
+            // unregistered SIM signs the owner out right here (offline); no SIM, no
+            // permission or no registration only pause capture.
+            val sim = SimLock.evaluateForCapture(applicationContext, authUid)
+            if (sim != SimLock.Decision.OK) {
+                diagnosticFailure("CAPTURE_SIM_BLOCKED reason=${sim.name}")
+                return null
+            }
             diagnostic("CAPTURE_SCOPE_PRESENT")
             scope
         } catch (e: Exception) {
@@ -297,6 +305,12 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         NotificationProcessor.start(applicationContext)
         // Owner 2026-11-01 (§7l): network back → waiting payments go out at once.
         MatchKick.startNetworkWatch(applicationContext)
+        // PR 2 SIM lock (check 1): SIM added/changed → checked at once, even offline.
+        try {
+            SimLock.ensureWatching(applicationContext)
+        } catch (e: Exception) {
+            diagnosticFailure("SIM_WATCH_START_FAILED error=${e.javaClass.simpleName}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

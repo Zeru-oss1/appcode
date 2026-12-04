@@ -30,6 +30,13 @@ class PinService {
   static const List<int> _backoffDelays = [0, 1, 2, 5, 10, 30, 60];
   static const int _maxAttemptsBeforeLockout = 6;
 
+  /// PR 2 (owner 2026-12-04): the 5th wrong PIN in a row on a login PIN
+  /// screen is a suspicious event → full sign-out (blank LoginPage, OTP + PIN).
+  static const int wrongPinsBeforeSignOut = 5;
+
+  static bool shouldSignOutAfterWrongPin(int? attemptCount) =>
+      (attemptCount ?? 0) >= wrongPinsBeforeSignOut;
+
   // ============================================
   // LOCAL STORAGE (Secure - Device only)
   // ============================================
@@ -176,6 +183,17 @@ class PinService {
     } catch (e) {
       debugPrint('❌ Error incrementing attempt count: $e');
       return 1;
+    }
+  }
+
+  /// PR 2: after the forced sign-out the next OTP + PIN login starts from 0
+  /// (OTP is required first, so this opens nothing by itself).
+  static Future<void> resetAttemptCounter() async {
+    try {
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+    } catch (e) {
+      debugPrint('❌ PIN attempt counter reset failed: ${e.runtimeType}');
     }
   }
 

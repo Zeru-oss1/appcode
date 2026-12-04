@@ -8,6 +8,8 @@ import '../../services/app_session.dart';
 import '../../services/owner_device_session_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
+import '../../services/sim_lock_service.dart';
+import 'login_page.dart';
 import '../forgot_pin_screen.dart';
 import '../role_selection_page.dart';
 import '../../owner_screens/owner_main_screen.dart';
@@ -116,6 +118,12 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       if (!result['success']) {
         final reason = result['reason'] as String?;
 
+        // PR 2: the 5th wrong PIN → full sign-out (OTP + PIN to return).
+        if (reason == 'TOO_MANY_ATTEMPTS') {
+          await _signOutAfterTooManyWrongPins(isAmharic);
+          return;
+        }
+
         if (reason == 'LOCKED_OUT') {
           final remainingMinutes = result['remainingMinutes'] as int? ?? 15;
           throw Exception(
@@ -223,6 +231,17 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       await AppSession.save();
 
+      // PR 2 SIM lock: OTP + PIN → this phone's current SIMs are registered.
+      if (isOwner) {
+        if (!mounted) return;
+        await SimLockService.instance.prepareForCapture(
+          context,
+          afterOtp: true,
+          isAmharic: isAmharic,
+        );
+        if (!mounted) return;
+      }
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
       if (needsSetup) {
@@ -270,6 +289,27 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       });
       _clearPinFields();
     }
+  }
+
+  Future<void> _signOutAfterTooManyWrongPins(bool isAmharic) async {
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (!mounted) return;
+    if (!res.firebaseSignedOut) {
+      setState(() {
+        _isVerifying = false;
+        _hasError = true;
+        _errorMessage = isAmharic
+            ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Sign out failed. Please try again.';
+      });
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const LoginPage(notice: LoginNotice.tooManyPinAttempts),
+      ),
+      (route) => false,
+    );
   }
 
   void _clearPinFields() {

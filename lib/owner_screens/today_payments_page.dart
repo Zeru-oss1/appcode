@@ -22,6 +22,7 @@ import '../services/app_session.dart';
 import '../services/ethiopian_date_formatter.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
+import '../services/sim_lock_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -157,6 +158,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   );
   bool? _notificationEnabled;
   bool? _backgroundRunning; // true = battery saver may NOT stop the app
+  bool? _simLockReady; // PR 2: false = SIM permission/registration missing → capture paused
   int? _yesterdayCount; // null = could not be read (no fake 0)
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
@@ -263,10 +265,12 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Future<void> _checkSystemHealth() async {
     final bool notif = await _askNative('isNotificationListenerEnabled');
     final bool battery = await _askNative('isBatteryUnrestricted');
+    final bool simNeedsFix = await SimLockService.instance.needsAttention();
     if (!mounted) return;
     setState(() {
       _notificationEnabled = notif;
       _backgroundRunning = battery;
+      _simLockReady = !simNeedsFix;
     });
   }
 
@@ -600,6 +604,14 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       ),
                       onFixBackground: () =>
                           _openHealthSettings('openBatterySettings'),
+                      simLockReady: _simLockReady,
+                      onFixSimLock: () async {
+                        await SimLockService.instance.fixFromHealthCard(
+                          context,
+                          isAmharic: isAmharic,
+                        );
+                        if (mounted) unawaited(_checkSystemHealth());
+                      },
                     ),
                     const SizedBox(height: 12),
 

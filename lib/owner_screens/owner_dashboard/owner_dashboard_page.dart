@@ -14,6 +14,7 @@ import '../../services/app_session.dart';
 import '../../services/entitlements_service.dart';
 import '../../services/firebase_service.dart';
 import '../../services/owner_device_session_service.dart';
+import '../../services/sim_lock_service.dart';
 import '../widgets/employees/invite_flow.dart';
 import '../../auth_screens/role_selection_page.dart';
 import '../../services/global_error_handler.dart';
@@ -680,6 +681,16 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       AppSession.businessId = businessId;
       AppSession.shopSetupOpen = false;
       await AppSession.save();
+
+      // PR 2 SIM lock: a new owner's SIMs are registered once (an OTP login
+      // already replaced the list before reaching shop setup).
+      if (!mounted) return;
+      await SimLockService.instance.prepareForCapture(
+        context,
+        afterOtp: false,
+        isAmharic: widget.language == 'አማርኛ',
+      );
+      if (!mounted) return;
 
       // G1: bind UID-bound native capture scope before opening OwnerMainScreen.
       final bound = await AppSession.ensureOwnerCaptureScope();

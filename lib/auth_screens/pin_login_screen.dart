@@ -10,6 +10,7 @@ import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
+import '../services/sim_lock_service.dart';
 import '../services/global_error_handler.dart';
 import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
@@ -205,6 +206,17 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         }
       }
 
+      // PR 2 SIM lock: after OTP + PIN the current SIMs replace the list;
+      // after a PIN-only unlock a missing list is created once (migration).
+      if (AppSession.role == 'owner') {
+        await SimLockService.instance.prepareForCapture(
+          context,
+          afterOtp: mustVerifyOwnerActivation,
+          isAmharic: isAmharicMsg,
+        );
+        if (!mounted) return;
+      }
+
       if (AppSession.role == 'owner' && !_opensOwnerSetup) {
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
@@ -260,15 +272,10 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         // cost unless one is pending; never throws).
         unawaited(PinSecurityService.reconcileWithLocalPin(pin));
       }
-    } else if (result.isLockedOut) {
-      // Show lockout message
-      final isAmharic = widget.language == 'አማርኛ';
-      final minutes = (result.remainingSeconds! / 60).ceil();
-      _showError(
-        isAmharic
-            ? 'በ $minutes ደቂቃ ውስጥ እንደገና ይሞክሩ'
-            : 'Try again in $minutes minute(s)',
-      );
+    } else if (result.isLockedOut ||
+        PinService.shouldSignOutAfterWrongPin(result.attemptCount)) {
+      // PR 2: 5 wrong PINs in a row → full sign-out (OTP + PIN to return).
+      await _signOutAfterTooManyWrongPins(isAmharicMsg);
     } else {
       setState(() => _hasError = true);
       for (final c in _controllers) c.clear();
@@ -284,6 +291,28 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         );
       }
     }
+  }
+
+  Future<void> _signOutAfterTooManyWrongPins(bool isAmharic) async {
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (!mounted) return;
+    if (!res.firebaseSignedOut) {
+      // Counter stays at the limit: the next wrong PIN tries again.
+      _showError(
+        isAmharic
+            ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Sign out failed. Please try again.',
+      );
+      return;
+    }
+    await PinService.resetAttemptCounter();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const LoginPage(notice: LoginNotice.tooManyPinAttempts),
+      ),
+      (route) => false,
+    );
   }
 
   bool _recoveryOpening = false;

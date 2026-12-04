@@ -2,45 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:paybirr/core/core/app_colors.dart';
 import 'package:paybirr/services/app_session.dart';
 import 'package:paybirr/auth_screens/login/login_page.dart';
-import 'package:paybirr/auth_screens/pin_login_screen.dart';
 
 // G1 / O12 — the two session actions shared by owner/employee drawer & More:
 //
 // 1. Lock app ("አፑን ቆልፍ"): NOT a logout. Firebase session, uid-bound native
-//    scope and payment capture stay active; only the UI is locked behind PIN.
-// 2. Sign out completely ("ከአካውንት ሙሉ በሙሉ ውጣ"): stops owner capture, sync
-//    workers and listeners, and routes to LoginPage. Returning on this same
-//    phone with the same number enters via PIN (no OTP); another number or
-//    ineligible session uses full OTP verification.
+//    scope and payment capture stay active. PR 2: opens LoginPage with the own
+//    number partly hidden; «ቀጥል» → PIN (no OTP).
+// 2. Sign out completely ("ከአካውንት ሙሉ በሙሉ ውጣ"): PR 2 — always a real
+//    sign-out: Firebase signOut, capture/sync/listeners stopped, Trusted
+//    Session revoked, LoginPage blank → OTP + PIN to return.
 // O28: the employee uses the same two actions (forEmployee only changes the
 // dialog wording; employees never capture payments).
 
-/// 🔒 አፑን ቆልፍ — keeps session + capture, shows the PIN screen.
+/// 🔒 አፑን ቆልፍ — keeps session + capture, shows LoginPage (masked number).
 Future<void> lockOwnerApp(BuildContext context) async {
   await AppSession.lockApp();
   if (!context.mounted) return;
   Navigator.of(context).pushAndRemoveUntil(
-    MaterialPageRoute(
-      builder: (_) => PinLoginScreen(
-        language: AppSession.language,
-        fullName: AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber,
-        onSuccess: () {},
-      ),
-    ),
+    MaterialPageRoute(builder: (_) => const LoginPage()),
     (route) => false,
   );
 }
 
 bool _signOutOpen = false;
 
-/// 🚪 ከአካውንት ሙሉ በሙሉ ውጣ — confirmation, stop capture & listeners → LoginPage.
-///
-/// - Trusted device with UID-bound local PIN: pauses owner capture, persists
-///   signedOutOnDevice, stops listeners, and navigates to LoginPage (same
-///   phone re-enters via PIN; a different phone uses OTP + full local reset).
-/// - Ineligible session (missing PIN / incomplete profile): falls back to
-///   real FirebaseAuth.signOut() via [AppSession.signOutFully].
+/// 🚪 ከአካውንት ሙሉ በሙሉ ውጣ — confirmation → [AppSession.signOutFully] with
+/// the remembered number cleared → blank LoginPage (OTP + PIN to return).
 Future<void> confirmFullSignOut(
   BuildContext context, {
   required bool isAmharic,
@@ -61,11 +48,11 @@ Future<void> confirmFullSignOut(
         content: Text(
           forEmployee
               ? (isAmharic
-                    ? 'በዚህ ስልክ በተመሳሳይ ቁጥር ሲመለሱ በPIN መግባት ይችላሉ። ሌላ ቁጥር OTP ይጠይቃል።'
-                    : 'Returning on this phone with the same number uses your PIN. Another number needs OTP.')
+                    ? 'ሲመለሱ ስልክ ቁጥርዎን አስገብተው በOTP + PIN መግባት ያስፈልግዎታል።'
+                    : 'To come back you will need your phone number, an OTP and your PIN.')
               : (isAmharic
-                    ? 'ከወጡ በኋላ PayBirr በዚህ ስልክ አዲስ ክፍያዎችን አይመዘግብም። በዚህ ስልክ በተመሳሳይ ቁጥር ሲመለሱ በPIN መግባት ይችላሉ።'
-                    : 'After signing out, PayBirr will not record new payments on this phone. Returning on this phone with the same number uses your PIN.'),
+                    ? 'ከወጡ በኋላ PayBirr በዚህ ስልክ አዲስ ክፍያዎችን አይመዘግብም። ሲመለሱ ስልክ ቁጥርዎን አስገብተው በOTP + PIN መግባት ያስፈልግዎታል።'
+                    : 'After signing out, PayBirr will not record new payments on this phone. To come back you will need your phone number, an OTP and your PIN.'),
           style: const TextStyle(fontSize: 14, color: AppColors.greyDark),
         ),
         actions: [
@@ -92,32 +79,7 @@ Future<void> confirmFullSignOut(
     if (confirmed != true || !context.mounted) return;
 
     final messenger = ScaffoldMessenger.of(context);
-    if (await AppSession.canUseTrustedExit()) {
-      final exited = await AppSession.signOutToPin();
-      if (!exited) {
-        if (context.mounted) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                isAmharic
-                    ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
-                    : 'Sign out failed. Please try again.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
-      onSignedOut?.call();
-      if (!context.mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const LoginPage()),
-        (route) => false,
-      );
-      return;
-    }
-
-    final result = await AppSession.signOutFully();
+    final result = await AppSession.signOutFully(clearRememberedPhone: true);
 
     if (!result.firebaseSignedOut) {
       if (context.mounted) {

@@ -35,6 +35,10 @@ object EncryptedPrefsManager {
     private const val DISPLACEMENT_PREFS = "paybirr_owner_displacement"
     private const val KEY_DISPLACED_BY_LABEL = "displaced_by_label"
     private const val KEY_DISPLACED_AT_MS = "displaced_at_ms"
+    // PR 2 SIM lock: per-uid subscription ids (encrypted prefs only) + a plain "SIM changed" flag.
+    private const val KEY_SIM_LOCK_IDS_PREFIX = "sim_lock_ids_"
+    private const val SIM_LOCK_NOTICE_PREFS = "paybirr_sim_lock_notice"
+    private const val KEY_SIM_CHANGED_PENDING = "sim_changed_pending"
     private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_-]{16,64}$")
     private val memoryDeviceIds = HashMap<String, String>()
     private val captureWriteLock = Any()
@@ -130,6 +134,59 @@ object EncryptedPrefsManager {
                 .commit()
         } catch (e: Exception) {
             Log.w(TAG, "DISPLACEMENT_NOTICE_CLEAR_FAILED error=${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * PR 2: the SIM subscription ids registered for [uid] at OTP + PIN. null = none
+     * registered (or unreadable/corrupt → treated as none, which pauses capture and
+     * never signs out). Never logged, never synced.
+     */
+    fun getSimLockIds(context: Context, uid: String): Set<Int>? {
+        if (uid.isBlank()) return null
+        val raw = getPrefs(context).getString("$KEY_SIM_LOCK_IDS_PREFIX$uid", null) ?: return null
+        if (raw.isEmpty()) return emptySet()
+        val ids = HashSet<Int>()
+        for (part in raw.split(',')) {
+            ids.add(part.trim().toIntOrNull() ?: return null)
+        }
+        return ids
+    }
+
+    fun setSimLockIds(context: Context, uid: String, ids: Set<Int>): Boolean {
+        if (uid.isBlank()) return false
+        return getPrefs(context).edit()
+            .putString("$KEY_SIM_LOCK_IDS_PREFIX$uid", ids.sorted().joinToString(","))
+            .commit()
+    }
+
+    fun clearSimLockIds(context: Context, uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return getPrefs(context).edit().remove("$KEY_SIM_LOCK_IDS_PREFIX$uid").commit()
+    }
+
+    /** Non-sensitive flag so Flutter shows "new SIM" guidance on LoginPage. */
+    fun recordSimLockNotice(context: Context): Boolean = synchronized(captureWriteLock) {
+        try {
+            context.applicationContext.getSharedPreferences(SIM_LOCK_NOTICE_PREFS, Context.MODE_PRIVATE)
+                .edit().putBoolean(KEY_SIM_CHANGED_PENDING, true).commit()
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_NOTICE_SAVE_FAILED error=${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Atomically reads and clears the pending "new SIM" notice. */
+    fun consumeSimLockNotice(context: Context): Boolean = synchronized(captureWriteLock) {
+        try {
+            val prefs = context.applicationContext
+                .getSharedPreferences(SIM_LOCK_NOTICE_PREFS, Context.MODE_PRIVATE)
+            val pending = prefs.getBoolean(KEY_SIM_CHANGED_PENDING, false)
+            if (pending) prefs.edit().remove(KEY_SIM_CHANGED_PENDING).commit()
+            pending
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_NOTICE_CONSUME_FAILED error=${e.javaClass.simpleName}")
+            false
         }
     }
 

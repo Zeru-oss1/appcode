@@ -9,6 +9,7 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
 import 'services/owner_device_session_service.dart';
+import 'services/sim_lock_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
@@ -22,6 +23,7 @@ import 'auth_screens/pin_login_screen.dart';
 RecoveryState? _recoveryState;
 List<Map<String, dynamic>>? _pendingEvents;
 String? _startupDisplacedByDeviceLabel;
+bool _startupSimChanged = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,6 +44,16 @@ void main() async {
   _startupDisplacedByDeviceLabel = await OwnerDeviceSessionService.instance
       .consumeNativeDisplacementNotice();
   if (_startupDisplacedByDeviceLabel != null) {
+    await AppSession.signOutFully(clearRememberedPhone: true);
+  }
+
+  // PR 2 SIM lock: a new, unregistered SIM signed the owner out natively
+  // (offline) while Flutter was closed → finish the same clean sign-out and
+  // open a blank LoginPage with guidance. Native → Dart handler for the
+  // on-screen case is attached here too.
+  SimLockService.instance.attachNativeHandler();
+  if (await SimLockService.instance.consumeNativeNotice()) {
+    _startupSimChanged = true;
     await AppSession.signOutFully(clearRememberedPhone: true);
   }
 
@@ -198,6 +210,7 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
         OwnerDeviceSessionService.instance
             .checkPendingNativeDisplacementOnResume(),
       );
+      unawaited(SimLockService.instance.checkOnResume());
     }
   }
 
@@ -275,6 +288,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     if (displacedLabel != null) {
       _startupDisplacedByDeviceLabel = null;
       return LoginPage(displacedByDeviceLabel: displacedLabel);
+    }
+    if (_startupSimChanged) {
+      _startupSimChanged = false;
+      return const LoginPage(notice: LoginNotice.simChanged);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -546,17 +563,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     final hasSavedUser = await AppSession.hasSavedUser;
 
     if (hasSavedUser) {
-      debugPrint('[STARTUP] ✅ Complete profile → PinLoginScreen (0 reads!)');
-      return PinLoginScreen(
-        language: AppSession.language.isEmpty ? 'English' : AppSession.language,
-        fullName: AppSession.fullName.isEmpty ? 'User' : AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber.isEmpty
-            ? (currentUser?.phoneNumber ?? '')
-            : AppSession.phoneNumber,
-        onSuccess: () {
-          // No-op: validation handled inside PinLoginScreen
-        },
-      );
+      // PR 2 (owner 2026-12-04): re-open looks like App Lock — LoginPage with
+      // the own number partly hidden; «ቀጥል» → PinLoginScreen (0 reads, no OTP).
+      debugPrint('[STARTUP] ✅ Complete profile → LoginPage (masked) → PIN');
+      return const LoginPage();
     }
 
     debugPrint('[STARTUP] FALLBACK → LoginPage');
