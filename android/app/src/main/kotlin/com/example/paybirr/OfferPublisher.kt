@@ -49,8 +49,17 @@ object OfferPublisher {
     // (owner 2026-10-29). Over budget → unread → treated as live (fail closed).
     private const val MAX_OTHER_REQUEST_READS = 10
     private const val STATE_DISPLACED_ABORT = "DISPLACED_ABORT"
+    private const val STATE_SIM_ABORT = "SIM_ABORT"
 
     class PublishResult(val saved: Int, val more: Boolean, val failed: Boolean = false, val reached: Boolean = false)
+
+    /** Current-SIM gate for every sharing boundary; fixed decision names only. */
+    private fun simAllowed(context: Context, authUid: String, boundary: String): Boolean {
+        val decision = SimLock.evaluateForCapture(context, authUid)
+        if (decision == SimLock.Decision.OK) return true
+        Log.i(TAG, "OFFER_SIM_BLOCKED boundary=$boundary reason=${decision.name}")
+        return false
+    }
 
     private class TxResult(
         val plan: OfferPlanner.Plan,
@@ -97,6 +106,9 @@ object OfferPublisher {
         businessId: String,
         authUid: String,
     ): PublishResult {
+        if (!simAllowed(context, authUid, "PUBLISH_START")) {
+            return PublishResult(0, more = true, failed = false, reached = true)
+        }
         val phoneNow = System.currentTimeMillis()
         val rows = sqliteDb.getRowsToPublish(businessId, authUid, phoneNow, MAX_ROWS_PER_RUN)
         if (rows.isEmpty()) return PublishResult(0, false)
@@ -109,6 +121,9 @@ object OfferPublisher {
         val counts = HashMap<String, Int>()
         var paused = false
         for (row in rows) {
+            if (!simAllowed(context, authUid, "PUBLISH_ROW")) {
+                return PublishResult(saved, more = true, failed = saveFailed, reached = reached)
+            }
             // C7: the shared quota ran out (this run or earlier) → leave the rest untouched.
             if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                 paused = true
@@ -121,10 +136,15 @@ object OfferPublisher {
             } else {
                 publishOne(context, firestore, row, businessId, authUid, offset, attempts)
             }
-            if (res.state == STATE_DISPLACED_ABORT) {
-                // PR 1: account moved to another owner phone; capture is now stopped
-                // and local SQLite rows remain untouched (G1).
-                return PublishResult(saved, more = false, failed = false, reached = true)
+            if (res.state == STATE_DISPLACED_ABORT || res.state == STATE_SIM_ABORT) {
+                // Owner displacement or SIM pause: leave this and all later rows untouched.
+                // SQLite keeps them for a later eligible run; this is not a network failure.
+                return PublishResult(
+                    saved,
+                    more = res.state == STATE_SIM_ABORT,
+                    failed = false,
+                    reached = true,
+                )
             }
             reached = reached || res.reached
             val (state, offerId, nextAt, nextAttempts) = res
@@ -195,6 +215,9 @@ object OfferPublisher {
         // Too old for any live request. R4 first: an earlier commit whose result was never saved
         // (app killed) must be recorded as published, not as late (review 2026-10-26).
         if (paidAt < System.currentTimeMillis() + offset - OfferPlanner.WINDOW_MS) {
+            if (!simAllowed(context, authUid, "PUBLISH_RECONCILE")) {
+                return RowResult(STATE_SIM_ABORT, null, null, attempts)
+            }
             return reconcileOld(Refs(firestore, businessId, offerId, amount, bank), offerId, attempts, arrivalOf(row))
         }
         val code = PaymentMatcher.verificationCode(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String, reference, bank)
@@ -211,6 +234,11 @@ object OfferPublisher {
         val firstName = OfferPlanner.firstNameHint(row[NativePaymentDatabase.COL_SENDER] as? String)
         val refs = Refs(firestore, businessId, offerId, amount, bank)
 
+        // Last local check before the Firestore transaction; a pause never increments the
+        // row's network-attempt counter, and a new SIM also runs the offline sign-out.
+        if (!simAllowed(context, authUid, "PUBLISH_TRANSACTION")) {
+            return RowResult(STATE_SIM_ABORT, null, null, attempts)
+        }
         return try {
             val tx = withTimeout(NETWORK_TIMEOUT_MS) {
                 firestore.runTransaction { t -> runPlan(t, refs, new, businessId, payerName, offset) }.await()
@@ -220,7 +248,9 @@ object OfferPublisher {
                 payerName,
                 OfferPlanner.maskAccount(row[NativePaymentDatabase.COL_SENDER_ACCOUNT] as? String),
             )
-            startSideWrites(refs, offerId, tx.plan, tx.ownStatus, firstName, receipt)
+            if (simAllowed(context, authUid, "PUBLISH_SIDE_WRITES")) {
+                startSideWrites(refs, offerId, tx.plan, tx.ownStatus, firstName, receipt)
+            }
             // Timing only (ms since the SMS reached this phone): no id, name, amount or code.
             val arrival = row[NativePaymentDatabase.COL_SOURCE_TIME] as? Long
             if (arrival != null && tx.plan.outcome == OfferPlanner.Outcome.PUBLISH) {
@@ -247,7 +277,10 @@ object OfferPublisher {
                     }
                     OwnerDeviceDisplacement.DenialStatus.NOT_DISPLACED -> Unit
                 }
-                // Rules refused (daily limit, or anything else) → owner review. Q3 must still hold.
+                if (!simAllowed(context, authUid, "PUBLISH_DOWNGRADE")) {
+                    return RowResult(STATE_SIM_ABORT, null, null, attempts)
+                }
+                // The rules said no (daily limit, or anything else) → owner review. Q3 must still hold.
                 Log.w(TAG, "OFFER_PUBLISH_DENIED action=OWNER_REVIEW")
                 if (safetyDowngrade(firestore, refs, offset, code)) {
                     RowResult(NativePaymentDatabase.OFFER_DENIED, null, null, attempts + 1)
@@ -628,6 +661,8 @@ object OfferPublisher {
         val unsafe: Boolean = false,
         /** §7t: who confirmed it, when [offerStatus] is claimed. */
         val claimedBy: String? = null,
+        /** PR 2: no SIM-eligible append; keep every row unchanged for a later run. */
+        val simPaused: Boolean = false,
         /** PR 1: true when another owner phone took over; stop all remaining work. */
         val displaced: Boolean = false,
     )
@@ -649,6 +684,9 @@ object OfferPublisher {
     ): AppendResult {
         if (businessId.isBlank() || offerId.isBlank() || c.requestId.isBlank() || c.requestId.contains('/')) {
             return AppendResult(false, null)
+        }
+        if (!simAllowed(context, authUid, "APPEND_TRANSACTION")) {
+            return AppendResult(false, null, simPaused = true)
         }
         val business = firestore.collection("businesses").document(businessId)
         val offerRef = business.collection("offers").document(offerId)

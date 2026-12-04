@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- PR 2: Android 11 and older. Everything else is backed up exactly as before; only the
+     owner's on-phone SIM-lock list and the "new SIM" sign-out notice never leave the phone. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="paybirr_sim_lock.xml" />
+    <exclude domain="sharedpref" path="paybirr_sim_lock_notice.xml" />
+</full-backup-content>

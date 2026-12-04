@@ -113,6 +113,16 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             }
         }
 
+        /**
+         * PR 2: the SIM lock became OK again (permission back / SIMs registered). Re-scans the
+         * still-visible notifications through the normal scope + SIM + bank gates. No-op when
+         * the listener is not connected (its next connect scans anyway).
+         */
+        fun requestRecoveryFromApp() {
+            if (connectedListener == null) return
+            requestRecovery()
+        }
+
         /** Never blocks. If the queue is full, the busy worker runs the scan when it drains. */
         private fun requestRecovery() {
             recoveryPending.set(true)
@@ -691,8 +701,8 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
 
     /**
      * O8, worker thread. LOCKED is retried a bounded number of times (not during a recovery
-     * pass) and the G1 scope is rechecked before every retry. Null = the scope changed
-     * meanwhile; dropped and logged.
+     * pass); the G1 scope and current SIM eligibility are rechecked atomically before every
+     * attempt. Null = either changed meanwhile; nothing is stored.
      */
     private fun storeWithRetry(
         db: NativePaymentDatabase,
@@ -705,8 +715,13 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
         val retries = if (recoveryRunning) 0 else STORE_LOCK_RETRY_DELAYS_MS.size
         var attempt = 0
         while (true) {
-            val outcome = EncryptedPrefsManager.storeWhileCaptureIsCurrent(
-                isCurrent = { isScopeStillCurrent(scope) },
+            val outcome = SimLock.storeWhileEligible(
+                context = applicationContext,
+                uid = scope.ownerUid,
+                isScopeCurrent = { isScopeStillCurrent(scope) },
+                onSimBlocked = {
+                    diagnosticFailure("CAPTURE_SIM_BLOCKED reason=STORE_RECHECK")
+                },
                 store = {
                     db.storeCapturedPayment(
                         result, scope.businessId, scope.ownerUid, postTimeMs,
@@ -714,7 +729,7 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     )
                 },
             ) ?: run {
-                diagnosticFailure("CAPTURE_SCOPE_CHANGED action=DROP_BEFORE_STORE")
+                diagnosticFailure("CAPTURE_STORE_ABORTED reason=SCOPE_OR_SIM_CHANGED")
                 return null
             }
             if (outcome != NativePaymentDatabase.StoreOutcome.LOCKED || attempt >= retries) {

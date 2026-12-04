@@ -125,6 +125,14 @@ object PaymentMatchRunner {
             Log.i(TAG, "MATCH_RUN_SKIPPED reason=QUOTA_PAUSE")
             return RunResult(0, false, failed = true, reached = true)
         }
+        // PR 2 SIM lock: while reading is paused (no permission, no/unfinished registration,
+        // no SIM) nothing is shared with the employee either; rows stay safe in SQLite and
+        // go out on the next run once the SIM check is OK. A new SIM signs out here too.
+        val sim = SimLock.evaluateForCapture(context, authUid)
+        if (sim != SimLock.Decision.OK) {
+            Log.i(TAG, "MATCH_RUN_SKIPPED reason=SIM_LOCK_${sim.name}")
+            return RunResult(0, false, failed = false, reached = true)
+        }
         return try {
             runLock.withLock {
                 // Review C7: a run that waited for the lock re-checks (the previous run may have
@@ -135,6 +143,13 @@ object PaymentMatchRunner {
                 if (QuotaPause.remainingMs(SystemClock.elapsedRealtime()) > 0L) {
                     return@withLock RunResult(0, false, failed = true, reached = true)
                 }
+                // A run may have waited behind another run: re-check AFTER taking the lock,
+                // before any matching read or local decision for this account.
+                val lockedSim = SimLock.evaluateForCapture(context, authUid)
+                if (lockedSim != SimLock.Decision.OK) {
+                    Log.i(TAG, "MATCH_RUN_SKIPPED reason=SIM_LOCK_${lockedSim.name}")
+                    return@withLock RunResult(0, false, failed = false, reached = true)
+                }
                 val t0 = SystemClock.elapsedRealtime()
                 val matched = try {
                     runInternal(context, firestore, sqliteDb, businessId, authUid)
@@ -144,6 +159,18 @@ object PaymentMatchRunner {
                     QuotaPause.noteIfQuota(e, SystemClock.elapsedRealtime())
                     Log.e(TAG, "MATCH_RUN_FAILED error=${e.javaClass.simpleName} action=KEEP_UNDECIDED")
                     RunResult(0, true, failed = true)
+                }
+                // Matching can take time. Nothing decided above may be published or appended
+                // unless the SAME current SIM check still passes at the sharing boundary.
+                val shareSim = SimLock.evaluateForCapture(context, authUid)
+                if (shareSim != SimLock.Decision.OK) {
+                    Log.i(TAG, "MATCH_SHARE_SKIPPED reason=SIM_LOCK_${shareSim.name}")
+                    return@withLock RunResult(
+                        matched.decided,
+                        false,
+                        failed = false,
+                        reached = matched.reached,
+                    )
                 }
                 // Part B1: publish what this and earlier runs decided (same lock: one writer).
                 // C7: no further network phase once the quota pause has started in this run.
@@ -228,6 +255,11 @@ object PaymentMatchRunner {
         authUid: String,
     ): RunResult {
         try {
+            val appendSim = SimLock.evaluateForCapture(context, authUid)
+            if (appendSim != SimLock.Decision.OK) {
+                Log.i(TAG, "OFFER_APPEND_SKIPPED reason=SIM_LOCK_${appendSim.name}")
+                return RunResult(0, false, failed = false, reached = true)
+            }
             val phoneNow = System.currentTimeMillis()
             val rows = sqliteDb.getOpenOfferRows(businessId, authUid, phoneNow - APPEND_LOOKBACK_MS, APPEND_ROWS)
             if (rows.isEmpty()) return RunResult(0, false)
@@ -287,6 +319,9 @@ object PaymentMatchRunner {
                     val result = OfferPublisher.appendCandidate(context, firestore, businessId, authUid, o.offerId, c, offset)
                     if (result.displaced) {
                         return RunResult(appended + claimedSeen, false, failed = false, reached = true)
+                    }
+                    if (result.simPaused) {
+                        return RunResult(appended + claimedSeen, true, failed = false, reached = true)
                     }
                     if (result.failed) {
                         Log.i(TAG, "OFFER_APPEND_DONE added=$appended stopped=true")

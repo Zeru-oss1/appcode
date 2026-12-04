@@ -23,6 +23,8 @@ class PinService {
   static const String _pinOwnerUidKey = 'pin_owner_uid';
   static const String _attemptCountKey = 'pin_attempt_count';
   static const String _lockoutUntilKey = 'pin_lockout_until';
+  // PR 2: account whose 5th-wrong-PIN forced sign-out still has to finish.
+  static const String _forcedSignOutUidKey = 'pin_forced_sign_out_uid';
   // O14: uid whose PIN change was started but not yet proven on the server.
   static const String _serverSyncPendingKey = 'pin_server_sync_pending_uid';
 
@@ -186,6 +188,18 @@ class PinService {
     }
   }
 
+  /// PR 2: wrong PINs so far (persisted). At [wrongPinsBeforeSignOut] or more
+  /// the session must be signed out even if the app was closed mid-exit.
+  static Future<int> currentAttemptCount() async {
+    try {
+      final countStr = await _storage.read(key: _attemptCountKey);
+      return countStr == null ? 0 : (int.tryParse(countStr) ?? 0);
+    } catch (e) {
+      debugPrint('❌ PIN attempt count read failed: ${e.runtimeType}');
+      return 0;
+    }
+  }
+
   /// PR 2: after the forced sign-out the next OTP + PIN login starts from 0
   /// (OTP is required first, so this opens nothing by itself).
   static Future<void> resetAttemptCounter() async {
@@ -197,7 +211,71 @@ class PinService {
     }
   }
 
-  /// Get backoff delay for attempt count
+  /// Persist WHICH account hit the limit BEFORE starting its forced sign-out.
+  /// A late start-up recovery therefore cannot sign out a newer account.
+  static Future<void> markForcedSignOut(String uid) async {
+    if (uid.isEmpty) return;
+    try {
+      await _storage.write(key: _forcedSignOutUidKey, value: uid);
+    } catch (e) {
+      // The immediate sign-out still runs; a storage failure must never keep
+      // the suspicious session open. The in-memory PIN screens also retain it.
+      debugPrint('❌ PIN forced-sign-out mark failed: ${e.runtimeType}');
+    }
+  }
+
+  /// UID whose forced sign-out needs recovery. The count+owner fallback upgrades
+  /// the earlier PR 2 marker, which had no UID, without guessing a newer account.
+  static Future<String?> pendingForcedSignOutUid() async {
+    try {
+      final marked = await _storage.read(key: _forcedSignOutUidKey);
+      if (marked != null && marked.isNotEmpty) return marked;
+      final count = int.tryParse(
+        await _storage.read(key: _attemptCountKey) ?? '',
+      );
+      if (!shouldSignOutAfterWrongPin(count)) return null;
+      final ownerUid = await _storage.read(key: _pinOwnerUidKey);
+      return ownerUid == null || ownerUid.isEmpty ? null : ownerUid;
+    } catch (e) {
+      debugPrint('❌ PIN forced-sign-out read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// Called ONLY after Firebase sign-out and every local cleanup succeeded.
+  /// The UID marker is deleted last, so any interruption leaves recovery armed.
+  static Future<bool> completeForcedSignOut(String uid) async {
+    if (uid.isEmpty) return false;
+    try {
+      final marked = await _storage.read(key: _forcedSignOutUidKey);
+      if (marked != null && marked.isNotEmpty && marked != uid) return false;
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+      if (marked == uid) await _storage.delete(key: _forcedSignOutUidKey);
+      return true;
+    } catch (e) {
+      debugPrint('❌ PIN forced-sign-out completion failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// A fresh OTP + correct PIN is the permitted re-entry after a forced exit.
+  /// This is not used by ordinary App Lock or by a failed sign-out retry.
+  static Future<void> completeOtpPinLogin(String uid) async {
+    if (uid.isEmpty) return;
+    try {
+      final marked = await _storage.read(key: _forcedSignOutUidKey);
+      // Counters go first and this account's UID marker goes last. Otherwise an
+      // interruption after the marker delete could recreate the pending exit
+      // from the old count+owner fallback on the next start.
+      await _storage.delete(key: _attemptCountKey);
+      await _storage.delete(key: _lockoutUntilKey);
+      if (marked == uid) await _storage.delete(key: _forcedSignOutUidKey);
+    } catch (e) {
+      debugPrint('❌ PIN OTP re-entry reset failed: ${e.runtimeType}');
+    }
+  }
+
   static int _getBackoffDelay(int attemptCount) {
     if (attemptCount < _backoffDelays.length) {
       return _backoffDelays[attemptCount];
@@ -293,6 +371,7 @@ class PinService {
       await _storage.delete(key: _pinOwnerUidKey);
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
+      await _storage.delete(key: _forcedSignOutUidKey);
       debugPrint('✅ PIN deleted');
     } catch (e) {
       debugPrint('❌ Error deleting PIN: $e');

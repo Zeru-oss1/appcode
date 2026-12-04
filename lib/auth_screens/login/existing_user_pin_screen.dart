@@ -113,6 +113,20 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       // O14: the account verified below must still be the signed-in one.
       final expectedUid = FirebaseAuth.instance.currentUser?.uid;
+      if (expectedUid == null || expectedUid.isEmpty) {
+        throw Exception('User not authenticated');
+      }
+      // A server-PIN 5th attempt also survives process death. Finish its
+      // persisted exit before allowing another server verification attempt.
+      final forcedUid = await PinService.pendingForcedSignOutUid();
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != expectedUid) {
+        if (mounted) setState(() => _isVerifying = false);
+        return;
+      }
+      if (forcedUid == expectedUid) {
+        await _signOutAfterTooManyWrongPins(isAmharic, expectedUid);
+        return;
+      }
       final result = await PinSecurityService.verifyPinAgainstFirestore(pin);
 
       if (!result['success']) {
@@ -120,7 +134,13 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
         // PR 2: the 5th wrong PIN → full sign-out (OTP + PIN to return).
         if (reason == 'TOO_MANY_ATTEMPTS') {
-          await _signOutAfterTooManyWrongPins(isAmharic);
+          // The decision belongs to the verified account, not to this route's
+          // lifetime: even an unmounted screen must finish the same-uid exit.
+          if (FirebaseAuth.instance.currentUser?.uid != expectedUid) {
+            if (mounted) setState(() => _isVerifying = false);
+            return;
+          }
+          await _signOutAfterTooManyWrongPins(isAmharic, expectedUid);
           return;
         }
 
@@ -242,6 +262,11 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
         if (!mounted) return;
       }
 
+      // This restore screen is entered after a real OTP; the correct server
+      // PIN above completes the permitted OTP + PIN re-entry for this uid.
+      await PinService.completeOtpPinLogin(user.uid);
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) return;
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
       if (needsSetup) {
@@ -291,8 +316,19 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
     }
   }
 
-  Future<void> _signOutAfterTooManyWrongPins(bool isAmharic) async {
+  Future<void> _signOutAfterTooManyWrongPins(
+    bool isAmharic,
+    String expectedUid,
+  ) async {
+    // Bind the durable marker to the account whose server PIN was tested.
+    // Recheck after the secure-storage await: a late answer cannot affect B.
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
+    await PinService.markForcedSignOut(expectedUid);
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
     final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (res.firebaseSignedOut && res.localCleanupComplete) {
+      await PinService.completeForcedSignOut(expectedUid);
+    }
     if (!mounted) return;
     if (!res.firebaseSignedOut) {
       setState(() {

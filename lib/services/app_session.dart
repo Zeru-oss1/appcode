@@ -203,6 +203,9 @@ class AppSession {
     'com.example.paybirr/notification_listener',
   );
   static const int _maxNativeCleanupAttempts = 3;
+  static const MethodChannel _simLockChannel = MethodChannel(
+    'com.example.paybirr/sim_lock',
+  );
   static const Duration _scopeRecoveryTimeout = Duration(seconds: 10);
 
   static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
@@ -1290,6 +1293,24 @@ class AppSession {
       debugPrint(
         '[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE',
       );
+    }
+
+    // PR 2 review: this account's on-phone SIM-lock list goes with it (other
+    // accounts' lists and the payment history are not touched).
+    if (authUid.isNotEmpty) {
+      try {
+        final simDeleted = await _simLockChannel.invokeMethod<bool>(
+          'deleteForAccount',
+          {'ownerUid': authUid},
+        );
+        if (simDeleted != true) {
+          debugPrint('[AppSession.deleteAccount()] SIM_LOCK_DELETE_INCOMPLETE');
+        }
+      } catch (e) {
+        debugPrint(
+          '[AppSession.deleteAccount()] SIM_LOCK_DELETE_FAILED error=${e.runtimeType}',
+        );
+      }
     }
 
     final prefs = await SharedPreferences.getInstance();

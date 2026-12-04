@@ -158,7 +158,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   );
   bool? _notificationEnabled;
   bool? _backgroundRunning; // true = battery saver may NOT stop the app
-  bool? _simLockReady; // PR 2: false = SIM permission/registration missing → capture paused
+  SimLockHealth? _simLockHealth; // PR 2: not ok → SIM permission/registration missing → capture paused
   int? _yesterdayCount; // null = could not be read (no fake 0)
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
@@ -265,12 +265,12 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   Future<void> _checkSystemHealth() async {
     final bool notif = await _askNative('isNotificationListenerEnabled');
     final bool battery = await _askNative('isBatteryUnrestricted');
-    final bool simNeedsFix = await SimLockService.instance.needsAttention();
+    final SimLockHealth sim = await SimLockService.instance.healthForHomeCard();
     if (!mounted) return;
     setState(() {
       _notificationEnabled = notif;
       _backgroundRunning = battery;
-      _simLockReady = !simNeedsFix;
+      _simLockHealth = sim;
     });
   }
 
@@ -604,7 +604,11 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       ),
                       onFixBackground: () =>
                           _openHealthSettings('openBatterySettings'),
-                      simLockReady: _simLockReady,
+                      simLockReady: _simLockHealth == null
+                          ? null
+                          : _simLockHealth == SimLockHealth.ok,
+                      simPermissionMissing:
+                          _simLockHealth == SimLockHealth.noPermission,
                       onFixSimLock: () async {
                         await SimLockService.instance.fixFromHealthCard(
                           context,

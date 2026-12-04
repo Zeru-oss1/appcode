@@ -276,6 +276,11 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
         if (!mounted) return;
       }
 
+      // Fresh OTP + the newly proven PIN is the permitted re-entry after a
+      // previous 5-wrong-PIN forced exit; ordinary PIN changes never call this.
+      await PinService.completeOtpPinLogin(uid);
+      if (!stillCurrent()) return;
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
       if (needsSetup) {

@@ -17,6 +17,10 @@ class SystemStatusBanner extends StatelessWidget {
   final bool? simLockReady;
   final VoidCallback? onFixSimLock;
 
+  /// true = the permission itself is missing; false = permission is there but
+  /// this phone's SIM is not registered yet (e.g. no readable SIM).
+  final bool simPermissionMissing;
+
   const SystemStatusBanner({
     super.key,
     required this.notificationEnabled,
@@ -26,6 +30,7 @@ class SystemStatusBanner extends StatelessWidget {
     required this.onFixBackground,
     this.simLockReady,
     this.onFixSimLock,
+    this.simPermissionMissing = true,
   });
 
   bool get _showSim => simLockReady == false && onFixSimLock != null;
@@ -43,6 +48,7 @@ class SystemStatusBanner extends StatelessWidget {
               showNotification: notificationEnabled == false,
               showBackground: backgroundRunning == false,
               showSim: _showSim,
+              simPermissionMissing: simPermissionMissing,
               isAmharic: isAmharic,
               onFixNotification: onFixNotification,
               onFixBackground: onFixBackground,
@@ -58,6 +64,7 @@ class _HealthCard extends StatefulWidget {
   final bool showNotification;
   final bool showBackground;
   final bool showSim;
+  final bool simPermissionMissing;
   final bool isAmharic;
   final VoidCallback onFixNotification;
   final VoidCallback onFixBackground;
@@ -67,6 +74,7 @@ class _HealthCard extends StatefulWidget {
     required this.showNotification,
     required this.showBackground,
     required this.showSim,
+    required this.simPermissionMissing,
     required this.isAmharic,
     required this.onFixNotification,
     required this.onFixBackground,
@@ -135,12 +143,18 @@ class _HealthCardState extends State<_HealthCard>
                   icon: Icons.sim_card_alert_rounded,
                   iconColor: AppColors.error,
                   iconBg: AppColors.greyBackground,
-                  label: widget.isAmharic
-                      ? 'የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'
-                      : 'No SIM permission — payment reading and sharing are stopped',
-                  buttonLabel: widget.isAmharic
-                      ? 'ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ'
-                      : 'Allow to detect payments and confirm them to your employee',
+                  label: widget.simPermissionMissing
+                      ? (widget.isAmharic
+                            ? 'የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'
+                            : 'No SIM permission — payment reading and sharing are stopped')
+                      : (widget.isAmharic
+                            ? 'የዚህ ስልክ ሲም ገና አልተመዘገበም (ሲም አልተገኘም) — ክፍያ ማንበብና ማጋራት ቆሟል'
+                            : 'This phone\'s SIM is not registered yet (no SIM found) — payment reading and sharing are stopped'),
+                  buttonLabel: widget.simPermissionMissing
+                      ? (widget.isAmharic
+                            ? 'ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ'
+                            : 'Allow to detect payments and confirm them to your employee')
+                      : (widget.isAmharic ? 'ሲሙን መዝግብ' : 'Register SIM'),
                   onFix: widget.onFixSim,
                   showDivider: widget.showNotification || widget.showBackground,
                   buttonBelow: true,

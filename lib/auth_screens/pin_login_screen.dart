@@ -134,9 +134,35 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       return;
     }
 
+    // PR 2 review: the persisted marker is UID-bound. Recover only THIS
+    // account's interrupted exit; an older account's count must never sign
+    // out a newer account that is now using this PIN screen.
+    final forcedPinUid = await PinService.pendingForcedSignOutUid();
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
+      return;
+    }
+    if (forcedPinUid == signedInUser.uid) {
+      await _signOutAfterTooManyWrongPins(isAmharicMsg, signedInUser.uid);
+      return;
+    }
+    if (forcedPinUid != null) {
+      // The other account's durable UID marker remains; only its old global
+      // count is removed so this account starts with its own attempts.
+      await PinService.resetAttemptCounter();
+    }
+
     // Verify PIN using secure storage
     final result = await PinService.verifyPin(pin);
 
+    // The fifth wrong PIN belongs to the account, not to this widget's
+    // lifetime. Finish it even if the route was replaced while verifying;
+    // the uid check still protects any newer account.
+    if (!result.isValid &&
+        PinService.shouldSignOutAfterWrongPin(result.attemptCount) &&
+        FirebaseAuth.instance.currentUser?.uid == signedInUser.uid) {
+      await _signOutAfterTooManyWrongPins(isAmharicMsg, signedInUser.uid);
+      return;
+    }
     if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
       return;
     }
@@ -248,6 +274,15 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       // ════════════════════════════════════════════════════════════
       // DO NOT await validation before navigation
       // User must see main screen instantly (0ms delay)
+      // A fresh OTP + correct local PIN is the permitted re-entry after a
+      // forced exit. Ordinary App Lock never clears that account marker.
+      if (widget.fromOtp) {
+        await PinService.completeOtpPinLogin(signedInUser.uid);
+        if (!mounted ||
+            FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
+          return;
+        }
+      }
       _navigateAfterLogin();
 
       // ════════════════════════════════════════════════════════════
@@ -275,7 +310,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     } else if (result.isLockedOut ||
         PinService.shouldSignOutAfterWrongPin(result.attemptCount)) {
       // PR 2: 5 wrong PINs in a row → full sign-out (OTP + PIN to return).
-      await _signOutAfterTooManyWrongPins(isAmharicMsg);
+      await _signOutAfterTooManyWrongPins(isAmharicMsg, signedInUser.uid);
     } else {
       setState(() => _hasError = true);
       for (final c in _controllers) c.clear();
@@ -293,11 +328,23 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     }
   }
 
-  Future<void> _signOutAfterTooManyWrongPins(bool isAmharic) async {
+  Future<void> _signOutAfterTooManyWrongPins(
+    bool isAmharic,
+    String expectedUid,
+  ) async {
+    // Only the account whose PIN was entered here (a late answer never signs
+    // out a different, newer account). Persist its UID before the first await.
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
+    await PinService.markForcedSignOut(expectedUid);
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
     final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    // Reset only after BOTH Firebase sign-out and local cleanup. Otherwise the
+    // UID marker survives and main.dart finishes the interrupted exit on start.
+    if (res.firebaseSignedOut && res.localCleanupComplete) {
+      await PinService.completeForcedSignOut(expectedUid);
+    }
     if (!mounted) return;
     if (!res.firebaseSignedOut) {
-      // Counter stays at the limit: the next wrong PIN tries again.
       _showError(
         isAmharic
             ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
@@ -305,8 +352,6 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       );
       return;
     }
-    await PinService.resetAttemptCounter();
-    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
         builder: (_) => const LoginPage(notice: LoginNotice.tooManyPinAttempts),

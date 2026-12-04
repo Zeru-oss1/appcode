@@ -7,6 +7,7 @@ import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../../services/app_session.dart';
 import '../../services/pin_service.dart';
+import '../../services/sim_lock_service.dart';
 import '../pin_login_screen.dart';
 import 'otp_verification_screen.dart';
 import 'contact_support_page.dart';
@@ -91,15 +92,10 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-    // Recovery: prefill the locked account's number (+2519XXXXXXXX → 09…).
-    // Never prefill when displaced by another owner phone (OTP required).
+    // PR 2 review: "Forgot PIN" opens with a BLANK box (no PIN/OTP proven
+    // yet, so the full number is never shown); only this account's own
+    // number is accepted there (recovery_wrong_phone check below).
     final phone = AppSession.phoneNumber;
-    if (widget.displacedByDeviceLabel == null &&
-        widget.pinRecovery &&
-        phone.startsWith('+251') &&
-        phone.length == 13) {
-      _phoneController.text = '0${phone.substring(4)}';
-    }
     // PR 2: App Lock / app re-open with a live trusted session → masked own
     // number. Never after a forced or full sign-out (no live session then).
     final masked = maskedLockedPhone(phone);
@@ -113,7 +109,9 @@ class _LoginPageState extends State<LoginPage> {
     }
     if (widget.notice != LoginNotice.none) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showForcedSignOutNotice();
+        if (!mounted) return;
+        SimLockService.instance.onLoginNoticePresented(widget.notice);
+        _showForcedSignOutNotice();
       });
     }
     if (widget.displacedByDeviceLabel != null) {
@@ -130,6 +128,7 @@ class _LoginPageState extends State<LoginPage> {
     try {
       final user = FirebaseAuth.instance.currentUser;
       return user != null &&
+          !SimLockService.instance.forcedSignOutPending &&
           !AppSession.signedOutOnDevice &&
           AppSession.authUid == user.uid &&
           AppSession.fullName.isNotEmpty &&
@@ -230,7 +229,15 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<bool> _isSameTrustedAccount(String fullPhone) async {
+    // A new-SIM sign-out that has not finished yet never allows PIN-only.
+    if (SimLockService.instance.forcedSignOutPending) return false;
     final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser != null &&
+        await PinService.pendingForcedSignOutUid() == currentUser.uid) {
+      // The 5th wrong PIN already required full sign-out. If Firebase or
+      // cleanup failed, typing the same number must not reopen a PIN shortcut.
+      return false;
+    }
     final hasLocalPin = currentUser == null || widget.pinRecovery
         ? false
         : await PinService.hasPinForUid(currentUser.uid);
@@ -341,7 +348,21 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  /// Review 2026-12-04: one submission at a time — set before the first
+  /// await and kept through confirmation, sign-out and OTP sending.
+  bool _submitting = false;
+
   void _sendOTP() async {
+    if (_submitting || isLoading) return;
+    _submitting = true;
+    try {
+      await _sendOTPOnce();
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _sendOTPOnce() async {
     if (_maskedMode) {
       await _continueWithMaskedNumber();
       return;

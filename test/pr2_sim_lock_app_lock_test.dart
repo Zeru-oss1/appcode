@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/auth_screens/login/masked_phone.dart';
 import 'package:paybirr/owner_screens/widgets/home/status_indicators/system_health_card.dart';
@@ -13,6 +14,7 @@ import 'package:paybirr/auth_screens/forgot_pin_screen.dart';
 import 'package:paybirr/owner_screens/widgets/owner_session_actions.dart';
 import 'package:paybirr/owner_screens/today_payments_page.dart';
 import 'package:paybirr/owner_screens/owner_dashboard/owner_dashboard_page.dart';
+import 'package:paybirr/auth_screens/login/otp_verification_screen.dart';
 import 'package:paybirr/main.dart' as app;
 
 void main() {
@@ -188,6 +190,34 @@ void main() {
       }
     });
 
+    testWidgets('permission there but SIM not registered → own text', (
+      tester,
+    ) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        host(
+          SystemStatusBanner(
+            notificationEnabled: true,
+            backgroundRunning: true,
+            isAmharic: true,
+            onFixNotification: () {},
+            onFixBackground: () {},
+            simLockReady: false,
+            simPermissionMissing: false,
+            onFixSimLock: () => taps++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('የዚህ ስልክ ሲም ገና አልተመዘገበም (ሲም አልተገኘም) — ክፍያ ማንበብና ማጋራት ቆሟል'),
+        findsOneWidget,
+      );
+      expect(find.text('የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'), findsNothing);
+      await tester.tap(find.text('ሲሙን መዝግብ'));
+      expect(taps, 1);
+    });
+
     testWidgets('all three issues can show together', (tester) async {
       await tester.pumpWidget(
         host(
@@ -211,6 +241,44 @@ void main() {
     });
   });
 
+  group('PR 2 — UID-bound forced PIN recovery', () {
+    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+    test('another UID cannot finish the persisted forced exit', () async {
+      await PinService.markForcedSignOut('uidA');
+      expect(await PinService.pendingForcedSignOutUid(), 'uidA');
+
+      expect(await PinService.completeForcedSignOut('uidB'), isFalse);
+      expect(await PinService.pendingForcedSignOutUid(), 'uidA');
+      expect(await PinService.completeForcedSignOut('uidA'), isTrue);
+      expect(await PinService.pendingForcedSignOutUid(), isNull);
+    });
+
+    test('OTP + PIN re-entry clears only the same UID marker', () async {
+      await PinService.savePin('2580', ownerUid: 'uidA');
+      await PinService.markForcedSignOut('uidA');
+
+      await PinService.completeOtpPinLogin('uidB');
+      expect(await PinService.pendingForcedSignOutUid(), 'uidA');
+      await PinService.completeOtpPinLogin('uidA');
+      expect(await PinService.pendingForcedSignOutUid(), isNull);
+      expect(await PinService.currentAttemptCount(), 0);
+    });
+
+    test('the old count+owner fallback is recovered and reset', () async {
+      await PinService.savePin('2580', ownerUid: 'uidA');
+      for (var n = 0; n < PinService.wrongPinsBeforeSignOut; n++) {
+        await PinService.verifyPin('0000');
+      }
+      expect(await PinService.currentAttemptCount(), 5);
+      expect(await PinService.pendingForcedSignOutUid(), 'uidA');
+
+      await PinService.completeOtpPinLogin('uidA');
+      expect(await PinService.currentAttemptCount(), 0);
+      expect(await PinService.pendingForcedSignOutUid(), isNull);
+    });
+  });
+
   test('compile coverage references', () {
     expect(LoginPage, isNotNull);
     expect(PinLoginScreen, isNotNull);
@@ -219,6 +287,8 @@ void main() {
     expect(lockOwnerApp, isNotNull);
     expect(TodayPaymentsPage, isNotNull);
     expect(OwnerDashboardPage, isNotNull);
+    expect(OTPVerificationScreen, isNotNull);
+    expect(SimLockHealth.values.length, 3);
     expect(app.PayBirrApp, isNotNull);
   });
 }

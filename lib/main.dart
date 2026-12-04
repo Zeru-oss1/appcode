@@ -9,6 +9,7 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
 import 'services/owner_device_session_service.dart';
+import 'services/pin_service.dart';
 import 'services/sim_lock_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
@@ -24,6 +25,7 @@ RecoveryState? _recoveryState;
 List<Map<String, dynamic>>? _pendingEvents;
 String? _startupDisplacedByDeviceLabel;
 bool _startupSimChanged = false;
+bool _startupTooManyPins = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,11 +52,26 @@ void main() async {
   // PR 2 SIM lock: a new, unregistered SIM signed the owner out natively
   // (offline) while Flutter was closed → finish the same clean sign-out and
   // open a blank LoginPage with guidance. Native → Dart handler for the
-  // on-screen case is attached here too.
+  // on-screen case is attached here too. The notice is cleared only after a
+  // successful sign-out (otherwise retried on resume/next start, and the
+  // same-account PIN shortcut stays blocked meanwhile).
   SimLockService.instance.attachNativeHandler();
-  if (await SimLockService.instance.consumeNativeNotice()) {
+  if (await SimLockService.instance.finishPendingSignOutAtStartup()) {
     _startupSimChanged = true;
-    await AppSession.signOutFully(clearRememberedPhone: true);
+  }
+
+  // PR 2 review: recover the 5th-wrong-PIN exit by its persisted UID. If a
+  // newer/different account is signed in now, the old marker is ignored and
+  // MUST NOT sign it out. The same/no account retries cleanup after interruption.
+  final forcedPinUid = await PinService.pendingForcedSignOutUid();
+  final pinRecoveryAuthUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  if (forcedPinUid != null &&
+      (pinRecoveryAuthUid.isEmpty || pinRecoveryAuthUid == forcedPinUid)) {
+    _startupTooManyPins = true;
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (res.firebaseSignedOut && res.localCleanupComplete) {
+      await PinService.completeForcedSignOut(forcedPinUid);
+    }
   }
 
   final startupUid = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -289,9 +306,13 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
       _startupDisplacedByDeviceLabel = null;
       return LoginPage(displacedByDeviceLabel: displacedLabel);
     }
-    if (_startupSimChanged) {
+    if (_startupSimChanged || SimLockService.instance.forcedSignOutPending) {
       _startupSimChanged = false;
       return const LoginPage(notice: LoginNotice.simChanged);
+    }
+    if (_startupTooManyPins) {
+      _startupTooManyPins = false;
+      return const LoginPage(notice: LoginNotice.tooManyPinAttempts);
     }
 
     // ═══════════════════════════════════════════════════════════════

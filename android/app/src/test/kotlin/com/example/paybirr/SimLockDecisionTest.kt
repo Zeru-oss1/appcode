@@ -61,4 +61,37 @@ class SimLockDecisionTest {
         // Owner re-logged with OTP + PIN on SIM 9 → list replaced by {9}; old SIM 3 is new again.
         assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, setOf(9), setOf(3)))
     }
+
+    @Test
+    fun replacedRegistrationMakesTheOldDecisionStale() {
+        // Review 2026-12-04: {3} vs {9} said SIGN_OUT; after OTP + PIN replaced the list with
+        // {9}, the recheck under the same lock is OK → the new session is not signed out.
+        assertEquals(SimLock.Decision.SIGN_OUT_NEW_SIM, decide(true, setOf(3), setOf(9)))
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(9), setOf(9)))
+    }
+
+    @Test
+    fun damagedRegistrationOnlyPausesEvenWithNewSim() {
+        assertEquals(
+            SimLock.Decision.PAUSE_REGISTRATION_UNREADABLE,
+            SimLock.decide(true, null, setOf(9), registrationUnreadable = true),
+        )
+    }
+
+    @Test
+    fun unfinishedOtpReplacementPausesAndNeverTrustsTheOldList() {
+        // OTP happened, replacement not written yet: old SIM 3 must not be trusted.
+        assertEquals(
+            SimLock.Decision.PAUSE_REGISTRATION_PENDING,
+            SimLock.decide(true, setOf(3), setOf(3), pending = true),
+        )
+    }
+
+    @Test
+    fun permissionCheckComesFirst() {
+        assertEquals(
+            SimLock.Decision.PAUSE_NO_PERMISSION,
+            SimLock.decide(false, setOf(3), setOf(9), registrationUnreadable = true, pending = true),
+        )
+    }
 }
