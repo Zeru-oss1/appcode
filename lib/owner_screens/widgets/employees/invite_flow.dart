@@ -76,6 +76,8 @@ Future<InviteOutcome> sendEmployeeInvitation({
   required String shopName,
   required Future<String?> Function(String uid, String ownerPhone)
   resolveBusinessId,
+  String? employeeDisplayName,
+  String? role,
 }) async {
   final am = isAmharic;
   final user = FirebaseService.currentUser;
@@ -133,6 +135,8 @@ Future<InviteOutcome> sendEmployeeInvitation({
     ownerBusinessName: InputValidator.sanitizeBusinessName(shopName),
     ownerPhoneNumber: ownerPhone,
     employeePhoneNumber: phone,
+    employeeDisplayName: employeeDisplayName,
+    role: role,
   );
   if (!sameSession()) return sessionGone;
   return inviteOutcomeFor(

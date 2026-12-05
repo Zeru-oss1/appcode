@@ -456,6 +456,16 @@ service cloud.firestore {
                         (isValidShopPaybirrId(request.resource.data.shopPaybirrId) &&
                          get(businessPath(request.resource.data.ownerBusinessId)).data.get('paybirrId', '') == request.resource.data.shopPaybirrId)) &&
                        !('employeePaybirrId' in request.resource.data) &&
+                       // Owner-typed name and job title: optional (older apps do not
+                       // send them), but never null / empty / non-string / too long.
+                       (!('employeeDisplayName' in request.resource.data) ||
+                        (request.resource.data.employeeDisplayName is string &&
+                         request.resource.data.employeeDisplayName.size() >= 1 &&
+                         request.resource.data.employeeDisplayName.size() <= 40)) &&
+                       (!('role' in request.resource.data) ||
+                        (request.resource.data.role is string &&
+                         request.resource.data.role.size() >= 1 &&
+                         request.resource.data.role.size() <= 30)) &&
                        claimsInviteSlot();
       
       // Settings are metadata, not membership or payment permissions.
@@ -522,7 +532,11 @@ service cloud.firestore {
                           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['employeePaybirrId']) ||
                            (request.resource.data.status == 'accepted' &&
                             isValidUserPaybirrId(request.resource.data.employeePaybirrId) &&
-                            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.employeePaybirrId))) ||
+                            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.employeePaybirrId)) &&
+                          // The owner's name, job title and pause are the owner's alone.
+                          !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                            'employeeDisplayName', 'role', 'isPaused'
+                          ])) ||
                          
                          editsAcceptedEmployeeSettings() ||
 
@@ -1166,6 +1180,9 @@ service cloud.firestore {
                  // Rule 18: the invitation's own shop, not another shop of
                  // the same owner.
                  conn.ownerBusinessId == businessId &&
+                 // Owner paused this employee: no new request. Only boolean true
+                 // blocks (legacy documents have no field).
+                 !(conn.get('isPaused', false) == true) &&
                  get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid &&
                  isShopActive();
         }
@@ -1239,7 +1256,7 @@ service cloud.firestore {
                  d[field + 'At'] == request.time &&
                  (requestLive(resource.data) ||
                   ('entryOfferId' in d && entryOfferVerifiable(d.entryOfferId, resource.data))) &&
-                 isActiveRequester(resource.data) &&
+                 isUnpausedRequester(resource.data) &&
                  c.lastRequestId == requestId && c.lastN == n;
         }
         function entryOfferVerifiable(offerId, req) {
@@ -1514,14 +1531,25 @@ service cloud.firestore {
       }
       // Copy of paymentRequests' isActiveEmployee (functions of a nested match
       // are not visible here): the caller still works for this shop.
-      function isActiveRequester(req) {
+      // One connection read; enforcePause adds the owner's pause (only boolean
+      // true blocks) without a second document access.
+      function requesterConnOk(req, enforcePause) {
         let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
         return conn.status == 'accepted' &&
                conn.employeeUid == request.auth.uid &&
                conn.employeePhoneNumber == request.auth.token.phone_number &&
                conn.ownerUid == req.ownerId &&
                conn.ownerBusinessId == businessId &&
+               (!enforcePause || !(conn.get('isPaused', false) == true)) &&
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == req.ownerId;
+      }
+      // Reads and safe actions (reject an offer, read hint/receipt): pause irrelevant.
+      function isActiveRequester(req) {
+        return requesterConnOk(req, false);
+      }
+      // Steps toward confirming a payment (code entry, claim): not while paused.
+      function isUnpausedRequester(req) {
+        return requesterConnOk(req, true);
       }
       // The request's employee (not the caller) still works for this shop.
       function isRequesterStillActive(req) {
@@ -1596,7 +1624,7 @@ service cloud.firestore {
                req.amountMinor == o.amountMinor && req.bank == o.bank &&
                (requestLive(req) || verifyWindowOpen(o)) &&
                reqAfter.status == 'confirmed' && reqAfter.matchedOfferId == offerId &&
-               isActiveRequester(req) &&
+               isUnpausedRequester(req) &&
                (o.mode == 'one_tap' ? o.candidateRequestIds.size() == 1 : codeClaimSettles(offerId, rid, req));
       }
       // ONE_TAP [❌ የእኔ አይደለም]: offer → owner review, name removed. The

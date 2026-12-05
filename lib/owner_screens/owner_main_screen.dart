@@ -223,11 +223,15 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               // ✅ FIX: Handle pending connections which don't have an employeeUid yet
               if (status == 'pending') {
                 final requestedAtMs = _timestampToMs(data['requestedAt']);
+                // The owner's own label from the invitation, when he typed
+                // one; '' falls back to 'ስም በመጠበቅ ላይ' in the card.
+                final pendingName = data['employeeDisplayName'];
+                final pendingRole = data['role'];
                 loadedEmployees.add({
                   'id': connectionDoc.id, // Use connectionId as temporary ID
-                  'name': '', // Will fall back to 'ስም በመጠበቅ ላይ' in UI
+                  'name': pendingName is String ? pendingName : '',
                   'phone': employeePhone ?? 'N/A',
-                  'role': null,
+                  'role': pendingRole is String ? pendingRole : null,
                   'isPending': true,
                   'isOnline': false,
                   'isPaused': false,

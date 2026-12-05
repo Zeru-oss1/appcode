@@ -62,8 +62,6 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   bool get _checkingPlan => !_sameOwner || AppSession.ownerPlanChecking;
   bool _checkingInvitePlan = false;
 
-  final List<String> _ownerEnabledBanks = ['ቴሌብር', 'CBE'];
-
   List<Map<String, dynamic>> get _employees => widget.employees;
   // One invitation at a time. Static: switching tabs re-creates this page
   // while an invitation may still be running.
@@ -147,7 +145,6 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
       MaterialPageRoute(
         builder: (_) => AddEmployeePage(
           isAmharic: isAmharic,
-          ownerEnabledBanks: _ownerEnabledBanks,
           // O63: the invitation must be written to Firestore. The row appears
           // through the owner's connections listener, not by a local add.
           onSubmit: (data) async {
@@ -177,52 +174,37 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     }
   }
 
-  void _cancelOrRemoveEmployee(Map<String, dynamic> employee) {
-    final bool isPending = employee['isPending'] == true;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(
-          isPending
-              ? (isAmharic ? 'ጥያቄውን መሰረዝ ይፈልጋሉ?' : 'Cancel this request?')
-              : (isAmharic ? 'ሰራተኛውን ማስወገድ ይፈልጋሉ?' : 'Remove this employee?'),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-        ),
-        content: Text(
-          isAmharic
-              ? 'ይህ ግንኙነት ይቋረጣል፣ ወደፊት መልሰው ማገናኘት ይችላሉ።'
-              : 'This connection will be removed. You can reconnect later.',
-          style: TextStyle(
-            fontSize: 13.5,
-            height: 1.5,
-            color: AppColors.greyDark,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              isAmharic ? 'አይ' : 'Cancel',
-              style: const TextStyle(color: AppColors.greyDark),
+  // The card already asked "are you sure?" — one confirmation only.
+  void _cancelOrRemoveEmployee(Map<String, dynamic> employee) =>
+      _removeOnServer(employee);
+
+  final Set<String> _pausing = {};
+
+  /// Pause / resume after the card's confirmation. The row changes only
+  /// when the connections listener delivers the server's new value.
+  Future<void> _togglePause(Map<String, dynamic> employee) async {
+    final connectionId = (employee['connectionId'] as String? ?? '').trim();
+    if (connectionId.isEmpty || !_pausing.add(connectionId)) return;
+    final pause = employee['isPaused'] != true;
+    var ok = false;
+    try {
+      ok = await FirebaseService.setEmployeePaused(connectionId, pause);
+    } catch (e) {
+      debugPrint('[ManageEmployees] pause failed: ${e.runtimeType}');
+    } finally {
+      _pausing.remove(connectionId);
+    }
+    if (!mounted) return;
+    _showInviteSnack(
+      ok
+          ? (pause
+                ? _t('ሰራተኛው ለጊዜው ቆሟል', 'Employee paused')
+                : _t('ሰራተኛው ሥራውን ቀጥሏል', 'Employee resumed'))
+          : _t(
+              'አልተቀመጠም — ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ',
+              'Not saved — check your internet and try again',
             ),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              _removeOnServer(employee);
-            },
-            child: Text(
-              isAmharic ? 'አስወግድ' : 'Remove',
-              style: const TextStyle(
-                color: AppColors.error,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ),
-        ],
-      ),
+      color: ok ? AppColors.success : AppColors.error,
     );
   }
 
@@ -276,6 +258,8 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         // split the shop in two when the cached id is empty.
         resolveBusinessId: (uid, _) =>
             FirebaseService.findOwnerBusinessIdOnServer(uid),
+        employeeDisplayName: data['name'] as String?,
+        role: data['role'] as String?,
       );
     } on RoleLockException {
       return InviteOutcome.failed(
@@ -371,14 +355,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         builder: (_) => EmployeeSettingsPage(
           isAmharic: isAmharic,
           employee: employee,
-          allEmployees: _employees,
-          ownerEnabledBanks: _ownerEnabledBanks,
-          isPremiumUser: _isPremiumUser,
-          onGoToMessages: widget.onGoToMessages,
           onUpdated: () {
             if (mounted) setState(() {});
           },
-          onRemoved: () => _removeOnServer(employee),
         ),
       ),
     );
@@ -762,6 +741,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                     index: i + 1,
                     onManage: () => _openManagePage(emp),
                     onCancelOrRemove: () => _cancelOrRemoveEmployee(emp),
+                    onTogglePause: () => _togglePause(emp),
                   );
                 }),
 

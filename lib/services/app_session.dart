@@ -295,6 +295,7 @@ class AppSession {
 
   static void _denyEmployeeScope({bool revoked = false}) {
     _employeeScopeDeniedGeneration = scopeGeneration;
+    _clearEmployeePaused();
     EntitlementsService().forgetEmployeeHint();
     if (revoked) {
       _clearEmployeeConfirmedShop();
@@ -313,6 +314,25 @@ class AppSession {
   /// soon as the employee scope binds or drops.
   static final ValueNotifier<String> employeeBoundBusinessId =
       ValueNotifier<String>('');
+
+  /// Step 7: the owner paused this employee (`isPaused == true` on his own
+  /// connection document). Fed only by the server-confirmed first document
+  /// and the existing live invitation listener — no extra read or listener —
+  /// and back to `false` whenever the employee scope stops.
+  static final ValueNotifier<bool> employeePaused = ValueNotifier<bool>(false);
+
+  // Whose pause is shown: lets a re-bind of the same account keep it while
+  // offline, but never another account or session generation.
+  static (String, int)? _employeePausedKey;
+
+  static void _clearEmployeePaused() {
+    _employeePausedKey = null;
+    if (employeePaused.value) employeePaused.value = false;
+  }
+
+  /// Strict: only a bool `true` pauses; missing, null, 'true' or 1 do not.
+  static bool pausedFromConnection(Map<String, dynamic>? data) =>
+      data?['isPaused'] == true;
 
   /// Contact is derived from the same verified invitation as the employee
   /// scope; it is not a second cache or an authorization decision.
@@ -344,6 +364,11 @@ class AppSession {
       ownerBusinessName: text('ownerBusinessName'),
     );
     _employeeConnectionResult = contact;
+    final paused = pausedFromConnection(data);
+    final pausedUid = _employeeScopeUid;
+    _employeePausedKey =
+        paused && pausedUid != null ? (pausedUid, scopeGeneration) : null;
+    employeePaused.value = paused;
     _employeeOwnerContact = Map.unmodifiable({
       'ownerName': contact.ownerName,
       'ownerPhoneNumber': contact.ownerPhoneNumber,
@@ -381,7 +406,9 @@ class AppSession {
     final repeatedUncertainLoss = !revoked && lossKey != null &&
         lossKey == _employeeScopeLossKey && _employeeScopeLossWatch.isRunning &&
         _employeeScopeLossWatch.elapsed < _employeeScopeLossGap;
-    _stopEmployeeEntitlementScope();
+    // An uncertain loss (network, refused read) keeps the last server-confirmed
+    // pause; a revoked invitation does not.
+    _stopEmployeeEntitlementScope(keepPaused: !revoked);
     if (!revoked && lossKey != null) {
       _employeeScopeLossKey = lossKey;
       _employeeScopeLossWatch..reset()..start();
@@ -404,7 +431,7 @@ class AppSession {
     employeeScopeLost.value++;
   }
 
-  static void _stopEmployeeEntitlementScope() {
+  static void _stopEmployeeEntitlementScope({bool keepPaused = false}) {
     ++_employeeScopeToken;
     _employeeScopeBinding = null;
     _employeeScopeRetryWatch..stop()..reset();
@@ -423,6 +450,7 @@ class AppSession {
     if (employeeBoundBusinessId.value.isNotEmpty) {
       employeeBoundBusinessId.value = '';
     }
+    if (!keepPaused) _clearEmployeePaused();
     if (subscription != null) {
       unawaited(_cancelEmployeeScopeSubscription(subscription));
     }
@@ -456,7 +484,9 @@ class AppSession {
         return pending;
       }
     }
-    _stopEmployeeEntitlementScope();
+    _stopEmployeeEntitlementScope(
+      keepPaused: _employeePausedKey == (user.uid, scopeGeneration),
+    );
     final token = _employeeScopeToken;
     final generation = scopeGeneration;
     final uid = user.uid;

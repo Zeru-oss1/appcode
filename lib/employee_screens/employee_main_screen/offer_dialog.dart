@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/core/app_colors.dart';
 import '../../models/offer.dart';
 import '../../models/payment_request.dart';
+import '../../services/app_session.dart';
 import '../../services/offer_service.dart';
 import 'payment_input_section.dart';
 import 'pending_payment.dart';
@@ -401,6 +402,10 @@ class _OneTapDialogState extends State<_OneTapDialog> {
   }
 
   Future<void> _confirm() async {
+    if (AppSession.employeePaused.value) {
+      setState(() => _message = EmployeePausedNotice.message(widget.isAmharic));
+      return;
+    }
     final live = _live;
     if (!_usable(live)) return;
     final name = live!.payerName;
@@ -1064,6 +1069,10 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   }
 
   Future<void> _submit() async {
+    if (AppSession.employeePaused.value) {
+      setState(() => _message = EmployeePausedNotice.message(widget.isAmharic));
+      return;
+    }
     final am = widget.isAmharic;
     final chosen = _selected;
     if (chosen == null || _blocked) return;
@@ -1228,6 +1237,15 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   /// only (owner 2026-10-31). One number = at most one try, however many
   /// payments it is checked on.
   Future<void> _claim(_PendingClaim pending) async {
+    if (AppSession.employeePaused.value) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _pendingClaim = null;
+        _message = EmployeePausedNotice.message(widget.isAmharic);
+      });
+      return;
+    }
     final am = widget.isAmharic;
     final chosen = _selected;
     final kind = chosen?.codeKind ?? _open.firstOrNull?.codeKind;

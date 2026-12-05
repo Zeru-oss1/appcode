@@ -1154,6 +1154,16 @@ class FirebaseService {
   // CONNECTION METHODS (PHASE 2)
   // ============================================
 
+  /// Trimmed [text] cut to [max] characters; null when nothing is left.
+  static String? _clipLabel(String? text, int max) {
+    final trimmed = text?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final runes = trimmed.runes;
+    return runes.length <= max
+        ? trimmed
+        : String.fromCharCodes(runes.take(max)).trim();
+  }
+
   /// Create connection request (Owner adds employee)
   static Future<String?> createConnectionRequest({
     required String ownerUid,
@@ -1161,9 +1171,16 @@ class FirebaseService {
     required String ownerBusinessName,
     required String ownerPhoneNumber,
     required String employeePhoneNumber,
+    String? employeeDisplayName,
+    String? role,
   }) async {
     _inviteClock = Stopwatch()..start();
     lastInviteExisting = false;
+    // Owner-typed labels (firestore.rules: name 1..40, role 1..30). Role is
+    // omitted, never written empty or null. Reused pending invitations are
+    // left as they are.
+    final label = _clipLabel(employeeDisplayName, 40);
+    final roleLabel = _clipLabel(role, 30);
     try {
       // R4: no phone numbers or names in logs.
       print('🔥 [createConnectionRequest] Starting...');
@@ -1298,6 +1315,8 @@ class FirebaseService {
           'ownerPhoneNumber':
               ownerPhoneNumber, // Display only (NOT used for auth)
           'employeePhoneNumber': employeePhoneNumber,
+          if (label != null) 'employeeDisplayName': label,
+          if (roleLabel != null) 'role': roleLabel,
           // O52: lets the employee address this shop's paymentRequests;
           // firestore.rules requires it and verifies the caller owns it.
           'ownerBusinessId': ownerBusinessId,
@@ -2058,6 +2077,36 @@ class FirebaseService {
       );
     } catch (e) {
       print('❌ [connection removed] failed: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Owner pauses / resumes an accepted employee: writes only `isPaused`.
+  /// A server transaction, so offline or slow network is false — never a
+  /// success from the cache. The owner's connections listener delivers the
+  /// new value to the list.
+  static Future<bool> setEmployeePaused(
+    String connectionId,
+    bool paused,
+  ) async {
+    final id = connectionId.trim();
+    if (id.isEmpty) return false;
+    final ref = _firestore.collection('connections').doc(id);
+    try {
+      return await _firestore
+          .runTransaction<bool>(
+            (tx) async {
+              final status = (await tx.get(ref)).data()?['status'];
+              if (status != 'accepted') return false; // removed meanwhile
+              tx.update(ref, {'isPaused': paused});
+              return true;
+            },
+            timeout: _connectionTimeout,
+            maxAttempts: 1,
+          )
+          .timeout(_connectionTimeout + const Duration(seconds: 2));
+    } catch (e) {
+      print('❌ [connection paused] failed: ${e.runtimeType}');
       return false;
     }
   }
