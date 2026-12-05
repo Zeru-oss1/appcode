@@ -165,6 +165,11 @@
 **አዲስ ፋይሎች፦** `lib/owner_screens/widgets/employees/connection_change_text.dart` · `test/step7_owner_pause_logic_test.dart`። **ተጨማሪ የተነኩ፦** `lib/services/offer_service.dart` · `lib/owner_screens/owner_dashboard/owner_dashboard_page.dart` · `lib/owner_screens/widgets/home/employee_status_section.dart` · `test/firestore_payment_requests/offers-rules.test.cjs`።
 **ከrules deploy በኋላ የድሮ ባለቤት አፕ፦** ስም/ባንክ ማስቀመጥ ይሠራል፤ የpause switchን ከቀየረ ግን ሙሉው Save ይከለከላል — pause ከአዲሱ አፕ ብቻ ይሠራል።
 
+### 11.1 ከrules deploy በፊት መታወቅ ያለባቸው (የግምገማ ዙር 2፣ 2026-12-05)
+
+- **ቀድሞ `isPaused: true` የተቀመጠባቸው ሰራተኞች፦** የድሮው «አስተካክል» ገጽ የpause switch ነበረው፤ ያኔ ምንም አያግድም ነበር። rules ከተዘረጉ በኋላ ግን ያ የቆየ `true` **ወዲያው ይሠራል** — ያ ሰራተኛ ክፍያ መጠየቅና ማረጋገጥ አይችልም። ባለቤቱ ከdeploy በኋላ የሰራተኞች ዝርዝሩን ይመልከት፦ «Paused» የሚል ካርድ ካለና ሆን ብሎ ካላቆመው ⋮ → «ሥራውን ቀጥል» ይበል (አዲሱ አፕ ያስፈልጋል)። ስለዚህ አዲሱ አፕ በባለቤቱ ስልክ ላይ ከተጫነ በኋላ rules ቢዘረጉ ይሻላል።
+- **የ2 ሰከንድ መጠበቂያ ቀሪ ሁኔታ፦** ሰራተኛው የመጨረሻ ትክክለኛ ኮዱን ካስገባ በኋላ ባለቤቱ ቢያቆመውና የpause ምልክቱ በ2 ሰከንድ ውስጥ ወደ ሰራተኛው ስልክ ካልደረሰ (በጣም ቀርፋፋ ኔትዎርክ)፣ ክልከላው እንደ የተሳሳተ ኮድ ሊቆጠርና ጥያቄው ሊሰረዝ ይችላል። ገንዘብ አይጠፋም (ክፍያው በባለቤቱ ስልክ ተመዝግቧል)፤ ሰራተኛው አዲስ ጥያቄ መክፈት አለበት። ሙሉ መፍትሔው ተጨማሪ የሰርቨር ንባብ ይፈልጋል — ባለቤቱ «ተጨማሪ ንባብ አይኑር» ስላለ አልተጨመረም።
+
 ---
 
 **✔️ ከመዝጋት በፊት፦**
