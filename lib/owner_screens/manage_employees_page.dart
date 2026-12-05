@@ -237,17 +237,71 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
               id,
               paused,
               shopId: (employee['ownerBusinessId'] as String? ?? '').trim(),
-            );
+            ).timeout(kEmployeeActionTimeout);
+    } on TimeoutException {
+      // No answer in time: the write may still land, so not "failed".
+      debugPrint('[ManageEmployees] pause timed out');
+      outcome = ConnectionChange.unknown;
     } catch (e) {
       debugPrint('[ManageEmployees] pause failed: ${e.runtimeType}');
     } finally {
       _endChange(id);
     }
     if (!mounted) return;
+    if (outcome == ConnectionChange.unknown) {
+      _showPauseUnconfirmed(id, paused);
+      return;
+    }
+    if (outcome == ConnectionChange.notSaved && await _isOffline()) {
+      _showInviteSnack(slowInternetText(isAmharic), color: AppColors.error);
+      return;
+    }
     _showChangeResult(
       paused ? EmployeeRowAction.pause : EmployeeRowAction.resume,
       outcome,
     );
+  }
+
+  /// Outcome unknown (slow / no internet): the change may still apply. Retry
+  /// sends the same explicit value for the same connection.
+  void _showPauseUnconfirmed(String id, bool paused) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.pending,
+          duration: const Duration(seconds: 8),
+          content: Text(
+            pauseUnconfirmedText(isAmharic),
+            style: const TextStyle(color: AppColors.white),
+          ),
+          action: SnackBarAction(
+            key: const ValueKey('employee-pause-retry'),
+            label: retryActionLabel(isAmharic),
+            textColor: AppColors.white,
+            onPressed: () => _retrySetPaused(id, paused),
+          ),
+        ),
+      );
+  }
+
+  /// Runs the pause / resume again only while the row still differs from
+  /// [paused]: the earlier try may have landed meanwhile (the listener then
+  /// already shows it), and a row that is gone or no longer accepted is left
+  /// alone.
+  void _retrySetPaused(String id, bool paused) {
+    if (!mounted) return;
+    final employee = _employeeById(id);
+    if (employee == null) return;
+    if (employeeConnectionStatus(employee, isAmharic).kind !=
+        EmployeeConnectionKind.accepted) {
+      return;
+    }
+    // Same reading as the card's Pause / Resume item.
+    if ((employee['isPaused'] == true) == paused) return;
+    _setPaused(id, paused);
   }
 
   void _showChangeResult(EmployeeRowAction action, ConnectionChange outcome) {
@@ -386,17 +440,28 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         ),
       );
     var outcome = ConnectionChange.notSaved;
+    var timedOut = false;
     try {
-      outcome = isPending
-          ? await (widget.cancelOverride ??
+      outcome = await (isPending
+          ? (widget.cancelOverride ??
                 FirebaseService.cancelConnectionRequest)(connectionId)
-          : await (widget.removeOverride ??
-                FirebaseService.removeEmployeeConnection)(connectionId);
+          : (widget.removeOverride ??
+                FirebaseService.removeEmployeeConnection)(connectionId))
+          .timeout(kEmployeeActionTimeout);
+    } on TimeoutException {
+      debugPrint('[ManageEmployees] change timed out');
+      timedOut = true;
     } catch (e) {
       debugPrint('[ManageEmployees] change failed: ${e.runtimeType}');
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    // No answer in time (ours or the server call's own timeout): slow or no
+    // internet. A retry is safe — the server treats "already done" as saved.
+    if (timedOut || outcome == ConnectionChange.unknown) {
+      _showInviteSnack(slowInternetText(isAmharic), color: AppColors.error);
+      return;
+    }
     if (outcome == ConnectionChange.saved) {
       setState(
         () => _employees.removeWhere(
@@ -410,9 +475,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     }
     _showInviteSnack(
       await _isOffline()
-          ? (isAmharic
-                ? 'ማስወገድ አልተቻለም፦ ኢንተርኔት የለም። ዳታ አብርተው እንደገና ይሞክሩ።'
-                : 'Could not remove: no internet. Turn on data and try again.')
+          ? slowInternetText(isAmharic)
           : (isAmharic
                 ? 'ማስወገድ አልተቻለም። ኢንተርኔቱ ደካማ ነው፤ እንደገና ይሞክሩ።'
                 : 'Could not remove. Weak internet; try again.'),

@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paybirr/owner_screens/employee_settings_page.dart';
 import 'package:paybirr/owner_screens/manage_employees_page.dart';
+import 'package:paybirr/owner_screens/widgets/employees/connection_change_text.dart'
+    show kEmployeeActionTimeout, pauseUnconfirmedText;
 import 'package:paybirr/owner_screens/widgets/employees/employee_list_card.dart';
 import 'package:paybirr/services/firebase_service.dart' show ConnectionChange;
 
@@ -155,12 +157,9 @@ void main() {
       await _frames(tester);
       expect(_busy('c1'), findsNothing);
       expect(_menu(tester, 'c1').enabled, isTrue);
-      expect(
-        find.text(
-          "Could not confirm the change was saved. When the internet is back, check the employee's status.",
-        ),
-        findsOneWidget,
-      );
+      // Pause / resume use their own outcome-unknown wording with Retry.
+      expect(find.text(pauseUnconfirmedText(false)), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
     });
 
     testWidgets('remove: spinner and disabled menu on that row only', (
@@ -362,6 +361,11 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('employee-edit-save')));
         await _frames(tester);
         expect(find.byKey(const ValueKey('employee-edit-saving')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        // The save never answers: let the timeout end it (no pending timer).
+        await tester.pump(kEmployeeActionTimeout);
+        await _frames(tester);
+        expect(find.byKey(const ValueKey('employee-edit-saving')), findsNothing);
         expect(tester.takeException(), isNull);
       });
     }

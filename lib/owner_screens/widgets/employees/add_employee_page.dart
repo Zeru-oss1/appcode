@@ -1,11 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/core/app_colors.dart';
+import 'connection_change_text.dart' show slowInternetText;
 import 'employee_field_limits.dart';
 import 'invite_flow.dart';
 
 export 'invite_flow.dart' show InviteOutcome, InviteKind;
+
+/// Upper bound for the Save spinner. The invite flow keeps its own server
+/// timeouts (shop lookup 8 s, then the 25 s invite budget in
+/// FirebaseService), which normally answer first with their own message;
+/// this only guarantees the spinner ends if no answer ever arrives. It is
+/// longer than those so a slow but still running check is not cut short.
+const Duration kInviteSubmitTimeout = Duration(seconds: 45);
 
 class AddEmployeePage extends StatefulWidget {
   final bool isAmharic;
@@ -147,7 +157,31 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
     });
     InviteOutcome outcome;
     try {
-      outcome = await widget.onSubmit(data);
+      outcome = await widget.onSubmit(data).timeout(kInviteSubmitTimeout);
+    } on TimeoutException {
+      // No answer in time: stop the spinner and ask to check the internet.
+      // A send still running is not repeated (one invitation at a time) and
+      // a retry is safe (an invitation that landed is found again).
+      debugPrint('[AddEmployeePage] submit timed out');
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              slowInternetText(isAmharic),
+              style: const TextStyle(color: AppColors.white),
+            ),
+            backgroundColor: AppColors.error,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+      return;
     } catch (e) {
       debugPrint('[AddEmployeePage] submit failed: ${e.runtimeType}');
       outcome = InviteOutcome.failed(

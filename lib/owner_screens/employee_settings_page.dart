@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/app_session.dart';
+import 'widgets/employees/connection_change_text.dart';
 import 'widgets/employees/employee_field_limits.dart';
 import 'widgets/employees/employee_list_card.dart';
 
@@ -45,6 +48,9 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
   // UI state
   bool _saving = false;
   bool _nameError = false;
+
+  /// Bumped per Save and on its timeout: only the current try may report.
+  int _saveAttempt = 0;
 
   bool get isAmharic => widget.isAmharic;
 
@@ -98,16 +104,36 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
       return;
     }
 
-    // Spinner on Save, Save and Back disabled until the server answered.
+    // Spinner on Save, Save and Back disabled until the server answered —
+    // at most kEmployeeActionTimeout, so a lost answer never spins forever.
+    final attempt = ++_saveAttempt;
     setState(() => _saving = true);
+    var timedOut = false;
     try {
-      await (widget.saveOverride ?? _saveOnServer)(changes);
+      await (widget.saveOverride ?? _saveOnServer)(changes)
+          .timeout(kEmployeeActionTimeout);
+    } on TimeoutException {
+      debugPrint('[EmployeeSettings] save timed out');
+      timedOut = true;
+      // A late answer of this try must not close the page or show a message;
+      // the write may still land (a retry writes the same labels again).
+      if (attempt == _saveAttempt) _saveAttempt++;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+    if (timedOut) _showSaveError(slowInternetText(isAmharic));
+  }
+
+  void _showSaveError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _saveOnServer(EmployeeLabelChanges changes) async {
+    final attempt = _saveAttempt;
+    bool current() => mounted && attempt == _saveAttempt;
     final id = widget.employee['connectionId'];
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final businessId = AppSession.businessId;
@@ -139,13 +165,13 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         }
         transaction.update(connection, updates);
       });
-      if (!mounted || !sameSession() || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!current() || !sameSession() || ModalRoute.of(context)?.isCurrent != true) return;
       widget.onUpdated?.call();
       // The owner's existing connections listener refreshes the list.
       Navigator.of(context).pop();
     } on FirebaseException catch (e) {
       debugPrint('[EmployeeSettings] save failed: FirebaseException(${e.code})');
-      if (!mounted || !sameSession()) return;
+      if (!current() || !sameSession()) return;
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(SnackBar(
@@ -154,6 +180,9 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
               ? (isAmharic
                   ? 'ለውጡ አልተፈቀደም። የሱቁን ዕቅድና የFirestore ሕጎችን ያረጋግጡ።'
                   : 'Save was denied. Check the shop plan and Firestore rules.')
+              // Offline / server not reached in time.
+              : e.code == 'unavailable' || e.code == 'deadline-exceeded'
+              ? slowInternetText(isAmharic)
               : (isAmharic
                   ? 'ለውጡ አልተቀመጠም። ኢንተርኔትና የሠራተኛውን ግንኙነት ያረጋግጡ።'
                   : 'Could not save. Check the internet and the employee connection.'),
@@ -161,7 +190,7 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
       ));
     } catch (e) {
       debugPrint('[EmployeeSettings] save failed: ${e.runtimeType}');
-      if (!mounted || !sameSession()) return;
+      if (!current() || !sameSession()) return;
       ScaffoldMessenger.of(context)
         ..clearSnackBars()
         ..showSnackBar(SnackBar(
