@@ -5,6 +5,7 @@ reasoning: high
 input: full_diff
 thread: persistent
 maxBudgetPerPR: 7
+maxRuns: 1
 ---
 
 You are a senior reviewer for PayBirr (Flutter + Kotlin Android app that reads Telebirr/bank payment notifications on the owner's phone and shares confirmations with cashiers via Firestore; it never holds or moves money).
