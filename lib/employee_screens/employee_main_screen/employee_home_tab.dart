@@ -300,6 +300,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     _homeGeneration = AppSession.scopeGeneration;
     _transactionService.bindScope(_homeUid);
     _history.revision.addListener(_onHistoryChanged);
+    AppSession.employeePaused.addListener(_onPausedChanged);
     // Bind the accepted employee invitation; never initialize a cached scope.
     // O125 review 4: then start the one counter listener (read on change only).
     _transactionService.sharedTodayRevision.addListener(_onSharedTodayChanged);
@@ -542,6 +543,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     }
     WidgetsBinding.instance.removeObserver(this);
     _history.revision.removeListener(_onHistoryChanged);
+    AppSession.employeePaused.removeListener(_onPausedChanged);
     // Undo is gone with the screen: free the server slots now.
     for (final payment in _undoPendingCancels) {
       unawaited(_cancelOnServer(payment));
@@ -919,6 +921,27 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     );
   }
 
+  /// Step 7: resumed by the owner → a payment that waited meanwhile may pop up.
+  void _onPausedChanged() {
+    if (mounted && !AppSession.employeePaused.value) _scheduleAutoOpen();
+  }
+
+  // Queued, not _showSnack: clearing the current snackbar would close a
+  // pending-cancel Undo early and send that cancellation.
+  void _showPausedSnack() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.black,
+        content: Text(
+          EmployeePausedNotice.message(widget.isAmharic),
+          style: const TextStyle(color: AppColors.white),
+        ),
+      ),
+    );
+  }
+
   /// After the frame that shows the new card: never opens a dialog from
   /// inside a listener callback or a build.
   void _scheduleAutoOpen() {
@@ -939,6 +962,7 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// a card that says "verify" opens.
   void _maybeAutoOpenOffer() {
     if (!mounted ||
+        AppSession.employeePaused.value ||
         !widget.isActive ||
         _offerDialogOpen ||
         _waitDecisionDialogOpen ||
@@ -1018,8 +1042,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (hint == OfferCardHint.ownerReview) {
       _failVerification(payment, VerificationFailReason.ownerReview);
     }
+    // Calling the owner stays reachable while paused (the notice says to).
     if (hint != OfferCardHint.open) {
       if (!auto) await _callOwner();
+      return;
+    }
+    // Only a card that leads to confirming is shut by the pause.
+    if (AppSession.employeePaused.value) {
+      if (!auto) _showPausedSnack();
       return;
     }
     final mine = liveOffersFor(_offerService.offers, payment, _clock.now());
@@ -2663,6 +2693,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
   Future<void> _submitPayment() async {
     if (_submitting) return;
+    if (AppSession.employeePaused.value) {
+      _showPausedSnack();
+      return;
+    }
     setState(() => _submitting = true);
     final submitUid = FirebaseAuth.instance.currentUser?.uid;
     final submitGeneration = AppSession.scopeGeneration;
@@ -2891,6 +2925,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
         return;
       }
       if (!mounted) return;
+      // The owner may have paused him while the owner check / plan ran.
+      if (AppSession.employeePaused.value) {
+        _showPausedSnack();
+        return;
+      }
       final locked = await lockedFuture;
       if (!mounted || !_lockAllowsRequest(locked, amountMinor, bank)) return;
 
@@ -2898,6 +2937,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       await _flushUndoPendingCancels();
       await _retryServerCancels();
       if (!mounted) return;
+      if (AppSession.employeePaused.value) {
+        _showPausedSnack();
+        return;
+      }
       final scopeAtCreate = _historyScope;
       if (!_outcomeIsCurrent(requestBusinessId, scopeAtCreate) ||
           AppSession.employeeOwnerContact?['connectionId'] != requestConnectionId) return;
@@ -3347,20 +3390,24 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
             _buildLimitBanner(),
 
             // ── Payment Input ─────────────────────────────────────
-            PaymentInputSection(
-              amountController: _amountController,
-              noteController: _noteController,
-              onSubmit: _submitPayment,
-              isSubmitting: _submitting,
-              isAmharic: widget.isAmharic,
-              banks: _shopBanks,
-              selectedBank: _effectiveBank,
-              onBankSelected: (bank) => setState(() => _selectedBank = bank),
-              // O95: telebirr · CBE · Abyssinia · Awash always in one row.
-              rowBanks: PaymentInputSection.bankRow,
-              lockedBanks: _lockedBanks,
-              // O134: plan not known yet → "checking", not the lock.
-              checkingBanks: _checkingBanks,
+            ValueListenableBuilder<bool>(
+              valueListenable: AppSession.employeePaused,
+              builder: (context, paused, _) => PaymentInputSection(
+                amountController: _amountController,
+                noteController: _noteController,
+                onSubmit: _submitPayment,
+                isSubmitting: _submitting,
+                paused: paused,
+                isAmharic: widget.isAmharic,
+                banks: _shopBanks,
+                selectedBank: _effectiveBank,
+                onBankSelected: (bank) => setState(() => _selectedBank = bank),
+                // O95: telebirr · CBE · Abyssinia · Awash always in one row.
+                rowBanks: PaymentInputSection.bankRow,
+                lockedBanks: _lockedBanks,
+                // O134: plan not known yet → "checking", not the lock.
+                checkingBanks: _checkingBanks,
+              ),
             ),
 
             // ── Pending Queue ─────────────────────────────────────

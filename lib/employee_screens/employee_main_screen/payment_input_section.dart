@@ -31,6 +31,10 @@ class PaymentInputSection extends StatelessWidget {
 
   /// O67: request is being saved on the server — show progress, block taps.
   final bool isSubmitting;
+
+  /// Step 7: the owner paused this employee — the notice shows and the form
+  /// (amount, note, banks, send) is closed.
+  final bool paused;
   final bool isAmharic;
 
   const PaymentInputSection({
@@ -39,6 +43,7 @@ class PaymentInputSection extends StatelessWidget {
     required this.noteController,
     required this.onSubmit,
     this.isSubmitting = false,
+    this.paused = false,
     required this.isAmharic,
     this.banks = const <String>[],
     this.selectedBank,
@@ -145,6 +150,19 @@ class PaymentInputSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final card = _buildCard(context);
+    if (!paused) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        EmployeePausedNotice(isAmharic: isAmharic),
+        const SizedBox(height: 12),
+        card,
+      ],
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -165,6 +183,7 @@ class PaymentInputSection extends StatelessWidget {
         children: [
           TextField(
             controller: amountController,
+            enabled: !paused,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
@@ -190,6 +209,7 @@ class PaymentInputSection extends StatelessWidget {
           Divider(height: 24, color: AppColors.greyLight),
           TextField(
             controller: noteController,
+            enabled: !paused,
             maxLines: 1,
             style: const TextStyle(
               fontSize: 14,
@@ -241,11 +261,13 @@ class PaymentInputSection extends StatelessWidget {
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
-              onPressed: isSubmitting ? null : onSubmit,
+              onPressed: isSubmitting || paused ? null : onSubmit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.blue,
                 foregroundColor: AppColors.white,
-                disabledBackgroundColor: AppColors.blue.withValues(alpha: 0.75),
+                disabledBackgroundColor: paused
+                    ? AppColors.greyMedium
+                    : AppColors.blue.withValues(alpha: 0.75),
                 disabledForegroundColor: AppColors.white,
                 elevation: 0,
                 shadowColor: AppColors.blue.withValues(alpha: 0.3),
@@ -334,12 +356,14 @@ class PaymentInputSection extends StatelessWidget {
   }) {
     final bool selectable = !locked && !checking && banks.contains(bank);
     final bool selected = selectable && selectedBank == bank;
-    final bool enabled = !isSubmitting && onBankSelected != null;
+    final bool enabled = !isSubmitting && !paused && onBankSelected != null;
     final Color textColor = selected
         ? AppColors.blue
         : (enabled ? AppColors.black : AppColors.greyMedium);
     VoidCallback? onTap;
-    if (locked) {
+    if (paused) {
+      onTap = null;
+    } else if (locked) {
       onTap = () => _showLockedMessage(context, bank);
     } else if (checking) {
       onTap = () => _showCheckingMessage(context);
@@ -440,5 +464,48 @@ class PaymentInputSection extends StatelessWidget {
     } catch (e) {
       debugPrint('[PaymentInputSection] locked bank message failed: ${e.runtimeType}');
     }
+  }
+}
+
+/// Step 7: shown on the employee home while the owner has paused him. Same
+/// look as the "today's limit used up" banner; owner-approved wording.
+class EmployeePausedNotice extends StatelessWidget {
+  final bool isAmharic;
+
+  const EmployeePausedNotice({super.key, required this.isAmharic});
+
+  static String message(bool isAmharic) => isAmharic
+      ? 'አገልግሎትዎ ለጊዜው ቆሟል። እባክዎ ባለቤቱን ያነጋግሩ።'
+      : 'Your service is paused. Please contact the owner.';
+
+  @override
+  Widget build(BuildContext context) {
+    const textColor = Color(0xFF991B1B);
+    return Container(
+      key: const ValueKey('employee-paused-notice'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEE2E2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFFCA5A5), width: 1),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.block_rounded, color: textColor, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message(isAmharic),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

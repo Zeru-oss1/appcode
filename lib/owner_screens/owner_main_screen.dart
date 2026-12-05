@@ -223,11 +223,15 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
               // ✅ FIX: Handle pending connections which don't have an employeeUid yet
               if (status == 'pending') {
                 final requestedAtMs = _timestampToMs(data['requestedAt']);
+                // The owner's own label from the invitation, when he typed
+                // one; '' falls back to 'ስም በመጠበቅ ላይ' in the card.
+                final pendingName = data['employeeDisplayName'];
+                final pendingRole = data['role'];
                 loadedEmployees.add({
                   'id': connectionDoc.id, // Use connectionId as temporary ID
-                  'name': '', // Will fall back to 'ስም በመጠበቅ ላይ' in UI
+                  'name': pendingName is String ? pendingName : '',
                   'phone': employeePhone ?? 'N/A',
-                  'role': null,
+                  'role': pendingRole is String ? pendingRole : null,
                   'isPending': true,
                   'isOnline': false,
                   'isPaused': false,
@@ -283,12 +287,19 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                         as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
                 'isPending': false, // Since status is not pending
                 'isOnline': false, // TODO: Add online status tracking
-                'isPaused': data['isPaused'] == true,
+                // Same reading as firestore.rules: a present value other
+                // than bool false blocks the employee, so show it as paused.
+                'isPaused': data.containsKey('isPaused') &&
+                    data['isPaused'] != false,
                 'permissionType': 'all', // TODO: Load from settings
                 'allowedBanks': _readAllowedBanks(data['allowedBanks']),
                 'todayMessageCount': 0, // TODO: Count from messages collection
                 'status': status,
                 'connectionId': connectionDoc.id,
+                // The pause write checks the shop it was shown for.
+                'ownerBusinessId': data['ownerBusinessId'] is String
+                    ? (data['ownerBusinessId'] as String).trim()
+                    : '',
                 if (respondedAtMs != null) 'respondedAtMs': respondedAtMs,
                 if (requestedAtMs != null) 'requestedAtMs': requestedAtMs,
                 if (slot is int) 'employeeSlot': slot,
@@ -548,7 +559,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         if (!stillCurrent()) return;
         final connId = (pendingEmp['connectionId'] as String? ?? '').trim();
         if (connId.isEmpty) continue;
-        final ok = await FirebaseService.cancelConnectionRequest(connId);
+        final ok =
+            await FirebaseService.cancelConnectionRequest(connId) ==
+            ConnectionChange.saved;
         if (ok) cancelledPendingCount++;
       }
 
@@ -558,7 +571,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         if (!stillCurrent()) return;
         final connId = (acceptedEmp['connectionId'] as String? ?? '').trim();
         if (connId.isEmpty) continue;
-        final ok = await FirebaseService.removeEmployeeConnection(connId);
+        final ok =
+            await FirebaseService.removeEmployeeConnection(connId) ==
+            ConnectionChange.saved;
         if (ok) {
           final label = PremiumDowngradeService.employeeDisplayLabel(
             acceptedEmp,

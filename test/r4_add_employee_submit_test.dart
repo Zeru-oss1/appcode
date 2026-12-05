@@ -25,7 +25,6 @@ Future<void> _openPage(
                 MaterialPageRoute(
                   builder: (_) => AddEmployeePage(
                     isAmharic: false,
-                    ownerEnabledBanks: const ['Telebirr'],
                     onSubmit: onSubmit,
                   ),
                 ),
@@ -41,7 +40,6 @@ Future<void> _openPage(
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField).at(0), 'Abebe');
   await tester.enterText(find.byType(TextField).at(2), '0911223344');
-  await tester.tap(find.byType(Checkbox).first);
   await tester.pump();
 }
 

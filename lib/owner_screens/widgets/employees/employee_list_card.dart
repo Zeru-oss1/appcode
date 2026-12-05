@@ -37,10 +37,25 @@ class EmployeeListCard extends StatelessWidget {
   final Map<String, dynamic> employee;
   final int index;
   final VoidCallback onManage;
-  final VoidCallback onCancelOrRemove;
 
-  /// false ሲሆን "አስተካክል" / "ሰርዝ" buttons አይታዩም (home page ላይ ይጠቀም)
+  /// Each of these runs after the owner confirmed, with the connection id of
+  /// the row the menu was opened on. Cancel is offered only on a pending
+  /// invitation, remove only on an accepted employee; a null callback hides
+  /// its item.
+  final void Function(String connectionId)? onCancel;
+  final void Function(String connectionId)? onRemove;
+
+  /// The explicit value to write: true for a running employee (Pause), false
+  /// for a paused one (Resume), as shown when the menu was opened.
+  final void Function(String connectionId, bool paused)? onSetPaused;
+
+  /// false hides the ⋮ menu (home page).
   final bool showActions;
+
+  /// A confirmed pause / resume / remove / cancel for this row is still
+  /// waiting for the server: the ⋮ button shows a spinner and is disabled,
+  /// so the same row cannot be changed twice.
+  final bool busy;
 
   const EmployeeListCard({
     super.key,
@@ -48,8 +63,11 @@ class EmployeeListCard extends StatelessWidget {
     required this.employee,
     required this.index,
     required this.onManage,
-    required this.onCancelOrRemove,
+    this.onCancel,
+    this.onRemove,
+    this.onSetPaused,
     this.showActions = true,
+    this.busy = false,
   });
 
   @override
@@ -60,8 +78,10 @@ class EmployeeListCard extends StatelessWidget {
     final bool isConnected =
         connection.kind == EmployeeConnectionKind.accepted;
 
-    final String name =
-        employee['name'] ?? (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
+    final String rawName = (employee['name'] as String? ?? '').trim();
+    final String name = rawName.isNotEmpty
+        ? rawName
+        : (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
     final String? role = employee['role'] as String?;
     final String roleLabel = (role != null && role.trim().isNotEmpty)
         ? role.trim()
@@ -103,7 +123,8 @@ class EmployeeListCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: isPending ? null : onManage,
+          // Busy: a tap on the spinner must not fall through to Edit.
+          onTap: isPending || busy ? null : onManage,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 13, 14, 16),
             child: Row(
@@ -117,7 +138,7 @@ class EmployeeListCard extends StatelessWidget {
                       radius: 22,
                       backgroundColor: AppColors.blue.withValues(alpha: 0.1),
                       child: Text(
-                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        rawName.isNotEmpty ? rawName[0].toUpperCase() : '?',
                         style: const TextStyle(
                           fontWeight: FontWeight.bold,
                           color: AppColors.blue,
@@ -208,83 +229,6 @@ class EmployeeListCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
 
-                      // Work hours: never show a guessed schedule.
-                      Builder(
-                        builder: (_) {
-                          final startH = employee['workStartHour'];
-                          final startM = employee['workStartMinute'];
-                          final endH = employee['workEndHour'];
-                          final endM = employee['workEndMinute'];
-                          String formatTime(int hour, int minute) =>
-                              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
-                          final label = startH is int &&
-                                  startM is int &&
-                                  endH is int &&
-                                  endM is int
-                              ? '${formatTime(startH, startM)} – ${formatTime(endH, endM)}'
-                              : (isAmharic
-                                    ? 'የስራ ሰዓት አልተሞላም'
-                                    : 'Work hours not set');
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.access_time_rounded,
-                                  size: 11,
-                                  color: AppColors.blue,
-                                ),
-                                const SizedBox(width: 3),
-                                Flexible(
-                                  child: Text(
-                                    label,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.greyDark,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-
-                      // ── Allowed banks (ካለ ብቻ) ───────────────────────────
-                      Builder(
-                        builder: (_) {
-                          final List<dynamic> banks =
-                              (employee['allowedBanks'] as List?)
-                                  ?.whereType<String>()
-                                  .toList() ??
-                              [];
-                          if (banks.isEmpty) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.account_balance_rounded,
-                                  size: 11,
-                                  color: AppColors.blue,
-                                ),
-                                const SizedBox(width: 3),
-                                Expanded(
-                                  child: Text(
-                                    banks.join(' · '),
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.greyDark,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-
                       const SizedBox(height: 6),
                       // Status chip
                       Container(
@@ -322,21 +266,8 @@ class EmployeeListCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(width: 10),
-
-                // ── Action button ─────────────────────────────────────────
-                if (showActions)
-                  if (isPending)
-                    _outlineBtn(
-                      label: isAmharic ? 'ሰርዝ' : 'Cancel',
-                      color: AppColors.error,
-                      onTap: onCancelOrRemove,
-                    )
-                  else
-                    _filledBtn(
-                      label: isAmharic ? 'አስተካክል' : 'Edit',
-                      onTap: onManage,
-                    ),
+                // ── ⋮ menu ────────────────────────────────────────────────
+                if (showActions) _buildMenu(context, isPaused),
               ],
             ),
           ),
@@ -345,57 +276,230 @@ class EmployeeListCard extends StatelessWidget {
     );
   }
 
-  Widget _filledBtn({required String label, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: AppColors.blue,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.blue.withValues(alpha: 0.25),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+  String _t(String am, String en) => isAmharic ? am : en;
+
+  Widget _buildMenu(BuildContext context, bool isPaused) {
+    final id = (employee['connectionId'] ?? employee['id'] ?? '').toString();
+    final hasConnection = _connectionId().isNotEmpty;
+    final kind = employeeConnectionStatus(employee, isAmharic).kind;
+    final pending = kind == EmployeeConnectionKind.pending;
+    // Only a pending invitation or an accepted employee has actions.
+    if (kind == EmployeeConnectionKind.unknown ||
+        (pending && (onCancel == null || !hasConnection))) {
+      return const SizedBox.shrink();
+    }
+    const red = AppColors.error;
+    PopupMenuItem<_EmployeeMenuAction> item(
+      _EmployeeMenuAction action,
+      String key,
+      IconData icon,
+      String label, {
+      Color? color,
+    }) {
+      return PopupMenuItem<_EmployeeMenuAction>(
+        key: ValueKey(key),
+        value: action,
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: color ?? AppColors.greyDark),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: color ?? AppColors.black,
+                ),
+              ),
             ),
           ],
         ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.bold,
-            color: AppColors.white,
-          ),
-        ),
-      ),
+      );
+    }
+
+    return PopupMenuButton<_EmployeeMenuAction>(
+      key: ValueKey('employee-menu-$id'),
+      // Busy: the spinner replaces ⋮ and the menu cannot be opened.
+      enabled: !busy,
+      tooltip: _t('ተጨማሪ', 'More options'),
+      icon: busy
+          ? SizedBox(
+              key: ValueKey('employee-busy-$id'),
+              width: 20,
+              height: 20,
+              child: const CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: AppColors.blue,
+              ),
+            )
+          : const Icon(Icons.more_vert, color: AppColors.greyDark),
+      padding: const EdgeInsets.all(12),
+      iconSize: 24,
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      onSelected: (action) =>
+          _onMenuSelected(context, action, _connectionId()),
+      itemBuilder: (_) => pending
+          ? [
+              item(
+                _EmployeeMenuAction.cancel,
+                'employee-menu-cancel',
+                Icons.close_rounded,
+                _t('ጥያቄውን ሰርዝ', 'Cancel request'),
+                color: red,
+              ),
+            ]
+          : [
+              item(
+                _EmployeeMenuAction.edit,
+                'employee-menu-edit',
+                Icons.edit_outlined,
+                _t('አስተካክል', 'Edit'),
+              ),
+              if (onSetPaused != null && hasConnection)
+                isPaused
+                    ? item(
+                        _EmployeeMenuAction.resume,
+                        'employee-menu-resume',
+                        Icons.play_circle_outline_rounded,
+                        _t('ሥራውን ቀጥል', 'Resume employee'),
+                      )
+                    : item(
+                        _EmployeeMenuAction.pause,
+                        'employee-menu-pause',
+                        Icons.pause_circle_outline_rounded,
+                        _t('ለጊዜው አቁም', 'Pause employee'),
+                      ),
+              if (onRemove != null && hasConnection)
+                item(
+                  _EmployeeMenuAction.remove,
+                  'employee-menu-remove',
+                  Icons.person_remove_outlined,
+                  _t('አስወግድ', 'Remove'),
+                  color: red,
+                ),
+            ],
     );
   }
 
-  Widget _outlineBtn({
-    required String label,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.bold,
-            color: color,
+  String _connectionId() => (employee['connectionId'] as String? ?? '').trim();
+
+  /// [connectionId] is read when the item is tapped, before any dialog: the
+  /// confirmed action goes to exactly that row, never to whatever the card
+  /// shows after the dialog.
+  Future<void> _onMenuSelected(
+    BuildContext context,
+    _EmployeeMenuAction action,
+    String connectionId,
+  ) async {
+    if (connectionId.isEmpty && action != _EmployeeMenuAction.edit) return;
+    switch (action) {
+      case _EmployeeMenuAction.edit:
+        onManage();
+      case _EmployeeMenuAction.pause:
+        if (await _confirm(
+          context,
+          title: _t('ለጊዜው አቁም', 'Pause employee'),
+          body: _t(
+            'ከስራ ውጭ ወይም እረፍት ሲወጣ ይጠቀሙበት — እስኪፈቱት ድረስ ክፍያ መጠየቅና ማረጋገጥ አይችልም',
+            'Use this when the employee is off work or on a break — until you resume, they cannot request or confirm payments.',
           ),
+          yes: _t('አቁም', 'Pause'),
+        )) {
+          onSetPaused?.call(connectionId, true);
+        }
+      case _EmployeeMenuAction.resume:
+        if (await _confirm(
+          context,
+          title: _t('ሥራውን ቀጥል', 'Resume employee'),
+          body: _t(
+            'ሰራተኛው እንደገና ክፍያ መጠየቅና ማረጋገጥ ይችላል።',
+            'The employee will be able to request and confirm payments again.',
+          ),
+          yes: _t('ቀጥል', 'Resume'),
+        )) {
+          onSetPaused?.call(connectionId, false);
+        }
+      case _EmployeeMenuAction.remove:
+        if (await _confirm(
+          context,
+          title: _t(
+            'ይህን ሰራተኛ ማስወገድ ይፈልጋሉ?',
+            'Do you want to remove this employee?',
+          ),
+          yes: _t('እሺ', 'Yes'),
+          danger: true,
+        )) {
+          onRemove?.call(connectionId);
+        }
+      case _EmployeeMenuAction.cancel:
+        if (await _confirm(
+          context,
+          title: _t(
+            'ይህን ጥያቄ መሰረዝ ይፈልጋሉ?',
+            'Do you want to cancel this request?',
+          ),
+          yes: _t('እሺ', 'Yes'),
+          danger: true,
+        )) {
+          onCancel?.call(connectionId);
+        }
+    }
+  }
+
+  /// true only when the owner pressed the yes button.
+  Future<bool> _confirm(
+    BuildContext context, {
+    required String title,
+    String? body,
+    required String yes,
+    bool danger = false,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
         ),
+        content: body == null
+            ? null
+            : Text(
+                body,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  height: 1.5,
+                  color: AppColors.greyDark,
+                ),
+              ),
+        actions: [
+          TextButton(
+            key: const ValueKey('employee-confirm-no'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(
+              _t('አይ', 'No'),
+              style: const TextStyle(color: AppColors.greyDark),
+            ),
+          ),
+          TextButton(
+            key: const ValueKey('employee-confirm-yes'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              yes,
+              style: TextStyle(
+                color: danger ? AppColors.error : AppColors.blue,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
       ),
     );
+    return ok == true && context.mounted;
   }
 }
+
+enum _EmployeeMenuAction { edit, pause, resume, remove, cancel }
