@@ -47,10 +47,7 @@ String connectionChangeText(
         'Not saved — check your internet and try again',
       );
     case ConnectionChange.unknown:
-      return t(
-        'ለውጡ መቀመጡን ማረጋገጥ አልተቻለም። ኢንተርኔት ሲመለስ የሰራተኛውን ሁኔታ ይመልከቱ',
-        "Could not confirm the change was saved. When the internet is back, check the employee's status.",
-      );
+      return slowInternetText(isAmharic);
     case ConnectionChange.stateChanged:
       return t(
         'የሰራተኛው ሁኔታ ተቀይሯል — ዝርዝሩን ይመልከቱ',

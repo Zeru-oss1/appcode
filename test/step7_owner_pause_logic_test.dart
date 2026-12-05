@@ -73,8 +73,7 @@ void main() {
 
   group('owner-facing text per outcome', () {
     const notSavedEn = 'Not saved — check your internet and try again';
-    const unknownEn =
-        "Could not confirm the change was saved. When the internet is back, check the employee's status.";
+    const unknownEn = 'Check your internet and try again.';
     const changedEn = "The employee's status has changed — check the list.";
 
     test('English', () {
@@ -101,7 +100,7 @@ void main() {
       );
       expect(
         t(ConnectionChange.unknown),
-        'ለውጡ መቀመጡን ማረጋገጥ አልተቻለም። ኢንተርኔት ሲመለስ የሰራተኛውን ሁኔታ ይመልከቱ',
+        'ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።',
       );
       expect(
         t(ConnectionChange.stateChanged),
