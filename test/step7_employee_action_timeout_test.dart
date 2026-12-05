@@ -1,7 +1,7 @@
 // Step 7 (O109): no owner employee action can spin forever. With a server
 // call that never answers, the spinner ends after the timeout, the row /
 // button is usable again and the owner is asked to check the internet.
-// Pause / resume keep the outcome-unknown wording and offer Retry with the
+// Pause / resume show the same message and offer Retry with the
 // same explicit value, only while the row still differs from it.
 import 'dart:async';
 
@@ -160,9 +160,7 @@ void main() {
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(_menu(tester, 'c1').enabled, isTrue);
         expect(
-          find.text(
-            "Could not confirm the change was saved. Check your internet and the employee's status.",
-          ),
+          find.text('Check your internet and try again.'),
           findsOneWidget,
         );
         expect(_retry, findsOneWidget);
@@ -244,9 +242,7 @@ void main() {
       await _afterTimeout(tester, kEmployeeActionTimeout);
       expect(_busy('c1'), findsNothing);
       expect(
-        find.text(
-          'ለውጡ መቀመጡን ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው የሰራተኛውን ሁኔታ ይመልከቱ።',
-        ),
+        find.text('ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'),
         findsOneWidget,
       );
       expect(find.text('እንደገና ሞክር'), findsOneWidget);
@@ -270,9 +266,7 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(_menu(tester, 'c1').enabled, isTrue);
       expect(
-        find.text(
-          'Internet is slow or unavailable. Check your connection and try again.',
-        ),
+        find.text('Check your internet and try again.'),
         findsOneWidget,
       );
       // Not removed from the list: nothing was confirmed.
@@ -296,7 +290,7 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(_menu(tester, 'c2').enabled, isTrue);
       expect(
-        find.text('ኢንተርኔት ቀርፋፋ ነው ወይም የለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'),
+        find.text('ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'),
         findsOneWidget,
       );
     });

@@ -12,13 +12,12 @@ const Duration kEmployeeActionTimeout = Duration(seconds: 15);
 
 /// The action timed out or the phone is offline: nothing is known yet.
 String slowInternetText(bool isAmharic) => isAmharic
-    ? 'ኢንተርኔት ቀርፋፋ ነው ወይም የለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
-    : 'Internet is slow or unavailable. Check your connection and try again.';
+    ? 'ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+    : 'Check your internet and try again.';
 
-/// Pause / resume timed out: the change may still apply on the server.
-String pauseUnconfirmedText(bool isAmharic) => isAmharic
-    ? 'ለውጡ መቀመጡን ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው የሰራተኛውን ሁኔታ ይመልከቱ።'
-    : "Could not confirm the change was saved. Check your internet and the employee's status.";
+/// Pause / resume timed out: the change may still apply on the server. Same
+/// text as [slowInternetText]; the snackbar adds the Retry action.
+String pauseUnconfirmedText(bool isAmharic) => slowInternetText(isAmharic);
 
 /// SnackBar action that runs the same action again.
 String retryActionLabel(bool isAmharic) => isAmharic ? 'እንደገና ሞክር' : 'Retry';
