@@ -6,7 +6,7 @@ import '../core/core/app_colors.dart';
 import '../services/app_session.dart';
 import '../services/bank_filter_service.dart';
 import '../services/owner_local_ledger_service.dart';
-import '../services/owner_device_session_service.dart';
+import 'owner_after_login_gate.dart';
 import '../services/firebase_service.dart';
 import '../models/entitlements.dart';
 import '../services/entitlements_service.dart';
@@ -100,7 +100,17 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
     unawaited(FirebaseService.ensureOwnerPhoneEntry());
     // PR 1: watch `_system/internal/owners/{uid}` for another phone taking
     // over, and backfill `activeOwnerAuthTime` on existing shops if unset.
-    OwnerDeviceSessionService.instance.startWatchingActiveDevice();
+    // PR 2 review B1/B2: started by [OwnerAfterLoginGate] right after the PIN,
+    // once «ይህን ስልክ ንቁ አድርግ» (after OTP) and the SIM permission are done.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        OwnerAfterLoginGate.run(
+          context,
+          isAmharic: _currentLanguage == 'አማርኛ',
+        ),
+      );
+    });
     try {
       AppSession.ensureOwnerPlanListening();
       _refreshPremium(rebuild: false);

@@ -10,6 +10,10 @@
     <!-- RECEIVE_BOOT_COMPLETED: WorkManager reschedules pending tasks after reboot -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- READ_PHONE_STATE (PR 2, owner only): reads the active SIM subscription ids so a new,
+         unregistered SIM stops payment capture offline. Never the phone number. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
     <!-- POST_NOTIFICATIONS: Required for Android 13+ (WorkManager expedited) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     
@@ -20,7 +24,9 @@
     <application
         android:label="paybirr"
         android:name="${applicationName}"
-        android:icon="@mipmap/launcher_icon">
+        android:icon="@mipmap/launcher_icon"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"

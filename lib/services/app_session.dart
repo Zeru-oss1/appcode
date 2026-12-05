@@ -203,6 +203,9 @@ class AppSession {
     'com.example.paybirr/notification_listener',
   );
   static const int _maxNativeCleanupAttempts = 3;
+  static const MethodChannel _simLockChannel = MethodChannel(
+    'com.example.paybirr/sim_lock',
+  );
   static const Duration _scopeRecoveryTimeout = Duration(seconds: 10);
 
   static StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
@@ -932,6 +935,21 @@ class AppSession {
       debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=SHOP_SETUP');
       return false;
     }
+    // PR 2 review B2: after a real OTP this phone neither reads nor shares
+    // payments until the owner confirmed «ይህን ስልክ ንቁ አድርግ» (the
+    // activation step clears this mark first). Fail closed.
+    if (await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
+      user.uid,
+    )) {
+      debugPrint(
+        '[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=ACTIVATION_PENDING',
+      );
+      return false;
+    }
+    if (!_isScopeBindCurrent(generation, user.uid)) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=ACTIVATION');
+      return false;
+    }
 
     if (businessId.isEmpty) {
       String? recovered;
@@ -1290,6 +1308,24 @@ class AppSession {
       debugPrint(
         '[AppSession.deleteAccount()] NATIVE_SCOPE_CLEANUP_INCOMPLETE',
       );
+    }
+
+    // PR 2 review: this account's on-phone SIM-lock list goes with it (other
+    // accounts' lists and the payment history are not touched).
+    if (authUid.isNotEmpty) {
+      try {
+        final simDeleted = await _simLockChannel.invokeMethod<bool>(
+          'deleteForAccount',
+          {'ownerUid': authUid},
+        );
+        if (simDeleted != true) {
+          debugPrint('[AppSession.deleteAccount()] SIM_LOCK_DELETE_INCOMPLETE');
+        }
+      } catch (e) {
+        debugPrint(
+          '[AppSession.deleteAccount()] SIM_LOCK_DELETE_FAILED error=${e.runtimeType}',
+        );
+      }
     }
 
     final prefs = await SharedPreferences.getInstance();

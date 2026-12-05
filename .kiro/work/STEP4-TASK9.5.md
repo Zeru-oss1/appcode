@@ -216,6 +216,82 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 - **የቀድሞው ስልክ (ስልክ ሀ) መዘጋት፦** አፑ ክፍት/ቆልፎ ከሆነ real-time listener ሲያውቅ ወዲያው capture አቁሞ `signOutFully` + ባዶ `LoginPage` + የአደጋ ማስጠንቀቂያ ያሳያል። ከጀርባ `OfferPublisher.kt` ላይ `PERMISSION_DENIED` ሲመጣ በጭፍን አያስወጣም (20/50 ገደብ/Q3 ሊሆን ስለሚችል)፤ `myAuthTimeSec < serverAuthTimeSec` መሆኑን ካረጋገጠ ብቻ capture እና WorkManager አቁሞ Spark ኮታ ይጠብቃል + የአማርኛ local notification ያሳያል፤ የአካባቢ SQLite ክፍያዎች አይጠፉም (G1)።
 - **ማረጋገጫ፦** ✅ `dart format -o none` · `node --check` · `git diff --check` · `gpt-6.2-sol` ግምገማ + PR #26 Gemini ግምገማ (8 Blocking + 3 Non-blocking ተገኝተው 11ዱም ተስተካክለዋል)። 📋 `flutter test`/`analyze`፣ Gradle/Kotlin compile፣ Firestore emulator፣ rules deploy እና የ2-ስልክ ፈተና በባለቤቱ ይከናወናሉ።
 
+### §7h — PR 2፦ የሲም ካርድ መቆለፊያ (`subscriptionId`) + «አፑን ቆልፍ» `LoginPage` (2026-12-04, branch `feat/sim-lock-app-lock-pr2`, base `main` `65bad56`)
+
+**የባለቤቱ ውሳኔዎች (2026-12-04)፦** ሀ «ሙሉ ውጣ» = እውነተኛ መውጫ (ባዶ ሳጥን + OTP + PIN) · ለ 5ኛው የተሳሳተ PIN = ሙሉ መውጫ · ሐ አዲሱ «አፑን ቆልፍ» ለሰራተኛውም · መ አፑ ሲከፈት የተሸፈነ ቁጥር ያለው `LoginPage` · ሠ ነባር ባለቤት የሲም ፍቃድ እስኪሰጥ ክፍያ ማንበብ ይቆማል · ሌላ ቁጥር ተጽፎ «ቀጥል» ካልተጫነ ምንም አይሆንም (ከተጫነ ማረጋገጫ → `signOutFully` → OTP) · ያልተሟላ/የተሳሳተ ቁጥር ህግ አልተቀየረም · Force/Soft update ክፍያ ማንበብን አያቆምም (የupdate gate UI ብቻ ነው — `app_update_service.dart:137`)።
+
+**የተሠራው፦**
+1. **ሲም መቆለፊያ (native, offline)፦** አዲስ `SimLock.kt` — ህጉ፦ ፍቃድ የለም / ምዝገባ የለም / ዝርዝሩ አይነበብም / 0 ሲም → **ለጊዜው ማቆም ብቻ**፤ ከምዝገባ ውጭ የሆነ ንቁ `subscriptionId` → **ሙሉ መውጫ** (PR 1 የጀርባ መውጫ ቅደም ተከተል፦ capture ዝጋ → workers አቁም → scope አጽዳ (SQLite ይቆያል, G1) → ማስታወሻ → Firebase signOut)። ፍተሻ 1 = `OnSubscriptionsChangedListener` (በ listener service `onCreate` እና በ `MainActivity`)፤ ፍተሻ 2 = `resolveCaptureScope()` ውስጥ ማሳወቂያ ከመነበቡ በፊት (live + recovery)። ዝርዝሩ በ `EncryptedPrefsManager` በ uid ብቻ፤ log ላይ ብዛት ብቻ።
+2. **ምዝገባ፦** OTP + PIN (`pin_login_screen` fromOtp/pending, `existing_user_pin_screen`, `forgot_pin_screen`) → ያሉት ሲሞች ዝርዝሩን **ይተካሉ** (ፍቃድ ከተከለከለ የድሮው ይሰረዝና capture ይቆማል)፤ PIN ብቻ / አዲስ ሱቅ (`owner_dashboard_page`) → ዝርዝር ከሌለ ብቻ አንድ ጊዜ (migration)። ከAndroid ጥያቄ በፊት የተስማማው የአማርኛ ማብራሪያ ይታያል። ሰራተኛ በፍጹም አይጠየቅም።
+3. **ጤና ካርድ፦** ፍቃድ ወይም ምዝገባ ከሌለ «የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል» + «ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ» (በቋሚነት ከተከለከለ → App Settings)።
+4. **`LoginPage`፦** የራስ ቁጥር `9** *** *89` (ከ`+251` ቀጥሎ) — ማንኛውም ማስተካከያ ሳጥኑን ሙሉ ያጸዳል (`MaskedPhoneGuardFormatter`)፤ «ቀጥል» ከጭምብሉ ጋር → PIN፤ ራሱ ትክክለኛውን ቁጥር ቢጽፍ → PIN (እንደ App Lock)፤ ሌላ ቁጥር + «ቀጥል» → ማረጋገጫ → `signOutFully(clearRememberedPhone: true)` → OTP። አዲስ ሲም / 5 የተሳሳተ PIN → ባዶ ሳጥን + መልዕክት።
+5. **«አፑን ቆልፍ»** → `LoginPage` (capture ይቀጥላል)፤ **«ሙሉ ውጣ»** → ሁሌም `signOutFully(clearRememberedPhone: true)` (`signOutToPin`/`canUseTrustedExit` አልተሰረዙም፣ ከአሁን ጥቅም ላይ አይውሉም)።
+6. **5 የተሳሳተ PIN፦** `PinService.wrongPinsBeforeSignOut = 5` → `PinLoginScreen` ላይ ሙሉ መውጫ (ከተሳካ በኋላ ቆጣሪው ይጸዳል)፤ `ExistingUserPinScreen` ላይ የሰርቨሩ `TOO_MANY_ATTEMPTS` (5ኛው) → ሙሉ መውጫ።
+
+**ማረጋገጫ፦** ✅ `flutter test test/pr2_sim_lock_app_lock_test.dart` 18/18 · ✅ ሙሉ `flutter test` 643 አለፉ / 2 ወደቁ — ሁለቱም በ `main` `65bad56` ላይም ይወድቃሉ (ከዚህ ስራ ጋር አይገናኙም → `O156`, `O157`) · ✅ `dart format -o none` (አዲስ ፋይሎች ንጹሕ፣ የነባር ፋይሎች የቆየ ቅርጸት አልተነካም) · ✅ `git diff --check` · 📋 Kotlin አልተቀናበረም (Gradle/kotlinc በባለቤቱ ትዕዛዝ አልተሄደም)፤ `SimLockDecisionTest.kt` ተጽፏል፣ አልተሄደም · 📋 `flutter analyze` አልተሄደም (ባለቤቱ «ቴስት ብቻ» ብሏል) · 🧪 የስልክ ፈተና በባለቤቱ።
+
+**ቀሪ አደጋዎች፦** (1) ባለ2-ሲም ባለቤት SIM2 ገና ሳይነሳ በOTP ቢገባ፣ በኋላ SIM2 ሲነሳ ይወጣል (አንድ ጊዜ እንደገና ሲገባ ሁለቱም ይመዘገባሉ)። (2) Migration ላይ ሌባው ስልኩንና PINን ቀድሞ ከያዘ የራሱ ሲም ይመዘገባል። (3) አፑ ከዘመነ በኋላ ነባር ባለቤት አፑን ከፍቶ ፍቃድ እስኪሰጥ ክፍያ ማንበብ ቆሞ ይቆያል (ውሳኔ ሠ)። (4) ፍተሻ 2 በእያንዳንዱ የባንክ ማሳወቂያ አንድ ተጨማሪ የተመሰጠረ ንባብ ያደርጋል (ፍጥነት — ግምት፣ አልተለካም)።
+
+**§7h ግምገማ እርማቶች (2026-12-04, የባለቤቱ ፈቃድ፦ «የመጨረሻውን እርማት ውሰድ»; base branch `6593b13`)፦**
+- ✅ SQLite LOCKED retry ሲጠብቅ ሲም ቢወጣ → ከእያንዳንዱ ሙከራ በፊት ሲሙ እንደገና ይፈተሻል (`SimLock.stillEligibleForStore`)፤ ማቆም ብቻ፣ መውጫ የለም። ማሳወቂያው በስልኩ ሳጥን ይቀራል (recovery)።
+- ✅ `activeSubscriptionInfoList == null` → «አይነበብም» (ማቆም)፤ ባዶ ወይም ያልተነበበ ዝርዝር **በፍጹም አይመዘገብም** (በኋላ የራሱ ሲም ሲነሳ በስህተት እንዳያስወጣ)።
+- ✅ ምዝገባ መተካትና መውጫ አንድ መቆለፊያ (`enforceLock`) ይጋራሉ፤ መውጫው ከመደረጉ በፊት ከማከማቻው **አዲስ ተነቦ** እንደገና ይወሰናል (በተተካ ዝርዝር ላይ የተወሰነ ውሳኔ አዲሱን ስልክ አያስወጣም)። የUI listener መቆለፊያ ለብቻው ነው (`watchLock`)።
+- ✅ የተመዘገበው ዝርዝር በmemory ይያዛል (generation ጥበቃ፣ «የለም» አይያዝም) — በእያንዳንዱ ማሳወቂያ የተመሰጠረ ማከማቻ አይከፈትም።
+- ✅ የሲም ዝርዝር Keystore ሲወድቅ ወደ ያልተመሰጠረ ፋይል **አይጻፍም** (fail closed → ማቆም)።
+- ✅ የ«አዲስ ሲም» ማስታወሻ የሚጸዳው Firebase መውጫ ከተሳካ በኋላ ብቻ (`peekNotice` → `clearNotice`፣ ከUI thread ውጭ)፤ ካልተሳካ አይሄድም፣ እንደገና ይሞከራል፣ እስከዚያ PIN-ብቻ መንገድ ይዘጋል (`forcedSignOutPending`)፤ navigator ከሌለ startup ያሳያል፤ አዲስ OTP ማስታወሻውን ይዘጋል።
+- ✅ ከApp Settings ፍቃድ ተሰጥቶ ሲመለስ Home ካርዱ ሲሙን በራሱ ይመዘግባል (`replace: false`)፤ «ፍቃድ የለም» እና «ሲም አልተመዘገበም» ተለይተው ይታያሉ።
+- ✅ `ExistingUserPinScreen` 5ኛ ስህተት → `mounted` + `uid == expectedUid` ከተረጋገጠ በኋላ ብቻ መውጫ።
+- ✅ `LoginPage` «ቀጥል» ድግግሞሽ መከላከያ (`_submitting`) ከመጀመሪያው await በፊት እስከ OTP መላክ።
+- ✅ OTP → role/ሱቅ ማዋቀሪያ መንገድ፦ OTP በዚህ ሩጫ ከተረጋገጠ (`noteOtpVerified`) የሱቅ ማዋቀሪያው ምዝገባም የድሮውን ዝርዝር ይተካል።
+- ✅ ዝርዝሩ ፍቃድና ምዝገባ ካለ PIN ሲከፈት ሁለተኛ የregister ጥሪ አይደረግም።
+- ማረጋገጫ፦ ✅ `flutter test` አዲሱ 19/19 · ሙሉው 644 አለፉ / 2 ወደቁ (O156, O157 — በ`main` ላይም) · `dart format` (አዲስ መስመሮች ንጹሕ) · `git diff --check` · 📋 Kotlin አልተቀናበረም።
+
+**§7h ሦስተኛ ዙር ግምገማ እርማቶች (2026-12-04፤ incremental base = local `c46ae80`፣ ይህም ሁለተኛውን ዙር ይዟል)፦**
+- ✅ የሲም መለያዎች ከአጠቃላይ የአፕ ማከማቻ ወጥተው ወደ ራሳቸው የተመሰጠረ `paybirr_sim_lock` ፋይል ተዛወሩ። Migration የድሮውን ዝርዝር ብቻ ያዛውራል፤ በዚያን ጊዜ ያለውን ሲም አይቆጥብም። የመጻፍ/migration ስህተት የድሮውን የmemory ሁኔታ ይመልሳል፤ «አልተረጋገጠም» ማቆሚያው ይቆያል (`EncryptedPrefsManager.kt`)።
+- ✅ የሲም ዝርዝርና የ«አዲስ ሲም» ማስታወሻ በ`backup_rules.xml` (Android ≤11) እና `data_extraction_rules.xml` (Android 12+) ከcloud backup/device transfer ተከልክለዋል። ሌላ የአፕ ዳታ አልተነካም።
+- ✅ OTP ከተረጋገጠ በኋላ የሲም ዝርዝር መተካት ከጀመረ የሚቆም **የተቀመጠ pending ምልክት** መጀመሪያ ይጻፋል። OTP + PIN እስኪጨርስ ድሮ ዝርዝር አይታመንም፤ ፍቃድ/ንባብ/መጻፍ ካልተሳካ capture ይቆማል፤ ማስገቢያው እንደገና ይሞክራል።
+- ✅ የSQLite መጻፊያው የመጨረሻውን ሲም ፍተሻ ከscope ፍተሻ እና ከinsert ጋር በአንድ መቆለፊያ ይይዛል። ከዚያም በመለየት፣ reconcile፣ publish፣ side-write፣ downgrade እና append በፊት የሲም ፍተሻዎች ታጠናቅቀዋል። ሲም/ፍቃድ/ማከማቻ ማንበብ ካልተሳካ ማቆም ብቻ፤ SQLite ክፍያዎች አይሰረዙም።
+- ✅ አዲስ ያልተመዘገበ ሲም ካለ፣ መውጫውን ከማከናወኑ በፊት የተገደደው UID ማስታወሻው ውስጥ ይጻፋል። ጊዜያዊው የጀርባ መውጫ scope/workers ይጠራል፤ Firebase sign-out ይሞከራል፤ ክፍያዎቹ ይቆያሉ።
+- ✅ ማስታወሻው የሚጸዳው መውጫ + local cleanup ከተጠናቀቀ፣ usable `LoginPage` ከተዘጋጀ በኋላ፣ እና ተወሳኹን UID ካነጻጸረ በኋላ ብቻ ነው። የA መዘግዮ የBን አዲስ ማስታወሻ አያጠፋም። የንባብ ስህተት በKotlin `result.error` ሆኖ ይላካል፤ Dart «ማስታወሻ የለም» ብሎ አይቆጥረውም።
+- ✅ ከAndroid Settings ፍቃድ ተመልሶ ሲመጣ listener/ፍተሻ/visible-notification recovery እንደገና ይጀምራሉ። App Lock ግን capture አያቆምም፤ Force/Soft update UIም capture አያቆምም።
+- ✅ 5ኛ የተሳሳተ PIN (local ወይም server) የUID ምልክት ከመውጫ በፊት ይጽፋል። መውጫ/cleanup ከተቋረጠ startup ይጨርሳል፤ የB አዲስ መለያ በA ምልክት አይወጣም። OTP + PIN መመለስ ላይ የስህተት ቆጠራው መጀመሪያ፣ የUID ምልክቱ መጨረሻ ይሰረዛል፤ ስለዚህ መቋረጥ የድሮውን count+owner fallback እንደገና አያስነሳም።
+- ✅ Delete Account የራሱን UID የሲም ዝርዝር/pending ብቻ ይሰረዛል። የPIN recovery መጀመሪያው ሳጥን ባዶ ነው፤ ሌላ ቁጥር አይቀበልም፤ የforced-exit ምልክት ሳለ PIN-ብቻ አቋራጭ ይዘጋል።
+
+| ሁኔታ | አደጋ | ጥበቃ | ማረጋገጫ/ፈተና |
+|---|---|---|---|
+| አዲስ ሲም + ኢንተርኔት የለም | ያልተፈቀደ ክፍያ/ማጋራት | UID notice → scope ዝጋ → workers አቁም → Firebase sign-out · SQLite ይቆያል | Kotlin decision tests ተጽፈዋል፤ **አልተሰሩም** + ስልክ ፈተና |
+| ፍቃድ ወይም ሲም ዝርዝር አይነበብም | ስህተት «አዲስ ሲም» ብሎ መውሰድ | ማቆም ብቻ፤ መውጫ/ዝርዝር መተካት የለም | decision tests ተጽፈዋል፤ አልተሰሩም |
+| OTP ተረጋግቦ መተካት አልተጠናቀቀም | የድሮ ሲም እንደገና መታመን | የተቀመጠ pending + መጻፍ rollback + fail-closed | ስልክ interruption ፈተና በባለቤቱ |
+| መውጫ/cleanup መቋረጥ | ማስታወሻ ጠፍቶ ስህተት መደበቅ | UID compare-and-clear ከusable LoginPage በኋላ ብቻ | ስልክ interruption ፈተና በባለቤቱ |
+| የA ምልክት ቆይቶ B ገብቷል | A ማስታወሻ/ፈተና Bን ማውጣት | ሁለቱም recovery መንገዶች UID ያነጻጽራሉ | 3 አዲስ Dart tests ተጽፈዋል፤ **አልተሰሩም** |
+| App Lock / update | ክፍያ ማንበብ መቋረጥ | UI ብቻ ይቆለፋል/ይገደባል፤ native capture አይነካም | ስልክ ፈተና በባለቤቱ |
+
+**የፈተና ውጤት መለያየት፦** ከላይ ያሉት 19/19 እና 644/646 የሁለተኛው ዙር **ቀደም ሲል** የተሰሩ ውጤቶች ናቸው፤ የአሁኑን ሦስተኛ ዙር ለውጦች አያረጋግጡም። በዚህ ዙር የተፈቀዱት ብቻ ተሰርተዋል፦ ✅ `git diff --check` · ✅ Manifest + 2 backup XML parse · ✅ `dart format -o none` (10 ተነክተው የተቀየሩ Dart ፋይሎች parse፤ ከእነዚህ `pin_service.dart`፣ `sim_lock_service.dart`፣ `pr2_sim_lock_app_lock_test.dart` 0 changed፤ ሌሎቹ ነባር ፋይሎች ላይ formatter የቅርጸት ልዩነት አሳይቷል፣ ምንም ፋይል አልጻፈም)። 📋 አሁን ፋይሉ 22 tests ይዟል (3ቱ አዲስ)፤ ነገር ግን `flutter test` በባለቤቱ ህግ አልተሰራም። Kotlin test/compile፣ `flutter analyze`፣ build፣ emulator/physical-phone ፈተና አልተሰሩም። Opus 5.5 ግምገማ በprovider ገደብ ስላልተቻለ እንደተጠናቀቀ አይቆጠርም።
+
+**§7h አራተኛ ዙር — የገምጋሚዎች ግኝቶች (Gemini + CodeRabbit) + የባለቤቱ የስልክ ሙከራ (2026-12-04፤ base `93d8757`)፦**
+
+| # | ሁኔታ | አደጋ | ጥበቃ (የተሰራው) | ማረጋገጫ |
+|---|---|---|---|---|
+| ሀ1 | 5ኛ PIN ወይም አዲስ ሲም ምልክት ማጽዳቱ ከሸፈ፣ ባለቤቱ በOTP + PIN ገባ | አዲሱ ሴሽን ደጋግሞ ይወጣል (የመግቢያ ወጥመድ) | ምልክቶቹ `uid|auth_time` ይይዛሉ። የመጨረሻው OTP+PIN ሴሽን `auth_time` በስልኩ ይቀመጣል (`pb_otp_pin_session`)፤ ከእሱ የቆየ ምልክት ኢንተርኔት ሳይኖርም አዲሱን ሴሽን አይነካም። ሰዓት የሌለው የድሮ ምልክት = ከOTP በፊት። አንድ ህግ፦ `PinService.forcedExitApplies` | Dart pure tests ተጽፈዋል · **አልተሰሩም** |
+| ሀ2 | ምልክቱ ወይም `currentUser` አይነበብም | PIN-only መክፈት / የሌላ መለያ መውጣት | Dart፦ `ForcedExit.unknown` → PIN-only ይታገዳል፣ OTP+PIN ይሰራል። Kotlin፦ ማንንም አያስወጣም፤ ያ ማሳወቂያ አይመዘገብም | የስልክ ፈተና |
+| ሀ3 | መውጫ በstartup አልተሳካም | የድሮው ሴሽን recovery/listener/watcher ይጀምራል | `_startupForcedExit` ሶስቱንም ያግዳል | የስልክ ፈተና |
+| ሀ4 | migration እና ምዝገባ በአንድ ጊዜ | አዲሱ ዝርዝር በድሮው ይተካል | `simLockStoreLock` (leaf lock) + በlock ውስጥ ድጋሚ ፍተሻ · `invalidateCache()` በ`finally` | Kotlin አልተቀናበረም |
+| ሀ5 | የሌላ መለያ ምልክት ሲኖር | ቆጣሪው በየሙከራው ይጸዳ ነበር → ያልተገደበ PIN ግምት | ቆጣሪው ከuid ጋር ይታሰራል (`pin_attempt_uid`)፤ የሚጸዳው አንድ ጊዜ ብቻ፤ በመውጣት አይጸዳም | Dart tests ተጽፈዋል |
+| ሀ6 | ሰርቨር ሳይደረስ `reached=true` | «ኢንተርኔት ያረጋግጡ» በውሸት ይጠፋል | `PaymentMatchRunner` + `OfferPublisher` → `reached=false` · LoginPage `mounted` + `currentUser` ከ`await` በኋላ | Kotlin አልተቀናበረም |
+| ለ1/ለ2 | የሲም ፍቃድና «ይህን ስልክ ንቁ አድርግ» PIN ገጹ ላይ ነበሩ | ቀርፋፋ መግቢያ፤ ኔትዎርክ ይጠበቃል | PIN ካለፈ በኋላ ወዲያው ዋና ገጹ ላይ (`OwnerAfterLoginGate`)። «አዎ» እስኪባል `ensureOwnerCaptureScope` አይሰራም (pending ጥበቃ፣ በmemory ጭምር)። «ተወው» offline ይሰራል → LoginPage፤ «አዎ» ያለ ኢንተርኔት → «እባክዎ ኢንተርኔትዎን ያረጋግጡ» (0 ንባብ፣ connectivity listener፣ አንድ ሙከራ በአንድ ጊዜ)። ልዩ፦ ሱቁ ገና በማዋቀር ላይ ያለ እና «PIN ረሳሁ» (PIN ከመቀየሩ በፊት) እንደነበሩ ይቀራሉ | የስልክ ፈተና |
+| ለ3 | ፍጥነት | — | ኔትዎርክ/መስኮቶች ከመግቢያ መንገድ ወጥተዋል · Keystore በአንድ ሂደት አንድ ጊዜ (O158) · `[PERF] login step=… ms=…` logs | **አልተለካም** — ባለቤቱ በlogcat ይለካል |
+| ለ4 | የጤና ካርድ | ረጅም ቁልፍ፣ የተለያየ አቀማመጥ | ጽሁፉ በማስጠንቀቂያው ውስጥ · ቁልፉ «ፍቃድ ስጥ» (ለሶስቱም) · አንድ አቀማመጥ | 320×568 widget test ተጽፏል |
+| ለ5 | በራስ «ውጣ» (ባለቤትና ሰራተኛ) | በፊት OTP ይጠየቅ ነበር | ታማኝ መውጫ (`signOutToPin`) ተመልሷል፤ ለባለቤት የሲም ፍተሻ `OK` ሲሆን ብቻ (ሲወጣና ሲመለስ)። አዲስ ሲም/5 ስህተት/displaced/ሲም አይነበብም/ፍቃድ የለም/ሌላ ቁጥር → OTP። ቆጣሪው በመውጣት አይጸዳም | የስልክ ፈተና |
+| ለ6 | 5ኛ ስህተት መልዕክት | — | «የይለፍ ቃልዎን ከረሱ … «የይለፍ ቃል ረሳሁ» …» + እንግሊዝኛ · `ExistingUserPinScreen` የአማርኛ ቁልፍ «የይለፍ ቃል ረሳሁ» | የስልክ ፈተና |
+| O158 | `getPrefs`/`encryptedPrefsOrNull` በየጥሪው Keystore | ቀርፋፋነት (በእያንዳንዱ የባንክ ማሳወቂያም) | የተመሰጠረው instance በሂደት አንድ ጊዜ ብቻ ይፈጠራል፤ plain fallback አይቀመጥም | Kotlin አልተቀናበረም |
+| O159 | የPIN ቆጣሪ ማንበብ/መጻፍ ሲከሽፍ | `1` ይመለስ ነበር → ያልተገደበ ግምት | fail closed → 5ኛ ስህተት መውጫ (OTP + ትክክለኛ PIN ይሰራል) | — |
+| ሀ1 (ተጨማሪ) | የሲም ማሳወቂያ ያለ ሰዓት ተቀምጧል (native token አልተነበበም) እና የድሮው መለያ ገና signed in | በሰዓት ህጹ «ድሮ» ተብሎ ሊታይ ነበር → እውነተኛ መውጫ አይሠራም (በራሱ ፈለግ) | ሰዓቶቹ ማዘዝ ከማይችሉ የሲም ህጉ ራሱ ይወስናል (`pinReturnDecision`): `SIGN_OUT_NEW_SIM` ወይም ያልተነበበ → መውጫ ይሠራል (fail closed); ሌላ ስም → ድሮ ምልክት (ወጥመድ የለም) | Dart pure test ተጽፏል · **አልተሰራም** |
+| O158 (ተጨማሪ) | አንድ encrypted ፋይል በሁለት thread በአንድ ጊዜ ቢከፈት | Keystore race → read error | `encryptedPrefsCreateLock` (cache ሁለት ጊዜ ይፈተሻል); lock ቅደም ተከተል createLock → cacheLock ብቻ | Kotlin አልተቀናበረም |
+
+**በራሱ ፈለግ — ያልተቀየሩና ለባለቤቱ የተገለጹ፦** (1) OTP በኋላ የሱቅ id ባዶ ሲሆን (የrole ልዩነት ወይም ሱቅ ገና በማዋቀር) እና ኢንተርኔት ከሌለ «ኢንተርኔት ደካማ ነው…» እንደፊቱ በPIN ገጹ ላይ ይታያል (`pin_login_screen.dart`፤ የሱቅ id ሲታወቅ ጥያቄው ወደ ዋና ገጹ ይሄዳል)። (2) `OwnerAfterLoginGate.run` በስህተት ከተወጣ የactive-device watcher በዚያ ጊዜ አይጀምርም (captureም አይሰራም)። (3) «PIN ረሳሁ» (Forgot PIN) ፍሰቱ «ይህን ስልክ ንቁ…» እንደነበሩ በዚያው ገጽ ይጠይቃል።
+
+**የፈተና ውጤት፦** `flutter test`፣ `flutter analyze`፣ `./gradlew :app:testDebugUnitTest` **አልሮጡም** (Flutter/Java በስራው ማሽን የለም + CLAUDE.md ህግ 14)። `git diff --check` + `git apply --check` ብቻ ተሰርተዋል።
+
 ## 9. ➡️ ቀጣይ
 
 **ለቀጣዩ AI መነሻ (Handoff — 2026-12-03)፦** PR 1 («አንድ ንቁ የባለቤት ስልክ ብቻ») በ `feat/single-active-owner-device` ላይ ተጽፎ በ `gpt-6.2-sol` ተገምግሟል፤ ባለቤቱ merge + `firebase deploy --only firestore:rules` + የ2-ስልክ ፈተና ካደረገ በኋላ፣ ቀጣዩ የተለየው ስራ **PR 2፦ የሲም ካርድ መቆለፊያ (`subscriptionId`) + የ«አፑን ቆልፍ» `LoginPage` ስልክ ቁጥር መሸፈኛ** ነው (ከመጀመርህ በፊት ለባለቤቱ ዕቅድ አቅርበህ ፈቃድ ጠብቅ)።

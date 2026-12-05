@@ -22,6 +22,7 @@ import '../services/app_session.dart';
 import '../services/ethiopian_date_formatter.dart';
 import '../services/entitlements_service.dart';
 import '../services/owner_local_ledger_service.dart';
+import '../services/sim_lock_service.dart';
 
 class TodayPaymentsPage extends StatefulWidget {
   final bool isAmharic;
@@ -157,6 +158,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
   );
   bool? _notificationEnabled;
   bool? _backgroundRunning; // true = battery saver may NOT stop the app
+  SimLockHealth? _simLockHealth; // PR 2: not ok → SIM permission/registration missing → capture paused
   int? _yesterdayCount; // null = could not be read (no fake 0)
 
   // ── Owner ledger: LOCAL (SQLite) source of truth for the owner's own income ──
@@ -260,13 +262,19 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     }
   }
 
+  void _onSimHealthChanged() {
+    if (mounted) unawaited(_checkSystemHealth());
+  }
+
   Future<void> _checkSystemHealth() async {
     final bool notif = await _askNative('isNotificationListenerEnabled');
     final bool battery = await _askNative('isBatteryUnrestricted');
+    final SimLockHealth sim = await SimLockService.instance.healthForHomeCard();
     if (!mounted) return;
     setState(() {
       _notificationEnabled = notif;
       _backgroundRunning = battery;
+      _simLockHealth = sim;
     });
   }
 
@@ -444,6 +452,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     super.initState();
     _listenToEntitlements();
     unawaited(_checkSystemHealth());
+    // PR 2 review B1: re-check after the after-login SIM step on this screen.
+    SimLockService.instance.healthChanges.addListener(_onSimHealthChanged);
 
     // Local ledger: load now, on resume, on pull-to-refresh and on every native
     // change signal (new payment, Task 6 state, employee names — §7t), plus one
@@ -466,6 +476,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   @override
   void dispose() {
+    SimLockService.instance.healthChanges.removeListener(_onSimHealthChanged);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_cancelEntitlementSubscription(_entitlementSub));
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));
@@ -600,6 +611,18 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
                       ),
                       onFixBackground: () =>
                           _openHealthSettings('openBatterySettings'),
+                      simLockReady: _simLockHealth == null
+                          ? null
+                          : _simLockHealth == SimLockHealth.ok,
+                      simPermissionMissing:
+                          _simLockHealth == SimLockHealth.noPermission,
+                      onFixSimLock: () async {
+                        await SimLockService.instance.fixFromHealthCard(
+                          context,
+                          isAmharic: isAmharic,
+                        );
+                        if (mounted) unawaited(_checkSystemHealth());
+                      },
                     ),
                     const SizedBox(height: 12),
 

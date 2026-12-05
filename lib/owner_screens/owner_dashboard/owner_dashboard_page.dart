@@ -681,6 +681,10 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
       AppSession.shopSetupOpen = false;
       await AppSession.save();
 
+      // B1: the SIM permission is asked on the main screen right after it
+      // opens ([OwnerAfterLoginGate]); capture stays paused until registered.
+      if (!mounted) return;
+
       // G1: bind UID-bound native capture scope before opening OwnerMainScreen.
       final bound = await AppSession.ensureOwnerCaptureScope();
       if (!mounted) return;

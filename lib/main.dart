@@ -9,6 +9,8 @@ import 'services/firebase_service.dart' as fb; // Prefix to avoid conflict
 import 'services/maintenance_service.dart';
 import 'services/notification_listener_service.dart';
 import 'services/owner_device_session_service.dart';
+import 'services/pin_service.dart';
+import 'services/sim_lock_service.dart';
 import 'services/background_notification_handler.dart';
 import 'services/orphan_event_checker.dart'; // Phase 2: Retry Window
 import 'screens/recovery_wrapper.dart'; // Phase 3: Recovery wrapper
@@ -22,6 +24,11 @@ import 'auth_screens/pin_login_screen.dart';
 RecoveryState? _recoveryState;
 List<Map<String, dynamic>>? _pendingEvents;
 String? _startupDisplacedByDeviceLabel;
+bool _startupSimChanged = false;
+bool _startupTooManyPins = false;
+// PR 2 review A3: a forced exit (new SIM / 5th wrong PIN) is pending at start-up.
+// Nothing that serves the old session may start then (recovery, listener, watcher).
+bool _startupForcedExit = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,6 +52,45 @@ void main() async {
     await AppSession.signOutFully(clearRememberedPhone: true);
   }
 
+  // PR 2 SIM lock: a new, unregistered SIM signed the owner out natively
+  // (offline) while Flutter was closed → finish the same clean sign-out and
+  // open a blank LoginPage with guidance. Native → Dart handler for the
+  // on-screen case is attached here too. The notice is cleared only after a
+  // successful sign-out (otherwise retried on resume/next start, and the
+  // same-account PIN shortcut stays blocked meanwhile).
+  SimLockService.instance.attachNativeHandler();
+  if (await SimLockService.instance.finishPendingSignOutAtStartup()) {
+    _startupSimChanged = true;
+  }
+
+  // PR 2 review: recover the 5th-wrong-PIN exit by its persisted UID.
+  // A1: a marker that a newer OTP + PIN session replaced never signs that
+  // session out (no login loop; decided offline from local values).
+  // A2: an unreadable marker signs nobody out; PIN-only stays refused later
+  // (LoginPage / PinLoginScreen ask again) and OTP + PIN still works.
+  final pinRecoveryAuthUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  String? forcedPinUid;
+  if (pinRecoveryAuthUid.isEmpty) {
+    forcedPinUid = (await PinService.readForcedExitMarker()).marker?.uid;
+  } else if (await PinService.forcedExitFor(
+        pinRecoveryAuthUid,
+        otpProof: false,
+      ) ==
+      ForcedExit.applies) {
+    forcedPinUid = pinRecoveryAuthUid;
+  }
+  if (forcedPinUid != null) {
+    _startupTooManyPins = true;
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (res.firebaseSignedOut && res.localCleanupComplete) {
+      await PinService.completeForcedSignOut(forcedPinUid);
+    }
+  }
+  _startupForcedExit =
+      _startupSimChanged ||
+      _startupTooManyPins ||
+      SimLockService.instance.forcedSignOutPending;
+
   final startupUid = FirebaseAuth.instance.currentUser?.uid ?? '';
   final pendingOtpActivation =
       startupUid.isNotEmpty &&
@@ -59,7 +105,10 @@ void main() async {
   // Solution: Recover businessId from Firestore on startup
   // PR 1: never recover or arm capture while OTP takeover confirmation or local
   // PIN setup is still incomplete (`pendingOtpActivation` or `!hasSaved`).
-  if (AppSession.signedOutOnDevice || pendingOtpActivation || !hasSaved) {
+  if (AppSession.signedOutOnDevice ||
+      pendingOtpActivation ||
+      !hasSaved ||
+      _startupForcedExit) {
     _recoveryState = RecoveryState.success;
   } else {
     await _recoverBusinessIdIfNeeded();
@@ -79,6 +128,7 @@ void main() async {
   if (!AppSession.signedOutOnDevice &&
       !pendingOtpActivation &&
       hasSaved &&
+      !_startupForcedExit &&
       AppSession.role == 'owner') {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
@@ -170,7 +220,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     // Start active-device watcher AFTER MaterialApp mounts `appNavigatorKey`
     // so an immediate displacement snapshot always navigates with the warning.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!AppSession.signedOutOnDevice && AppSession.role == 'owner') {
+      if (!AppSession.signedOutOnDevice &&
+          !_startupForcedExit &&
+          !SimLockService.instance.forcedSignOutPending &&
+          AppSession.role == 'owner') {
         final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
         unawaited(
           OwnerDeviceSessionService.instance.hasPendingOtpActivation(uid).then((
@@ -198,6 +251,7 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
         OwnerDeviceSessionService.instance
             .checkPendingNativeDisplacementOnResume(),
       );
+      unawaited(SimLockService.instance.checkOnResume());
     }
   }
 
@@ -275,6 +329,14 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     if (displacedLabel != null) {
       _startupDisplacedByDeviceLabel = null;
       return LoginPage(displacedByDeviceLabel: displacedLabel);
+    }
+    if (_startupSimChanged || SimLockService.instance.forcedSignOutPending) {
+      _startupSimChanged = false;
+      return const LoginPage(notice: LoginNotice.simChanged);
+    }
+    if (_startupTooManyPins) {
+      _startupTooManyPins = false;
+      return const LoginPage(notice: LoginNotice.tooManyPinAttempts);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -546,17 +608,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     final hasSavedUser = await AppSession.hasSavedUser;
 
     if (hasSavedUser) {
-      debugPrint('[STARTUP] ✅ Complete profile → PinLoginScreen (0 reads!)');
-      return PinLoginScreen(
-        language: AppSession.language.isEmpty ? 'English' : AppSession.language,
-        fullName: AppSession.fullName.isEmpty ? 'User' : AppSession.fullName,
-        phoneNumber: AppSession.phoneNumber.isEmpty
-            ? (currentUser?.phoneNumber ?? '')
-            : AppSession.phoneNumber,
-        onSuccess: () {
-          // No-op: validation handled inside PinLoginScreen
-        },
-      );
+      // PR 2 (owner 2026-12-04): re-open looks like App Lock — LoginPage with
+      // the own number partly hidden; «ቀጥል» → PinLoginScreen (0 reads, no OTP).
+      debugPrint('[STARTUP] ✅ Complete profile → LoginPage (masked) → PIN');
+      return const LoginPage();
     }
 
     debugPrint('[STARTUP] FALLBACK → LoginPage');
