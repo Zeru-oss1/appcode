@@ -8,6 +8,7 @@ import '../../services/app_session.dart';
 import '../../services/owner_device_session_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/pin_security_service.dart';
+import 'login_page.dart';
 import '../forgot_pin_screen.dart';
 import '../role_selection_page.dart';
 import '../../owner_screens/owner_main_screen.dart';
@@ -111,10 +112,42 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       // O14: the account verified below must still be the signed-in one.
       final expectedUid = FirebaseAuth.instance.currentUser?.uid;
+      if (expectedUid == null || expectedUid.isEmpty) {
+        throw Exception('User not authenticated');
+      }
+      // A server-PIN 5th attempt also survives process death. Finish its
+      // persisted exit before allowing another server verification attempt.
+      // A1: this screen always follows a real OTP — a marker older than that
+      // OTP never signs this new session out (no login loop). A2: an
+      // unreadable marker does not block OTP + PIN (the server still counts).
+      final forcedExit = await PinService.forcedExitFor(
+        expectedUid,
+        otpProof: true,
+      );
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != expectedUid) {
+        if (mounted) setState(() => _isVerifying = false);
+        return;
+      }
+      if (forcedExit == ForcedExit.applies) {
+        await _signOutAfterTooManyWrongPins(isAmharic, expectedUid);
+        return;
+      }
       final result = await PinSecurityService.verifyPinAgainstFirestore(pin);
 
       if (!result['success']) {
         final reason = result['reason'] as String?;
+
+        // PR 2: the 5th wrong PIN → full sign-out (OTP + PIN to return).
+        if (reason == 'TOO_MANY_ATTEMPTS') {
+          // The decision belongs to the verified account, not to this route's
+          // lifetime: even an unmounted screen must finish the same-uid exit.
+          if (FirebaseAuth.instance.currentUser?.uid != expectedUid) {
+            if (mounted) setState(() => _isVerifying = false);
+            return;
+          }
+          await _signOutAfterTooManyWrongPins(isAmharic, expectedUid);
+          return;
+        }
 
         if (reason == 'LOCKED_OUT') {
           final remainingMinutes = result['remainingMinutes'] as int? ?? 15;
@@ -183,29 +216,34 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
         candidateBusinessName = resolved.businessName;
         needsSetup = resolved.needsSetup;
 
-        // PR 1: confirm takeover and claim `_system/internal/owners/{uid}`
-        // BEFORE saving local PIN or trusted session so closing the app
-        // mid-dialog can never reopen PinLoginScreen without takeover approval.
-        if (!mounted) return;
-        final outcome = await OwnerDeviceSessionService.instance
-            .ensureActiveAfterOtpPin(
-              context,
-              isAmharic: isAmharic,
-              knownBusinessId: needsSetup ? '' : candidateBusinessId,
-            );
-        if (!mounted) return;
-        if (outcome == OwnerActivationOutcome.cancelledSignedOut) {
-          return;
-        }
-        if (outcome == OwnerActivationOutcome.failed) {
-          setState(() {
-            _isVerifying = false;
-            _hasError = true;
-            _errorMessage = isAmharic
-                ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
-                : 'Could not verify active device. Check your internet and try again.';
-          });
-          return;
+        // PR 1: confirm takeover and claim `_system/internal/owners/{uid}`.
+        // B2 (owner 2026-12-04): asked on the main screen right after this
+        // PIN ([OwnerAfterLoginGate]). The persisted pending-activation mark
+        // (set at OTP) keeps capture unbound until «አዎ» (AppSession guard),
+        // also after the app is closed mid-way. A shop still in setup keeps
+        // the question here: its setup page binds capture itself.
+        if (needsSetup) {
+          if (!mounted) return;
+          final outcome = await OwnerDeviceSessionService.instance
+              .ensureActiveAfterOtpPin(
+                context,
+                isAmharic: isAmharic,
+                knownBusinessId: '',
+              );
+          if (!mounted) return;
+          if (outcome == OwnerActivationOutcome.cancelledSignedOut) {
+            return;
+          }
+          if (outcome == OwnerActivationOutcome.failed) {
+            setState(() {
+              _isVerifying = false;
+              _hasError = true;
+              _errorMessage = isAmharic
+                  ? 'የመለያ ደህንነት ማረጋገጥ አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+                  : 'Could not verify active device. Check your internet and try again.';
+            });
+            return;
+          }
         }
       }
 
@@ -223,6 +261,14 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
 
       await AppSession.save();
 
+      // B1: the SIM permission is asked on the main screen right after this
+      // PIN; the OTP replacement of the SIM list stays pending natively.
+
+      // This restore screen is entered after a real OTP; the correct server
+      // PIN above completes the permitted OTP + PIN re-entry for this uid.
+      await PinService.completeOtpPinLogin(user.uid);
+      if (!mounted || FirebaseAuth.instance.currentUser?.uid != user.uid) return;
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
       if (needsSetup) {
@@ -232,8 +278,13 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
         return;
       }
 
-      // G1 / RDP-30: bind the native capture scope to this uid + business.
-      if (AppSession.role == 'owner') {
+      // G1 / RDP-30: the native capture scope is bound by the main screen
+      // after «ይህን ስልክ ንቁ አድርግ» (B2); never here, before that answer.
+      if (AppSession.role == 'owner' &&
+          !await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
+            user.uid,
+          )) {
+        if (!mounted) return;
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
         if (!bound) {
@@ -270,6 +321,38 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
       });
       _clearPinFields();
     }
+  }
+
+  Future<void> _signOutAfterTooManyWrongPins(
+    bool isAmharic,
+    String expectedUid,
+  ) async {
+    // Bind the durable marker to the account whose server PIN was tested.
+    // Recheck after the secure-storage await: a late answer cannot affect B.
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
+    await PinService.markForcedSignOut(expectedUid);
+    if (FirebaseAuth.instance.currentUser?.uid != expectedUid) return;
+    final res = await AppSession.signOutFully(clearRememberedPhone: true);
+    if (res.firebaseSignedOut && res.localCleanupComplete) {
+      await PinService.completeForcedSignOut(expectedUid);
+    }
+    if (!mounted) return;
+    if (!res.firebaseSignedOut) {
+      setState(() {
+        _isVerifying = false;
+        _hasError = true;
+        _errorMessage = isAmharic
+            ? 'መውጣት አልተሳካም። እባክዎ እንደገና ይሞክሩ።'
+            : 'Sign out failed. Please try again.';
+      });
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const LoginPage(notice: LoginNotice.tooManyPinAttempts),
+      ),
+      (route) => false,
+    );
   }
 
   void _clearPinFields() {
@@ -385,7 +468,7 @@ class _ExistingUserPinScreenState extends State<ExistingUserPinScreen> {
                     );
                   },
             child: Text(
-              isAmharic ? 'Forgot PIN' : 'Forgot PIN',
+              isAmharic ? 'የይለፍ ቃል ረሳሁ' : 'Forgot PIN',
               style: TextStyle(
                 color: _isVerifying ? Colors.grey : AppColors.blue,
                 fontSize: 14,

@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import com.google.firebase.auth.FirebaseAuth
@@ -38,6 +39,9 @@ class MainActivity : FlutterActivity() {
         private const val SYNC_QUEUE_CHANNEL = "com.example.paybirr/sync_queue"
         private const val REMOTE_CONFIG_CHANNEL = "com.example.paybirr/remote_config"
         private const val APP_UPDATE_CHANNEL = "com.example.paybirr/app_update"
+        private const val SIM_LOCK_CHANNEL = "com.example.paybirr/sim_lock"
+        private const val REQUEST_PHONE_STATE = 4217
+        private val simLockExecutor = Executors.newSingleThreadExecutor()
         const val ACTION_LOCAL_LEDGER_CHANGED =
             "com.example.paybirr.LOCAL_LEDGER_CHANGED"
 
@@ -54,6 +58,9 @@ class MainActivity : FlutterActivity() {
     private var notificationChannel: MethodChannel? = null
     private var remoteConfigChannel: MethodChannel? = null
     private var appUpdateChannel: MethodChannel? = null
+    private var simLockChannel: MethodChannel? = null
+    private var simLockSignOutListener: ((String) -> Unit)? = null
+    private var pendingPhoneStateResult: MethodChannel.Result? = null
     private var activityResumed = false
     private var ledgerReceiverRegistered = false
     private val ledgerRefreshReceiver = object : BroadcastReceiver() {
@@ -85,6 +92,7 @@ class MainActivity : FlutterActivity() {
         configureEmployeeHistoryChannel(flutterEngine)
         configureRemoteConfigChannel(flutterEngine)
         configureAppUpdateChannel(flutterEngine)
+        configureSimLockChannel(flutterEngine)
 
         // Main notification listener channel
         val channel = MethodChannel(
@@ -687,6 +695,12 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        // PR 2: back from Android Settings etc. → listener (re)started, SIM checked now.
+        try {
+            SimLock.onAppResumed(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_RESUME_FAILED error=${e.javaClass.simpleName}")
+        }
         // Activity resume is not proof of a screen reload; correlate with query markers.
         Log.i("PaybirrCaptureDiag", "UI_ACTIVITY_RESUMED")
         // Task 9: backup check (30 minutes SDK-throttled) + ensure real-time listener is attached.
@@ -746,6 +760,13 @@ class MainActivity : FlutterActivity() {
         RemotePatternSync.setUiAppUpdateListener(null)
         remoteConfigChannel = null
         appUpdateChannel = null
+        if (SimLock.foregroundSignOutListener === simLockSignOutListener) {
+            SimLock.foregroundSignOutListener = null
+        }
+        simLockSignOutListener = null
+        simLockChannel = null
+        pendingPhoneStateResult?.success("denied")
+        pendingPhoneStateResult = null
         notificationChannel = null
         if (ledgerReceiverRegistered) {
             try {
@@ -756,6 +777,202 @@ class MainActivity : FlutterActivity() {
             ledgerReceiverRegistered = false
         }
         super.onDestroy()
+    }
+
+    /**
+     * PR 2 SIM lock bridge (owner only; Flutter decides the role). Subscription ids never
+     * cross this channel — only booleans and fixed result codes.
+     */
+    private fun configureSimLockChannel(engine: FlutterEngine) {
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, SIM_LOCK_CHANNEL)
+        simLockChannel = channel
+        val listener: (String) -> Unit = { notice ->
+            simLockChannel?.invokeMethod(
+                "onSimLockSignedOut",
+                mapOf("uid" to notice.substringBefore('|'), "notice" to notice),
+            )
+        }
+        simLockSignOutListener = listener
+        SimLock.foregroundSignOutListener = listener
+        try {
+            SimLock.ensureWatching(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_WATCH_START_FAILED error=${e.javaClass.simpleName}")
+        }
+        channel.setMethodCallHandler { call, result ->
+            val context = applicationContext
+            when (call.method) {
+                "getStatus" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    simLockExecutor.execute {
+                        try {
+                            val granted = SimLock.hasPermission(context)
+                            val registered = !uid.isNullOrBlank() && SimLock.isRegistered(context, uid)
+                            runOnUiThread {
+                                result.success(mapOf("permission" to granted, "registered" to registered))
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_STATUS_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread { result.error("SIM_STATUS_FAILED", null, null) }
+                        }
+                    }
+                }
+                "register" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    val replace = call.argument<Boolean>("replace") == true
+                    simLockExecutor.execute {
+                        val code = try {
+                            if (uid.isNullOrBlank() || FirebaseAuth.getInstance().currentUser?.uid != uid) {
+                                "failed"
+                            } else {
+                                when (SimLock.register(context, uid, replace)) {
+                                    SimLock.RegisterResult.REGISTERED -> {
+                                        SimLock.onRegistered(context)
+                                        "registered"
+                                    }
+                                    SimLock.RegisterResult.ALREADY -> "already"
+                                    SimLock.RegisterResult.NO_PERMISSION -> "no_permission"
+                                    SimLock.RegisterResult.FAILED -> "failed"
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_REGISTER_CALL_FAILED error=${e.javaClass.simpleName}")
+                            "failed"
+                        }
+                        runOnUiThread { result.success(code) }
+                    }
+                }
+                "requestPermission" -> {
+                    try {
+                        if (SimLock.hasPermission(context)) {
+                            result.success("granted")
+                        } else if (pendingPhoneStateResult != null) {
+                            result.success("denied")
+                        } else {
+                            pendingPhoneStateResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(android.Manifest.permission.READ_PHONE_STATE),
+                                REQUEST_PHONE_STATE,
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "SIM_PERMISSION_REQUEST_FAILED error=${e.javaClass.simpleName}")
+                        pendingPhoneStateResult = null
+                        result.success("denied")
+                    }
+                }
+                "openAppSettings" -> {
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "SIM_APP_SETTINGS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+                // Off the UI thread (lock + disk read). A real null means "absent";
+                // a read failure stays an error so Flutter keeps every forced-exit guard.
+                "peekNotice" -> {
+                    simLockExecutor.execute {
+                        try {
+                            val uid = EncryptedPrefsManager.peekSimLockNotice(context)
+                            runOnUiThread { result.success(uid) }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_NOTICE_READ_FAILED error=${e.javaClass.simpleName}")
+                            runOnUiThread { result.error("SIM_NOTICE_READ_FAILED", null, null) }
+                        }
+                    }
+                }
+                "clearNotice" -> {
+                    // A1: the exact stored value (`uid` or `uid|auth_time`).
+                    val expected = call.argument<String>("notice")
+                    simLockExecutor.execute {
+                        val cleared = try {
+                            !expected.isNullOrBlank() &&
+                                EncryptedPrefsManager.clearSimLockNotice(context, expected)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_NOTICE_CALL_FAILED error=${e.javaClass.simpleName}")
+                            false
+                        }
+                        runOnUiThread { result.success(cleared) }
+                    }
+                }
+                // B5: PIN-only return check — a fixed decision name only (no SIM id).
+                "pinReturnDecision" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    simLockExecutor.execute {
+                        val decision = try {
+                            if (uid.isNullOrBlank()) null
+                            else SimLock.pinReturnDecision(context, uid).name
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_RETURN_CALL_FAILED error=${e.javaClass.simpleName}")
+                            null
+                        }
+                        runOnUiThread { result.success(decision) }
+                    }
+                }
+                // Real OTP verified: the old SIM list is not trusted until replaced.
+                "markReplacePending" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    simLockExecutor.execute {
+                        val ok = try {
+                            !uid.isNullOrBlank() &&
+                                FirebaseAuth.getInstance().currentUser?.uid == uid &&
+                                SimLock.markReplacePending(context, uid)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_PENDING_CALL_FAILED error=${e.javaClass.simpleName}")
+                            false
+                        }
+                        runOnUiThread { result.success(ok) }
+                    }
+                }
+                // Delete Account: only this uid's SIM list; confirmed removed.
+                "deleteForAccount" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    simLockExecutor.execute {
+                        val ok = try {
+                            !uid.isNullOrBlank() && SimLock.deleteForAccount(context, uid)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_DELETE_CALL_FAILED error=${e.javaClass.simpleName}")
+                            false
+                        }
+                        runOnUiThread { result.success(ok) }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_PHONE_STATE) return
+        val pending = pendingPhoneStateResult ?: return
+        pendingPhoneStateResult = null
+        try {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val code = when {
+                granted -> "granted"
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    this,
+                    android.Manifest.permission.READ_PHONE_STATE,
+                ) -> "blocked"
+                else -> "denied"
+            }
+            pending.success(code)
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_PERMISSION_RESULT_FAILED error=${e.javaClass.simpleName}")
+            pending.success("denied")
+        }
     }
 
     private fun configureRemoteConfigChannel(engine: FlutterEngine) {

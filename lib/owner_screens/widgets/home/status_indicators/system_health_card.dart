@@ -1,8 +1,17 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
-/// System health banner — shows ONLY when notification access or the phone's
-/// battery saver is a problem. Each issue has its own "Fix" button.
+/// PR 2 review B4: shared texts (also used by tests).
+const String simPermissionWarningAm =
+    'የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል። ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ይስጡ።';
+const String simPermissionWarningEn =
+    'No SIM permission — payment reading and sharing are stopped. Allow it to detect payments and confirm them to your employee.';
+const String allowLabelAm = 'ፍቃድ ስጥ';
+const String allowLabelEn = 'Allow';
+
+/// System health banner — shows ONLY when notification access, the phone's
+/// battery saver or (PR 2) the SIM-lock permission is a problem. Each issue
+/// has its own "Fix" button.
 /// null = not checked yet (nothing is shown, so no false alarm on opening).
 class SystemStatusBanner extends StatelessWidget {
   final bool? notificationEnabled;
@@ -11,6 +20,15 @@ class SystemStatusBanner extends StatelessWidget {
   final VoidCallback onFixNotification;
   final VoidCallback onFixBackground;
 
+  /// PR 2: false = READ_PHONE_STATE missing or SIMs not registered, so
+  /// payment reading and sharing are stopped.
+  final bool? simLockReady;
+  final VoidCallback? onFixSimLock;
+
+  /// true = the permission itself is missing; false = permission is there but
+  /// this phone's SIM is not registered yet (e.g. no readable SIM).
+  final bool simPermissionMissing;
+
   const SystemStatusBanner({
     super.key,
     required this.notificationEnabled,
@@ -18,9 +36,15 @@ class SystemStatusBanner extends StatelessWidget {
     required this.isAmharic,
     required this.onFixNotification,
     required this.onFixBackground,
+    this.simLockReady,
+    this.onFixSimLock,
+    this.simPermissionMissing = true,
   });
 
-  bool get _hasIssue => notificationEnabled == false || backgroundRunning == false;
+  bool get _showSim => simLockReady == false && onFixSimLock != null;
+
+  bool get _hasIssue =>
+      notificationEnabled == false || backgroundRunning == false || _showSim;
 
   @override
   Widget build(BuildContext context) {
@@ -31,9 +55,12 @@ class SystemStatusBanner extends StatelessWidget {
           ? _HealthCard(
               showNotification: notificationEnabled == false,
               showBackground: backgroundRunning == false,
+              showSim: _showSim,
+              simPermissionMissing: simPermissionMissing,
               isAmharic: isAmharic,
               onFixNotification: onFixNotification,
               onFixBackground: onFixBackground,
+              onFixSim: onFixSimLock ?? () {},
             )
           : const SizedBox.shrink(),
     );
@@ -44,16 +71,22 @@ class SystemStatusBanner extends StatelessWidget {
 class _HealthCard extends StatefulWidget {
   final bool showNotification;
   final bool showBackground;
+  final bool showSim;
+  final bool simPermissionMissing;
   final bool isAmharic;
   final VoidCallback onFixNotification;
   final VoidCallback onFixBackground;
+  final VoidCallback onFixSim;
 
   const _HealthCard({
     required this.showNotification,
     required this.showBackground,
+    required this.showSim,
+    required this.simPermissionMissing,
     required this.isAmharic,
     required this.onFixNotification,
     required this.onFixBackground,
+    required this.onFixSim,
   });
 
   @override
@@ -113,6 +146,26 @@ class _HealthCardState extends State<_HealthCard>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // B4 (owner 2026-12-04): the long reason sits in the warning, the
+              // button only says «ፍቃድ ስጥ»; all three rows share one layout.
+              if (widget.showSim)
+                _IssueRow(
+                  icon: Icons.sim_card_alert_rounded,
+                  iconColor: AppColors.error,
+                  iconBg: AppColors.greyBackground,
+                  label: widget.simPermissionMissing
+                      ? (widget.isAmharic
+                            ? simPermissionWarningAm
+                            : simPermissionWarningEn)
+                      : (widget.isAmharic
+                            ? 'የዚህ ስልክ ሲም ገና አልተመዘገበም (ሲም አልተገኘም) — ክፍያ ማንበብና ማጋራት ቆሟል'
+                            : 'This phone\'s SIM is not registered yet (no SIM found) — payment reading and sharing are stopped'),
+                  buttonLabel: widget.simPermissionMissing
+                      ? (widget.isAmharic ? allowLabelAm : allowLabelEn)
+                      : (widget.isAmharic ? 'ሲሙን መዝግብ' : 'Register SIM'),
+                  onFix: widget.onFixSim,
+                  showDivider: widget.showNotification || widget.showBackground,
+                ),
               if (widget.showNotification)
                 _IssueRow(
                   icon: Icons.notifications_off_rounded,
@@ -121,7 +174,7 @@ class _HealthCardState extends State<_HealthCard>
                   label: widget.isAmharic
                       ? 'Notification ጠፍቷል — PayBirr ክፍያ ሲደርስ ላያሳውቅ ይችላል'
                       : 'Notifications off — PayBirr may miss incoming payments',
-                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  buttonLabel: widget.isAmharic ? allowLabelAm : allowLabelEn,
                   onFix: widget.onFixNotification,
                   showDivider: widget.showNotification && widget.showBackground,
                 ),
@@ -133,7 +186,7 @@ class _HealthCardState extends State<_HealthCard>
                   label: widget.isAmharic
                       ? 'ባትሪ ቆጣቢ PayBirrን ሊያቆም ይችላል — ክፍያ ሊያመልጥ ይችላል'
                       : 'Battery saver may stop PayBirr — payments may be missed',
-                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  buttonLabel: widget.isAmharic ? allowLabelAm : allowLabelEn,
                   onFix: widget.onFixBackground,
                   showDivider: false,
                 ),

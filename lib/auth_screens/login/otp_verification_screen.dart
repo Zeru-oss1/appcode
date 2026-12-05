@@ -5,6 +5,7 @@ import 'package:pinput/pinput.dart';
 import '../../core/core/app_colors.dart';
 import '../../services/firebase_service.dart';
 import '../../services/owner_device_session_service.dart';
+import '../../services/sim_lock_service.dart';
 import '../../services/pin_service.dart';
 import '../../services/app_session.dart';
 import '../../services/global_error_handler.dart';
@@ -185,6 +186,8 @@ class _OTPVerificationScreenState extends State<OTPVerificationScreen> {
       _showError(isAmharic ? 'ስህተት አጋጥሟል' : 'Authentication error');
       return;
     }
+    // PR 2: real OTP for this uid → its next SIM registration replaces the list.
+    await SimLockService.instance.noteOtpVerified(user.uid);
 
     // ════════════════════════════════════════════════════════════
     // ACCOUNT SWITCH DETECTION (Task 4: prevent cross-account mixing)

@@ -264,6 +264,14 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
             : 'Could not resume the account. Please try again.');
       }
 
+      // B1: the SIM permission is asked on the main screen right after this
+      // page; the OTP replacement of the SIM list stays pending natively.
+
+      // Fresh OTP + the newly proven PIN is the permitted re-entry after a
+      // previous 5-wrong-PIN forced exit; ordinary PIN changes never call this.
+      await PinService.completeOtpPinLogin(uid);
+      if (!stillCurrent()) return;
+
       // §19: a shop still in setup (or none yet) reopens the setup page;
       // no payment scope is bound for it.
       if (needsSetup) {
