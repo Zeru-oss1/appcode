@@ -236,11 +236,13 @@ test('pause: after the owner un-pauses, the same employee creates again', async 
   await assertSucceeds(setPause(owner(), false));
   await assertSucceeds(create(employee(), { slot: 1 }));
 });
-test('pause: an explicit null or non-bool junk value is not a pause (owner rule only writes bool/null)', async () => {
+test('pause: fails closed — an admin-written null or non-bool value blocks like a pause', async () => {
   await pause(null);
+  await assertFails(create(employee(), { slot: 1 }));
+  await pause('true');
+  await assertFails(create(employee(), { slot: 1 }));
+  await pause(false);
   await assertSucceeds(create(employee(), { slot: 1 }));
-  await pause('true'); // admin-written junk: only boolean true blocks
-  await assertSucceeds(create(employee(), { slot: 2 }));
 });
 test('pause: ONE_TAP claim is refused while paused, works after un-pause', async () => {
   await seedRequest('r1');
@@ -313,4 +315,199 @@ test('pause: the paused employee cannot un-pause himself; employee2 and another 
   await assertFails(setPause(as('otherOwner'), true));
   await assertFails(setPause(employee(), true));
   assert.equal(await isPausedOf(), false);
+});
+
+// ── R4: the pause value fails closed ─────────────────────────────────────────
+test('R4: null, "false", 0 and "true" on the connection block request create, entry and claim; missing and false allow', async () => {
+  await seedRequest('r1');
+  const offer = await seedOffer('F1');
+  for (const junk of [null, 'false', 0, 'true', 1]) {
+    await pause(junk);
+    await assertFails(create(employee(), { slot: 1 }));
+    await assertFails(enter(employee(), 'r1', 1, '1641'));
+    await assertFails(claim(employee(), offer, 'r1'));
+  }
+  await pause(false);
+  await assertSucceeds(claim(employee(), offer, 'r1'));
+  await env.clearFirestore();
+  await admin(async db => { // missing field = not paused
+    await setDoc(doc(db, 'businesses/shop'), { businessId: 'shop', ownerId: 'owner', businessName: 'Shop' });
+    await setDoc(doc(db, 'connections/invitation'), { status: 'accepted', employeeUid: 'employee',
+      employeePhoneNumber: phone, ownerUid: 'owner', ownerBusinessId: 'shop' });
+  });
+  await assertSucceeds(create(employee(), { slot: 1 }));
+});
+test('R4 create: isPaused must be a boolean when present (absent and false succeed)', async () => {
+  await assertFails(invite({ isPaused: 'yes' }));
+  await assertFails(invite({ isPaused: null }));
+  await assertFails(invite({ isPaused: 0 }));
+  await assertSucceeds(invite({ isPaused: false }));
+});
+test('R4 create: absent isPaused succeeds; boolean true is accepted (it only restricts)', async () => {
+  await assertSucceeds(invite({ isPaused: true }));
+  assert.equal(await isPausedOf('inv1'), true);
+});
+
+// ── R3: pause changes only through its own guarded update ───────────────────
+const OWNER_PTR = '_system/internal/owners/owner';
+const ownerAt = authTime => env.authenticatedContext('owner', { auth_time: authTime }).firestore();
+const seedPointer = data => admin(db => setDoc(doc(db, OWNER_PTR), { businessId: 'shop', createdAt: Timestamp.now(), ...data }));
+const settings = (db, fields, id = 'invitation') => updateDoc(connRef(db, id), fields);
+
+test('R3: owner pause-only update succeeds both ways (legacy shop, no pointer)', async () => {
+  await assertSucceeds(setPause(owner(), true));
+  assert.equal(await isPausedOf(), true);
+  await assertSucceeds(setPause(owner(), false));
+  assert.equal(await isPausedOf(), false);
+});
+test('R3: pointer without activeOwnerAuthTime stays migration-safe for pause', async () => {
+  await seedPointer({});
+  await assertSucceeds(setPause(ownerAt(1700000100), true));
+  await assertSucceeds(setPause(ownerAt(1700000100), false));
+});
+test('R3: only the active owner session pauses or resumes (older, newer, no auth_time, bad pointer value)', async () => {
+  await seedPointer({ activeOwnerAuthTime: 1700000200 });
+  await assertSucceeds(setPause(ownerAt(1700000200), true));
+  assert.equal(await isPausedOf(), true);
+  for (const bad of [ownerAt(1700000100), ownerAt(1700000300), owner()]) {
+    await assertFails(setPause(bad, false));
+  }
+  assert.equal(await isPausedOf(), true);
+  await assertSucceeds(setPause(ownerAt(1700000200), false));
+  for (const bad of [ownerAt(1700000100), ownerAt(1700000300), owner()]) {
+    await assertFails(setPause(bad, true));
+  }
+  assert.equal(await isPausedOf(), false);
+  await seedPointer({ activeOwnerAuthTime: '1700000200' }); // not an int: fail closed
+  await assertFails(setPause(ownerAt(1700000200), true));
+});
+test('R3: isPaused together with any other field is refused', async () => {
+  await assertFails(settings(owner(), { isPaused: true, employeeDisplayName: 'N' }));
+  await assertFails(settings(owner(), { isPaused: true, workStartHour: 8, workStartMinute: 0 }));
+  await assertFails(settings(owner(), { isPaused: true, allowedBanks: ['CBE'] }));
+  await assertFails(settings(owner(), { isPaused: true, ownerBusinessId: 'other' }));
+  await assertFails(settings(owner(), { isPaused: true, employeePhoneNumber: phone2 }));
+  assert.equal(await isPausedOf(), undefined);
+});
+test('R3: a settings edit changing name/role still works; one that also flips isPaused fails', async () => {
+  await assertSucceeds(settings(owner(), { employeeDisplayName: 'New name', role: 'Cashier' }));
+  await assertSucceeds(settings(owner(), { role: 'Boss' }));
+  await assertFails(settings(owner(), { employeeDisplayName: 'N2', isPaused: true }));
+  await pause(true);
+  await assertFails(settings(owner(), { employeeDisplayName: 'N3', isPaused: false }));
+  await assertFails(settings(owner(), { employeeDisplayName: 'N3', isPaused: deleteField() }));
+  assert.equal(await isPausedOf(), true);
+});
+test('R3: a settings edit re-sending the same isPaused value (older apps) still works', async () => {
+  await pause(true);
+  await assertSucceeds(settings(owner(), { employeeDisplayName: 'N', role: null, isPaused: true, allowedBanks: ['ቴሌብር', 'CBE'] }));
+  await pause(false);
+  await assertSucceeds(settings(owner(), { employeeDisplayName: 'M', isPaused: false }));
+  assert.equal(await isPausedOf(), false);
+});
+test('R3: an older app saving isPaused:false where the field is missing keeps working; true or null does not', async () => {
+  await assertFails(settings(owner(), { employeeDisplayName: 'N', isPaused: true }));
+  await assertFails(settings(owner(), { employeeDisplayName: 'N', isPaused: null }));
+  await assertSucceeds(settings(owner(), { employeeDisplayName: 'N', isPaused: false }));
+});
+test('R3: isPaused null, text, number or delete is refused (pause-only update)', async () => {
+  for (const bad of [null, 'true', 'yes', 1, 0]) await assertFails(setPause(owner(), bad));
+  await pause(true);
+  await assertFails(setPause(owner(), deleteField()));
+  await assertFails(setPause(owner(), null));
+  assert.equal(await isPausedOf(), true);
+  await admin(db => updateDoc(connRef(db), { isPaused: deleteField() }));
+  // Deleting a field that is not there changes nothing: a harmless no-op.
+  await assertSucceeds(setPause(owner(), deleteField()));
+  assert.equal(await isPausedOf(), undefined);
+});
+test('R3: re-sending the stored pause value is a harmless no-op that changes nothing', async () => {
+  await pause(true);
+  await assertSucceeds(setPause(owner(), true));
+  assert.equal(await isPausedOf(), true);
+  await assertFails(setPause(employee(), true));
+  await pause(false);
+  await assertSucceeds(setPause(owner(), false));
+  assert.equal(await isPausedOf(), false);
+});
+test('R3: pause on a pending, removed or cancelled connection, an abandoned shop, another owner or the employee fails', async () => {
+  await admin(async db => {
+    await setDoc(connRef(db, 'pend'), { status: 'pending', employeeUid: null, employeePhoneNumber: phoneNew, ownerUid: 'owner', ownerBusinessId: 'shop' });
+    await setDoc(connRef(db, 'gone'), { status: 'removed', employeeUid: 'employee', employeePhoneNumber: phone, ownerUid: 'owner', ownerBusinessId: 'shop' });
+    await setDoc(connRef(db, 'canc'), { status: 'cancelled', employeeUid: null, employeePhoneNumber: phoneNew, ownerUid: 'owner', ownerBusinessId: 'shop' });
+  });
+  for (const id of ['pend', 'gone', 'canc']) await assertFails(setPause(owner(), true, id));
+  await assertFails(setPause(as('otherOwner'), true));
+  await assertFails(setPause(employee(), true));
+  await assertFails(setPause(employee2(), true));
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { setupState: 'abandoned' }));
+  await assertFails(setPause(owner(), true));
+  await admin(db => updateDoc(doc(db, 'businesses/shop'), { setupState: 'active' }));
+  await assertSucceeds(setPause(owner(), true));
+});
+
+// ── R2: the owner's late-SMS auto-claim never confirms to a paused employee ──
+function autoPublish(db, ref, rid, code, { count = 1 } = {}) {
+  const id = oid(ref);
+  const b = writeBatch(db);
+  b.set(doc(db, `businesses/shop/offers/${id}`), {
+    offerId: id, businessId: 'shop', amountMinor: 10000, bank: 'telebirr',
+    paidAt: Timestamp.fromMillis(Date.now() - MIN), mode: 'last_four', codeKind: 'phone',
+    candidateRequestIds: [rid], candidateEmployeeIds: ['employee'], status: 'claimed',
+    createdAt: serverTimestamp(), claimedRequestId: rid, claimedBy: 'employee',
+    claimedAt: serverTimestamp(), autoMatched: true,
+  });
+  b.set(doc(db, `businesses/shop/offerSecrets/${id}`), { kind: 'phone', code });
+  b.set(doc(db, 'businesses/shop/dailyCounters/offers'), { day: today(), count, lastOfferId: id, updatedAt: serverTimestamp() });
+  b.update(doc(db, reqPath(rid)), { status: 'confirmed', matchedOfferId: id, matchedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+  return b.commit();
+}
+function ownerPublish(db, ref, rid, { status, count = 1 } = {}) {
+  const id = oid(ref);
+  const b = writeBatch(db);
+  b.set(doc(db, `businesses/shop/offers/${id}`), {
+    offerId: id, businessId: 'shop', amountMinor: 10000, bank: 'telebirr',
+    paidAt: Timestamp.fromMillis(Date.now() - MIN), mode: 'last_four', codeKind: 'phone',
+    candidateRequestIds: [rid], candidateEmployeeIds: ['employee'], status,
+    createdAt: serverTimestamp(), ...(status === 'owner_review' ? { reviewReason: 'equal_code' } : {}),
+  });
+  b.set(doc(db, `businesses/shop/offerSecrets/${id}`), { kind: 'phone', code: '1641' });
+  b.set(doc(db, 'businesses/shop/dailyCounters/offers'), { day: today(), count, lastOfferId: id, updatedAt: serverTimestamp() });
+  return b.commit();
+}
+const entered = (code = '1641') => ({ attempt1: code, attempt1At: Timestamp.now() });
+
+test('R2: auto-claim succeeds for an unpaused or never-paused requester and fails while paused', async () => {
+  await seedRequest('r1', { extra: entered() });
+  await assertSucceeds(autoPublish(owner(), 'AC1', 'r1', '1641')); // field missing
+  await seedRequest('r2', { extra: entered() });
+  await pause(false);
+  await assertSucceeds(autoPublish(owner(), 'AC2', 'r2', '1641', { count: 2 }));
+  await seedRequest('r3', { extra: entered() });
+  await pause(true);
+  await assertFails(autoPublish(owner(), 'AC3', 'r3', '1641', { count: 3 }));
+  for (const junk of [null, 'false', 0]) {
+    await pause(junk);
+    await assertFails(autoPublish(owner(), 'AC3', 'r3', '1641', { count: 3 }));
+  }
+  await admin(async db => assert.equal((await getDoc(doc(db, reqPath('r3')))).data().status, 'pending'));
+  await pause(false);
+  await assertSucceeds(autoPublish(owner(), 'AC3', 'r3', '1641', { count: 3 })); // control after resume
+});
+test('R2: for a paused requester the owner can still publish the payment — open, or into owner review', async () => {
+  await seedRequest('r1', { extra: entered() });
+  await pause(true);
+  await assertFails(autoPublish(owner(), 'AC4', 'r1', '1641'));
+  await assertSucceeds(ownerPublish(owner(), 'OR1', 'r1', { status: 'owner_review' }));
+  await assertSucceeds(ownerPublish(owner(), 'OP1', 'r1', { status: 'open', count: 2 }));
+  await admin(async db => assert.equal((await getDoc(doc(db, reqPath('r1')))).data().status, 'pending'));
+});
+test('R2: auto-claim for a paused requester is refused from the active owner session too (no session side effect)', async () => {
+  await seedPointer({ activeOwnerAuthTime: 1700000200 });
+  await seedRequest('r1', { extra: entered() });
+  await pause(true);
+  await assertFails(autoPublish(ownerAt(1700000200), 'AC5', 'r1', '1641'));
+  await assertSucceeds(ownerPublish(ownerAt(1700000200), 'OR2', 'r1', { status: 'owner_review' }));
+  await pause(false);
+  await assertSucceeds(autoPublish(ownerAt(1700000200), 'AC6', 'r1', '1641', { count: 2 }));
 });

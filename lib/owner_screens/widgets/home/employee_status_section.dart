@@ -73,7 +73,6 @@ class EmployeeStatusSection extends StatelessWidget {
               index: i + 1,
               showActions: false, // ← home ላይ buttons አይታዩ
               onManage: () => onViewAll?.call(),
-              onCancelOrRemove: () => onViewAll?.call(),
             );
           }),
       ],

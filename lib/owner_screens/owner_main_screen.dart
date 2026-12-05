@@ -293,6 +293,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                 'todayMessageCount': 0, // TODO: Count from messages collection
                 'status': status,
                 'connectionId': connectionDoc.id,
+                // The pause write checks the shop it was shown for.
+                'ownerBusinessId': data['ownerBusinessId'] is String
+                    ? (data['ownerBusinessId'] as String).trim()
+                    : '',
                 if (respondedAtMs != null) 'respondedAtMs': respondedAtMs,
                 if (requestedAtMs != null) 'requestedAtMs': requestedAtMs,
                 if (slot is int) 'employeeSlot': slot,
@@ -552,7 +556,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         if (!stillCurrent()) return;
         final connId = (pendingEmp['connectionId'] as String? ?? '').trim();
         if (connId.isEmpty) continue;
-        final ok = await FirebaseService.cancelConnectionRequest(connId);
+        final ok =
+            await FirebaseService.cancelConnectionRequest(connId) ==
+            ConnectionChange.saved;
         if (ok) cancelledPendingCount++;
       }
 
@@ -562,7 +568,9 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
         if (!stillCurrent()) return;
         final connId = (acceptedEmp['connectionId'] as String? ?? '').trim();
         if (connId.isEmpty) continue;
-        final ok = await FirebaseService.removeEmployeeConnection(connId);
+        final ok =
+            await FirebaseService.removeEmployeeConnection(connId) ==
+            ConnectionChange.saved;
         if (ok) {
           final label = PremiumDowngradeService.employeeDisplayLabel(
             acceptedEmp,

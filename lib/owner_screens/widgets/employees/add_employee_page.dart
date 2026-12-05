@@ -46,6 +46,15 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
 
   bool get isAmharic => widget.isAmharic;
 
+  bool get _nameTooLong => !employeeLabelFits(
+    _nameController.text.trim(),
+    kEmployeeNameMaxLength,
+  );
+  bool get _roleTooLong => !employeeLabelFits(
+    _roleController.text.trim(),
+    kEmployeeRoleMaxLength,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -83,6 +92,12 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
       hasError = true;
     } else {
       setState(() => _nameError = false);
+    }
+
+    // Over the limit: shown on the field, nothing is sent or cut.
+    if (_nameTooLong || _roleTooLong) {
+      setState(() {});
+      hasError = true;
     }
 
     // Phone — ግዴታ
@@ -199,9 +214,14 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
     required String label,
     Widget? suffix,
     bool hasError = false,
+    String? errorText,
+    String? counterText,
   }) {
     return InputDecoration(
       labelText: label,
+      errorText: errorText,
+      errorMaxLines: 2,
+      counterText: counterText,
       labelStyle: TextStyle(
         fontSize: 12.5,
         color: hasError ? AppColors.error : AppColors.greyDark,
@@ -254,44 +274,58 @@ class _AddEmployeePageState extends State<AddEmployeePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Full name (required)
+          // Over the limit is an error, never a silent cut (same length rule
+          // as the service: employeeLabelLength).
           TextField(
+            key: const ValueKey('employee-add-name'),
             controller: _nameController,
-            maxLength: kEmployeeNameMaxLength,
-            inputFormatters: [
-              LengthLimitingTextInputFormatter(kEmployeeNameMaxLength),
-            ],
             textCapitalization: TextCapitalization.words,
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
               color: AppColors.black,
             ),
-            onChanged: (_) {
-              if (_nameError) setState(() => _nameError = false);
-            },
+            onChanged: (_) => setState(() => _nameError = false),
             decoration: _fieldDeco(
               label: isAmharic ? 'የሰራተኛው ሙሉ ስም' : 'Full Name',
-              hasError: _nameError,
+              hasError: _nameError || _nameTooLong,
+              errorText: _nameTooLong
+                  ? (isAmharic
+                        ? 'ስሙ ከ$kEmployeeNameMaxLength ፊደል መብለጥ የለበትም'
+                        : 'Name must be $kEmployeeNameMaxLength characters or fewer')
+                  : null,
+              counterText: employeeLabelCounterText(
+                _nameController.text.trim(),
+                kEmployeeNameMaxLength,
+              ),
             ),
           ),
           const SizedBox(height: 12),
 
           // Role (optional)
           TextField(
+            key: const ValueKey('employee-add-role'),
             controller: _roleController,
             focusNode: _roleFocus,
-            maxLength: kEmployeeRoleMaxLength,
-            inputFormatters: [
-              LengthLimitingTextInputFormatter(kEmployeeRoleMaxLength),
-            ],
             textCapitalization: TextCapitalization.sentences,
             style: const TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w600,
               color: AppColors.black,
             ),
+            onChanged: (_) => setState(() {}),
             decoration: _fieldDeco(
               label: isAmharic ? 'የስራ ድርሻ (አማራጭ)' : 'Role (optional)',
+              hasError: _roleTooLong,
+              errorText: _roleTooLong
+                  ? (isAmharic
+                        ? 'ድርሻው ከ$kEmployeeRoleMaxLength ፊደል መብለጥ የለበትም'
+                        : 'Role must be $kEmployeeRoleMaxLength characters or fewer')
+                  : null,
+              counterText: employeeLabelCounterText(
+                _roleController.text.trim(),
+                kEmployeeRoleMaxLength,
+              ),
             ),
           ),
           const SizedBox(height: 12),

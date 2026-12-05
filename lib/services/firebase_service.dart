@@ -6,6 +6,7 @@ import 'package:flutter/services.dart'; // For MethodChannel
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/entitlements.dart';
+import '../owner_screens/widgets/employees/employee_field_limits.dart';
 import 'app_session.dart'; // ✅ Import AppSession for phone retrieval
 import 'owner_device_session_service.dart';
 import 'paybirr_id.dart';
@@ -1154,14 +1155,11 @@ class FirebaseService {
   // CONNECTION METHODS (PHASE 2)
   // ============================================
 
-  /// Trimmed [text] cut to [max] characters; null when nothing is left.
-  static String? _clipLabel(String? text, int max) {
+  /// Trimmed [text]; null when nothing is left. Never shortened: a label
+  /// over its limit is refused by [createConnectionRequest].
+  static String? _trimmedLabel(String? text) {
     final trimmed = text?.trim() ?? '';
-    if (trimmed.isEmpty) return null;
-    final runes = trimmed.runes;
-    return runes.length <= max
-        ? trimmed
-        : String.fromCharCodes(runes.take(max)).trim();
+    return trimmed.isEmpty ? null : trimmed;
   }
 
   /// Create connection request (Owner adds employee)
@@ -1179,9 +1177,17 @@ class FirebaseService {
     // Owner-typed labels (firestore.rules: name 1..40, role 1..30). Role is
     // omitted, never written empty or null. Reused pending invitations are
     // left as they are.
-    final label = _clipLabel(employeeDisplayName, 40);
-    final roleLabel = _clipLabel(role, 30);
+    final label = _trimmedLabel(employeeDisplayName);
+    final roleLabel = _trimmedLabel(role);
     try {
+      // Over the limit: refuse before any read or write, never cut the text.
+      if ((label != null &&
+              !employeeLabelFits(label, kEmployeeNameMaxLength)) ||
+          (roleLabel != null &&
+              !employeeLabelFits(roleLabel, kEmployeeRoleMaxLength))) {
+        print('   ❌ Name or role is over its limit');
+        return null;
+      }
       // R4: no phone numbers or names in logs.
       print('🔥 [createConnectionRequest] Starting...');
 
@@ -1925,10 +1931,11 @@ class FirebaseService {
   /// Owner 2026-11-08: a server-only transaction — never queued on the
   /// phone. Offline it changes nothing (a plain update was shown at once,
   /// reported "failed" after 8 s, and still landed when the network came
-  /// back). true = cancelled on the server (also: was cancelled already);
-  /// false = not cancelled or not confirmed — the owner's listener then
-  /// shows whatever the server has. Safe to repeat.
-  static Future<bool> cancelConnectionRequest(String requestId) =>
+  /// back). Runs only on a `pending` invitation: one the employee accepted
+  /// meanwhile is [ConnectionChange.stateChanged] and stays untouched.
+  /// [ConnectionChange.saved] also covers "was cancelled / declined already".
+  /// Safe to repeat.
+  static Future<ConnectionChange> cancelConnectionRequest(String requestId) =>
       _changeConnectionOnServer(
         requestId,
         from: 'pending',
@@ -1938,8 +1945,30 @@ class FirebaseService {
         extra: {'respondedAt': FieldValue.serverTimestamp()},
       );
 
+  /// Clear refusals never wrote anything. Anything else after the write was
+  /// sent (timeout, lost connection) may have landed: unknown, not failed.
+  static ConnectionChange _connectionChangeFromError(
+    Object e, {
+    required bool writeIssued,
+  }) {
+    if (e is FirebaseException) {
+      switch (e.code) {
+        case 'permission-denied':
+        case 'not-found':
+        case 'unauthenticated':
+        case 'invalid-argument':
+        case 'failed-precondition':
+        case 'already-exists':
+          return ConnectionChange.notSaved;
+      }
+    }
+    if (e is TimeoutException) return ConnectionChange.unknown;
+    return writeIssued ? ConnectionChange.unknown : ConnectionChange.notSaved;
+  }
+
   /// Shared by cancel / remove: [from] → [to] in one server transaction.
-  static Future<bool> _changeConnectionOnServer(
+  /// Only a row that is still [from] is changed.
+  static Future<ConnectionChange> _changeConnectionOnServer(
     String connectionId,
     {
     required String from,
@@ -1948,18 +1977,23 @@ class FirebaseService {
     Set<String> alsoDone = const {},
   }) async {
     final id = connectionId.trim();
-    if (id.isEmpty) return false;
+    if (id.isEmpty) return ConnectionChange.notSaved;
     final ref = _firestore.collection('connections').doc(id);
+    var writeIssued = false;
     try {
       return await _firestore
-          .runTransaction<bool>(
+          .runTransaction<ConnectionChange>(
             (tx) async {
               final status = (await tx.get(ref)).data()?['status'];
               // An earlier try landed (or the same end was reached otherwise).
-              if (status == to || alsoDone.contains(status)) return true;
-              if (status != from) return false; // accepted / answered meanwhile
+              if (status == to || alsoDone.contains(status)) {
+                return ConnectionChange.saved;
+              }
+              // accepted / answered meanwhile: not the row the owner chose.
+              if (status != from) return ConnectionChange.stateChanged;
+              writeIssued = true;
               tx.update(ref, {'status': to, ...extra});
-              return true;
+              return ConnectionChange.saved;
             },
             timeout: _connectionTimeout,
             maxAttempts: 1,
@@ -1967,7 +2001,7 @@ class FirebaseService {
           .timeout(_connectionTimeout + const Duration(seconds: 2));
     } catch (e) {
       print('❌ [connection $to] failed: ${e.runtimeType}');
-      return false;
+      return _connectionChangeFromError(e, writeIssued: writeIssued);
     }
   }
 
@@ -1979,24 +2013,31 @@ class FirebaseService {
   /// `connectedOwnerUid` / `entitlementConnectionId` until the employee taps OK
   /// on the removal notice). Falls back to connection-only removal on legacy
   /// docs so security revocation is never blocked.
-  static Future<bool> removeEmployeeConnection(String connectionId) async {
+  /// Runs only on an `accepted` employee: a row that is anything else by
+  /// then (cancelled, never accepted) is [ConnectionChange.stateChanged].
+  static Future<ConnectionChange> removeEmployeeConnection(
+    String connectionId,
+  ) async {
     final id = connectionId.trim();
-    if (id.isEmpty) return false;
+    if (id.isEmpty) return ConnectionChange.notSaved;
     final connRef = _firestore.collection('connections').doc(id);
+    var writeIssued = false;
 
-    Future<bool> runRemoval({
+    Future<ConnectionChange> runRemoval({
       required bool updateSlot,
       required bool clearUserShop,
     }) async {
+      writeIssued = false; // each try stands alone (an earlier one was refused)
       return await _firestore
-          .runTransaction<bool>(
+          .runTransaction<ConnectionChange>(
             (tx) async {
               final snap = await tx.get(connRef);
               final data = snap.data();
               final status = data?['status'];
-              if (status == 'removed') return true;
-              if (status != 'accepted') return false;
+              if (status == 'removed') return ConnectionChange.saved;
+              if (status != 'accepted') return ConnectionChange.stateChanged;
 
+              writeIssued = true;
               final now = FieldValue.serverTimestamp();
               tx.update(connRef, {'status': 'removed', 'removedAt': now});
 
@@ -2029,7 +2070,7 @@ class FirebaseService {
                   });
                 }
               }
-              return true;
+              return ConnectionChange.saved;
             },
             timeout: _connectionTimeout,
             maxAttempts: 1,
@@ -2042,7 +2083,7 @@ class FirebaseService {
     } on FirebaseException catch (e) {
       if (e.code != 'not-found' && e.code != 'permission-denied') {
         print('❌ [connection removed] failed: ${e.runtimeType}');
-        return false;
+        return _connectionChangeFromError(e, writeIssued: writeIssued);
       }
       // Fallback 1: legacy/reused slot missing — still clear user shop fields.
       try {
@@ -2050,11 +2091,11 @@ class FirebaseService {
       } on FirebaseException catch (e2) {
         if (e2.code != 'not-found' && e2.code != 'permission-denied') {
           print('❌ [connection removed] fallback failed: ${e2.runtimeType}');
-          return false;
+          return _connectionChangeFromError(e2, writeIssued: writeIssued);
         }
       } catch (e2) {
         print('❌ [connection removed] fallback failed: ${e2.runtimeType}');
-        return false;
+        return _connectionChangeFromError(e2, writeIssued: writeIssued);
       }
       // Fallback 2: user profile missing/legacy — still mark healthy slot removed.
       try {
@@ -2062,11 +2103,11 @@ class FirebaseService {
       } on FirebaseException catch (e3) {
         if (e3.code != 'not-found' && e3.code != 'permission-denied') {
           print('❌ [connection removed] slot fallback failed: ${e3.runtimeType}');
-          return false;
+          return _connectionChangeFromError(e3, writeIssued: writeIssued);
         }
       } catch (e3) {
         print('❌ [connection removed] slot fallback failed: ${e3.runtimeType}');
-        return false;
+        return _connectionChangeFromError(e3, writeIssued: writeIssued);
       }
       // Fallback 3: connection-only removal (revokes access immediately).
       return _changeConnectionOnServer(
@@ -2077,37 +2118,91 @@ class FirebaseService {
       );
     } catch (e) {
       print('❌ [connection removed] failed: ${e.runtimeType}');
-      return false;
+      return _connectionChangeFromError(e, writeIssued: writeIssued);
     }
   }
 
-  /// Owner pauses / resumes an accepted employee: writes only `isPaused`.
-  /// A server transaction, so offline or slow network is false — never a
-  /// success from the cache. The owner's connections listener delivers the
-  /// new value to the list.
-  static Future<bool> setEmployeePaused(
+  /// Why a pause / resume must not be written to [data] (the connection as
+  /// read inside the transaction); null = go ahead. [paused] is the value the
+  /// owner asked for, never a toggle: a row that is not accepted, or already
+  /// has that value (someone else changed it), is [ConnectionChange.stateChanged];
+  /// another owner or shop is [ConnectionChange.notSaved].
+  static ConnectionChange? pauseWriteRefusal(
+    Map<String, dynamic>? data, {
+    required String ownerUid,
+    required String shopId,
+    required bool paused,
+  }) {
+    if (data == null) return ConnectionChange.stateChanged;
+    if (data['ownerUid'] != ownerUid || data['ownerBusinessId'] != shopId) {
+      return ConnectionChange.notSaved;
+    }
+    if (data['status'] != 'accepted') return ConnectionChange.stateChanged;
+    if ((data['isPaused'] == true) == paused) {
+      return ConnectionChange.stateChanged;
+    }
+    return null;
+  }
+
+  /// Owner pauses / resumes an accepted employee: writes only `isPaused`,
+  /// to the explicit value [paused]. [shopId] is the connection's
+  /// `ownerBusinessId` as the card showed it. A server transaction, so
+  /// offline or slow network is never a success from the cache. Nothing is
+  /// written (and no success reported) when the signed-in owner or the
+  /// session generation changed since the call started. The owner's
+  /// connections listener delivers the new value to the list.
+  static Future<ConnectionChange> setEmployeePaused(
     String connectionId,
-    bool paused,
-  ) async {
+    bool paused, {
+    required String shopId,
+  }) async {
     final id = connectionId.trim();
-    if (id.isEmpty) return false;
+    final shop = shopId.trim();
+    final uid = _auth.currentUser?.uid;
+    final generation = AppSession.scopeGeneration;
+    if (id.isEmpty ||
+        shop.isEmpty ||
+        uid == null ||
+        uid.isEmpty ||
+        AppSession.role != 'owner' ||
+        (AppSession.businessId.trim().isNotEmpty &&
+            AppSession.businessId.trim() != shop)) {
+      return ConnectionChange.notSaved;
+    }
+    bool sameSession() =>
+        _auth.currentUser?.uid == uid &&
+        AppSession.scopeGeneration == generation;
     final ref = _firestore.collection('connections').doc(id);
+    var writeIssued = false;
     try {
-      return await _firestore
-          .runTransaction<bool>(
+      final result = await _firestore
+          .runTransaction<ConnectionChange>(
             (tx) async {
-              final status = (await tx.get(ref)).data()?['status'];
-              if (status != 'accepted') return false; // removed meanwhile
+              final data = (await tx.get(ref)).data();
+              if (!sameSession()) return ConnectionChange.notSaved;
+              final refusal = pauseWriteRefusal(
+                data,
+                ownerUid: uid,
+                shopId: shop,
+                paused: paused,
+              );
+              if (refusal != null) return refusal;
+              writeIssued = true;
               tx.update(ref, {'isPaused': paused});
-              return true;
+              return ConnectionChange.saved;
             },
             timeout: _connectionTimeout,
             maxAttempts: 1,
           )
           .timeout(_connectionTimeout + const Duration(seconds: 2));
+      // Written, but for an owner session that no longer exists: not a success.
+      if (result == ConnectionChange.saved && !sameSession()) {
+        return ConnectionChange.unknown;
+      }
+      return result;
     } catch (e) {
       print('❌ [connection paused] failed: ${e.runtimeType}');
-      return false;
+      return _connectionChangeFromError(e, writeIssued: writeIssued);
     }
   }
 
@@ -2785,6 +2880,12 @@ class FirebaseService {
 }
 
 enum EmployeeConnectionState { connected, removed, notConnected }
+
+/// Result of an owner's change to a connection (cancel / remove / pause).
+/// [saved] the server holds the change; [notSaved] refused or never sent;
+/// [stateChanged] the row was no longer in the state the owner saw, so
+/// nothing was written; [unknown] it may or may not have been written.
+enum ConnectionChange { saved, notSaved, stateChanged, unknown }
 
 enum _PhoneLookup { free, self, other, limit, notEligible, checkFailed }
 

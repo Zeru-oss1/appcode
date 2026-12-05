@@ -439,7 +439,9 @@ class _OwnerDashboardPageState extends State<OwnerDashboardPage> {
     }
 
     setState(() => row['cancelling'] = true);
-    final success = await FirebaseService.cancelConnectionRequest(requestId);
+    final success =
+        await FirebaseService.cancelConnectionRequest(requestId) ==
+        ConnectionChange.saved;
     if (!mounted) return;
     setState(() => row['cancelling'] = false);
 

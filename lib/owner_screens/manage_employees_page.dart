@@ -9,6 +9,7 @@ import '../services/app_session.dart';
 import '../services/entitlements_service.dart';
 import '../services/firebase_service.dart';
 import '../services/payment_limit_exceeded_sheet.dart';
+import 'widgets/employees/connection_change_text.dart';
 import 'widgets/employees/employee_list_card.dart';
 import 'widgets/employees/add_employee_page.dart';
 import 'widgets/employees/invite_flow.dart';
@@ -174,37 +175,55 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     }
   }
 
-  // The card already asked "are you sure?" — one confirmation only.
-  void _cancelOrRemoveEmployee(Map<String, dynamic> employee) =>
-      _removeOnServer(employee);
+  // The card already asked "are you sure?" — one confirmation only. Every
+  // action arrives with the connection id the owner chose; the row is looked
+  // up by that id, never by position.
+  /// One server change at a time per connection (double tap).
+  final Set<String> _changing = {};
 
-  final Set<String> _pausing = {};
+  Map<String, dynamic>? _employeeById(String connectionId) {
+    for (final e in _employees) {
+      if ((e['connectionId'] as String? ?? '').trim() == connectionId) return e;
+    }
+    return null;
+  }
 
-  /// Pause / resume after the card's confirmation. The row changes only
-  /// when the connections listener delivers the server's new value.
-  Future<void> _togglePause(Map<String, dynamic> employee) async {
-    final connectionId = (employee['connectionId'] as String? ?? '').trim();
-    if (connectionId.isEmpty || !_pausing.add(connectionId)) return;
-    final pause = employee['isPaused'] != true;
-    var ok = false;
+  /// Pause ([paused] true) or resume (false) — the value the owner saw, not a
+  /// toggle. The row changes only when the connections listener delivers the
+  /// server's new value.
+  Future<void> _setPaused(String connectionId, bool paused) async {
+    final id = connectionId.trim();
+    if (id.isEmpty || !_changing.add(id)) return;
+    var outcome = ConnectionChange.notSaved;
     try {
-      ok = await FirebaseService.setEmployeePaused(connectionId, pause);
+      final employee = _employeeById(id);
+      outcome = employee == null
+          ? ConnectionChange.stateChanged
+          : await FirebaseService.setEmployeePaused(
+              id,
+              paused,
+              shopId: (employee['ownerBusinessId'] as String? ?? '').trim(),
+            );
     } catch (e) {
       debugPrint('[ManageEmployees] pause failed: ${e.runtimeType}');
     } finally {
-      _pausing.remove(connectionId);
+      _changing.remove(id);
     }
     if (!mounted) return;
+    _showChangeResult(
+      paused ? EmployeeRowAction.pause : EmployeeRowAction.resume,
+      outcome,
+    );
+  }
+
+  void _showChangeResult(EmployeeRowAction action, ConnectionChange outcome) {
     _showInviteSnack(
-      ok
-          ? (pause
-                ? _t('ሰራተኛው ለጊዜው ቆሟል', 'Employee paused')
-                : _t('ሰራተኛው ሥራውን ቀጥሏል', 'Employee resumed'))
-          : _t(
-              'አልተቀመጠም — ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ',
-              'Not saved — check your internet and try again',
-            ),
-      color: ok ? AppColors.success : AppColors.error,
+      connectionChangeText(action, outcome, isAmharic: isAmharic),
+      color: switch (outcome) {
+        ConnectionChange.saved => AppColors.success,
+        ConnectionChange.notSaved => AppColors.error,
+        _ => AppColors.pending,
+      },
     );
   }
 
@@ -281,22 +300,34 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   }
 
   /// O60: removal/cancel must reach Firestore; before this it only changed
-  /// the on-screen list and the employee stayed connected.
+  /// the on-screen list and the employee stayed connected. Cancel runs only
+  /// on a pending invitation, remove only on an accepted employee — the
+  /// server re-checks that inside its transaction.
+  Future<void> _cancelRequest(String connectionId) =>
+      _changeOnServer(connectionId, EmployeeRowAction.cancel);
 
-  Future<void> _removeOnServer(Map<String, dynamic> employee) async {
+  Future<void> _removeEmployee(String connectionId) =>
+      _changeOnServer(connectionId, EmployeeRowAction.remove);
+
+  Future<void> _changeOnServer(
+    String connectionId,
+    EmployeeRowAction action,
+  ) async {
+    final id = connectionId.trim();
     // Owner 2026-11-08: one server change at a time per row (double tap).
-    if (employee['removing'] == true) return;
-    employee['removing'] = true;
+    if (id.isEmpty || !_changing.add(id)) return;
     try {
-      await _removeOnServerOnce(employee);
+      await _changeOnServerOnce(id, action);
     } finally {
-      employee['removing'] = false;
+      _changing.remove(id);
     }
   }
 
-  Future<void> _removeOnServerOnce(Map<String, dynamic> employee) async {
-    final connectionId = (employee['connectionId'] as String? ?? '').trim();
-    final isPending = employee['isPending'] == true;
+  Future<void> _changeOnServerOnce(
+    String connectionId,
+    EmployeeRowAction action,
+  ) async {
+    final isPending = action == EmployeeRowAction.cancel;
     // Progress until the server answers; success only after it confirmed.
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
@@ -320,21 +351,25 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
           ),
         ),
       );
-    final ok =
-        connectionId.isNotEmpty &&
-        (isPending
-            ? await FirebaseService.cancelConnectionRequest(connectionId)
-            : await FirebaseService.removeEmployeeConnection(connectionId));
+    var outcome = ConnectionChange.notSaved;
+    try {
+      outcome = isPending
+          ? await FirebaseService.cancelConnectionRequest(connectionId)
+          : await FirebaseService.removeEmployeeConnection(connectionId);
+    } catch (e) {
+      debugPrint('[ManageEmployees] change failed: ${e.runtimeType}');
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    if (ok) {
-      setState(() => _employees.remove(employee));
-      _showInviteSnack(
-        isPending
-            ? (isAmharic ? 'ግብዣው ተሰርዟል' : 'Invitation cancelled')
-            : (isAmharic ? 'ሰራተኛው ተወግዷል' : 'Employee removed'),
-        color: AppColors.success,
+    if (outcome == ConnectionChange.saved) {
+      setState(
+        () => _employees.removeWhere(
+          (e) => (e['connectionId'] as String? ?? '').trim() == connectionId,
+        ),
       );
+    }
+    if (outcome != ConnectionChange.notSaved) {
+      _showChangeResult(action, outcome);
       return;
     }
     _showInviteSnack(
@@ -740,8 +775,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                     employee: emp,
                     index: i + 1,
                     onManage: () => _openManagePage(emp),
-                    onCancelOrRemove: () => _cancelOrRemoveEmployee(emp),
-                    onTogglePause: () => _togglePause(emp),
+                    onCancel: _cancelRequest,
+                    onRemove: _removeEmployee,
+                    onSetPaused: _setPaused,
                   );
                 }),
 

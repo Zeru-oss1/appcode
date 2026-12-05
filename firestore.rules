@@ -466,6 +466,8 @@ service cloud.firestore {
                         (request.resource.data.role is string &&
                          request.resource.data.role.size() >= 1 &&
                          request.resource.data.role.size() <= 30)) &&
+                       (!('isPaused' in request.resource.data) ||
+                        request.resource.data.isPaused is bool) &&
                        claimsInviteSlot();
       
       // Settings are metadata, not membership or payment permissions.
@@ -499,12 +501,19 @@ service cloud.firestore {
         let name = d.get('employeeDisplayName', null);
         let role = d.get('role', null);
         let paused = d.get('isPaused', null);
+        let changed = d.diff(resource.data).affectedKeys();
         return request.auth.uid == resource.data.ownerUid &&
                resource.data.status == 'accepted' &&
-               d.diff(resource.data).affectedKeys().hasOnly([
+               changed.hasOnly([
                  'employeeDisplayName', 'role', 'workStartHour', 'workStartMinute',
                  'workEndHour', 'workEndMinute', 'allowedBanks', 'isPaused'
                ]) &&
+               // Pause is changed only by ownerSetsEmployeePause(). Re-sending the
+               // stored value (older apps do on every save) is no change; an older
+               // app writing false where the field is missing keeps the same
+               // effective state.
+               (!changed.hasAny(['isPaused']) ||
+                (!('isPaused' in resource.data) && paused == false)) &&
                (name == null || (name is string && name.size() > 0 && name.size() <= 100)) &&
                (role == null || (role is string && role.size() <= 100)) &&
                (paused == null || paused is bool) &&
@@ -512,6 +521,33 @@ service cloud.firestore {
                validSettingsTime(d, 'workEndHour', 'workEndMinute') &&
                isOwnOpenShop(resource.data.ownerBusinessId) &&
                validAllowedBanks(d, resource.data.ownerBusinessId);
+      }
+
+      // Same document and semantics as businesses/{id}.isActiveOwnerSession():
+      // the token's auth_time must equal the owner pointer's activeOwnerAuthTime
+      // (a pointer without one stays migration-safe). A copy, because functions
+      // of another match block are not visible here.
+      function callerIsActiveOwnerSession() {
+        let p = ownerPointerPath(request.auth.uid);
+        return !exists(p) ||
+               !('activeOwnerAuthTime' in get(p).data) ||
+               ('auth_time' in request.auth.token &&
+                request.auth.token.auth_time is number &&
+                get(p).data.activeOwnerAuthTime is int &&
+                request.auth.token.auth_time == get(p).data.activeOwnerAuthTime);
+      }
+      // Pause / resume has its own update: only isPaused, a boolean that really
+      // changes (never null or a delete), on the owner's own open shop, and only
+      // from the active owner device.
+      function ownerSetsEmployeePause() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        return request.auth.uid == resource.data.ownerUid &&
+               resource.data.status == 'accepted' &&
+               changed.hasOnly(['isPaused']) &&
+               changed.hasAll(['isPaused']) &&
+               request.resource.data.get('isPaused', null) is bool &&
+               isOwnOpenShop(resource.data.ownerBusinessId) &&
+               callerIsActiveOwnerSession();
       }
 
       // Allow update: Employee accepting/rejecting, owner editing/canceling/removing
@@ -539,6 +575,8 @@ service cloud.firestore {
                           ])) ||
                          
                          editsAcceptedEmployeeSettings() ||
+
+                         ownerSetsEmployeePause() ||
 
                          // Owner canceling pending request
                          (request.auth.uid == resource.data.ownerUid &&
@@ -1180,9 +1218,10 @@ service cloud.firestore {
                  // Rule 18: the invitation's own shop, not another shop of
                  // the same owner.
                  conn.ownerBusinessId == businessId &&
-                 // Owner paused this employee: no new request. Only boolean true
-                 // blocks (legacy documents have no field).
-                 !(conn.get('isPaused', false) == true) &&
+                 // Owner paused this employee: no new request. Fail closed: a
+                 // missing field (legacy) or boolean false passes; null, text or
+                 // numbers do not.
+                 conn.get('isPaused', false) == false &&
                  get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == ownerUid &&
                  isShopActive();
         }
@@ -1531,8 +1570,8 @@ service cloud.firestore {
       }
       // Copy of paymentRequests' isActiveEmployee (functions of a nested match
       // are not visible here): the caller still works for this shop.
-      // One connection read; enforcePause adds the owner's pause (only boolean
-      // true blocks) without a second document access.
+      // One connection read; enforcePause adds the owner's pause (missing or
+      // boolean false passes, anything else blocks) without a second access.
       function requesterConnOk(req, enforcePause) {
         let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
         return conn.status == 'accepted' &&
@@ -1540,7 +1579,7 @@ service cloud.firestore {
                conn.employeePhoneNumber == request.auth.token.phone_number &&
                conn.ownerUid == req.ownerId &&
                conn.ownerBusinessId == businessId &&
-               (!enforcePause || !(conn.get('isPaused', false) == true)) &&
+               (!enforcePause || conn.get('isPaused', false) == false) &&
                get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == req.ownerId;
       }
       // Reads and safe actions (reject an offer, read hint/receipt): pause irrelevant.
@@ -1551,17 +1590,20 @@ service cloud.firestore {
       function isUnpausedRequester(req) {
         return requesterConnOk(req, true);
       }
-      // The request's employee (not the caller) still works for this shop.
+      // The request's employee (not the caller) still works for this shop and is
+      // not paused. Only the owner's auto-claim uses it (it confirms the payment
+      // to the employee); same connection read, no extra access.
       function isRequesterStillActive(req) {
         let conn = get(/databases/$(database)/documents/connections/$(req.connectionId)).data;
         return conn.status == 'accepted' &&
                conn.employeeUid == req.employeeId &&
                conn.ownerUid == req.ownerId &&
-               conn.ownerBusinessId == businessId;
+               conn.ownerBusinessId == businessId &&
+               conn.get('isPaused', false) == false;
       }
       // §3m d late SMS: the owner phone creates the offer already claimed for the
       // one request whose earlier entry equals the code (no refund, R2). A removed
-      // employee is denied here too → the publish is refused → owner review.
+      // or paused employee is denied here → the publish is refused → owner review.
       function isOwnerAutoClaim(offerId) {
         let d = request.resource.data;
         let rid = d.claimedRequestId;

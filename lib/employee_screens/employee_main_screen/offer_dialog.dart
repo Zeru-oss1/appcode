@@ -350,6 +350,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
   void initState() {
     super.initState();
     widget.service.addListener(_onChange);
+    AppSession.employeePaused.addListener(_onPausedChanged);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && !_closed && !_busy) setState(() {});
     });
@@ -359,7 +360,13 @@ class _OneTapDialogState extends State<_OneTapDialog> {
   void dispose() {
     _ticker?.cancel();
     widget.service.removeListener(_onChange);
+    AppSession.employeePaused.removeListener(_onPausedChanged);
     super.dispose();
+  }
+
+  /// Step 7: Confirm follows the owner's pause live; call and close do not.
+  void _onPausedChanged() {
+    if (mounted && !_closed) setState(() {});
   }
 
   void _onChange() {
@@ -403,7 +410,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
 
   Future<void> _confirm() async {
     if (AppSession.employeePaused.value) {
-      setState(() => _message = EmployeePausedNotice.message(widget.isAmharic));
+      setState(() {}); // the paused message is derived from the notifier
       return;
     }
     final live = _live;
@@ -418,6 +425,14 @@ class _OneTapDialogState extends State<_OneTapDialog> {
     if (!mounted) return;
     if (outcome == OfferClaimOutcome.claimed) {
       _pop(OfferDialogResult(payerName: name, offerId: widget.offerId));
+      return;
+    }
+    if (outcome == OfferClaimOutcome.paused) {
+      // Same state as before the tap: still open, retry after the owner resumes.
+      setState(() {
+        _busy = false;
+        _message = null;
+      });
       return;
     }
     if (outcome != OfferClaimOutcome.failed && _reopenAsCode()) return;
@@ -494,6 +509,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
     final am = widget.isAmharic;
     final live = _live;
     final usable = _usable(live);
+    final paused = AppSession.employeePaused.value;
     final message =
         _message ??
         (usable
@@ -541,6 +557,14 @@ class _OneTapDialogState extends State<_OneTapDialog> {
                   style: const TextStyle(fontSize: 13.5, height: 1.4, color: Colors.orange),
                 ),
               ],
+              if (paused) ...[
+                const SizedBox(height: 10),
+                Text(
+                  EmployeePausedNotice.message(am),
+                  key: const ValueKey('offer_paused_message'),
+                  style: const TextStyle(fontSize: 13, color: AppColors.error),
+                ),
+              ],
               if (message != null) ...[
                 const SizedBox(height: 10),
                 Text(message, style: const TextStyle(fontSize: 13, color: AppColors.error)),
@@ -560,7 +584,7 @@ class _OneTapDialogState extends State<_OneTapDialog> {
                   children: [
                     ElevatedButton(
                       key: const ValueKey('offer_one_tap_confirm'),
-                      onPressed: _busy ? null : _confirm,
+                      onPressed: (_busy || paused) ? null : _confirm,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.blue,
                         foregroundColor: AppColors.white,
@@ -869,6 +893,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
     super.initState();
     _selectedId = widget.preferOfferId;
     widget.service.addListener(_onChange);
+    AppSession.employeePaused.addListener(_onPausedChanged);
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _onTick());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -881,8 +906,26 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   void dispose() {
     _ticker?.cancel();
     widget.service.removeListener(_onChange);
+    AppSession.employeePaused.removeListener(_onPausedChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Step 7: Verify follows the owner's pause live; call and close do not.
+  void _onPausedChanged() {
+    if (mounted && !_closed) setState(() {});
+  }
+
+  /// A pause (known before the tap, or the server's answer to it) is not a
+  /// wrong number: nothing is counted, refused or failed. The typed number and
+  /// any saved entry stay, so the same entry is retried after the owner resumes.
+  void _showPaused({_PendingClaim? retry}) {
+    if (!mounted || _closed) return;
+    setState(() {
+      _busy = false;
+      _pendingClaim = retry;
+      _message = null;
+    });
   }
 
   void _onChange() {
@@ -1070,7 +1113,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
 
   Future<void> _submit() async {
     if (AppSession.employeePaused.value) {
-      setState(() => _message = EmployeePausedNotice.message(widget.isAmharic));
+      _showPaused(retry: _pendingClaim);
       return;
     }
     final am = widget.isAmharic;
@@ -1134,6 +1177,8 @@ class _LastFourDialogState extends State<_LastFourDialog> {
         _pop(OfferDialogResult(checkRequest: true, requestId: _target.id));
       case OfferEntryOutcome.expired:
         _expired();
+      case OfferEntryOutcome.paused:
+        _showPaused();
       case OfferEntryOutcome.refused:
         await _afterEntryRefused();
       case OfferEntryOutcome.failed:
@@ -1238,12 +1283,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   /// payments it is checked on.
   Future<void> _claim(_PendingClaim pending) async {
     if (AppSession.employeePaused.value) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _pendingClaim = null;
-        _message = EmployeePausedNotice.message(widget.isAmharic);
-      });
+      _showPaused(retry: pending);
       return;
     }
     final am = widget.isAmharic;
@@ -1286,10 +1326,14 @@ class _LastFourDialogState extends State<_LastFourDialog> {
       serverNow: widget.serverNow(),
     );
     if (!mounted) return;
-    for (final id in result.refused) {
-      (_refused[id] ??= <String>{}).add(pending.entry);
+    if (result.outcome != OfferClaimOutcome.paused) {
+      for (final id in result.refused) {
+        (_refused[id] ??= <String>{}).add(pending.entry);
+      }
     }
     switch (result.outcome) {
+      case OfferClaimOutcome.paused:
+        _showPaused(retry: pending);
       case OfferClaimOutcome.claimed:
         final claimedId = result.offerId;
         _lastCounter = null; // refunded by this claim: no longer the server's
@@ -1391,6 +1435,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
   VoidCallback? get _primaryAction {
     if (_busy || _done) return null;
     if (_needsReconcile) return () => unawaited(_reconcile());
+    if (AppSession.employeePaused.value) return null;
     if (_blocked || _selected == null) return null;
     final pending = _pendingClaim;
     if (pending != null) return () => unawaited(_claim(pending));
@@ -1713,6 +1758,7 @@ class _LastFourDialogState extends State<_LastFourDialog> {
                     ? 'አሁን የሚጸድቅ ክፍያ አይታይም። ለባለቤቱ ይደውሉ 📞'
                     : 'No payment to verify right now. Call the owner 📞'))
         : null;
+    final paused = AppSession.employeePaused.value;
     final checking = _busy && !_reconciling;
     final since = _checkingSince;
     final slow = checking && since != null && DateTime.now().difference(since) >= _slowAfter;
@@ -1746,13 +1792,22 @@ class _LastFourDialogState extends State<_LastFourDialog> {
             ),
           ],
         ],
+        if (paused && !_done) ...[
+          const SizedBox(height: 6),
+          Text(
+            EmployeePausedNotice.message(am),
+            key: const ValueKey('offer_paused_message'),
+            style: const TextStyle(fontSize: 13, color: AppColors.error),
+          ),
+        ],
         for (final text in [if (_message != null) _message!, if (blockedText != null) blockedText]) ...[
           const SizedBox(height: 6),
           Text(text, style: const TextStyle(fontSize: 13, color: AppColors.error)),
         ],
       ];
     }
-    final showCall = showRows || _locked || _done || _showList || _blocked;
+    // Paused: the notice says "contact the owner", so the call stays reachable.
+    final showCall = showRows || _locked || _done || _showList || _blocked || paused;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/offer.dart';
 import '../models/payment_request.dart';
+import 'app_session.dart';
 
 /// Task 6 part B2-2 — the employee side of offers (STEP4-TASK6.md §3r, R7/R8/R10).
 ///
@@ -24,12 +25,49 @@ import '../models/payment_request.dart';
 ///   limit; the phone only mirrors it to choose the values the rules accept.
 /// - Logs carry error types only — never a code, name, amount or id.
 class OfferService extends ChangeNotifier {
-  OfferService({FirebaseFirestore? firestore, FirebaseAuth? auth})
-    : _firestore = firestore ?? FirebaseFirestore.instance,
-      _auth = auth ?? FirebaseAuth.instance;
+  OfferService({
+    FirebaseFirestore? firestore,
+    FirebaseAuth? auth,
+    ValueListenable<bool>? paused,
+    Duration pauseWait = pauseDenialWait,
+  }) : _firestore = firestore ?? FirebaseFirestore.instance,
+       _auth = auth ?? FirebaseAuth.instance,
+       _paused = paused ?? AppSession.employeePaused,
+       _pauseWait = pauseWait;
 
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
+  final ValueListenable<bool> _paused;
+  final Duration _pauseWait;
+
+  /// How long a permission-denied write waits for the owner's pause to reach
+  /// the phone through the existing invitation listener (step 7).
+  static const Duration pauseDenialWait = Duration(seconds: 2);
+
+  /// True when [paused] is already true or turns true within [wait]. One
+  /// listener and one timer on the notifier, both always released; no
+  /// Firestore call and no polling.
+  static Future<bool> pausedWithin(ValueListenable<bool> paused, Duration wait) {
+    if (paused.value) return Future<bool>.value(true);
+    if (wait <= Duration.zero) return Future<bool>.value(false);
+    final done = Completer<bool>();
+    void onChange() {
+      if (paused.value && !done.isCompleted) done.complete(true);
+    }
+
+    paused.addListener(onChange);
+    final timer = Timer(wait, () {
+      if (!done.isCompleted) done.complete(false);
+    });
+    return done.future.whenComplete(() {
+      timer.cancel();
+      paused.removeListener(onChange);
+    });
+  }
+
+  /// A permission-denied answer is the owner's pause, not a wrong code or a
+  /// lock, when the pause is known now or arrives within [_pauseWait].
+  Future<bool> _deniedByPause() => pausedWithin(_paused, _pauseWait);
 
   static const int listLimit = 10; // = firestore.rules list bound
   static const int windowMinutes = 20;
@@ -590,6 +628,7 @@ class OfferService extends ChangeNotifier {
     if (uid == null || businessId.isEmpty || requestId.isEmpty) {
       return const OfferEntryResult(OfferEntryOutcome.failed);
     }
+    if (_paused.value) return const OfferEntryResult(OfferEntryOutcome.paused);
     final requestRef = _business(businessId)
         .collection('paymentRequests')
         .doc(requestId);
@@ -657,6 +696,12 @@ class OfferService extends ChangeNotifier {
       _rememberEntry(requestId, entry, result, serverNow);
       return result;
     } on FirebaseException catch (e) {
+      // The rules refuse the whole batch while paused: nothing was written, so
+      // the saved entries and counters the phone knows are still right.
+      if (e.code == 'permission-denied' && await _deniedByPause()) {
+        debugPrint('[OfferService] entry refused: paused');
+        return const OfferEntryResult(OfferEntryOutcome.paused);
+      }
       _attemptsCache.remove(requestId);
       debugPrint('[OfferService] entry failed: ${e.code}');
       // Denied is not a network problem (lock, removed employee, clock edge).
@@ -688,6 +733,7 @@ class OfferService extends ChangeNotifier {
       case OfferEntryOutcome.locked:
         _counterKnownDay = utcDay(serverNow);
       case OfferEntryOutcome.alreadySaved:
+      case OfferEntryOutcome.paused:
         break;
       case OfferEntryOutcome.closed:
       case OfferEntryOutcome.noAttemptsLeft:
@@ -713,9 +759,12 @@ class OfferService extends ChangeNotifier {
     required List<Offer> targets,
     required DateTime serverNow,
   }) async {
+    if (_paused.value) return const OfferClaimResult(OfferClaimOutcome.paused);
     final refused = <String>{};
     var requestClosed = false;
     var expired = false;
+    // The pause wait is spent once per call: a wrong number is denied too.
+    var pauseChecked = false;
     for (final offer in targets.take(listLimit)) {
       final result = await _claimLastFour(
         businessId: businessId,
@@ -723,8 +772,13 @@ class OfferService extends ChangeNotifier {
         offerId: offer.id,
         serverNow: serverNow,
         n: entryNumber,
+        waitForPause: !pauseChecked,
       );
+      if (result == _ClaimTry.refused) pauseChecked = true;
       switch (result) {
+        case _ClaimTry.paused:
+          // Not a wrong number: no refusal is remembered, the entry stays.
+          return const OfferClaimResult(OfferClaimOutcome.paused);
         case _ClaimTry.claimed:
           // The claim refunded the matching entry: a cached lock may be stale.
           _lockedDay = null;
@@ -768,6 +822,7 @@ class OfferService extends ChangeNotifier {
     required String offerId,
     required DateTime serverNow,
     required int n,
+    bool waitForPause = true,
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return _ClaimTry.failed;
@@ -823,6 +878,11 @@ class OfferService extends ChangeNotifier {
       // Near the UTC day change (03:00) the refund day may differ from the
       // rules' day: a denial there is not proof of a wrong number.
       if (e.code == 'permission-denied') {
+        // The owner's pause is a denial whatever the number was.
+        if (waitForPause ? await _deniedByPause() : _paused.value) {
+          debugPrint('[OfferService] claim refused: paused');
+          return _ClaimTry.paused;
+        }
         return nearUtcDayChange(serverNow) ? _ClaimTry.failed : _ClaimTry.refused;
       }
       debugPrint('[OfferService] claim failed: ${e.code}');
@@ -897,6 +957,7 @@ class OfferService extends ChangeNotifier {
   }) async {
     final uid = _auth.currentUser?.uid;
     if (uid == null || businessId.isEmpty) return OfferClaimOutcome.failed;
+    if (_paused.value) return OfferClaimOutcome.paused;
     final business = _business(businessId);
     final offerRef = business.collection('offers').doc(offerId);
     final requestRef = business.collection('paymentRequests').doc(requestId);
@@ -920,6 +981,13 @@ class OfferService extends ChangeNotifier {
         timeout: _timeout,
         maxAttempts: 1,
       );
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' && await _deniedByPause()) {
+        debugPrint('[OfferService] one-tap confirm refused: paused');
+        return OfferClaimOutcome.paused;
+      }
+      debugPrint('[OfferService] one-tap confirm failed: ${e.code}');
+      return OfferClaimOutcome.failed;
     } catch (e) {
       debugPrint('[OfferService] one-tap confirm failed: ${e.runtimeType}');
       return OfferClaimOutcome.failed;
@@ -1115,6 +1183,10 @@ enum OfferEntryOutcome {
 
   /// Unknown — offline / timeout: the entry may or may not have landed.
   failed,
+
+  /// The owner paused this employee: the rules refuse the whole write, so no
+  /// try was spent. The same entry is retried after the owner resumes.
+  paused,
 }
 
 class OfferEntryResult {
@@ -1150,6 +1222,10 @@ enum OfferClaimOutcome {
 
   /// The payments were taken / reviewed meanwhile: not a wrong number.
   changed,
+
+  /// The owner paused this employee: refused whatever the number was — not a
+  /// wrong number, nothing remembered. The same number is retried after resume.
+  paused,
 }
 
 class OfferClaimResult {
@@ -1164,7 +1240,7 @@ class OfferClaimResult {
   final Set<String> refused;
 }
 
-enum _ClaimTry { claimed, refused, gone, requestClosed, expired, failed }
+enum _ClaimTry { claimed, refused, paused, gone, requestClosed, expired, failed }
 
 /// Owner 2026-11-01/11-03 (O85): what the claimer may see after his claim.
 class OfferReceipt {

@@ -1024,17 +1024,19 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     String? preferOfferId,
   }) async {
     if (_offerDialogOpen) return;
-    if (AppSession.employeePaused.value) {
-      if (!auto) _showPausedSnack();
-      return;
-    }
     final payment = card;
     final hint = _offerHint(payment);
     if (hint == OfferCardHint.ownerReview) {
       _failVerification(payment, VerificationFailReason.ownerReview);
     }
+    // Calling the owner stays reachable while paused (the notice says to).
     if (hint != OfferCardHint.open) {
       if (!auto) await _callOwner();
+      return;
+    }
+    // Only a card that leads to confirming is shut by the pause.
+    if (AppSession.employeePaused.value) {
+      if (!auto) _showPausedSnack();
       return;
     }
     final mine = liveOffersFor(_offerService.offers, payment, _clock.now());

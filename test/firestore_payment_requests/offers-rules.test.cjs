@@ -43,9 +43,10 @@ test('employee settings: the shop owner can update display details, work hours, 
   const ref = doc(owner(), 'connections/invitation');
   await assertSucceeds(updateDoc(ref, {
     employeeDisplayName: 'Cashier A', role: 'Cashier',
-    allowedBanks: ['ቴሌብር', 'CBE'], isPaused: true,
+    allowedBanks: ['ቴሌብር', 'CBE'],
     workStartHour: 8, workStartMinute: 30, workEndHour: 17, workEndMinute: 0,
   }));
+  await assertSucceeds(updateDoc(ref, { isPaused: true })); // pause is its own update
   const saved = (await assertSucceeds(getDoc(ref))).data();
   assert.equal(saved.workStartMinute, 30);
   assert.equal(saved.workEndHour, 17);

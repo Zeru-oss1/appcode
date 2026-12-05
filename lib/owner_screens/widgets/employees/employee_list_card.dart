@@ -37,10 +37,17 @@ class EmployeeListCard extends StatelessWidget {
   final Map<String, dynamic> employee;
   final int index;
   final VoidCallback onManage;
-  final VoidCallback onCancelOrRemove;
 
-  /// Called after the owner confirmed pause / resume. Null hides the item.
-  final VoidCallback? onTogglePause;
+  /// Each of these runs after the owner confirmed, with the connection id of
+  /// the row the menu was opened on. Cancel is offered only on a pending
+  /// invitation, remove only on an accepted employee; a null callback hides
+  /// its item.
+  final void Function(String connectionId)? onCancel;
+  final void Function(String connectionId)? onRemove;
+
+  /// The explicit value to write: true for a running employee (Pause), false
+  /// for a paused one (Resume), as shown when the menu was opened.
+  final void Function(String connectionId, bool paused)? onSetPaused;
 
   /// false hides the ⋮ menu (home page).
   final bool showActions;
@@ -51,8 +58,9 @@ class EmployeeListCard extends StatelessWidget {
     required this.employee,
     required this.index,
     required this.onManage,
-    required this.onCancelOrRemove,
-    this.onTogglePause,
+    this.onCancel,
+    this.onRemove,
+    this.onSetPaused,
     this.showActions = true,
   });
 
@@ -252,7 +260,7 @@ class EmployeeListCard extends StatelessWidget {
                   ),
                 ),
                 // ── ⋮ menu ────────────────────────────────────────────────
-                if (showActions) _buildMenu(context, isPending, isPaused),
+                if (showActions) _buildMenu(context, isPaused),
               ],
             ),
           ),
@@ -263,8 +271,16 @@ class EmployeeListCard extends StatelessWidget {
 
   String _t(String am, String en) => isAmharic ? am : en;
 
-  Widget _buildMenu(BuildContext context, bool isPending, bool isPaused) {
+  Widget _buildMenu(BuildContext context, bool isPaused) {
     final id = (employee['connectionId'] ?? employee['id'] ?? '').toString();
+    final hasConnection = _connectionId().isNotEmpty;
+    final kind = employeeConnectionStatus(employee, isAmharic).kind;
+    final pending = kind == EmployeeConnectionKind.pending;
+    // Only a pending invitation or an accepted employee has actions.
+    if (kind == EmployeeConnectionKind.unknown ||
+        (pending && (onCancel == null || !hasConnection))) {
+      return const SizedBox.shrink();
+    }
     const red = AppColors.error;
     PopupMenuItem<_EmployeeMenuAction> item(
       _EmployeeMenuAction action,
@@ -303,8 +319,9 @@ class EmployeeListCard extends StatelessWidget {
       iconSize: 24,
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      onSelected: (action) => _onMenuSelected(context, action),
-      itemBuilder: (_) => isPending
+      onSelected: (action) =>
+          _onMenuSelected(context, action, _connectionId()),
+      itemBuilder: (_) => pending
           ? [
               item(
                 _EmployeeMenuAction.cancel,
@@ -321,7 +338,7 @@ class EmployeeListCard extends StatelessWidget {
                 Icons.edit_outlined,
                 _t('አስተካክል', 'Edit'),
               ),
-              if (onTogglePause != null)
+              if (onSetPaused != null && hasConnection)
                 isPaused
                     ? item(
                         _EmployeeMenuAction.resume,
@@ -335,21 +352,29 @@ class EmployeeListCard extends StatelessWidget {
                         Icons.pause_circle_outline_rounded,
                         _t('ለጊዜው አቁም', 'Pause employee'),
                       ),
-              item(
-                _EmployeeMenuAction.remove,
-                'employee-menu-remove',
-                Icons.person_remove_outlined,
-                _t('አስወግድ', 'Remove'),
-                color: red,
-              ),
+              if (onRemove != null && hasConnection)
+                item(
+                  _EmployeeMenuAction.remove,
+                  'employee-menu-remove',
+                  Icons.person_remove_outlined,
+                  _t('አስወግድ', 'Remove'),
+                  color: red,
+                ),
             ],
     );
   }
 
+  String _connectionId() => (employee['connectionId'] as String? ?? '').trim();
+
+  /// [connectionId] is read when the item is tapped, before any dialog: the
+  /// confirmed action goes to exactly that row, never to whatever the card
+  /// shows after the dialog.
   Future<void> _onMenuSelected(
     BuildContext context,
     _EmployeeMenuAction action,
+    String connectionId,
   ) async {
+    if (connectionId.isEmpty && action != _EmployeeMenuAction.edit) return;
     switch (action) {
       case _EmployeeMenuAction.edit:
         onManage();
@@ -363,7 +388,7 @@ class EmployeeListCard extends StatelessWidget {
           ),
           yes: _t('አቁም', 'Pause'),
         )) {
-          onTogglePause?.call();
+          onSetPaused?.call(connectionId, true);
         }
       case _EmployeeMenuAction.resume:
         if (await _confirm(
@@ -375,7 +400,7 @@ class EmployeeListCard extends StatelessWidget {
           ),
           yes: _t('ቀጥል', 'Resume'),
         )) {
-          onTogglePause?.call();
+          onSetPaused?.call(connectionId, false);
         }
       case _EmployeeMenuAction.remove:
         if (await _confirm(
@@ -387,7 +412,7 @@ class EmployeeListCard extends StatelessWidget {
           yes: _t('እሺ', 'Yes'),
           danger: true,
         )) {
-          onCancelOrRemove();
+          onRemove?.call(connectionId);
         }
       case _EmployeeMenuAction.cancel:
         if (await _confirm(
@@ -399,7 +424,7 @@ class EmployeeListCard extends StatelessWidget {
           yes: _t('እሺ', 'Yes'),
           danger: true,
         )) {
-          onCancelOrRemove();
+          onCancel?.call(connectionId);
         }
     }
   }

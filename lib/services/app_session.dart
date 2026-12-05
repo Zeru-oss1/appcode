@@ -295,7 +295,16 @@ class AppSession {
 
   static void _denyEmployeeScope({bool revoked = false}) {
     _employeeScopeDeniedGeneration = scopeGeneration;
-    _clearEmployeePaused();
+    // Only a confirmed revocation (or logout / account switch, which stop the
+    // scope) clears the pause; an uncertain denial keeps the server's last word.
+    if (!keepsPauseOnDeny(
+      revoked: revoked,
+      pausedKey: _employeePausedKey,
+      scopeUid: _employeeScopeUid,
+      generation: scopeGeneration,
+    )) {
+      _clearEmployeePaused();
+    }
     EntitlementsService().forgetEmployeeHint();
     if (revoked) {
       _clearEmployeeConfirmedShop();
@@ -329,6 +338,36 @@ class AppSession {
     _employeePausedKey = null;
     if (employeePaused.value) employeePaused.value = false;
   }
+
+  /// An uncertain denial keeps the pause only for the same account and
+  /// session generation the pause was confirmed for.
+  @visibleForTesting
+  static bool keepsPauseOnDeny({
+    required bool revoked,
+    required (String, int)? pausedKey,
+    required String? scopeUid,
+    required int generation,
+  }) =>
+      !revoked &&
+      pausedKey != null &&
+      scopeUid != null &&
+      pausedKey == (scopeUid, generation);
+
+  /// Test seams: bind a paused scope for [uid] and run a denial.
+  @visibleForTesting
+  static void debugBindPausedScope(String uid) {
+    _employeeScopeUid = uid;
+    _employeePausedKey = (uid, scopeGeneration);
+    employeePaused.value = true;
+  }
+
+  @visibleForTesting
+  static void debugDenyEmployeeScope({bool revoked = false}) =>
+      _denyEmployeeScope(revoked: revoked);
+
+  @visibleForTesting
+  static void debugStopEmployeeScope({bool keepPaused = false}) =>
+      _stopEmployeeEntitlementScope(keepPaused: keepPaused);
 
   /// Strict: only a bool `true` pauses; missing, null, 'true' or 1 do not.
   static bool pausedFromConnection(Map<String, dynamic>? data) =>
@@ -654,8 +693,11 @@ class AppSession {
       debugPrint('[AppSession] employee scope bind failed: ${e.runtimeType}');
       if (isCurrent()) {
         if (_employeeScopeSubscription != null) {
-          // Unwind a partially installed binding without recursively retrying it.
-          _stopEmployeeEntitlementScope();
+          // Unwind a partially installed binding without recursively retrying
+          // it; the error is not a revocation, so the pause stays.
+          _stopEmployeeEntitlementScope(
+            keepPaused: _employeePausedKey == (uid, scopeGeneration),
+          );
           EntitlementsService().stop();
         } else if (e is FirebaseException && e.code == 'permission-denied') {
           _denyEmployeeScope(); // Keep the encrypted file on an ambiguous error.

@@ -59,8 +59,9 @@ Map<String, dynamic> _pending({String name = '', String? role}) => {
 
 class _Calls {
   int manage = 0;
-  int cancelOrRemove = 0;
-  int pause = 0;
+  final cancels = <String>[];
+  final removes = <String>[];
+  final pauses = <(String, bool)>[];
 }
 
 Future<_Calls> _pumpCard(
@@ -79,8 +80,9 @@ Future<_Calls> _pumpCard(
               employee: employee,
               index: 1,
               onManage: () => calls.manage++,
-              onCancelOrRemove: () => calls.cancelOrRemove++,
-              onTogglePause: () => calls.pause++,
+              onCancel: calls.cancels.add,
+              onRemove: calls.removes.add,
+              onSetPaused: (id, paused) => calls.pauses.add((id, paused)),
             ),
           ],
         ),
@@ -157,19 +159,84 @@ void main() {
       expect(find.byType(AddEmployeePage), findsOneWidget);
     });
 
-    testWidgets('the 41st / 31st character cannot be typed', (tester) async {
-      await _pumpAddPage(tester, (_) async => const InviteOutcome.sent());
+    testWidgets('a 41-character name is refused with an error, not cut', (
+      tester,
+    ) async {
+      var calls = 0;
+      await _pumpAddPage(tester, (_) async {
+        calls++;
+        return const InviteOutcome.sent();
+      });
       await tester.enterText(find.byType(TextField).at(0), 'a' * 41);
-      await tester.enterText(find.byType(TextField).at(1), 'b' * 31);
+      await tester.enterText(find.byType(TextField).at(2), '0911223344');
       await tester.pump();
+      // Typed text is kept whole; the error names the limit.
       expect(
         tester.widget<TextField>(find.byType(TextField).at(0)).controller!.text,
-        'a' * kEmployeeNameMaxLength,
+        'a' * 41,
       );
       expect(
-        tester.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
-        'b' * kEmployeeRoleMaxLength,
+        find.text('Name must be $kEmployeeNameMaxLength characters or fewer'),
+        findsOneWidget,
       );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+      expect(find.byType(AddEmployeePage), findsOneWidget);
+    });
+
+    testWidgets('a 31-character role is refused with an error, not cut', (
+      tester,
+    ) async {
+      var calls = 0;
+      await _pumpAddPage(tester, (_) async {
+        calls++;
+        return const InviteOutcome.sent();
+      });
+      await tester.enterText(find.byType(TextField).at(0), 'Abebe');
+      await tester.enterText(find.byType(TextField).at(1), 'b' * 31);
+      await tester.enterText(find.byType(TextField).at(2), '0911223344');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+      expect(
+        find.text('Role must be $kEmployeeRoleMaxLength characters or fewer'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('exactly 40 / 30 characters are sent whole', (tester) async {
+      Map<String, dynamic>? sent;
+      await _pumpAddPage(tester, (d) async {
+        sent = d;
+        return const InviteOutcome.failed('stay');
+      });
+      await tester.enterText(find.byType(TextField).at(0), _name40);
+      await tester.enterText(find.byType(TextField).at(1), _role30);
+      await tester.enterText(find.byType(TextField).at(2), '0911223344');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(sent!['name'], _name40);
+      expect(sent!['role'], _role30);
+    });
+
+    testWidgets('emoji count by UTF-16 length: 20 fit a name, 21 do not', (
+      tester,
+    ) async {
+      var calls = 0;
+      await _pumpAddPage(tester, (_) async {
+        calls++;
+        return const InviteOutcome.failed('stay');
+      });
+      await tester.enterText(find.byType(TextField).at(2), '0911223344');
+      await tester.enterText(find.byType(TextField).at(0), '😀' * 20);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      await tester.enterText(find.byType(TextField).at(0), '😀' * 21);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
     });
   });
 
@@ -239,7 +306,6 @@ void main() {
               index: 1,
               showActions: false,
               onManage: () {},
-              onCancelOrRemove: () {},
             ),
           ),
         ),
@@ -256,7 +322,7 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
     });
 
-    testWidgets('Pause: No calls nothing, Pause calls onTogglePause', (
+    testWidgets('Pause: No calls nothing, Pause passes paused: true and the id', (
       tester,
     ) async {
       final calls = await _pumpCard(tester, _accepted());
@@ -271,7 +337,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('employee-confirm-no')));
       await tester.pumpAndSettle();
-      expect(calls.pause, 0);
+      expect(calls.pauses, isEmpty);
       expect(find.byType(AlertDialog), findsNothing);
 
       await _openMenu(tester, 'c1');
@@ -279,24 +345,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('employee-confirm-yes')));
       await tester.pumpAndSettle();
-      expect(calls.pause, 1);
-      expect(calls.cancelOrRemove, 0);
+      expect(calls.pauses, [('c1', true)]);
+      expect(calls.removes, isEmpty);
+      expect(calls.cancels, isEmpty);
       expect(calls.manage, 0);
     });
 
-    testWidgets('Resume asks first, then calls onTogglePause', (tester) async {
+    testWidgets('Resume asks first, then passes paused: false and the id', (tester) async {
       final calls = await _pumpCard(tester, _accepted(paused: true));
       await _openMenu(tester, 'c1');
       await tester.tap(find.byKey(const ValueKey('employee-menu-resume')));
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(calls.pause, 0);
+      expect(calls.pauses, isEmpty);
       await tester.tap(find.byKey(const ValueKey('employee-confirm-yes')));
       await tester.pumpAndSettle();
-      expect(calls.pause, 1);
+      expect(calls.pauses, [('c1', false)]);
     });
 
-    testWidgets('Remove: No calls nothing, Yes calls onCancelOrRemove once', (
+    testWidgets('Remove: No calls nothing, Yes calls onRemove with the id once', (
       tester,
     ) async {
       final calls = await _pumpCard(tester, _accepted());
@@ -306,14 +373,15 @@ void main() {
       expect(find.text('Do you want to remove this employee?'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('employee-confirm-no')));
       await tester.pumpAndSettle();
-      expect(calls.cancelOrRemove, 0);
+      expect(calls.removes, isEmpty);
 
       await _openMenu(tester, 'c1');
       await tester.tap(find.byKey(const ValueKey('employee-menu-remove')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('employee-confirm-yes')));
       await tester.pumpAndSettle();
-      expect(calls.cancelOrRemove, 1);
+      expect(calls.removes, ['c1']);
+      expect(calls.cancels, isEmpty);
       expect(find.byType(AlertDialog), findsNothing);
     });
 
@@ -327,14 +395,75 @@ void main() {
       expect(find.text('Do you want to cancel this request?'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('employee-confirm-no')));
       await tester.pumpAndSettle();
-      expect(calls.cancelOrRemove, 0);
+      expect(calls.cancels, isEmpty);
 
       await _openMenu(tester, 'c2');
       await tester.tap(find.byKey(const ValueKey('employee-menu-cancel')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('employee-confirm-yes')));
       await tester.pumpAndSettle();
-      expect(calls.cancelOrRemove, 1);
+      expect(calls.cancels, ['c2']);
+      expect(calls.removes, isEmpty);
+    });
+
+    testWidgets('a confirmed action goes to the row the menu was opened on', (
+      tester,
+    ) async {
+      final calls = _Calls();
+      Widget card(Map<String, dynamic> employee) => MaterialApp(
+        home: Scaffold(
+          body: EmployeeListCard(
+            isAmharic: false,
+            employee: employee,
+            index: 1,
+            onManage: () {},
+            onCancel: calls.cancels.add,
+            onRemove: calls.removes.add,
+            onSetPaused: (id, paused) => calls.pauses.add((id, paused)),
+          ),
+        ),
+      );
+      await tester.pumpWidget(card(_accepted()));
+      await _openMenu(tester, 'c1');
+      await tester.tap(find.byKey(const ValueKey('employee-menu-pause')));
+      await tester.pumpAndSettle();
+      // The list changes behind the dialog: another, already paused row.
+      final other = _accepted(paused: true)..['connectionId'] = 'c9';
+      await tester.pumpWidget(card(other));
+      await tester.tap(find.byKey(const ValueKey('employee-confirm-yes')));
+      await tester.pumpAndSettle();
+      expect(calls.pauses, [('c1', true)]);
+    });
+
+    testWidgets('no callback, no item: the menu offers only what can run', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EmployeeListCard(
+              isAmharic: false,
+              employee: _accepted(),
+              index: 1,
+              onManage: () {},
+              onRemove: (_) {},
+            ),
+          ),
+        ),
+      );
+      await _openMenu(tester, 'c1');
+      expect(find.byKey(const ValueKey('employee-menu-edit')), findsOneWidget);
+      expect(find.byKey(const ValueKey('employee-menu-remove')), findsOneWidget);
+      expect(find.byKey(const ValueKey('employee-menu-pause')), findsNothing);
+      expect(find.byKey(const ValueKey('employee-menu-cancel')), findsNothing);
+    });
+
+    testWidgets('a row that is neither pending nor accepted has no menu', (
+      tester,
+    ) async {
+      final employee = _accepted()..['status'] = 'removed';
+      await _pumpCard(tester, employee);
+      expect(find.byIcon(Icons.more_vert), findsNothing);
     });
 
     testWidgets('Amharic wording of the menu and the pause dialog', (
@@ -441,20 +570,87 @@ void main() {
       expect(find.byType(EmployeeSettingsPage), findsNothing);
     });
 
-    testWidgets('the 41st character cannot be typed', (tester) async {
+    TextField field(WidgetTester tester, String key) =>
+        tester.widget<TextField>(find.byKey(ValueKey(key)));
+
+    testWidgets('a name edited past 40 characters shows an error, no save', (
+      tester,
+    ) async {
       await pumpSettings(tester, _accepted());
       await tester.enterText(
         find.byKey(const ValueKey('employee-edit-name')),
         'a' * 41,
       );
       await tester.pump();
+      // Kept whole, never cut.
+      expect(field(tester, 'employee-edit-name').controller!.text, 'a' * 41);
       expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('employee-edit-name')))
-            .controller!
-            .text,
-        'a' * kEmployeeNameMaxLength,
+        find.text('Name must be $kEmployeeNameMaxLength characters or fewer'),
+        findsOneWidget,
       );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      // Nothing was written and nothing was reported: page open, no snack.
+      expect(find.byType(EmployeeSettingsPage), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a role edited past 30 characters shows an error, no save', (
+      tester,
+    ) async {
+      await pumpSettings(tester, _accepted(role: 'Cashier'));
+      await tester.enterText(
+        find.byKey(const ValueKey('employee-edit-role')),
+        'r' * 31,
+      );
+      await tester.pump();
+      expect(
+        find.text('Role must be $kEmployeeRoleMaxLength characters or fewer'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EmployeeSettingsPage), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('a legacy 60-character name opens whole, with no error', (
+      tester,
+    ) async {
+      final legacy = 'L' * 60;
+      await pumpSettings(tester, _accepted(name: legacy));
+      expect(field(tester, 'employee-edit-name').controller!.text, legacy);
+      expect(find.textContaining('characters or fewer'), findsNothing);
+    });
+
+    testWidgets('saving an untouched legacy 60-character name closes, no write', (
+      tester,
+    ) async {
+      await pumpSettings(tester, _accepted(name: 'L' * 60, role: 'Cashier'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EmployeeSettingsPage), findsNothing);
+    });
+
+    testWidgets('a role edit does not flag the untouched legacy name', (
+      tester,
+    ) async {
+      await pumpSettings(tester, _accepted(name: 'L' * 60));
+      await tester.enterText(
+        find.byKey(const ValueKey('employee-edit-role')),
+        'r' * 31,
+      );
+      await tester.pump();
+      expect(find.textContaining('Name must be'), findsNothing);
+      expect(find.textContaining('Role must be'), findsOneWidget);
+      // Fixing the role leaves nothing to flag at all.
+      await tester.enterText(
+        find.byKey(const ValueKey('employee-edit-role')),
+        'Cashier',
+      );
+      await tester.pump();
+      expect(find.textContaining('characters or fewer'), findsNothing);
+      expect(field(tester, 'employee-edit-name').controller!.text, 'L' * 60);
     });
   });
 

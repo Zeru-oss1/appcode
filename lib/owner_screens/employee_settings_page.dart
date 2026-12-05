@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../services/app_session.dart';
@@ -43,19 +42,18 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
 
   bool get isAmharic => widget.isAmharic;
 
-  /// Text cut to [max] characters (legacy values could be longer).
-  static String _clip(String text, int max) {
-    final runes = text.runes;
-    return runes.length <= max ? text : String.fromCharCodes(runes.take(max));
-  }
+  // The stored values, exactly: an older value over the limit is shown whole
+  // and is only checked if the owner changes it.
+  String get _initialName => (widget.employee['name'] as String? ?? '').trim();
 
-  String get _initialName =>
-      _clip((widget.employee['name'] as String? ?? '').trim(),
-          kEmployeeNameMaxLength);
+  String get _initialRole => (widget.employee['role'] as String? ?? '').trim();
 
-  String get _initialRole =>
-      _clip((widget.employee['role'] as String? ?? '').trim(),
-          kEmployeeRoleMaxLength);
+  EmployeeLabelChanges get _changes => EmployeeLabelChanges.compare(
+    storedName: _initialName,
+    storedRole: _initialRole,
+    newName: _nameController.text,
+    newRole: _roleController.text,
+  );
 
   @override
   void initState() {
@@ -82,14 +80,14 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
 
   Future<void> _onSave() async {
     if (_saving) return;
-    final name = _nameController.text.trim();
-    final role = _roleController.text.trim();
-    setState(() => _nameError = name.isEmpty);
-    if (name.isEmpty) return;
+    final changes = _changes;
+    setState(() => _nameError = changes.nameEmpty);
+    if (changes.nameEmpty) return;
+    // A changed field over its limit is shown on the field; nothing is cut.
+    if (!changes.isValid) return;
 
     // Nothing changed: nothing to write, nothing to report as saved.
-    if (name == (widget.employee['name'] as String? ?? '').trim() &&
-        role == (widget.employee['role'] as String? ?? '').trim()) {
+    if (!changes.hasChanges) {
       Navigator.of(context).pop();
       return;
     }
@@ -104,11 +102,9 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         AppSession.businessId == businessId &&
         AppSession.authUid == uid &&
         FirebaseAuth.instance.currentUser?.uid == uid;
-    // Only the two labels. An emptied role is removed, never stored empty.
-    final updates = <String, Object?>{
-      'employeeDisplayName': name,
-      'role': role.isEmpty ? FieldValue.delete() : role,
-    };
+    // Only the label(s) that changed. An emptied role is removed, never
+    // stored empty.
+    final updates = changes.toUpdates(clearMarker: FieldValue.delete());
     setState(() => _saving = true);
     try {
       if (id is! String || id.isEmpty || uid == null || businessId.isEmpty ||
@@ -169,9 +165,14 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     required String label,
     Widget? suffixIcon,
     bool hasError = false,
+    String? errorText,
+    String? counterText,
   }) {
     return InputDecoration(
       labelText: label,
+      errorText: errorText,
+      errorMaxLines: 2,
+      counterText: counterText,
       labelStyle: TextStyle(
         fontSize: 12.5,
         color: hasError ? const Color(0xFFDC2626) : Colors.grey.shade600,
@@ -227,18 +228,21 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
           TextField(
             key: const ValueKey('employee-edit-name'),
             controller: _nameController,
-            maxLength: kEmployeeNameMaxLength,
-            inputFormatters: [
-              LengthLimitingTextInputFormatter(kEmployeeNameMaxLength),
-            ],
             textCapitalization: TextCapitalization.words,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-            onChanged: (_) {
-              if (_nameError) setState(() => _nameError = false);
-            },
+            onChanged: (_) => setState(() => _nameError = false),
             decoration: _fieldDecoration(
               label: isAmharic ? 'የሰራተኛው ሙሉ ስም' : 'Full Name',
-              hasError: _nameError,
+              hasError: _nameError || _changes.nameTooLong,
+              errorText: _changes.nameTooLong
+                  ? (isAmharic
+                        ? 'ስሙ ከ$kEmployeeNameMaxLength ፊደል መብለጥ የለበትም'
+                        : 'Name must be $kEmployeeNameMaxLength characters or fewer')
+                  : null,
+              counterText: employeeLabelCounterText(
+                _nameController.text.trim(),
+                kEmployeeNameMaxLength,
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -248,14 +252,21 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
             key: const ValueKey('employee-edit-role'),
             controller: _roleController,
             focusNode: _roleFocus,
-            maxLength: kEmployeeRoleMaxLength,
-            inputFormatters: [
-              LengthLimitingTextInputFormatter(kEmployeeRoleMaxLength),
-            ],
             textCapitalization: TextCapitalization.sentences,
             style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+            onChanged: (_) => setState(() {}),
             decoration: _fieldDecoration(
               label: isAmharic ? 'የስራ ድርሻ (አማራጭ)' : 'Role (optional)',
+              hasError: _changes.roleTooLong,
+              errorText: _changes.roleTooLong
+                  ? (isAmharic
+                        ? 'ድርሻው ከ$kEmployeeRoleMaxLength ፊደል መብለጥ የለበትም'
+                        : 'Role must be $kEmployeeRoleMaxLength characters or fewer')
+                  : null,
+              counterText: employeeLabelCounterText(
+                _roleController.text.trim(),
+                kEmployeeRoleMaxLength,
+              ),
             ),
           ),
           const SizedBox(height: 12),
