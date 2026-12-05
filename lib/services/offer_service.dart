@@ -838,7 +838,9 @@ class OfferService extends ChangeNotifier {
       }
       if (requestClosed || expired) break;
     }
-    if (await deniedByPause()) {
+    // A closed or expired request is a final server answer: it is reported as
+    // such, never kept for a retry as "paused".
+    if (!requestClosed && !expired && await deniedByPause()) {
       return const OfferClaimResult(OfferClaimOutcome.paused);
     }
     final OfferClaimOutcome outcome;

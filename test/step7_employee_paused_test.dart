@@ -521,6 +521,26 @@ void _serviceTests() {
       expect(p.listening, isFalse);
     });
 
+    test('claim: a closed request is reported as closed even if a pause was seen after an earlier refusal', () async {
+      final p = _Probe(false);
+      var calls = 0;
+      final docs = _claimDocs();
+      docs['paymentRequests/r1'] = {...docs['paymentRequests/r1']!, 'status': 'confirmed'};
+      final tx = _FakeTx(docs);
+      final s = make(_FakeFs((handler) {
+        calls++;
+        if (calls == 1) {
+          p.value = true;
+          p.value = false;
+          throw _denied();
+        }
+        return handler(tx);
+      }), p);
+      final r = await claim(s, targets: [_offer(id: 'ox'), _offer()]);
+      expect(r.outcome, OfferClaimOutcome.requestClosed);
+      expect(p.listening, isFalse);
+    });
+
     test('claim: a pause that starts AND ends while targets are tried → paused, no wrong code', () async {
       final p = _Probe(false);
       var calls = 0;
