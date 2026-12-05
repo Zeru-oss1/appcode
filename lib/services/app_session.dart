@@ -935,6 +935,21 @@ class AppSession {
       debugPrint('[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=SHOP_SETUP');
       return false;
     }
+    // PR 2 review B2: after a real OTP this phone neither reads nor shares
+    // payments until the owner confirmed «ይህን ስልክ ንቁ አድርግ» (the
+    // activation step clears this mark first). Fail closed.
+    if (await OwnerDeviceSessionService.instance.hasPendingOtpActivation(
+      user.uid,
+    )) {
+      debugPrint(
+        '[AppSession] CAPTURE_SCOPE_BIND_SKIPPED reason=ACTIVATION_PENDING',
+      );
+      return false;
+    }
+    if (!_isScopeBindCurrent(generation, user.uid)) {
+      debugPrint('[AppSession] CAPTURE_SCOPE_BIND_STALE stage=ACTIVATION');
+      return false;
+    }
 
     if (businessId.isEmpty) {
       String? recovered;

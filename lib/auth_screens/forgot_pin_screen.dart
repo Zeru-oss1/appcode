@@ -9,7 +9,6 @@ import '../services/pin_security_service.dart';
 import '../services/app_session.dart';
 import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
-import '../services/sim_lock_service.dart';
 import '../services/input_validator.dart';
 import 'role_selection_page.dart';
 import '../owner_screens/owner_main_screen.dart';
@@ -265,16 +264,8 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
             : 'Could not resume the account. Please try again.');
       }
 
-      // PR 2 SIM lock: OTP + new PIN → this phone's current SIMs are registered.
-      if (isOwner) {
-        if (!mounted) return;
-        await SimLockService.instance.prepareForCapture(
-          context,
-          afterOtp: true,
-          isAmharic: isAmharic,
-        );
-        if (!mounted) return;
-      }
+      // B1: the SIM permission is asked on the main screen right after this
+      // page; the OTP replacement of the SIM list stays pending natively.
 
       // Fresh OTP + the newly proven PIN is the permitted re-entry after a
       // previous 5-wrong-PIN forced exit; ordinary PIN changes never call this.

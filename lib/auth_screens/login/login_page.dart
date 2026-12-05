@@ -150,8 +150,8 @@ class _LoginPageState extends State<LoginPage> {
               ? 'አዲስ መለያ ወይም ሲም ገብቷል እባክዎ እንደገና ይግቡ'
               : 'A new account or SIM was detected. Please sign in again.')
         : (isAmharic
-              ? 'PIN 5 ጊዜ ስለተሳሳተ ለደህንነትዎ ከመለያው ወጥተዋል። እባክዎ ስልክ ቁጥርዎን አስገብተው በOTP + PIN እንደገና ይግቡ።'
-              : 'The PIN was wrong 5 times, so you were signed out for your safety. Please sign in again with OTP + PIN.');
+              ? 'የይለፍ ቃሉ 5 ጊዜ ስለተሳሳተ ለደህንነትዎ ከመለያው ወጥተዋል። እባክዎ ስልክ ቁጥርዎን አስገብተው በOTP እና በየይለፍ ቃልዎ እንደገና ይግቡ።\n\nየይለፍ ቃልዎን ከረሱ፣ በስልክ ቁጥርዎ ገብተው «የይለፍ ቃል ረሳሁ» የሚለውን በመንካት ይቀይሩ።'
+              : 'The PIN was wrong 5 times, so you were signed out for your safety. Please sign in again with OTP + PIN.\n\nIf you forgot your PIN, sign in with your phone number and tap «Forgot PIN» to change it.');
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -232,23 +232,39 @@ class _LoginPageState extends State<LoginPage> {
     // A new-SIM sign-out that has not finished yet never allows PIN-only.
     if (SimLockService.instance.forcedSignOutPending) return false;
     final currentUser = FirebaseAuth.instance.currentUser;
-    if (currentUser != null &&
-        await PinService.pendingForcedSignOutUid() == currentUser.uid) {
-      // The 5th wrong PIN already required full sign-out. If Firebase or
-      // cleanup failed, typing the same number must not reopen a PIN shortcut.
-      return false;
-    }
-    final hasLocalPin = currentUser == null || widget.pinRecovery
-        ? false
-        : await PinService.hasPinForUid(currentUser.uid);
-    return currentUser != null &&
-        hasLocalPin &&
+    if (currentUser == null || widget.pinRecovery) return false;
+    // Cheap local checks first: a different number never reads storage.
+    final sameLocal =
         AppSession.fullName.isNotEmpty &&
         AppSession.phoneNumber.isNotEmpty &&
         AppSession.phoneNumber == fullPhone &&
         currentUser.phoneNumber == fullPhone &&
         AppSession.authUid.isNotEmpty &&
         AppSession.authUid == currentUser.uid;
+    if (!sameLocal) return false;
+    final sw = Stopwatch()..start();
+    try {
+      // The 5th wrong PIN already required full sign-out. If Firebase or
+      // cleanup failed, typing the same number must not reopen a PIN shortcut.
+      // A2: an unreadable marker is not "no marker" → OTP (fail closed).
+      final forcedExit = await PinService.forcedExitFor(
+        currentUser.uid,
+        otpProof: false,
+      );
+      if (forcedExit != ForcedExit.none) return false;
+      if (!await PinService.hasPinForUid(currentUser.uid)) return false;
+      // B5: after the user's own sign-out an owner returns with the PIN only
+      // when every current SIM is registered (no new SIM, permission there,
+      // SIM readable). App Lock keeps its rule; a new SIM there needs OTP too.
+      return await SimLockService.instance.allowsPinOnlyReturn(
+        currentUser.uid,
+        afterOwnExit: AppSession.signedOutOnDevice,
+      );
+    } finally {
+      debugPrint(
+        '[PERF] login_page step=trusted_check ms=${sw.elapsedMilliseconds}',
+      );
+    }
   }
 
   void _openPinScreen(String fullPhone) {
@@ -443,8 +459,11 @@ class _LoginPageState extends State<LoginPage> {
         );
       return;
     }
-    final currentUser = FirebaseAuth.instance.currentUser;
     final isSameTrustedAccount = await _isSameTrustedAccount(fullPhone);
+    // A6: this page may have closed while waiting; the signed-in account is
+    // read AFTER the await (never a value from before it).
+    if (!mounted) return;
+    final currentUser = FirebaseAuth.instance.currentUser;
 
     if (isSameTrustedAccount) {
       debugPrint(

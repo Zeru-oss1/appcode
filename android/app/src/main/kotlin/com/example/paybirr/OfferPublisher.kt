@@ -107,7 +107,8 @@ object OfferPublisher {
         authUid: String,
     ): PublishResult {
         if (!simAllowed(context, authUid, "PUBLISH_START")) {
-            return PublishResult(0, more = true, failed = false, reached = true)
+            // A6: no server was asked → reached=false keeps "check internet" honest.
+            return PublishResult(0, more = true, failed = false, reached = false)
         }
         val phoneNow = System.currentTimeMillis()
         val rows = sqliteDb.getRowsToPublish(businessId, authUid, phoneNow, MAX_ROWS_PER_RUN)
@@ -139,11 +140,12 @@ object OfferPublisher {
             if (res.state == STATE_DISPLACED_ABORT || res.state == STATE_SIM_ABORT) {
                 // Owner displacement or SIM pause: leave this and all later rows untouched.
                 // SQLite keeps them for a later eligible run; this is not a network failure.
+                // A6: a SIM pause asked no server → only earlier rows' answers count.
                 return PublishResult(
                     saved,
                     more = res.state == STATE_SIM_ABORT,
                     failed = false,
-                    reached = true,
+                    reached = if (res.state == STATE_SIM_ABORT) reached else true,
                 )
             }
             reached = reached || res.reached

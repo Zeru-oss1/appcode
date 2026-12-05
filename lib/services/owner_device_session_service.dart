@@ -69,6 +69,7 @@ class OwnerDeviceSessionService {
   bool _backfillAttemptedForWatch = false;
   bool _resumeCheckRunning = false;
   String? _pendingStartupDisplacedLabel;
+  String? _pendingActivationUidMemory;
 
   /// Returns and clears any displacement label recorded before [MaterialApp]
   /// finished mounting `appNavigatorKey`.
@@ -83,6 +84,9 @@ class OwnerDeviceSessionService {
   /// process death between OTP and PIN).
   Future<void> markPendingOtpActivation(String uid) async {
     if (uid.trim().isEmpty) return;
+    // PR 2 review B2: also kept in memory, so a failed prefs write can never
+    // let capture bind before «ይህን ስልክ ንቁ አድርግ» in this process.
+    _pendingActivationUidMemory = uid.trim();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_pendingOtpActivationUidKey, uid.trim());
@@ -95,6 +99,7 @@ class OwnerDeviceSessionService {
 
   Future<bool> hasPendingOtpActivation(String uid) async {
     if (uid.trim().isEmpty) return false;
+    if (_pendingActivationUidMemory == uid.trim()) return true;
     try {
       final prefs = await SharedPreferences.getInstance();
       return prefs.getString(_pendingOtpActivationUidKey) == uid.trim();
@@ -107,6 +112,7 @@ class OwnerDeviceSessionService {
   }
 
   Future<void> clearPendingOtpActivation() async {
+    _pendingActivationUidMemory = null;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_pendingOtpActivationUidKey);
@@ -340,10 +346,14 @@ class OwnerDeviceSessionService {
   /// If another phone is currently active, asks for explicit confirmation.
   /// Choosing `[ተወው]` immediately runs `signOutFully(clearRememberedPhone: true)`
   /// without touching the existing active phone.
+  ///
+  /// PR 2 review B2: [takeoverAlreadyConfirmed] = the owner already tapped
+  /// «ይህን ስልክ ንቁ አድርግ» in the after-login retry dialog (no second question).
   Future<OwnerActivationOutcome> ensureActiveAfterOtpPin(
     BuildContext context, {
     required bool isAmharic,
     String knownBusinessId = '',
+    bool takeoverAlreadyConfirmed = false,
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return OwnerActivationOutcome.failed;
@@ -425,7 +435,7 @@ class OwnerDeviceSessionService {
           prevDeviceId.isNotEmpty &&
           prevDeviceId != identity.deviceId;
 
-      if (otherDeviceActive) {
+      if (otherDeviceActive && !takeoverAlreadyConfirmed) {
         if (!context.mounted) return OwnerActivationOutcome.failed;
         final confirmed = await _showTakeoverConfirmDialog(
           context,

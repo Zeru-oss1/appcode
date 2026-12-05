@@ -1,5 +1,17 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart'; // for debugPrint
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// PR 2 review A1/A2: what a forced-exit marker means for the live session.
+/// none = no marker, another account's marker, or one a newer OTP+PIN
+/// replaced · applies = this session must be signed out · unknown = storage
+/// could not be read (PIN-only is refused; OTP + PIN still works).
+enum ForcedExit { none, applies, unknown }
+
+/// A forced-exit marker: the account and (when known) the Firebase
+/// `auth_time` of the session it was written for.
+typedef ForcedExitMarker = ({String uid, int? authTime});
 
 /// PIN Service - Secure PIN storage & verification (V1 Free Tier)
 ///
@@ -27,6 +39,11 @@ class PinService {
   static const String _forcedSignOutUidKey = 'pin_forced_sign_out_uid';
   // O14: uid whose PIN change was started but not yet proven on the server.
   static const String _serverSyncPendingKey = 'pin_server_sync_pending_uid';
+  // PR 2 review A5: account the wrong-PIN count belongs to.
+  static const String _attemptUidKey = 'pin_attempt_uid';
+  // PR 2 review A1: `uid|auth_time` of the last session that passed OTP + PIN
+  // on this phone (plain prefs: not secret, readable offline and fast).
+  static const String _otpPinSessionKey = 'pb_otp_pin_session';
 
   // Progressive backoff delays (in seconds)
   static const List<int> _backoffDelays = [0, 1, 2, 5, 10, 30, 60];
@@ -61,6 +78,9 @@ class PinService {
       // Reset attempt counter
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
+      if (ownerUid != null && ownerUid.isNotEmpty) {
+        await _storage.write(key: _attemptUidKey, value: ownerUid);
+      }
 
       debugPrint('✅ PIN saved securely');
     } catch (e) {
@@ -183,8 +203,11 @@ class PinService {
 
       return newCount;
     } catch (e) {
-      debugPrint('❌ Error incrementing attempt count: $e');
-      return 1;
+      // O159: an unreadable/unwritable count must never allow endless
+      // guessing. Fail closed → the caller runs the 5th-PIN forced exit
+      // (OTP + correct PIN is still the way back in).
+      debugPrint('❌ Error incrementing attempt count: ${e.runtimeType}');
+      return wrongPinsBeforeSignOut;
     }
   }
 
@@ -200,23 +223,113 @@ class PinService {
     }
   }
 
-  /// PR 2: after the forced sign-out the next OTP + PIN login starts from 0
-  /// (OTP is required first, so this opens nothing by itself).
-  static Future<void> resetAttemptCounter() async {
+  /// A5: the wrong-PIN count belongs to ONE account. When it was counted for
+  /// another uid it is reset once and taken over; it is never reset for the
+  /// same uid here (signing out / locking never resets it either). A count
+  /// without an owner (older build) is kept — fail closed.
+  static Future<void> bindAttemptsTo(String uid) async {
+    if (uid.isEmpty) return;
     try {
-      await _storage.delete(key: _attemptCountKey);
-      await _storage.delete(key: _lockoutUntilKey);
+      final owner = await _storage.read(key: _attemptUidKey);
+      if (owner == uid) return;
+      if (owner != null && owner.isNotEmpty) {
+        await _storage.delete(key: _attemptCountKey);
+        await _storage.delete(key: _lockoutUntilKey);
+      }
+      await _storage.write(key: _attemptUidKey, value: uid);
     } catch (e) {
-      debugPrint('❌ PIN attempt counter reset failed: ${e.runtimeType}');
+      debugPrint('❌ PIN attempt owner bind failed: ${e.runtimeType}');
     }
   }
 
-  /// Persist WHICH account hit the limit BEFORE starting its forced sign-out.
-  /// A late start-up recovery therefore cannot sign out a newer account.
+  /// A1: `auth_time` (seconds) of the signed-in Firebase session. Uses the
+  /// cached token (no network while it is valid); null when unavailable.
+  static Future<int?> liveAuthTimeSeconds({
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return null;
+      final token = await user.getIdTokenResult(false).timeout(timeout);
+      final claim = token.claims?['auth_time'];
+      if (claim is num && claim > 0) return claim.toInt();
+      final at = token.authTime;
+      if (at != null && at.millisecondsSinceEpoch > 0) {
+        return at.millisecondsSinceEpoch ~/ 1000;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('[PinService] auth time unavailable: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// A1: auth_time of the last OTP + PIN session of [uid] on this phone.
+  static Future<int?> otpPinSessionAuthTime(String uid) async {
+    if (uid.isEmpty) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final m = parseForcedExitMarker(prefs.getString(_otpPinSessionKey));
+      return m != null && m.uid == uid ? m.authTime : null;
+    } catch (e) {
+      debugPrint('[PinService] OTP session read failed: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// `uid` or `uid|authTime` → marker; empty/damaged → null.
+  static ForcedExitMarker? parseForcedExitMarker(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final bar = raw.indexOf('|');
+    if (bar < 0) return (uid: raw, authTime: null);
+    final uid = raw.substring(0, bar);
+    if (uid.isEmpty) return null;
+    final t = int.tryParse(raw.substring(bar + 1));
+    return (uid: uid, authTime: t != null && t > 0 ? t : null);
+  }
+
+  static String forcedExitMarkerValue(String uid, int? authTime) =>
+      authTime == null || authTime <= 0 ? uid : '$uid|$authTime';
+
+  /// A1 — the one rule for BOTH forced-exit markers (5th wrong PIN and the
+  /// native "new SIM" notice), for the SAME uid only:
+  /// - [otpProof] (a real OTP was just verified in this flow): the marker
+  ///   applies only to a session that is not newer than it. A marker without
+  ///   auth_time counts as written before this OTP. If the live session time
+  ///   cannot be read, the OTP proof wins — OTP + PIN is always a way back.
+  /// - otherwise (PIN-only, app start, resume): it applies unless a later
+  ///   OTP + PIN session on this phone replaced it ([storedSessionAuthTime]).
+  ///   A marker without auth_time was written while no such record existed,
+  ///   so any record now is newer. No network is needed.
+  static bool forcedExitApplies({
+    required int? markerAuthTime,
+    required int? storedSessionAuthTime,
+    required bool otpProof,
+    int? liveAuthTime,
+  }) {
+    if (otpProof) {
+      if (markerAuthTime == null || liveAuthTime == null) return false;
+      return liveAuthTime <= markerAuthTime;
+    }
+    if (storedSessionAuthTime != null &&
+        (markerAuthTime == null || storedSessionAuthTime > markerAuthTime)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Persist WHICH account (and which session) hit the limit BEFORE starting
+  /// its forced sign-out. A late recovery therefore never signs out a newer
+  /// account or a newer OTP + PIN session of the same account.
   static Future<void> markForcedSignOut(String uid) async {
     if (uid.isEmpty) return;
+    final authTime =
+        await liveAuthTimeSeconds() ?? await otpPinSessionAuthTime(uid);
     try {
-      await _storage.write(key: _forcedSignOutUidKey, value: uid);
+      await _storage.write(
+        key: _forcedSignOutUidKey,
+        value: forcedExitMarkerValue(uid, authTime),
+      );
     } catch (e) {
       // The immediate sign-out still runs; a storage failure must never keep
       // the suspicious session open. The in-memory PIN screens also retain it.
@@ -224,21 +337,68 @@ class PinService {
     }
   }
 
-  /// UID whose forced sign-out needs recovery. The count+owner fallback upgrades
-  /// the earlier PR 2 marker, which had no UID, without guessing a newer account.
-  static Future<String?> pendingForcedSignOutUid() async {
+  /// A2: ok=false = storage could not be read (never "no marker").
+  /// The count+owner fallback upgrades the earlier PR 2 marker, which had no
+  /// UID (no auth_time either: it counts as written before any later OTP).
+  static Future<({bool ok, ForcedExitMarker? marker})>
+  readForcedExitMarker() async {
     try {
-      final marked = await _storage.read(key: _forcedSignOutUidKey);
-      if (marked != null && marked.isNotEmpty) return marked;
+      final raw = await _storage.read(key: _forcedSignOutUidKey);
+      final marked = parseForcedExitMarker(raw);
+      if (marked != null) return (ok: true, marker: marked);
       final count = int.tryParse(
         await _storage.read(key: _attemptCountKey) ?? '',
       );
-      if (!shouldSignOutAfterWrongPin(count)) return null;
+      if (!shouldSignOutAfterWrongPin(count)) return (ok: true, marker: null);
       final ownerUid = await _storage.read(key: _pinOwnerUidKey);
-      return ownerUid == null || ownerUid.isEmpty ? null : ownerUid;
+      if (ownerUid == null || ownerUid.isEmpty) {
+        return (ok: true, marker: null);
+      }
+      return (ok: true, marker: (uid: ownerUid, authTime: null));
     } catch (e) {
       debugPrint('❌ PIN forced-sign-out read failed: ${e.runtimeType}');
-      return null;
+      return (ok: false, marker: null);
+    }
+  }
+
+  /// UID whose forced sign-out still has a marker (null = none or unreadable).
+  static Future<String?> pendingForcedSignOutUid() async =>
+      (await readForcedExitMarker()).marker?.uid;
+
+  /// A1/A2: does a forced exit apply to [uid]'s live session now?
+  /// A marker that a newer OTP + PIN session replaced is removed here
+  /// (best effort, only this marker; the counter belongs to the new session).
+  static Future<ForcedExit> forcedExitFor(
+    String uid, {
+    required bool otpProof,
+  }) async {
+    if (uid.isEmpty) return ForcedExit.none;
+    final read = await readForcedExitMarker();
+    if (!read.ok) return ForcedExit.unknown;
+    final m = read.marker;
+    if (m == null || m.uid != uid) return ForcedExit.none;
+    final applies = forcedExitApplies(
+      markerAuthTime: m.authTime,
+      storedSessionAuthTime: await otpPinSessionAuthTime(uid),
+      otpProof: otpProof,
+      liveAuthTime: otpProof ? await liveAuthTimeSeconds() : null,
+    );
+    if (applies) return ForcedExit.applies;
+    debugPrint('[PinService] forced-exit marker older than this session');
+    await _deleteMarkerOf(uid);
+    return ForcedExit.none;
+  }
+
+  static Future<void> _deleteMarkerOf(String uid) async {
+    try {
+      final m = parseForcedExitMarker(
+        await _storage.read(key: _forcedSignOutUidKey),
+      );
+      if (m != null && m.uid == uid) {
+        await _storage.delete(key: _forcedSignOutUidKey);
+      }
+    } catch (e) {
+      debugPrint('❌ PIN stale marker clear failed: ${e.runtimeType}');
     }
   }
 
@@ -247,11 +407,13 @@ class PinService {
   static Future<bool> completeForcedSignOut(String uid) async {
     if (uid.isEmpty) return false;
     try {
-      final marked = await _storage.read(key: _forcedSignOutUidKey);
-      if (marked != null && marked.isNotEmpty && marked != uid) return false;
+      final marked = parseForcedExitMarker(
+        await _storage.read(key: _forcedSignOutUidKey),
+      );
+      if (marked != null && marked.uid != uid) return false;
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
-      if (marked == uid) await _storage.delete(key: _forcedSignOutUidKey);
+      if (marked != null) await _storage.delete(key: _forcedSignOutUidKey);
       return true;
     } catch (e) {
       debugPrint('❌ PIN forced-sign-out completion failed: ${e.runtimeType}');
@@ -261,16 +423,34 @@ class PinService {
 
   /// A fresh OTP + correct PIN is the permitted re-entry after a forced exit.
   /// This is not used by ordinary App Lock or by a failed sign-out retry.
+  /// A1: this session's auth_time is recorded FIRST (plain prefs), so even if
+  /// the secure-storage marker cannot be deleted below, it can never sign
+  /// this new session out again (no login loop, also offline / on restart).
   static Future<void> completeOtpPinLogin(String uid) async {
     if (uid.isEmpty) return;
+    final authTime = await liveAuthTimeSeconds();
+    if (authTime != null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _otpPinSessionKey,
+          forcedExitMarkerValue(uid, authTime),
+        );
+      } catch (e) {
+        debugPrint('❌ PIN OTP session record failed: ${e.runtimeType}');
+      }
+    }
     try {
-      final marked = await _storage.read(key: _forcedSignOutUidKey);
+      final marked = parseForcedExitMarker(
+        await _storage.read(key: _forcedSignOutUidKey),
+      );
       // Counters go first and this account's UID marker goes last. Otherwise an
       // interruption after the marker delete could recreate the pending exit
       // from the old count+owner fallback on the next start.
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
-      if (marked == uid) await _storage.delete(key: _forcedSignOutUidKey);
+      await _storage.write(key: _attemptUidKey, value: uid);
+      if (marked?.uid == uid) await _storage.delete(key: _forcedSignOutUidKey);
     } catch (e) {
       debugPrint('❌ PIN OTP re-entry reset failed: ${e.runtimeType}');
     }
@@ -372,6 +552,7 @@ class PinService {
       await _storage.delete(key: _attemptCountKey);
       await _storage.delete(key: _lockoutUntilKey);
       await _storage.delete(key: _forcedSignOutUidKey);
+      await _storage.delete(key: _attemptUidKey);
       debugPrint('✅ PIN deleted');
     } catch (e) {
       debugPrint('❌ Error deleting PIN: $e');

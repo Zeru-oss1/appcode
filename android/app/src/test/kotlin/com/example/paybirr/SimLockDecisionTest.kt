@@ -94,4 +94,21 @@ class SimLockDecisionTest {
             SimLock.decide(false, setOf(3), setOf(9), registrationUnreadable = true, pending = true),
         )
     }
+
+    /** PR 2 review A1: the notice names the forced-out session (`uid|auth_time`). */
+    @Test
+    fun noticeCarriesTheSessionAuthTimeWhenKnown() {
+        assertEquals("uidA|1700000000", EncryptedPrefsManager.simLockNoticeValue("uidA", 1700000000L))
+        assertEquals("uidA", EncryptedPrefsManager.simLockNoticeValue("uidA", null))
+        assertEquals("uidA", EncryptedPrefsManager.simLockNoticeValue("uidA", 0L))
+    }
+
+    /** B5: a PIN-only return after the owner's own sign-out needs every SIM check OK. */
+    @Test
+    fun pinOnlyReturnNeedsAFullyOkSimCheck() {
+        assertEquals(SimLock.Decision.OK, decide(true, setOf(3, 5), setOf(3)))
+        assertEquals(SimLock.Decision.PAUSE_NO_SIM, decide(true, setOf(3), emptySet()))
+        assertEquals(SimLock.Decision.PAUSE_UNREADABLE, decide(true, setOf(3), null))
+        assertEquals(SimLock.Decision.PAUSE_NO_PERMISSION, decide(false, setOf(3), setOf(3)))
+    }
 }

@@ -26,6 +26,9 @@ List<Map<String, dynamic>>? _pendingEvents;
 String? _startupDisplacedByDeviceLabel;
 bool _startupSimChanged = false;
 bool _startupTooManyPins = false;
+// PR 2 review A3: a forced exit (new SIM / 5th wrong PIN) is pending at start-up.
+// Nothing that serves the old session may start then (recovery, listener, watcher).
+bool _startupForcedExit = false;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,19 +63,33 @@ void main() async {
     _startupSimChanged = true;
   }
 
-  // PR 2 review: recover the 5th-wrong-PIN exit by its persisted UID. If a
-  // newer/different account is signed in now, the old marker is ignored and
-  // MUST NOT sign it out. The same/no account retries cleanup after interruption.
-  final forcedPinUid = await PinService.pendingForcedSignOutUid();
+  // PR 2 review: recover the 5th-wrong-PIN exit by its persisted UID.
+  // A1: a marker that a newer OTP + PIN session replaced never signs that
+  // session out (no login loop; decided offline from local values).
+  // A2: an unreadable marker signs nobody out; PIN-only stays refused later
+  // (LoginPage / PinLoginScreen ask again) and OTP + PIN still works.
   final pinRecoveryAuthUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-  if (forcedPinUid != null &&
-      (pinRecoveryAuthUid.isEmpty || pinRecoveryAuthUid == forcedPinUid)) {
+  String? forcedPinUid;
+  if (pinRecoveryAuthUid.isEmpty) {
+    forcedPinUid = (await PinService.readForcedExitMarker()).marker?.uid;
+  } else if (await PinService.forcedExitFor(
+        pinRecoveryAuthUid,
+        otpProof: false,
+      ) ==
+      ForcedExit.applies) {
+    forcedPinUid = pinRecoveryAuthUid;
+  }
+  if (forcedPinUid != null) {
     _startupTooManyPins = true;
     final res = await AppSession.signOutFully(clearRememberedPhone: true);
     if (res.firebaseSignedOut && res.localCleanupComplete) {
       await PinService.completeForcedSignOut(forcedPinUid);
     }
   }
+  _startupForcedExit =
+      _startupSimChanged ||
+      _startupTooManyPins ||
+      SimLockService.instance.forcedSignOutPending;
 
   final startupUid = FirebaseAuth.instance.currentUser?.uid ?? '';
   final pendingOtpActivation =
@@ -88,7 +105,10 @@ void main() async {
   // Solution: Recover businessId from Firestore on startup
   // PR 1: never recover or arm capture while OTP takeover confirmation or local
   // PIN setup is still incomplete (`pendingOtpActivation` or `!hasSaved`).
-  if (AppSession.signedOutOnDevice || pendingOtpActivation || !hasSaved) {
+  if (AppSession.signedOutOnDevice ||
+      pendingOtpActivation ||
+      !hasSaved ||
+      _startupForcedExit) {
     _recoveryState = RecoveryState.success;
   } else {
     await _recoverBusinessIdIfNeeded();
@@ -108,6 +128,7 @@ void main() async {
   if (!AppSession.signedOutOnDevice &&
       !pendingOtpActivation &&
       hasSaved &&
+      !_startupForcedExit &&
       AppSession.role == 'owner') {
     await NotificationListenerService.instance.initialize();
     debugPrint('✅ NotificationListenerService initialized (owner)');
@@ -199,7 +220,10 @@ class _PayBirrAppState extends State<PayBirrApp> with WidgetsBindingObserver {
     // Start active-device watcher AFTER MaterialApp mounts `appNavigatorKey`
     // so an immediate displacement snapshot always navigates with the warning.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!AppSession.signedOutOnDevice && AppSession.role == 'owner') {
+      if (!AppSession.signedOutOnDevice &&
+          !_startupForcedExit &&
+          !SimLockService.instance.forcedSignOutPending &&
+          AppSession.role == 'owner') {
         final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
         unawaited(
           OwnerDeviceSessionService.instance.hasPendingOtpActivation(uid).then((

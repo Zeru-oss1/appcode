@@ -786,8 +786,11 @@ class MainActivity : FlutterActivity() {
     private fun configureSimLockChannel(engine: FlutterEngine) {
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, SIM_LOCK_CHANNEL)
         simLockChannel = channel
-        val listener: (String) -> Unit = { uid ->
-            simLockChannel?.invokeMethod("onSimLockSignedOut", mapOf("uid" to uid))
+        val listener: (String) -> Unit = { notice ->
+            simLockChannel?.invokeMethod(
+                "onSimLockSignedOut",
+                mapOf("uid" to notice.substringBefore('|'), "notice" to notice),
+            )
         }
         simLockSignOutListener = listener
         SimLock.foregroundSignOutListener = listener
@@ -885,16 +888,31 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "clearNotice" -> {
-                    val uid = call.argument<String>("ownerUid")
+                    // A1: the exact stored value (`uid` or `uid|auth_time`).
+                    val expected = call.argument<String>("notice")
                     simLockExecutor.execute {
                         val cleared = try {
-                            !uid.isNullOrBlank() &&
-                                EncryptedPrefsManager.clearSimLockNotice(context, uid)
+                            !expected.isNullOrBlank() &&
+                                EncryptedPrefsManager.clearSimLockNotice(context, expected)
                         } catch (e: Exception) {
                             Log.w(TAG, "SIM_NOTICE_CALL_FAILED error=${e.javaClass.simpleName}")
                             false
                         }
                         runOnUiThread { result.success(cleared) }
+                    }
+                }
+                // B5: PIN-only return check — a fixed decision name only (no SIM id).
+                "pinReturnDecision" -> {
+                    val uid = call.argument<String>("ownerUid")
+                    simLockExecutor.execute {
+                        val decision = try {
+                            if (uid.isNullOrBlank()) null
+                            else SimLock.pinReturnDecision(context, uid).name
+                        } catch (e: Exception) {
+                            Log.w(TAG, "SIM_RETURN_CALL_FAILED error=${e.javaClass.simpleName}")
+                            null
+                        }
+                        runOnUiThread { result.success(decision) }
                     }
                 }
                 // Real OTP verified: the old SIM list is not trusted until replaced.

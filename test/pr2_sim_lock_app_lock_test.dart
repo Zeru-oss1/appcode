@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:paybirr/auth_screens/login/masked_phone.dart';
 import 'package:paybirr/owner_screens/widgets/home/status_indicators/system_health_card.dart';
 import 'package:paybirr/services/pin_service.dart';
@@ -14,6 +15,7 @@ import 'package:paybirr/auth_screens/forgot_pin_screen.dart';
 import 'package:paybirr/owner_screens/widgets/owner_session_actions.dart';
 import 'package:paybirr/owner_screens/today_payments_page.dart';
 import 'package:paybirr/owner_screens/owner_dashboard/owner_dashboard_page.dart';
+import 'package:paybirr/owner_screens/owner_after_login_gate.dart';
 import 'package:paybirr/auth_screens/login/otp_verification_screen.dart';
 import 'package:paybirr/main.dart' as app;
 
@@ -160,11 +162,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      // B4: the long reason is in the warning; the button says only «ፍቃድ ስጥ».
+      expect(find.text(simPermissionWarningAm), findsOneWidget);
       expect(
-        find.text('የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'),
-        findsOneWidget,
+        simPermissionWarningAm,
+        contains('ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ'),
       );
-      final button = find.text('ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ');
+      final button = find.text('ፍቃድ ስጥ');
       expect(button, findsOneWidget);
       await tester.tap(button);
       expect(taps, 1);
@@ -186,7 +190,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ'), findsNothing);
+        expect(find.text(simPermissionWarningAm), findsNothing);
+        expect(find.text('ፍቃድ ስጥ'), findsNothing);
       }
     });
 
@@ -213,7 +218,7 @@ void main() {
         find.text('የዚህ ስልክ ሲም ገና አልተመዘገበም (ሲም አልተገኘም) — ክፍያ ማንበብና ማጋራት ቆሟል'),
         findsOneWidget,
       );
-      expect(find.text('የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'), findsNothing);
+      expect(find.text(simPermissionWarningAm), findsNothing);
       await tester.tap(find.text('ሲሙን መዝግብ'));
       expect(taps, 1);
     });
@@ -233,16 +238,46 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Fix'), findsNWidgets(2));
-      expect(
-        find.text('Allow to detect payments and confirm them to your employee'),
-        findsOneWidget,
-      );
+      // B4: SIM, notification and battery share one layout and one label.
+      expect(find.text('Allow'), findsNWidgets(3));
+      expect(find.text(simPermissionWarningEn), findsOneWidget);
+    });
+
+    testWidgets('small screen (320×568), Amharic and English: no overflow', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      for (final am in [true, false]) {
+        for (final permissionMissing in [true, false]) {
+          await tester.pumpWidget(
+            host(
+              SystemStatusBanner(
+                notificationEnabled: false,
+                backgroundRunning: false,
+                isAmharic: am,
+                onFixNotification: () {},
+                onFixBackground: () {},
+                simLockReady: false,
+                simPermissionMissing: permissionMissing,
+                onFixSimLock: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      }
     });
   });
 
   group('PR 2 — UID-bound forced PIN recovery', () {
-    setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({});
+    });
 
     test('another UID cannot finish the persisted forced exit', () async {
       await PinService.markForcedSignOut('uidA');
@@ -279,6 +314,136 @@ void main() {
     });
   });
 
+  group('PR 2 review A1 — an old forced-exit marker never traps a new login', () {
+    bool applies({
+      int? marker,
+      int? stored,
+      bool otp = false,
+      int? live,
+    }) => PinService.forcedExitApplies(
+      markerAuthTime: marker,
+      storedSessionAuthTime: stored,
+      otpProof: otp,
+      liveAuthTime: live,
+    );
+
+    test('same session (restart, no OTP) → still signed out', () {
+      expect(applies(marker: 100, stored: 100), isTrue);
+      expect(applies(marker: 100), isTrue);
+      expect(applies(), isTrue); // older build: no time, no record
+    });
+
+    test('a newer OTP + PIN session is never signed out (offline too)', () {
+      expect(applies(marker: 100, stored: 200), isFalse);
+      // marker without auth_time = written before any later OTP + PIN
+      expect(applies(stored: 200), isFalse);
+    });
+
+    test('right after a real OTP: only a marker of THIS session applies', () {
+      expect(applies(marker: 100, otp: true, live: 200), isFalse);
+      expect(applies(marker: 200, otp: true, live: 200), isTrue);
+      expect(applies(otp: true, live: 200), isFalse); // no time = before OTP
+      expect(applies(marker: 100, otp: true), isFalse); // OTP proof wins
+    });
+
+    test('marker value keeps uid and auth_time', () {
+      expect(PinService.forcedExitMarkerValue('uidA', 1700), 'uidA|1700');
+      expect(PinService.forcedExitMarkerValue('uidA', null), 'uidA');
+      expect(PinService.parseForcedExitMarker('uidA|1700'), (
+        uid: 'uidA',
+        authTime: 1700,
+      ));
+      expect(PinService.parseForcedExitMarker('uidA'), (
+        uid: 'uidA',
+        authTime: null,
+      ));
+      expect(PinService.parseForcedExitMarker('|5'), isNull);
+      expect(PinService.parseForcedExitMarker(''), isNull);
+    });
+
+    test('stored newer OTP + PIN session → marker ignored and removed', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'pin_forced_sign_out_uid': 'uidA|100',
+      });
+      SharedPreferences.setMockInitialValues({
+        'pb_otp_pin_session': 'uidA|200',
+      });
+      expect(
+        await PinService.forcedExitFor('uidA', otpProof: false),
+        ForcedExit.none,
+      );
+      expect(await PinService.pendingForcedSignOutUid(), isNull);
+    });
+
+    test('same session still pending → applies; another uid → none', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'pin_forced_sign_out_uid': 'uidA|100',
+      });
+      SharedPreferences.setMockInitialValues({
+        'pb_otp_pin_session': 'uidA|100',
+      });
+      expect(
+        await PinService.forcedExitFor('uidA', otpProof: false),
+        ForcedExit.applies,
+      );
+      expect(
+        await PinService.forcedExitFor('uidB', otpProof: false),
+        ForcedExit.none,
+      );
+      expect(await PinService.pendingForcedSignOutUid(), 'uidA');
+    });
+  });
+
+  group('PR 2 review A1 — SIM notice without a time', () {
+    // The same account is still signed in and the times cannot say which
+    // session is newer: the native SIM rule decides.
+    test('a new SIM now (or an unreadable answer) still signs out', () {
+      expect(SimLockService.untimedNoticeApplies('SIGN_OUT_NEW_SIM'), isTrue);
+      expect(SimLockService.untimedNoticeApplies(null), isTrue);
+    });
+
+    test('any other SIM rule name = older notice (no login loop)', () {
+      for (final name in [
+        'OK',
+        'PAUSE_NO_PERMISSION',
+        'PAUSE_REGISTRATION_UNREADABLE',
+        'PAUSE_REGISTRATION_PENDING',
+        'PAUSE_NOT_REGISTERED',
+        'PAUSE_UNREADABLE',
+        'PAUSE_NO_SIM',
+      ]) {
+        expect(SimLockService.untimedNoticeApplies(name), isFalse, reason: name);
+      }
+    });
+  });
+
+  group('PR 2 review A5 — the wrong-PIN count belongs to one account', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('another account\'s count is reset ONCE, then counts normally', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'user_pin_encrypted': '2580',
+        'pin_attempt_count': '3',
+        'pin_attempt_uid': 'uidA',
+      });
+      await PinService.bindAttemptsTo('uidB');
+      expect(await PinService.currentAttemptCount(), 0);
+      for (var n = 0; n < 4; n++) {
+        await PinService.verifyPin('0000');
+        await PinService.bindAttemptsTo('uidB'); // every attempt: no reset
+      }
+      expect(await PinService.currentAttemptCount(), 4);
+      final fifth = await PinService.verifyPin('0000');
+      expect(PinService.shouldSignOutAfterWrongPin(fifth.attemptCount), isTrue);
+    });
+
+    test('a count without an owner (older build) is kept — fail closed', () async {
+      FlutterSecureStorage.setMockInitialValues({'pin_attempt_count': '4'});
+      await PinService.bindAttemptsTo('uidA');
+      expect(await PinService.currentAttemptCount(), 4);
+    });
+  });
+
   test('compile coverage references', () {
     expect(LoginPage, isNotNull);
     expect(PinLoginScreen, isNotNull);
@@ -289,6 +454,7 @@ void main() {
     expect(OwnerDashboardPage, isNotNull);
     expect(OTPVerificationScreen, isNotNull);
     expect(SimLockHealth.values.length, 3);
+    expect(OwnerAfterLoginGate.run, isNotNull);
     expect(app.PayBirrApp, isNotNull);
   });
 }

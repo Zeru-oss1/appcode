@@ -10,8 +10,10 @@ import android.os.Looper
 import android.telephony.SubscriptionManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseAuth
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * PR 2 — owner-only SIM lock (`subscriptionId`), fully on the phone and offline.
@@ -104,7 +106,7 @@ object SimLock {
         }
     }
 
-    /** Set by MainActivity while Flutter is on screen; called on the main thread with the uid. */
+    /** Set by MainActivity while Flutter is on screen; called on the main thread with the notice (`uid` or `uid|auth_time`). */
     @Volatile var foregroundSignOutListener: ((String) -> Unit)? = null
 
     fun hasPermission(context: Context): Boolean = try {
@@ -212,6 +214,9 @@ object SimLock {
         } catch (e: Exception) {
             Log.w(TAG, "SIM_PENDING_MARK_FAILED error=${e.javaClass.simpleName}")
             false
+        } finally {
+            // A4: a read that started during the write must not leave the old list cached.
+            invalidateCache()
         }
     }
 
@@ -289,6 +294,38 @@ object SimLock {
         } catch (e: Exception) {
             Log.w(TAG, "SIM_DELETE_FAILED error=${e.javaClass.simpleName}")
             false
+        } finally {
+            invalidateCache()
+        }
+    }
+
+    /**
+     * B5 (owner 2026-12-04): may the owner come back with the PIN only? Side-effect free
+     * (never signs out, never registers). The decision name only; no SIM id leaves here.
+     */
+    fun pinReturnDecision(context: Context, uid: String): Decision = try {
+        evaluate(context, uid)
+    } catch (e: Exception) {
+        Log.w(TAG, "SIM_RETURN_CHECK_FAILED error=${e.javaClass.simpleName}")
+        Decision.PAUSE_UNREADABLE
+    }
+
+    /**
+     * A1: auth_time (seconds) of [uid]'s live session from the cached ID token, so the
+     * notice names the session it signs out. Never on the main thread; short wait; null
+     * when unknown (Flutter then treats the notice as older than any later OTP + PIN).
+     */
+    private fun sessionAuthTimeSec(uid: String): Long? {
+        if (Looper.myLooper() == Looper.getMainLooper()) return null
+        return try {
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            if (user.uid != uid) return null
+            val token = Tasks.await(user.getIdToken(false), 1500, TimeUnit.MILLISECONDS)
+            (token.claims["auth_time"] as? Number)?.toLong()?.takeIf { it > 0L }
+                ?: token.authTimestamp.takeIf { it > 0L }
+        } catch (e: Exception) {
+            Log.w(TAG, "SIM_SIGNOUT_AUTH_TIME_UNAVAILABLE error=${e.javaClass.simpleName}")
+            null
         }
     }
 
@@ -399,12 +436,17 @@ object SimLock {
      */
     fun handleNewSimSignOut(context: Context, uid: String) {
         val app = context.applicationContext
+        // Read before the lock: a slow token read never holds up registration/capture.
+        val authTimeSec = sessionAuthTimeSec(uid)
         synchronized(enforceLock) {
+            // A2: if the signed-in account cannot be read, nobody is signed out here (it
+            // could be a different, newer account). Capture stays closed anyway: this
+            // decision is not OK, so the notification is not stored or shared.
             val stillSignedIn = try {
                 FirebaseAuth.getInstance().currentUser?.uid == uid
             } catch (e: Exception) {
                 Log.w(TAG, "SIM_SIGNOUT_AUTH_READ_FAILED error=${e.javaClass.simpleName}")
-                true
+                false
             }
             if (!stillSignedIn) return
             // Recheck from storage (not the cache) while no registration can change: a
@@ -424,7 +466,7 @@ object SimLock {
             // Persist the forced-out UID BEFORE any destructive cleanup. If the process is
             // interrupted below, start-up still knows exactly which account must finish the
             // offline sign-out and show the blank LoginPage. No SIM id is stored in the notice.
-            if (!EncryptedPrefsManager.recordSimLockNotice(app, uid)) {
+            if (!EncryptedPrefsManager.recordSimLockNotice(app, uid, authTimeSec)) {
                 Log.w(TAG, "SIM_SIGNOUT_NOTICE_NOT_PERSISTED")
             }
             try {
@@ -459,9 +501,10 @@ object SimLock {
             }
         }
         val callback = foregroundSignOutListener ?: return
+        val notice = EncryptedPrefsManager.simLockNoticeValue(uid, authTimeSec)
         Handler(Looper.getMainLooper()).post {
             try {
-                callback(uid)
+                callback(notice)
             } catch (e: Exception) {
                 Log.w(TAG, "SIM_SIGNOUT_UI_NOTIFY_FAILED error=${e.javaClass.simpleName}")
             }

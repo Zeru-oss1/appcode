@@ -262,6 +262,10 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     }
   }
 
+  void _onSimHealthChanged() {
+    if (mounted) unawaited(_checkSystemHealth());
+  }
+
   Future<void> _checkSystemHealth() async {
     final bool notif = await _askNative('isNotificationListenerEnabled');
     final bool battery = await _askNative('isBatteryUnrestricted');
@@ -448,6 +452,8 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
     super.initState();
     _listenToEntitlements();
     unawaited(_checkSystemHealth());
+    // PR 2 review B1: re-check after the after-login SIM step on this screen.
+    SimLockService.instance.healthChanges.addListener(_onSimHealthChanged);
 
     // Local ledger: load now, on resume, on pull-to-refresh and on every native
     // change signal (new payment, Task 6 state, employee names — §7t), plus one
@@ -470,6 +476,7 @@ class _TodayPaymentsPageState extends State<TodayPaymentsPage>
 
   @override
   void dispose() {
+    SimLockService.instance.healthChanges.removeListener(_onSimHealthChanged);
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_cancelEntitlementSubscription(_entitlementSub));
     unawaited(_cancelEntitlementSubscription(_premiumAuthSub));

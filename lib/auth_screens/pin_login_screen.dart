@@ -10,10 +10,10 @@ import '../services/notification_listener_service.dart';
 import '../services/owner_device_session_service.dart';
 import '../services/pin_service.dart';
 import '../services/pin_security_service.dart';
-import '../services/sim_lock_service.dart';
 import '../services/global_error_handler.dart';
 import '../owner_screens/owner_dashboard/widgets/exit_confirm_dialog.dart';
 import '../owner_screens/owner_main_screen.dart';
+import '../owner_screens/owner_after_login_gate.dart';
 import '../owner_screens/owner_dashboard/owner_dashboard_page.dart';
 import '../employee_screens/employee_connection/employee_connection_page.dart';
 import 'role_selection_page.dart';
@@ -110,6 +110,8 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
 
   Future<void> _verifyPinOnce(String pin) async {
     FocusScope.of(context).unfocus();
+    // B3: debug timing only (`[PERF] login step=… ms=…`), no personal data.
+    OwnerAfterLoginGate.markLoginStart();
 
     // ════════════════════════════════════════════════════════════
     // ACCOUNT BINDING GUARD (Rule 2: Fail Closed)
@@ -135,21 +137,41 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
     }
 
     // PR 2 review: the persisted marker is UID-bound. Recover only THIS
-    // account's interrupted exit; an older account's count must never sign
-    // out a newer account that is now using this PIN screen.
-    final forcedPinUid = await PinService.pendingForcedSignOutUid();
+    // account's interrupted exit; an older account's marker never signs out a
+    // newer account. A1: a marker older than this session's OTP + PIN (or, on
+    // the OTP path, older than the OTP just verified) never signs it out.
+    final forcedExit = await PinService.forcedExitFor(
+      signedInUser.uid,
+      otpProof: widget.fromOtp,
+    );
     if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
       return;
     }
-    if (forcedPinUid == signedInUser.uid) {
+    if (forcedExit == ForcedExit.applies) {
       await _signOutAfterTooManyWrongPins(isAmharicMsg, signedInUser.uid);
       return;
     }
-    if (forcedPinUid != null) {
-      // The other account's durable UID marker remains; only its old global
-      // count is removed so this account starts with its own attempts.
-      await PinService.resetAttemptCounter();
+    if (forcedExit == ForcedExit.unknown && !widget.fromOtp) {
+      // A2: "not known" is not "no marker" — PIN-only is refused; the phone
+      // number + OTP (then this PIN) is the way in.
+      _showError(
+        isAmharicMsg
+            ? 'እባክዎ በስልክ ቁጥርዎ እና በOTP እንደገና ይግቡ'
+            : 'Please sign in again with your phone number and OTP',
+      );
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+        (route) => false,
+      );
+      return;
     }
+    // A5: the wrong-PIN count belongs to this account (reset once if it was
+    // counted for another account; never reset per attempt or by signing out).
+    await PinService.bindAttemptsTo(signedInUser.uid);
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != signedInUser.uid) {
+      return;
+    }
+    OwnerAfterLoginGate.perf('pin_checks_done');
 
     // Verify PIN using secure storage
     final result = await PinService.verifyPin(pin);
@@ -211,12 +233,16 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
                 signedInUser.uid,
               ));
       if (!mounted) return;
-      if (mustVerifyOwnerActivation) {
+      // B2 (owner 2026-12-04): «ይህን ስልክ ንቁ ማድረግ ይፈልጋሉ?» is asked on the main
+      // screen right after this PIN ([OwnerAfterLoginGate]); until it is
+      // answered no capture scope can be bound (AppSession guard). A shop still
+      // in setup keeps the question here: its setup page binds capture itself.
+      if (mustVerifyOwnerActivation && _opensOwnerSetup) {
         final outcome = await OwnerDeviceSessionService.instance
             .ensureActiveAfterOtpPin(
               context,
               isAmharic: isAmharicMsg,
-              knownBusinessId: _opensOwnerSetup ? '' : AppSession.businessId,
+              knownBusinessId: '',
             );
         if (!mounted) return;
         if (outcome == OwnerActivationOutcome.cancelledSignedOut) {
@@ -232,18 +258,24 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         }
       }
 
-      // PR 2 SIM lock: after OTP + PIN the current SIMs replace the list;
-      // after a PIN-only unlock a missing list is created once (migration).
-      if (AppSession.role == 'owner') {
-        await SimLockService.instance.prepareForCapture(
-          context,
-          afterOtp: mustVerifyOwnerActivation,
-          isAmharic: isAmharicMsg,
+      if (mustVerifyOwnerActivation &&
+          !_opensOwnerSetup &&
+          AppSession.businessId.isEmpty) {
+        // The shop could not be read (offline): stay here, as before — the
+        // main screen must not open without knowing setup vs active shop.
+        _showError(
+          isAmharicMsg
+              ? 'ኢንተርኔት ደካማ ነው ወይም የለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።'
+              : 'Weak or no internet. Check your internet and try again.',
         );
-        if (!mounted) return;
+        return;
       }
 
-      if (AppSession.role == 'owner' && !_opensOwnerSetup) {
+      // B1: the SIM permission is asked on the main screen right after this
+      // PIN (never on this page); the OTP replacement stays pending natively.
+      if (AppSession.role == 'owner' &&
+          !_opensOwnerSetup &&
+          !mustVerifyOwnerActivation) {
         final bound = await AppSession.ensureOwnerCaptureScope();
         if (!mounted) return;
         if (!bound) {
@@ -268,6 +300,7 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
         );
         OwnerDeviceSessionService.instance.startWatchingActiveDevice();
       }
+      OwnerAfterLoginGate.perf('pin_screen_done');
 
       // ════════════════════════════════════════════════════════════
       // CRITICAL: NAVIGATE IMMEDIATELY (Offline-First!)

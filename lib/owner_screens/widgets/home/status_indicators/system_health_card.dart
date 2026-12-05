@@ -1,6 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../../../core/core/app_colors.dart';
 
+/// PR 2 review B4: shared texts (also used by tests).
+const String simPermissionWarningAm =
+    'የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል። ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ይስጡ።';
+const String simPermissionWarningEn =
+    'No SIM permission — payment reading and sharing are stopped. Allow it to detect payments and confirm them to your employee.';
+const String allowLabelAm = 'ፍቃድ ስጥ';
+const String allowLabelEn = 'Allow';
+
 /// System health banner — shows ONLY when notification access, the phone's
 /// battery saver or (PR 2) the SIM-lock permission is a problem. Each issue
 /// has its own "Fix" button.
@@ -138,6 +146,8 @@ class _HealthCardState extends State<_HealthCard>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // B4 (owner 2026-12-04): the long reason sits in the warning, the
+              // button only says «ፍቃድ ስጥ»; all three rows share one layout.
               if (widget.showSim)
                 _IssueRow(
                   icon: Icons.sim_card_alert_rounded,
@@ -145,19 +155,16 @@ class _HealthCardState extends State<_HealthCard>
                   iconBg: AppColors.greyBackground,
                   label: widget.simPermissionMissing
                       ? (widget.isAmharic
-                            ? 'የሲም ፍቃድ ስለሌለ ክፍያ ማንበብና ለሰራተኛው ማጋራት ቆሟል'
-                            : 'No SIM permission — payment reading and sharing are stopped')
+                            ? simPermissionWarningAm
+                            : simPermissionWarningEn)
                       : (widget.isAmharic
                             ? 'የዚህ ስልክ ሲም ገና አልተመዘገበም (ሲም አልተገኘም) — ክፍያ ማንበብና ማጋራት ቆሟል'
                             : 'This phone\'s SIM is not registered yet (no SIM found) — payment reading and sharing are stopped'),
                   buttonLabel: widget.simPermissionMissing
-                      ? (widget.isAmharic
-                            ? 'ክፍያዎችን ለመለየት እና ለሰራተኛው ለማረጋገጥ ፍቃድ ስጥ'
-                            : 'Allow to detect payments and confirm them to your employee')
+                      ? (widget.isAmharic ? allowLabelAm : allowLabelEn)
                       : (widget.isAmharic ? 'ሲሙን መዝግብ' : 'Register SIM'),
                   onFix: widget.onFixSim,
                   showDivider: widget.showNotification || widget.showBackground,
-                  buttonBelow: true,
                 ),
               if (widget.showNotification)
                 _IssueRow(
@@ -167,7 +174,7 @@ class _HealthCardState extends State<_HealthCard>
                   label: widget.isAmharic
                       ? 'Notification ጠፍቷል — PayBirr ክፍያ ሲደርስ ላያሳውቅ ይችላል'
                       : 'Notifications off — PayBirr may miss incoming payments',
-                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  buttonLabel: widget.isAmharic ? allowLabelAm : allowLabelEn,
                   onFix: widget.onFixNotification,
                   showDivider: widget.showNotification && widget.showBackground,
                 ),
@@ -179,7 +186,7 @@ class _HealthCardState extends State<_HealthCard>
                   label: widget.isAmharic
                       ? 'ባትሪ ቆጣቢ PayBirrን ሊያቆም ይችላል — ክፍያ ሊያመልጥ ይችላል'
                       : 'Battery saver may stop PayBirr — payments may be missed',
-                  buttonLabel: widget.isAmharic ? 'አስተካክል' : 'Fix',
+                  buttonLabel: widget.isAmharic ? allowLabelAm : allowLabelEn,
                   onFix: widget.onFixBackground,
                   showDivider: false,
                 ),
@@ -201,9 +208,6 @@ class _IssueRow extends StatelessWidget {
   final VoidCallback onFix;
   final bool showDivider;
 
-  /// PR 2: a long button label goes on its own full-width line.
-  final bool buttonBelow;
-
   const _IssueRow({
     required this.icon,
     required this.iconColor,
@@ -212,79 +216,10 @@ class _IssueRow extends StatelessWidget {
     required this.buttonLabel,
     required this.onFix,
     required this.showDivider,
-    this.buttonBelow = false,
   });
-
-  Widget _button() {
-    return GestureDetector(
-      onTap: onFix,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          color: AppColors.blue,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: AppColors.blue.withValues(alpha: 0.18),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Text(
-          buttonLabel,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: AppColors.white,
-            letterSpacing: 0.2,
-          ),
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
-    if (buttonBelow) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, size: 18, color: iconColor),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.black,
-                    height: 1.4,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(width: double.infinity, child: _button()),
-          if (showDivider)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 10),
-              child: Divider(height: 1, color: AppColors.greyLight),
-            ),
-        ],
-      );
-    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [

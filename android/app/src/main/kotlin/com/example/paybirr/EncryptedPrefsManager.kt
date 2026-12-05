@@ -44,6 +44,16 @@ object EncryptedPrefsManager {
     private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_-]{16,64}$")
     private val memoryDeviceIds = HashMap<String, String>()
     private val captureWriteLock = Any()
+    // PR 2 review A4: ONE leaf lock for every SIM-list write and the one-time migration
+    // (never takes another lock inside, so it cannot deadlock with enforceLock/captureWriteLock).
+    private val simLockStoreLock = Any()
+    // O158: an EncryptedSharedPreferences instance per file, created once per process.
+    // Creating it opens the Android Keystore (slow on 2 GB phones); after that the keys
+    // are in memory. Only real encrypted instances are cached, never the plain fallback.
+    private val encryptedPrefsCache = HashMap<String, SharedPreferences>()
+    private val encryptedPrefsCacheLock = Any()
+    // Leaf-to-leaf order only: createLock → cacheLock; nothing takes them the other way round.
+    private val encryptedPrefsCreateLock = Any()
 
     private fun captureControls(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(CAPTURE_CONTROL_PREFS, Context.MODE_PRIVATE)
@@ -139,18 +149,32 @@ object EncryptedPrefsManager {
         }
     }
 
+    /** O158: cached encrypted instance; throws when it cannot be created (not cached). */
+    private fun cachedEncryptedPrefs(context: Context, fileName: String): SharedPreferences {
+        synchronized(encryptedPrefsCacheLock) { encryptedPrefsCache[fileName]?.let { return it } }
+        // O158: one builder per file. Two threads opening the same encrypted file
+        // at once race in the Keystore (read error on 2 GB phones); the others
+        // simply take the instance that the first one stored.
+        synchronized(encryptedPrefsCreateLock) {
+            synchronized(encryptedPrefsCacheLock) { encryptedPrefsCache[fileName]?.let { return it } }
+            val masterKey = MasterKey.Builder(context.applicationContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val created = EncryptedSharedPreferences.create(
+                context.applicationContext,
+                fileName,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            synchronized(encryptedPrefsCacheLock) { encryptedPrefsCache[fileName] = created }
+            return created
+        }
+    }
+
     /** Encrypted preferences only; unlike [getPrefs], there is never a plain fallback. */
     private fun encryptedPrefsOrNull(context: Context, fileName: String): SharedPreferences? = try {
-        val masterKey = MasterKey.Builder(context.applicationContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context.applicationContext,
-            fileName,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        cachedEncryptedPrefs(context, fileName)
     } catch (e: Exception) {
         Log.w(TAG, "SIM_LOCK_PREFS_UNAVAILABLE error=${e.javaClass.simpleName}")
         null
@@ -232,16 +256,26 @@ object EncryptedPrefsManager {
                 ?: return SimLockRecord(SimLockStored.NONE, emptySet(), pending)
             val ids = parseSimLockIds(legacyRaw)
                 ?: return SimLockRecord(SimLockStored.UNREADABLE, emptySet(), pending)
-            if (!prefs.edit().putString(key, ids.sorted().joinToString(",")).commit()) {
-                // A failed disk commit still changes SharedPreferences in memory. Remove
-                // that unconfirmed copy too, or the NEXT read would trust it as migrated.
-                if (!prefs.edit().remove(key).commit()) {
-                    Log.w(TAG, "SIM_MIGRATION_ROLLBACK_NOT_PERSISTED")
+            synchronized(simLockStoreLock) {
+                // A4: a registration may have written the NEW list since the check above.
+                // It always wins; the old value is never copied over it.
+                if (prefs.contains(key)) {
+                    val now = parseSimLockIds(prefs.getString(key, null))
+                    val nowPending = prefs.getBoolean("$KEY_SIM_LOCK_PENDING_PREFIX$uid", false)
+                    return if (now == null) SimLockRecord(SimLockStored.UNREADABLE, emptySet(), nowPending)
+                    else SimLockRecord(SimLockStored.IDS, now, nowPending)
                 }
-                return SimLockRecord(SimLockStored.UNREADABLE, emptySet(), pending)
-            }
-            if (!removeLegacySimLockIds(context, uid)) {
-                Log.w(TAG, "SIM_LEGACY_CLEANUP_INCOMPLETE")
+                if (!prefs.edit().putString(key, ids.sorted().joinToString(",")).commit()) {
+                    // A failed disk commit still changes SharedPreferences in memory. Remove
+                    // that unconfirmed copy too, or the NEXT read would trust it as migrated.
+                    if (!prefs.edit().remove(key).commit()) {
+                        Log.w(TAG, "SIM_MIGRATION_ROLLBACK_NOT_PERSISTED")
+                    }
+                    return SimLockRecord(SimLockStored.UNREADABLE, emptySet(), pending)
+                }
+                if (!removeLegacySimLockIds(context, uid)) {
+                    Log.w(TAG, "SIM_LEGACY_CLEANUP_INCOMPLETE")
+                }
             }
             SimLockRecord(SimLockStored.IDS, ids, pending)
         } catch (e: Exception) {
@@ -252,61 +286,69 @@ object EncryptedPrefsManager {
 
     /** Writes a real (non-empty) list and ends any pending replacement in one commit. */
     fun writeSimLockIds(context: Context, uid: String, ids: Set<Int>): Boolean {
-        if (uid.isBlank() || ids.isEmpty()) return false
-        val prefs = simLockPrefsOrNull(context) ?: return false
-        val key = "$KEY_SIM_LOCK_IDS_PREFIX$uid"
-        val pendingKey = "$KEY_SIM_LOCK_PENDING_PREFIX$uid"
-        val hadIds = prefs.contains(key)
-        val oldIds = prefs.getString(key, null)
-        val hadPending = prefs.contains(pendingKey)
-        val oldPending = prefs.getBoolean(pendingKey, false)
-        val committed = prefs.edit()
-            .putString(key, ids.sorted().joinToString(","))
-            .remove(pendingKey)
-            .commit()
-        if (!committed) {
-            // SharedPreferences changes its in-memory values even when the disk commit
-            // fails. Restore BOTH old values so this failed replacement cannot look OK
-            // until the process is restarted. The already-persisted pending mark stays.
-            val rollback = prefs.edit()
-            if (hadIds && oldIds != null) rollback.putString(key, oldIds) else rollback.remove(key)
-            if (hadPending) rollback.putBoolean(pendingKey, oldPending) else rollback.remove(pendingKey)
-            if (!rollback.commit()) Log.w(TAG, "SIM_LOCK_WRITE_ROLLBACK_NOT_PERSISTED")
-            return false
+        synchronized(simLockStoreLock) {
+            if (uid.isBlank() || ids.isEmpty()) return false
+            val prefs = simLockPrefsOrNull(context) ?: return false
+            val key = "$KEY_SIM_LOCK_IDS_PREFIX$uid"
+            val pendingKey = "$KEY_SIM_LOCK_PENDING_PREFIX$uid"
+            val hadIds = prefs.contains(key)
+            val oldIds = prefs.getString(key, null)
+            val hadPending = prefs.contains(pendingKey)
+            val oldPending = prefs.getBoolean(pendingKey, false)
+            val committed = prefs.edit()
+                .putString(key, ids.sorted().joinToString(","))
+                .remove(pendingKey)
+                .commit()
+            if (!committed) {
+                // SharedPreferences changes its in-memory values even when the disk commit
+                // fails. Restore BOTH old values so this failed replacement cannot look OK
+                // until the process is restarted. The already-persisted pending mark stays.
+                val rollback = prefs.edit()
+                if (hadIds && oldIds != null) rollback.putString(key, oldIds) else rollback.remove(key)
+                if (hadPending) rollback.putBoolean(pendingKey, oldPending) else rollback.remove(pendingKey)
+                if (!rollback.commit()) Log.w(TAG, "SIM_LOCK_WRITE_ROLLBACK_NOT_PERSISTED")
+                return false
+            }
+            if (!removeLegacySimLockIds(context, uid)) {
+                Log.w(TAG, "SIM_LEGACY_CLEANUP_INCOMPLETE")
+            }
+            return true
         }
-        if (!removeLegacySimLockIds(context, uid)) {
-            Log.w(TAG, "SIM_LEGACY_CLEANUP_INCOMPLETE")
-        }
-        return true
     }
 
     /** OTP verified: the old list may no longer be trusted until a new one is written. */
     fun markSimLockPending(context: Context, uid: String): Boolean {
-        if (uid.isBlank()) return false
-        val prefs = simLockPrefsOrNull(context) ?: return false
-        return prefs.edit().putBoolean("$KEY_SIM_LOCK_PENDING_PREFIX$uid", true).commit()
+        synchronized(simLockStoreLock) {
+            if (uid.isBlank()) return false
+            val prefs = simLockPrefsOrNull(context) ?: return false
+            return prefs.edit().putBoolean("$KEY_SIM_LOCK_PENDING_PREFIX$uid", true).commit()
+        }
     }
 
     /** Removes the list; a pending replacement (if any) stays pending. */
     fun clearSimLockIds(context: Context, uid: String): Boolean {
-        if (uid.isBlank()) return false
-        val prefs = simLockPrefsOrNull(context) ?: return false
-        return prefs.edit().remove("$KEY_SIM_LOCK_IDS_PREFIX$uid").commit() &&
-            removeLegacySimLockIds(context, uid)
+        synchronized(simLockStoreLock) {
+            if (uid.isBlank()) return false
+            val prefs = simLockPrefsOrNull(context) ?: return false
+            return prefs.edit().remove("$KEY_SIM_LOCK_IDS_PREFIX$uid").commit() &&
+                removeLegacySimLockIds(context, uid)
+        }
     }
 
     /** Delete Account: this uid's list and pending mark are removed (others untouched). */
     fun deleteSimLockForAccount(context: Context, uid: String): Boolean {
-        if (uid.isBlank()) return false
-        val prefs = simLockPrefsOrNull(context) ?: return false
-        val committed = prefs.edit()
-            .remove("$KEY_SIM_LOCK_IDS_PREFIX$uid")
-            .remove("$KEY_SIM_LOCK_PENDING_PREFIX$uid")
-            .commit()
-        return committed &&
-            !prefs.contains("$KEY_SIM_LOCK_IDS_PREFIX$uid") &&
-            !prefs.contains("$KEY_SIM_LOCK_PENDING_PREFIX$uid") &&
-            removeLegacySimLockIds(context, uid)
+        synchronized(simLockStoreLock) {
+            if (uid.isBlank()) return false
+            val prefs = simLockPrefsOrNull(context) ?: return false
+            val committed = prefs.edit()
+                .remove("$KEY_SIM_LOCK_IDS_PREFIX$uid")
+                .remove("$KEY_SIM_LOCK_PENDING_PREFIX$uid")
+                .commit()
+            return committed &&
+                !prefs.contains("$KEY_SIM_LOCK_IDS_PREFIX$uid") &&
+                !prefs.contains("$KEY_SIM_LOCK_PENDING_PREFIX$uid") &&
+                removeLegacySimLockIds(context, uid)
+        }
     }
 
     private const val KEY_SIM_CHANGED_UID = "sim_changed_uid"
@@ -314,13 +356,20 @@ object EncryptedPrefsManager {
     private fun simNoticePrefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(SIM_LOCK_NOTICE_PREFS, Context.MODE_PRIVATE)
 
+    /** PR 2 review A1: `uid|auth_time` (seconds) or just `uid` when the time is unknown. */
+    internal fun simLockNoticeValue(uid: String, authTimeSec: Long?): String =
+        if (authTimeSec == null || authTimeSec <= 0L) uid else "$uid|$authTimeSec"
+
     /**
-     * "New SIM" sign-out notice for [uid] (which account was forced out), so Flutter shows
-     * guidance on LoginPage and never acts on a different, newer account.
+     * "New SIM" sign-out notice for [uid] (which account was forced out) and, when known,
+     * the auth_time of the session that was forced out — so Flutter shows guidance on
+     * LoginPage and never acts on a different account or a NEWER OTP session (A1).
      */
-    fun recordSimLockNotice(context: Context, uid: String): Boolean = synchronized(captureWriteLock) {
+    fun recordSimLockNotice(context: Context, uid: String, authTimeSec: Long?): Boolean = synchronized(captureWriteLock) {
         try {
-            simNoticePrefs(context).edit().putString(KEY_SIM_CHANGED_UID, uid).commit()
+            simNoticePrefs(context).edit()
+                .putString(KEY_SIM_CHANGED_UID, simLockNoticeValue(uid, authTimeSec))
+                .commit()
         } catch (e: Exception) {
             Log.w(TAG, "SIM_NOTICE_SAVE_FAILED error=${e.javaClass.simpleName}")
             false
@@ -328,24 +377,24 @@ object EncryptedPrefsManager {
     }
 
     /**
-     * The forced-out uid, or null when definitely absent. Does not clear.
-     * Read failures propagate to the MethodChannel: null must never hide an error.
+     * The stored notice (`uid` or `uid|auth_time`), or null when definitely absent. Does
+     * not clear. Read failures propagate to the MethodChannel: null must never hide an error.
      */
     fun peekSimLockNotice(context: Context): String? = synchronized(captureWriteLock) {
         simNoticePrefs(context).getString(KEY_SIM_CHANGED_UID, null)?.takeIf { it.isNotBlank() }
     }
 
     /**
-     * Compare-and-clear for [expectedUid]. A delayed acknowledgement for account A can
-     * never erase account B's newer notice. True requires an absent matching notice,
+     * Compare-and-clear of the exact stored value [expected]. A delayed acknowledgement for
+     * one account/session can never erase a newer notice. True requires an absent notice,
      * or a successful commit plus a confirmed absence.
      */
-    fun clearSimLockNotice(context: Context, expectedUid: String): Boolean = synchronized(captureWriteLock) {
-        if (expectedUid.isBlank()) return@synchronized false
+    fun clearSimLockNotice(context: Context, expected: String): Boolean = synchronized(captureWriteLock) {
+        if (expected.isBlank()) return@synchronized false
         try {
             val prefs = simNoticePrefs(context)
             if (!prefs.contains(KEY_SIM_CHANGED_UID)) return@synchronized true
-            if (prefs.getString(KEY_SIM_CHANGED_UID, null) != expectedUid) {
+            if (prefs.getString(KEY_SIM_CHANGED_UID, null) != expected) {
                 Log.w(TAG, "SIM_NOTICE_CLEAR_SKIPPED reason=UID_CHANGED")
                 return@synchronized false
             }
@@ -419,17 +468,9 @@ object EncryptedPrefsManager {
 
     private fun getPrefs(context: Context): SharedPreferences {
         return try {
-            val masterKey = MasterKey.Builder(context.applicationContext)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-
-            EncryptedSharedPreferences.create(
-                context.applicationContext,
-                PREFS_FILE,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
+            // O158: created once per process (each new instance opened the Keystore again,
+            // also on every bank notification via getValidScope).
+            cachedEncryptedPrefs(context, PREFS_FILE)
         } catch (e: Exception) {
             Log.i("PaybirrCaptureDiag", "IDENTITY_PREFS_FALLBACK error=${e.javaClass.simpleName}")
             context.applicationContext.getSharedPreferences(PREFS_FILE, Context.MODE_PRIVATE)

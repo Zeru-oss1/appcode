@@ -131,7 +131,7 @@ object PaymentMatchRunner {
         val sim = SimLock.evaluateForCapture(context, authUid)
         if (sim != SimLock.Decision.OK) {
             Log.i(TAG, "MATCH_RUN_SKIPPED reason=SIM_LOCK_${sim.name}")
-            return RunResult(0, false, failed = false, reached = true)
+            return RunResult(0, false, failed = false, reached = false) // A6: no server asked
         }
         return try {
             runLock.withLock {
@@ -148,7 +148,7 @@ object PaymentMatchRunner {
                 val lockedSim = SimLock.evaluateForCapture(context, authUid)
                 if (lockedSim != SimLock.Decision.OK) {
                     Log.i(TAG, "MATCH_RUN_SKIPPED reason=SIM_LOCK_${lockedSim.name}")
-                    return@withLock RunResult(0, false, failed = false, reached = true)
+                    return@withLock RunResult(0, false, failed = false, reached = false) // A6
                 }
                 val t0 = SystemClock.elapsedRealtime()
                 val matched = try {
@@ -258,7 +258,7 @@ object PaymentMatchRunner {
             val appendSim = SimLock.evaluateForCapture(context, authUid)
             if (appendSim != SimLock.Decision.OK) {
                 Log.i(TAG, "OFFER_APPEND_SKIPPED reason=SIM_LOCK_${appendSim.name}")
-                return RunResult(0, false, failed = false, reached = true)
+                return RunResult(0, false, failed = false, reached = false) // A6
             }
             val phoneNow = System.currentTimeMillis()
             val rows = sqliteDb.getOpenOfferRows(businessId, authUid, phoneNow - APPEND_LOOKBACK_MS, APPEND_ROWS)
