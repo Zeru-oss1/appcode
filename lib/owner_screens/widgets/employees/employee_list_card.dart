@@ -52,6 +52,11 @@ class EmployeeListCard extends StatelessWidget {
   /// false hides the ⋮ menu (home page).
   final bool showActions;
 
+  /// A confirmed pause / resume / remove / cancel for this row is still
+  /// waiting for the server: the ⋮ button shows a spinner and is disabled,
+  /// so the same row cannot be changed twice.
+  final bool busy;
+
   const EmployeeListCard({
     super.key,
     required this.isAmharic,
@@ -62,6 +67,7 @@ class EmployeeListCard extends StatelessWidget {
     this.onRemove,
     this.onSetPaused,
     this.showActions = true,
+    this.busy = false,
   });
 
   @override
@@ -117,7 +123,8 @@ class EmployeeListCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: isPending ? null : onManage,
+          // Busy: a tap on the spinner must not fall through to Edit.
+          onTap: isPending || busy ? null : onManage,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 13, 14, 16),
             child: Row(
@@ -313,8 +320,20 @@ class EmployeeListCard extends StatelessWidget {
 
     return PopupMenuButton<_EmployeeMenuAction>(
       key: ValueKey('employee-menu-$id'),
+      // Busy: the spinner replaces ⋮ and the menu cannot be opened.
+      enabled: !busy,
       tooltip: _t('ተጨማሪ', 'More options'),
-      icon: const Icon(Icons.more_vert, color: AppColors.greyDark),
+      icon: busy
+          ? SizedBox(
+              key: ValueKey('employee-busy-$id'),
+              width: 20,
+              height: 20,
+              child: const CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: AppColors.blue,
+              ),
+            )
+          : const Icon(Icons.more_vert, color: AppColors.greyDark),
       padding: const EdgeInsets.all(12),
       iconSize: 24,
       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),

@@ -30,6 +30,19 @@ class ManageEmployeesPage extends StatefulWidget {
   final VoidCallback? onGoToPremium;
   final VoidCallback? onGoToMessages;
 
+  /// Tests only (widget tests have no Firebase): replace the server calls.
+  /// Null uses [FirebaseService].
+  @visibleForTesting
+  final Future<ConnectionChange> Function(
+    String connectionId,
+    bool paused, {
+    required String shopId,
+  })? setPausedOverride;
+  @visibleForTesting
+  final Future<ConnectionChange> Function(String connectionId)? removeOverride;
+  @visibleForTesting
+  final Future<ConnectionChange> Function(String connectionId)? cancelOverride;
+
   const ManageEmployeesPage({
     super.key,
     required this.isAmharic,
@@ -40,6 +53,9 @@ class ManageEmployeesPage extends StatefulWidget {
     this.onRetryLoad,
     this.onGoToPremium,
     this.onGoToMessages,
+    this.setPausedOverride,
+    this.removeOverride,
+    this.cancelOverride,
   });
 
   @override
@@ -104,13 +120,15 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     if (widget.isLoading || widget.loadFailed || _inviting ||
         !_sameOwner || _checkingInvitePlan) return;
     final shop = AppSession.businessId;
-    _checkingInvitePlan = true;
+    // Spinner on the Add button while the plan is checked (no silent wait).
+    setState(() => _checkingInvitePlan = true);
     late final bool ready;
     try {
       AppSession.ensureOwnerPlanListening();
       ready = await _entitlementsService.ensureReady(shop);
     } finally {
       _checkingInvitePlan = false;
+      if (mounted) setState(() {});
     }
     if (!mounted || !_sameOwner || shop != AppSession.businessId) return;
     if (!ready) {
@@ -178,8 +196,23 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   // The card already asked "are you sure?" — one confirmation only. Every
   // action arrives with the connection id the owner chose; the row is looked
   // up by that id, never by position.
-  /// One server change at a time per connection (double tap).
+  /// One server change at a time per connection (double tap). A connection
+  /// in this set shows a spinner on its card and its ⋮ menu is disabled.
   final Set<String> _changing = {};
+
+  /// Marks [id] busy before its server change starts. false when the id is
+  /// empty or a change for it is already running.
+  bool _startChange(String id) {
+    if (id.isEmpty || !mounted || _changing.contains(id)) return false;
+    setState(() => _changing.add(id));
+    return true;
+  }
+
+  /// The server answered (or failed / timed out): the row is usable again.
+  void _endChange(String id) {
+    _changing.remove(id);
+    if (mounted) setState(() {});
+  }
 
   Map<String, dynamic>? _employeeById(String connectionId) {
     for (final e in _employees) {
@@ -193,13 +226,14 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   /// server's new value.
   Future<void> _setPaused(String connectionId, bool paused) async {
     final id = connectionId.trim();
-    if (id.isEmpty || !_changing.add(id)) return;
+    if (!_startChange(id)) return;
     var outcome = ConnectionChange.notSaved;
     try {
       final employee = _employeeById(id);
       outcome = employee == null
           ? ConnectionChange.stateChanged
-          : await FirebaseService.setEmployeePaused(
+          : await (widget.setPausedOverride ??
+                FirebaseService.setEmployeePaused)(
               id,
               paused,
               shopId: (employee['ownerBusinessId'] as String? ?? '').trim(),
@@ -207,7 +241,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     } catch (e) {
       debugPrint('[ManageEmployees] pause failed: ${e.runtimeType}');
     } finally {
-      _changing.remove(id);
+      _endChange(id);
     }
     if (!mounted) return;
     _showChangeResult(
@@ -315,11 +349,11 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
   ) async {
     final id = connectionId.trim();
     // Owner 2026-11-08: one server change at a time per row (double tap).
-    if (id.isEmpty || !_changing.add(id)) return;
+    if (!_startChange(id)) return;
     try {
       await _changeOnServerOnce(id, action);
     } finally {
-      _changing.remove(id);
+      _endChange(id);
     }
   }
 
@@ -354,8 +388,10 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
     var outcome = ConnectionChange.notSaved;
     try {
       outcome = isPending
-          ? await FirebaseService.cancelConnectionRequest(connectionId)
-          : await FirebaseService.removeEmployeeConnection(connectionId);
+          ? await (widget.cancelOverride ??
+                FirebaseService.cancelConnectionRequest)(connectionId)
+          : await (widget.removeOverride ??
+                FirebaseService.removeEmployeeConnection)(connectionId);
     } catch (e) {
       debugPrint('[ManageEmployees] change failed: ${e.runtimeType}');
     }
@@ -596,7 +632,7 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (_inviting)
+            if (_inviting || _checkingInvitePlan)
               const SizedBox(
                 width: 18,
                 height: 18,
@@ -616,14 +652,22 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                 size: 20,
               ),
             const SizedBox(width: 8),
-            Text(
-              _inviting
-                  ? (isAmharic ? 'ግብዣ በመላክ ላይ…' : 'Sending invitation…')
-                  : (isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee'),
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: FontWeight.bold,
-                color: premiumLimitReached ? AppColors.greyDark : AppColors.white,
+            Flexible(
+              child: Text(
+                _inviting
+                    ? (isAmharic ? 'ግብዣ በመላክ ላይ…' : 'Sending invitation…')
+                    : _checkingInvitePlan
+                    ? AppSession.ownerPlanCheckingLabel(isAmharic)
+                    : (isAmharic ? 'ሰራተኛ ጨምር' : 'Add Employee'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                  color: premiumLimitReached
+                      ? AppColors.greyDark
+                      : AppColors.white,
+                ),
               ),
             ),
           ],
@@ -774,6 +818,9 @@ class _ManageEmployeesPageState extends State<ManageEmployeesPage> {
                     isAmharic: isAmharic,
                     employee: emp,
                     index: i + 1,
+                    busy: _changing.contains(
+                      (emp['connectionId'] as String? ?? '').trim(),
+                    ),
                     onManage: () => _openManagePage(emp),
                     onCancel: _cancelRequest,
                     onRemove: _removeEmployee,

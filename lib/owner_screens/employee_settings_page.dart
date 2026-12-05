@@ -13,11 +13,17 @@ class EmployeeSettingsPage extends StatefulWidget {
   final Map<String, dynamic> employee;
   final VoidCallback? onUpdated;
 
+  /// Tests only (widget tests have no Firebase): replaces the server save.
+  /// Null uses the server transaction.
+  @visibleForTesting
+  final Future<void> Function(EmployeeLabelChanges changes)? saveOverride;
+
   const EmployeeSettingsPage({
     super.key,
     required this.isAmharic,
     required this.employee,
     this.onUpdated,
+    this.saveOverride,
   });
 
   @override
@@ -92,6 +98,16 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
       return;
     }
 
+    // Spinner on Save, Save and Back disabled until the server answered.
+    setState(() => _saving = true);
+    try {
+      await (widget.saveOverride ?? _saveOnServer)(changes);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _saveOnServer(EmployeeLabelChanges changes) async {
     final id = widget.employee['connectionId'];
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final businessId = AppSession.businessId;
@@ -105,7 +121,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
     // Only the label(s) that changed. An emptied role is removed, never
     // stored empty.
     final updates = changes.toUpdates(clearMarker: FieldValue.delete());
-    setState(() => _saving = true);
     try {
       if (id is! String || id.isEmpty || uid == null || businessId.isEmpty ||
           employeeUid is! String || employeeUid.isEmpty || !sameSession()) {
@@ -154,8 +169,6 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
             ? 'ለውጡ አልተቀመጠም። ኢንተርኔትና የሠራተኛውን ግንኙነት ያረጋግጡ።'
             : 'Could not save. Check the internet and the employee connection.'),
       ));
-    } finally {
-      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -316,81 +329,109 @@ class _EmployeeSettingsPageState extends State<EmployeeSettingsPage> {
         ? _initialName
         : (isAmharic ? 'ስም በመጠበቅ ላይ' : 'Name pending');
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC),
-      appBar: AppBar(
-        backgroundColor: primaryColor,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Colors.white),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-            Row(
-              children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: switch (connection.kind) {
-                      EmployeeConnectionKind.accepted => successColor,
-                      EmployeeConnectionKind.pending => const Color(0xFFF59E0B),
-                      EmployeeConnectionKind.unknown => Colors.grey.shade300,
-                    },
-                    shape: BoxShape.circle,
-                  ),
+    // Keep the page open while saving: Back waits for the server's answer,
+    // so the result is shown here and Save cannot run twice.
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF7F9FC),
+        appBar: AppBar(
+          backgroundColor: primaryColor,
+          elevation: 0,
+          iconTheme: const IconThemeData(color: Colors.white),
+          leading: IconButton(
+            key: const ValueKey('employee-edit-back'),
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _saving ? null : () => Navigator.pop(context),
+          ),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
                 ),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    connection.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11.5,
+              ),
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: switch (connection.kind) {
+                        EmployeeConnectionKind.accepted => successColor,
+                        EmployeeConnectionKind.pending => const Color(0xFFF59E0B),
+                        EmployeeConnectionKind.unknown => Colors.grey.shade300,
+                      },
+                      shape: BoxShape.circle,
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      connection.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('employee-edit-save'),
+              onPressed: _saving ? null : _onSave,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_saving) ...[
+                    const SizedBox(
+                      key: ValueKey('employee-edit-saving'),
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    _saving
+                        ? (isAmharic ? 'በማስቀመጥ ላይ…' : 'Saving…')
+                        : (isAmharic ? 'አስቀምጥ' : 'Save'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : _onSave,
-            child: Text(
-              _saving
-                  ? (isAmharic ? 'በማስቀመጥ ላይ…' : 'Saving…')
-                  : (isAmharic ? 'አስቀምጥ' : 'Save'),
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
-              ),
+        body: GestureDetector(
+          onTap: () => _roleFocus.unfocus(),
+          behavior: HitTestBehavior.translucent,
+          // The form is locked while saving, like the add-employee page.
+          child: AbsorbPointer(
+            absorbing: _saving,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+              child: _buildRegistrationForm(),
             ),
           ),
-        ],
-      ),
-      body: GestureDetector(
-        onTap: () => _roleFocus.unfocus(),
-        behavior: HitTestBehavior.translucent,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-          child: _buildRegistrationForm(),
         ),
       ),
     );
