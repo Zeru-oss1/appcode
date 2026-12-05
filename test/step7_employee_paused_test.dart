@@ -53,13 +53,13 @@ void main() {
   tearDown(() => AppSession.employeePaused.value = false);
 
   group('pausedFromConnection', () {
-    test('only a bool true pauses', () {
+    test('same as firestore.rules: only a missing field or bool false is not paused', () {
       expect(AppSession.pausedFromConnection({'isPaused': true}), isTrue);
       expect(AppSession.pausedFromConnection({'isPaused': false}), isFalse);
       expect(AppSession.pausedFromConnection(<String, dynamic>{}), isFalse);
-      expect(AppSession.pausedFromConnection({'isPaused': null}), isFalse);
-      expect(AppSession.pausedFromConnection({'isPaused': 'true'}), isFalse);
-      expect(AppSession.pausedFromConnection({'isPaused': 1}), isFalse);
+      expect(AppSession.pausedFromConnection({'isPaused': null}), isTrue);
+      expect(AppSession.pausedFromConnection({'isPaused': 'false'}), isTrue);
+      expect(AppSession.pausedFromConnection({'isPaused': 0}), isTrue);
       expect(AppSession.pausedFromConnection(null), isFalse);
     });
 
@@ -486,6 +486,37 @@ void _serviceTests() {
       final r = await claim(s, targets: [_offer(id: 'o1'), _offer(id: 'o2')]);
       expect(r.outcome, OfferClaimOutcome.paused);
       expect(r.refused, isEmpty);
+    });
+
+    test('claim: A refused, B denied, the pause arrives only AFTER B → paused, no wrong code', () async {
+      final p = _Probe(false);
+      var calls = 0;
+      final s = make(_FakeFs((_) async {
+        calls++;
+        if (calls == 2) {
+          Future<void>.delayed(const Duration(milliseconds: 20), () => p.value = true);
+        }
+        throw _denied();
+      }), p, ms: 500);
+      final r = await claim(s, targets: [_offer(id: 'o1'), _offer(id: 'o2')]);
+      expect(r.outcome, OfferClaimOutcome.paused);
+      expect(r.refused, isEmpty);
+    });
+
+    test('claim control: A refused, B succeeds without a pause → claimed, no wait', () async {
+      final p = _Probe(false);
+      var calls = 0;
+      final tx = _FakeTx(_claimDocs());
+      final s = make(_FakeFs((handler) {
+        calls++;
+        if (calls == 1) throw _denied();
+        return handler(tx);
+      }), p);
+      final r = await claim(s, targets: [_offer(id: 'ox'), _offer()]);
+      expect(r.outcome, OfferClaimOutcome.claimed);
+      expect(r.offerId, 'o1');
+      expect(r.refused, {'ox'});
+      expect(p.added, 0);
     });
 
     test('one-tap denied: pause → paused; not paused → failed as before', () async {

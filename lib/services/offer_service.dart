@@ -763,8 +763,11 @@ class OfferService extends ChangeNotifier {
     final refused = <String>{};
     var requestClosed = false;
     var expired = false;
-    // The pause wait is spent once per call: a wrong number is denied too.
-    var pauseChecked = false;
+    // A denial may be the owner's pause that has not reached this phone yet.
+    // One bounded wait, spent AFTER the last denial of the call and before
+    // any refusal is reported, so a later target's denial is covered too.
+    Future<bool> deniedByPause() async =>
+        refused.isNotEmpty && await _deniedByPause();
     for (final offer in targets.take(listLimit)) {
       final result = await _claimLastFour(
         businessId: businessId,
@@ -772,9 +775,8 @@ class OfferService extends ChangeNotifier {
         offerId: offer.id,
         serverNow: serverNow,
         n: entryNumber,
-        waitForPause: !pauseChecked,
+        waitForPause: false,
       );
-      if (result == _ClaimTry.refused) pauseChecked = true;
       switch (result) {
         case _ClaimTry.paused:
           // Not a wrong number: no refusal is remembered, the entry stays.
@@ -798,9 +800,15 @@ class OfferService extends ChangeNotifier {
           expired = true;
         case _ClaimTry.failed:
           // Offline: stop here; [🔁 ድጋሚ] retries the same number.
+          if (await deniedByPause()) {
+            return const OfferClaimResult(OfferClaimOutcome.paused);
+          }
           return OfferClaimResult(OfferClaimOutcome.failed, refused: refused);
       }
       if (requestClosed || expired) break;
+    }
+    if (await deniedByPause()) {
+      return const OfferClaimResult(OfferClaimOutcome.paused);
     }
     final OfferClaimOutcome outcome;
     if (requestClosed) {

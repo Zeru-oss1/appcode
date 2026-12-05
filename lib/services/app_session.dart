@@ -369,9 +369,10 @@ class AppSession {
   static void debugStopEmployeeScope({bool keepPaused = false}) =>
       _stopEmployeeEntitlementScope(keepPaused: keepPaused);
 
-  /// Strict: only a bool `true` pauses; missing, null, 'true' or 1 do not.
+  /// Same reading as firestore.rules: only a missing field or a bool `false`
+  /// is "not paused"; `true`, null or any other value is paused.
   static bool pausedFromConnection(Map<String, dynamic>? data) =>
-      data?['isPaused'] == true;
+      data != null && data.containsKey('isPaused') && data['isPaused'] != false;
 
   /// Contact is derived from the same verified invitation as the employee
   /// scope; it is not a second cache or an authorization decision.

@@ -45,6 +45,14 @@ void main() {
       expect(_refusal(_conn(), paused: false), ConnectionChange.stateChanged);
     });
 
+    test('a legacy null / junk value blocks the employee (rules): the owner can resume it', () {
+      for (final junk in <Object?>[null, 'false', 0]) {
+        final data = {..._conn(), 'isPaused': junk};
+        expect(_refusal(data, paused: false), isNull);
+        expect(_refusal(data, paused: true), ConnectionChange.stateChanged);
+      }
+    });
+
     test('not accepted any more: state changed', () {
       for (final status in ['removed', 'pending', 'cancelled', 'rejected']) {
         expect(_refusal(_conn(status: status), paused: true),

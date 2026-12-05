@@ -2138,7 +2138,11 @@ class FirebaseService {
       return ConnectionChange.notSaved;
     }
     if (data['status'] != 'accepted') return ConnectionChange.stateChanged;
-    if ((data['isPaused'] == true) == paused) {
+    // Same reading as firestore.rules: missing or bool false = not paused, so
+    // a legacy null / junk value counts as paused and the owner can resume it.
+    final pausedNow =
+        data.containsKey('isPaused') && data['isPaused'] != false;
+    if (pausedNow == paused) {
       return ConnectionChange.stateChanged;
     }
     return null;
@@ -2147,9 +2151,10 @@ class FirebaseService {
   /// Owner pauses / resumes an accepted employee: writes only `isPaused`,
   /// to the explicit value [paused]. [shopId] is the connection's
   /// `ownerBusinessId` as the card showed it. A server transaction, so
-  /// offline or slow network is never a success from the cache. Nothing is
-  /// written (and no success reported) when the signed-in owner or the
-  /// session generation changed since the call started. The owner's
+  /// offline or slow network is never a success from the cache. No write is
+  /// issued after the signed-in owner or the session generation changed. A
+  /// change after the write was issued may still commit it; the result is
+  /// then [ConnectionChange.unknown], never a success. The owner's
   /// connections listener delivers the new value to the list.
   static Future<ConnectionChange> setEmployeePaused(
     String connectionId,

@@ -1603,7 +1603,9 @@ service cloud.firestore {
       }
       // §3m d late SMS: the owner phone creates the offer already claimed for the
       // one request whose earlier entry equals the code (no refund, R2). A removed
-      // or paused employee is denied here → the publish is refused → owner review.
+      // or paused employee is denied here → the whole publish is refused. The
+      // owner phone keeps the payment in its own ledger as a review row; no
+      // owner_review offer is written to the server for it (OfferPublisher).
       function isOwnerAutoClaim(offerId) {
         let d = request.resource.data;
         let rid = d.claimedRequestId;

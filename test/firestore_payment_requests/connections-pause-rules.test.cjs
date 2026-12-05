@@ -360,6 +360,12 @@ test('R3: owner pause-only update succeeds both ways (legacy shop, no pointer)',
   await assertSucceeds(setPause(owner(), false));
   assert.equal(await isPausedOf(), false);
 });
+test('R3: the owner can replace a legacy null isPaused with false (recovery path)', async () => {
+  await pause(null);
+  await assertSucceeds(setPause(owner(), false));
+  assert.equal(await isPausedOf(), false);
+});
+
 test('R3: pointer without activeOwnerAuthTime stays migration-safe for pause', async () => {
   await seedPointer({});
   await assertSucceeds(setPause(ownerAt(1700000100), true));

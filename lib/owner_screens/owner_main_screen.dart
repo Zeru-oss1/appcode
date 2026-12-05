@@ -287,7 +287,10 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
                         as String?, // Don't hardcode 'ካሽዬር', let it be null if not set
                 'isPending': false, // Since status is not pending
                 'isOnline': false, // TODO: Add online status tracking
-                'isPaused': data['isPaused'] == true,
+                // Same reading as firestore.rules: a present value other
+                // than bool false blocks the employee, so show it as paused.
+                'isPaused': data.containsKey('isPaused') &&
+                    data['isPaused'] != false,
                 'permissionType': 'all', // TODO: Load from settings
                 'allowedBanks': _readAllowedBanks(data['allowedBanks']),
                 'todayMessageCount': 0, // TODO: Count from messages collection

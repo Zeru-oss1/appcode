@@ -926,8 +926,21 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
     if (mounted && !AppSession.employeePaused.value) _scheduleAutoOpen();
   }
 
-  void _showPausedSnack() =>
-      _showSnack(EmployeePausedNotice.message(widget.isAmharic));
+  // Queued, not _showSnack: clearing the current snackbar would close a
+  // pending-cancel Undo early and send that cancellation.
+  void _showPausedSnack() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.black,
+        content: Text(
+          EmployeePausedNotice.message(widget.isAmharic),
+          style: const TextStyle(color: AppColors.white),
+        ),
+      ),
+    );
+  }
 
   /// After the frame that shows the new card: never opens a dialog from
   /// inside a listener callback or a build.
