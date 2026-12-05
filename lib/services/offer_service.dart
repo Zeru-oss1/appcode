@@ -760,6 +760,37 @@ class OfferService extends ChangeNotifier {
     required DateTime serverNow,
   }) async {
     if (_paused.value) return const OfferClaimResult(OfferClaimOutcome.paused);
+    // Watch the pause from before the first target to the final decision: a
+    // pause that starts and ends while targets are tried still explains a
+    // denial. A notifier listener only — no Firestore read or listener.
+    var sawPause = false;
+    void onPause() {
+      if (_paused.value) sawPause = true;
+    }
+
+    _paused.addListener(onPause);
+    try {
+      return await _claimWithEntryObserved(
+        businessId: businessId,
+        requestId: requestId,
+        entryNumber: entryNumber,
+        targets: targets,
+        serverNow: serverNow,
+        sawPause: () => sawPause,
+      );
+    } finally {
+      _paused.removeListener(onPause);
+    }
+  }
+
+  Future<OfferClaimResult> _claimWithEntryObserved({
+    required String businessId,
+    required String requestId,
+    required int entryNumber,
+    required List<Offer> targets,
+    required DateTime serverNow,
+    required bool Function() sawPause,
+  }) async {
     final refused = <String>{};
     var requestClosed = false;
     var expired = false;
@@ -767,7 +798,7 @@ class OfferService extends ChangeNotifier {
     // One bounded wait, spent AFTER the last denial of the call and before
     // any refusal is reported, so a later target's denial is covered too.
     Future<bool> deniedByPause() async =>
-        refused.isNotEmpty && await _deniedByPause();
+        refused.isNotEmpty && (sawPause() || await _deniedByPause());
     for (final offer in targets.take(listLimit)) {
       final result = await _claimLastFour(
         businessId: businessId,

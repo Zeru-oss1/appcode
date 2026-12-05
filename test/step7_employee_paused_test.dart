@@ -472,7 +472,8 @@ void _serviceTests() {
       expect(r.outcome, OfferClaimOutcome.notMatched);
       expect(r.refused, {'o1', 'o2', 'o3'});
       expect(fs.transactions, 3);
-      expect(p.added, 1);
+      expect(p.added, 2); // the call-long observer + ONE wait
+      expect(p.listening, isFalse);
     });
 
     test('claim: pause lands between two targets → paused, earlier refusal dropped', () async {
@@ -516,7 +517,25 @@ void _serviceTests() {
       expect(r.outcome, OfferClaimOutcome.claimed);
       expect(r.offerId, 'o1');
       expect(r.refused, {'ox'});
-      expect(p.added, 0);
+      expect(p.added, 1); // only the call-long observer, no wait
+      expect(p.listening, isFalse);
+    });
+
+    test('claim: a pause that starts AND ends while targets are tried → paused, no wrong code', () async {
+      final p = _Probe(false);
+      var calls = 0;
+      final s = make(_FakeFs((_) async {
+        calls++;
+        if (calls == 1) {
+          p.value = true; // the denial below is this pause…
+          p.value = false; // …already lifted when the answer is read
+        }
+        throw _denied();
+      }), p);
+      final r = await claim(s, targets: [_offer(id: 'o1'), _offer(id: 'o2')]);
+      expect(r.outcome, OfferClaimOutcome.paused);
+      expect(r.refused, isEmpty);
+      expect(p.listening, isFalse);
     });
 
     test('one-tap denied: pause → paused; not paused → failed as before', () async {
