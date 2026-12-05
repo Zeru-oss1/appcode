@@ -343,9 +343,8 @@ test('R4 create: isPaused must be a boolean when present (absent and false succe
   await assertFails(invite({ isPaused: 0 }));
   await assertSucceeds(invite({ isPaused: false }));
 });
-test('R4 create: absent isPaused succeeds; boolean true is accepted (it only restricts)', async () => {
-  await assertSucceeds(invite({ isPaused: true }));
-  assert.equal(await isPausedOf('inv1'), true);
+test('R4 create: an invitation cannot start paused (pause needs the active-session update)', async () => {
+  await assertFails(invite({ isPaused: true }));
 });
 
 // ── R3: pause changes only through its own guarded update ───────────────────

@@ -466,8 +466,10 @@ service cloud.firestore {
                         (request.resource.data.role is string &&
                          request.resource.data.role.size() >= 1 &&
                          request.resource.data.role.size() <= 30)) &&
+                       // A pause is only ever set through ownerSetsEmployeePause
+                       // (active owner session), never at invitation time.
                        (!('isPaused' in request.resource.data) ||
-                        request.resource.data.isPaused is bool) &&
+                        request.resource.data.isPaused == false) &&
                        claimsInviteSlot();
       
       // Settings are metadata, not membership or payment permissions.
