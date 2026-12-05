@@ -7,7 +7,8 @@ import 'package:flutter/services.dart';
 import '../auth_screens/login/login_page.dart';
 import '../core/core/app_colors.dart';
 import 'app_session.dart';
-import 'owner_device_session_service.dart' show appNavigatorKey;
+import 'owner_device_session_service.dart'
+    show appNavigatorKey, OwnerDeviceSessionService;
 import 'pin_service.dart';
 
 /// PR 2: what the Home health card shows for the SIM lock.
@@ -361,8 +362,13 @@ class SimLockService {
 
   /// Home health card. Permission granted (e.g. back from App Settings) but
   /// no confirmed list yet → registered here without a second tap (an
-  /// existing or damaged list is never replaced without OTP; an unfinished
-  /// OTP replacement is finished). Unknown → noPermission (card shows).
+  /// existing or damaged list is never replaced without OTP). Unknown →
+  /// noPermission (card shows).
+  ///
+  /// While the after-OTP activation question («ይህን ስልክ ንቁ አድርግ») is still
+  /// open nothing is written here → notRegistered: natively a pending mark
+  /// makes even a non-replacing call overwrite the owner's list. The list is
+  /// written only by OwnerAfterLoginGate after the owner's answer.
   Future<SimLockHealth> healthForHomeCard() async {
     if (AppSession.role != 'owner') return SimLockHealth.ok;
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
@@ -371,6 +377,10 @@ class SimLockService {
     if (status == null) return SimLockHealth.noPermission;
     if (!status.permission) return SimLockHealth.noPermission;
     if (status.registered) return SimLockHealth.ok;
+    // Not answered yet (or «ተወው» is about to sign out): keep the old list.
+    if (await OwnerDeviceSessionService.instance.hasPendingOtpActivation(uid)) {
+      return SimLockHealth.notRegistered;
+    }
     await _register(uid, replace: false);
     status = await _status(uid);
     if (status == null || !status.permission) return SimLockHealth.noPermission;

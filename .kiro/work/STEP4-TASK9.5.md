@@ -292,6 +292,16 @@ Console ላይ 20 ዋና ኮሌክሽኖችና 13 ንዑስ ኮሌክሽኖች �
 
 **የፈተና ውጤት፦** `flutter test`፣ `flutter analyze`፣ `./gradlew :app:testDebugUnitTest` **አልሮጡም** (Flutter/Java በስራው ማሽን የለም + CLAUDE.md ህግ 14)። `git diff --check` + `git apply --check` ብቻ ተሰርተዋል።
 
+**§7h አምስተኛ ዙር — ሁለት ትዕዛዞች ብቻ፦ የተሳሳተ ፋይል ማጥፋት + Home ካርድ እስከምላሽ መጠበቅ (2026-12-05፤ base `fed19da`)፦**
+
+| # | ሁኔታ | አደጋ | ጥበቃ (የተሰራው) | ማረጋገጫ |
+|---|---|---|---|---|
+| 1 | በrepo ስር `ecurity)…` የሚል ፋይል (የ25 ፋይል ስሞች ዝርዝር) | በPowerShell commit ትዕዛዝ ስህተት የተፈጠረ | በ`git rm` ተጠፍቷል፤ ሌላ ፋይል አልተነካም | `git status` → አንድ `D` ብቻ |
+| 2 | OTP + PIN በኋላ ዋና ገጹ ፈንታ ሲከፈት፣ ባለቤቱ «ይህን ስልክ ንቁ አድርግ» ከመመለሱ በፊት | `healthForHomeCard()` → `_register(replace: false)`፤ native `effectiveReplace = replace \|\| pending` → የድሮው ሲም ዝርዝር ይተካል፤ «ተወው» ቢልም ቀድሞ ተቀይሮ ይቀራል | `hasPendingOtpActivation(uid)` እውነት ከሆነ → `notRegistered`፤ `_register` አይጠራም። ምዝገባው በ`OwnerAfterLoginGate` (`prepareForCapture` + `notifyHealthChanged`) ብቻ | 7 Dart tests ተጽፈዋል፤ **አልተሰሩም** |
+| O160 | ባለቤቱ በዚያ ጊዜ ውስጥ የካርዱን «ሲሙን መዝግብ» ቁልፍ ከተነካ | `fixFromHealthCard` → `_register(replace: false)` → ዝርዝሩ ይተካል | — (ከታዘዙት ሁለት በስተቀር → አልተስተካከለም) | → `SIDE_TASKS.md` O160 · የባለቤቱ ውሳኔ |
+
+**የፈተና ውጤት፦** `flutter test`፣ `flutter analyze` **አልሮጡም** (Flutter በስራው ማሽን የለም + CLAUDE.md ህግ 14)። `git diff --check` + `git apply --check` ብቻ። Kotlin፣ `pubspec`፣ `firestore.rules` አልተነኩም።
+
 ## 9. ➡️ ቀጣይ
 
 **ለቀጣዩ AI መነሻ (Handoff — 2026-12-03)፦** PR 1 («አንድ ንቁ የባለቤት ስልክ ብቻ») በ `feat/single-active-owner-device` ላይ ተጽፎ በ `gpt-6.2-sol` ተገምግሟል፤ ባለቤቱ merge + `firebase deploy --only firestore:rules` + የ2-ስልክ ፈተና ካደረገ በኋላ፣ ቀጣዩ የተለየው ስራ **PR 2፦ የሲም ካርድ መቆለፊያ (`subscriptionId`) + የ«አፑን ቆልፍ» `LoginPage` ስልክ ቁጥር መሸፈኛ** ነው (ከመጀመርህ በፊት ለባለቤቱ ዕቅድ አቅርበህ ፈቃድ ጠብቅ)።

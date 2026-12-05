@@ -1,13 +1,21 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Test fake of the native Firebase core. firebase_core brings the package
+// along (it is not a direct dependency of the app).
+// ignore: depend_on_referenced_packages
+import 'package:firebase_core_platform_interface/test.dart';
 import 'package:paybirr/auth_screens/login/masked_phone.dart';
 import 'package:paybirr/owner_screens/widgets/home/status_indicators/system_health_card.dart';
+import 'package:paybirr/services/app_session.dart';
+import 'package:paybirr/services/owner_device_session_service.dart';
 import 'package:paybirr/services/pin_service.dart';
 import 'package:paybirr/services/sim_lock_service.dart';
-// Compile coverage for every file PR 2 touched (no Firebase is started).
+// Compile coverage for every file PR 2 touched (import only, nothing runs).
 import 'package:paybirr/auth_screens/login/login_page.dart';
 import 'package:paybirr/auth_screens/pin_login_screen.dart';
 import 'package:paybirr/auth_screens/login/existing_user_pin_screen.dart';
@@ -20,6 +28,9 @@ import 'package:paybirr/auth_screens/login/otp_verification_screen.dart';
 import 'package:paybirr/main.dart' as app;
 
 void main() {
+  // The sim_lock MethodChannel and the fake Firebase core need it.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('PR 2 — masked own number on LoginPage (App Lock)', () {
     test('starts with 9 after +251 and hides the middle', () {
       expect(maskedLockedPhone('+251912345689'), '9** *** *89');
@@ -444,6 +455,172 @@ void main() {
     });
   });
 
+  group('PR 2 review — Home card waits for the owner answer', () {
+    const simLockChannel = MethodChannel('com.example.paybirr/sim_lock');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    // What the native side holds for uidA, mirroring SimLock.kt.
+    late List<String> storedList;
+    late bool nativePending;
+    late bool nativePermission;
+    late List<MethodCall> calls;
+
+    // What the Home card asks.
+    Future<SimLockHealth> card() => SimLockService.instance.healthForHomeCard();
+
+    Iterable<MethodCall> get registers =>
+        calls.where((c) => c.method == 'register');
+
+    // OTP + PIN just succeeded for uidA (otp_verification_screen.dart): both
+    // pending marks are written by the real code, the native one through
+    // `markReplacePending`.
+    Future<void> otpJustPassed() async {
+      await SimLockService.instance.noteOtpVerified('uidA');
+      await OwnerDeviceSessionService.instance.markPendingOtpActivation('uidA');
+    }
+
+    setUpAll(() async {
+      TestFirebaseCoreHostApi.setUp(_FakeCoreApi());
+      await Firebase.initializeApp();
+      expect(FirebaseAuth.instance.currentUser?.uid, 'uidA');
+    });
+
+    tearDownAll(() {
+      TestFirebaseCoreHostApi.setUp(null);
+    });
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      AppSession.role = 'owner';
+      // A phone that already had the owner's SIM list.
+      storedList = ['old-sim'];
+      nativePending = false;
+      nativePermission = true;
+      calls = [];
+      messenger.setMockMethodCallHandler(simLockChannel, (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'getStatus':
+            // SimLock.isRegistered: a list AND no pending mark.
+            return {
+              'permission': nativePermission,
+              'registered': storedList.isNotEmpty && !nativePending,
+            };
+          case 'markReplacePending':
+            nativePending = true;
+            return true;
+          case 'register':
+            // SimLock.register: effectiveReplace = replace || pending.
+            final replace = (call.arguments as Map)['replace'] == true;
+            if (!nativePermission) {
+              if (replace || nativePending) {
+                storedList = []; // old list removed, mark stays
+              }
+              return 'NO_PERMISSION';
+            }
+            if (!replace && !nativePending && storedList.isNotEmpty) {
+              return 'ALREADY';
+            }
+            storedList = ['sim-new'];
+            nativePending = false;
+            return 'REGISTERED';
+        }
+        return null;
+      });
+    });
+
+    tearDown(() async {
+      messenger.setMockMethodCallHandler(simLockChannel, null);
+      AppSession.role = '';
+      await OwnerDeviceSessionService.instance.clearPendingOtpActivation();
+    });
+
+    test('pending activation: no registration, old list stays', () async {
+      await otpJustPassed();
+
+      expect(await card(), SimLockHealth.notRegistered);
+      expect(registers, isEmpty);
+      // «ተወው» only signs out, so the old list must still be on record.
+      expect(storedList, ['old-sim']);
+      expect(nativePending, isTrue);
+      // Asked again (resume / re-check) → still nothing.
+      expect(await card(), SimLockHealth.notRegistered);
+      expect(registers, isEmpty);
+    });
+
+    test('pending kept on disk (app restarted) also blocks', () async {
+      await OwnerDeviceSessionService.instance.clearPendingOtpActivation();
+      // Only the stored mark is read (no in-memory copy in this process);
+      // the native mark is still there too.
+      SharedPreferences.setMockInitialValues({
+        'pb_pending_owner_activation_uid': 'uidA',
+      });
+      nativePending = true;
+
+      expect(await card(), SimLockHealth.notRegistered);
+      expect(registers, isEmpty);
+      expect(storedList, ['old-sim']);
+    });
+
+    test('pending + no permission: permission card, no write', () async {
+      await otpJustPassed();
+      nativePermission = false;
+
+      expect(await card(), SimLockHealth.noPermission);
+      expect(registers, isEmpty);
+      expect(storedList, ['old-sim']);
+    });
+
+    test('after «ንቁ አድርጅ» the card is ok again (no own write)', () async {
+      await otpJustPassed();
+      expect(await card(), SimLockHealth.notRegistered);
+
+      // OwnerAfterLoginGate after the answer: the mark is gone and
+      // prepareForCapture(afterOtp: true) has written the list.
+      await OwnerDeviceSessionService.instance.clearPendingOtpActivation();
+      storedList = ['sim-new'];
+      nativePending = false;
+
+      expect(await card(), SimLockHealth.ok);
+      expect(registers, isEmpty);
+    });
+
+    test('control: no pending, card registers by itself', () async {
+      // Back from Settings: permission granted now, never registered.
+      storedList = [];
+
+      expect(await card(), SimLockHealth.ok);
+      expect(registers, hasLength(1));
+      expect(
+        registers.single.arguments,
+        {'ownerUid': 'uidA', 'replace': false},
+      );
+      expect(storedList, ['sim-new']);
+    });
+
+    test('a pending mark of another account does not block', () async {
+      // Permission just granted, never registered.
+      storedList = [];
+      await OwnerDeviceSessionService.instance.markPendingOtpActivation('uidB');
+
+      expect(await card(), SimLockHealth.ok);
+      expect(registers, hasLength(1));
+    });
+
+    test('control: other answers unchanged, nothing written', () async {
+      expect(await card(), SimLockHealth.ok); // registered list
+      expect(registers, isEmpty);
+
+      nativePermission = false;
+      expect(await card(), SimLockHealth.noPermission);
+
+      calls.clear();
+      AppSession.role = 'employee';
+      expect(await card(), SimLockHealth.ok);
+      expect(calls, isEmpty);
+    });
+  });
+
   test('compile coverage references', () {
     expect(LoginPage, isNotNull);
     expect(PinLoginScreen, isNotNull);
@@ -457,4 +634,68 @@ void main() {
     expect(OwnerAfterLoginGate.run, isNotNull);
     expect(app.PayBirrApp, isNotNull);
   });
+}
+
+/// Test-only stand-in for the native Firebase core of this file: one default
+/// app whose Firebase Auth user is `uidA`.
+class _FakeCoreApi implements TestFirebaseCoreHostApi {
+  CoreFirebaseOptions _options() {
+    return CoreFirebaseOptions(
+      apiKey: 'test',
+      appId: 'test',
+      messagingSenderId: 'test',
+      projectId: 'test',
+    );
+  }
+
+  @override
+  Future<CoreInitializeResponse> initializeApp(
+    String appName,
+    CoreFirebaseOptions initializeAppRequest,
+  ) async {
+    return CoreInitializeResponse(
+      name: appName,
+      options: initializeAppRequest,
+      pluginConstants: {},
+    );
+  }
+
+  @override
+  Future<List<CoreInitializeResponse>> initializeCore() async {
+    return [
+      // What the native side answers at start-up: the signed-in user inside
+      // the firebase_auth plugin constants (the same shape as on a phone).
+      CoreInitializeResponse(
+        name: defaultFirebaseAppName,
+        options: _options(),
+        pluginConstants: {
+          'plugins.flutter.io/firebase_auth': {
+            // InternalUserInfo order: uid … lastSignInTimestamp, then the
+            // list of providers (empty here).
+            'APP_CURRENT_USER': [
+              [
+                'uidA',
+                null,
+                null,
+                null,
+                null,
+                false,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+              ],
+              <Object?>[],
+            ],
+            'APP_LANGUAGE_CODE': 'en',
+          },
+        },
+      ),
+    ];
+  }
+
+  @override
+  Future<CoreFirebaseOptions> optionsFromResource() async => _options();
 }
