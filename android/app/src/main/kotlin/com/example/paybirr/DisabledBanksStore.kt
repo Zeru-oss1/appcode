@@ -50,6 +50,9 @@ class DisabledBanksEngine(
 
         return synchronized(lock) {
             ensureLoadedLocked()
+            if (scopeBusinessId == cleanBiz && disabledBanks == nextDisabled) {
+                return@synchronized true
+            }
             val nextReEnabled: Map<String, Long> = if (scopeBusinessId == cleanBiz) {
                 val updated = LinkedHashMap(reEnabledAt)
                 val now = clockMs()

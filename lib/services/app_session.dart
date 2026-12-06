@@ -1228,10 +1228,30 @@ class AppSession {
       debugPrint('[AppSession.lockApp()] Employee UI locked — live scope kept');
       return;
     }
+    if (role == 'owner' &&
+        authUid.isNotEmpty &&
+        businessId.isNotEmpty &&
+        !shopSetupOpen &&
+        FirebaseAuth.instance.currentUser?.uid == authUid) {
+      // Keep the owner's single businesses/{bid} plan/disabledBanks listener
+      // and active-device watcher attached across PIN lock so unlocking needs
+      // zero repeat server reads and native capture gets live bank updates.
+      try {
+        PaymentMessagesService().stop();
+      } catch (e) {
+        debugPrint(
+          '[AppSession] payment listener stop failed (lockApp()): '
+          '${e.runtimeType}',
+        );
+      }
+      ensureOwnerPlanListening();
+      OwnerDeviceSessionService.instance.startWatchingActiveDevice();
+      debugPrint(
+        '[AppSession.lockApp()] Owner UI locked — plan listener and capture kept',
+      );
+      return;
+    }
     _stopPaymentListeners('lockApp()');
-    // PR 1: App Lock keeps owner capture active, so keep watching
-    // `_system/internal/owners/{uid}` while locked to stop capture immediately
-    // if another phone takes over.
     if (role == 'owner' && businessId.isNotEmpty) {
       OwnerDeviceSessionService.instance.startWatchingActiveDevice();
     }

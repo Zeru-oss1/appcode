@@ -327,6 +327,44 @@ class EntitlementsService with WidgetsBindingObserver {
     return EmployeePlanView(PlanDisplayState.remembered, hint.toEntitlements(_now()));
   }
 
+  /// Resolves the owner's bank/plan display state with zero extra disk or
+  /// network reads:
+  /// 1. Live server-confirmed `businesses/{businessId}` snapshot (`confirmed`),
+  /// 2. Last server-confirmed [PlanHint] for `(uid, businessId)` (`remembered`,
+  ///    preserving cached `disabledBanks` & `premium` on cold start / offline),
+  /// 3. Injected test service state or `checking` on first-ever open.
+  EmployeePlanView resolveOwnerPlanView({
+    required String uid,
+    required String businessId,
+    bool fallbackIsPremium = false,
+    bool isInjectedTestService = false,
+  }) {
+    final shop = businessId.trim();
+    if (shop.isNotEmpty && isConfirmedFor(shop)) {
+      return EmployeePlanView(
+        PlanDisplayState.confirmed,
+        currentForBusiness(shop),
+      );
+    }
+    if (uid.isNotEmpty && shop.isNotEmpty) {
+      final hinted = ownerPlanView(uid: uid, businessId: shop);
+      if (hinted.state != PlanDisplayState.checking) {
+        return hinted;
+      }
+    }
+    if (isInjectedTestService) {
+      final base = shop.isNotEmpty ? currentForBusiness(shop) : current;
+      return EmployeePlanView(PlanDisplayState.remembered, base);
+    }
+    if (fallbackIsPremium && !current.isPremium) {
+      return EmployeePlanView(
+        PlanDisplayState.checking,
+        Entitlements.premium(disabledBanks: current.disabledBanks),
+      );
+    }
+    return EmployeePlanView(PlanDisplayState.checking, current);
+  }
+
   void _scheduleOwnerHintExpiry() {
     _ownerHintExpiry?.cancel();
     final hint = _ownerHint;
@@ -369,6 +407,9 @@ class EntitlementsService with WidgetsBindingObserver {
     _ownerHint = null;
     _ownerHintExpiry?.cancel();
     _rememberUid = null;
+    if (identical(this, _instance)) {
+      BankFilterService().reset();
+    }
     if (_persistHints) unawaited(PlanHintStore.clear());
   }
 
@@ -443,8 +484,18 @@ class EntitlementsService with WidgetsBindingObserver {
     'com.example.paybirr/notification_listener',
   );
 
+  // Deduplicates platform-channel + EncryptedSharedPreferences writes when an
+  // unrelated field on `businesses/{bid}` updates. Cleared in [stop].
+  String? _lastSentRetentionSignature;
+  String? _lastSentAllowedSignature;
+  String? _lastSentDisabledSignature;
+
   void _sendRetentionPlan(String businessId, ConfirmedRetentionPlan plan) {
     if (!_persistHints) return; // tests: no platform channel
+    final sig =
+        '$businessId|${plan.days}|${plan.freeDays}|${plan.longestDays}|${plan.isPremium}|${plan.premiumExpiresAtMs}';
+    if (_lastSentRetentionSignature == sig) return;
+    _lastSentRetentionSignature = sig;
     try {
       unawaited(
         _nativeChannel
@@ -456,14 +507,24 @@ class EntitlementsService with WidgetsBindingObserver {
               'isPremium': plan.isPremium,
               'premiumExpiresAtMs': plan.premiumExpiresAtMs,
             })
-            .then<void>((_) {})
+            .then<void>((ok) {
+              if (ok != true && _lastSentRetentionSignature == sig) {
+                _lastSentRetentionSignature = null;
+              }
+            })
             .catchError((Object e) {
+              if (_lastSentRetentionSignature == sig) {
+                _lastSentRetentionSignature = null;
+              }
               debugPrint(
                 '[EntitlementsService] retention days not sent: ${e.runtimeType}',
               );
             }),
       );
     } catch (e) {
+      if (_lastSentRetentionSignature == sig) {
+        _lastSentRetentionSignature = null;
+      }
       debugPrint(
         '[EntitlementsService] retention days failed: ${e.runtimeType}',
       );
@@ -474,6 +535,9 @@ class EntitlementsService with WidgetsBindingObserver {
   // remote bank regexes outside this shop's plan are never compiled/activated.
   void _sendAllowedBanks(String businessId, List<String> allowedBanks) {
     if (!_persistHints) return; // tests: no platform channel
+    final sig = '$businessId|${allowedBanks.join(',')}';
+    if (_lastSentAllowedSignature == sig) return;
+    _lastSentAllowedSignature = sig;
     try {
       unawaited(
         _nativeChannel
@@ -481,14 +545,24 @@ class EntitlementsService with WidgetsBindingObserver {
               'businessId': businessId,
               'banks': allowedBanks,
             })
-            .then<void>((_) {})
+            .then<void>((ok) {
+              if (ok != true && _lastSentAllowedSignature == sig) {
+                _lastSentAllowedSignature = null;
+              }
+            })
             .catchError((Object e) {
+              if (_lastSentAllowedSignature == sig) {
+                _lastSentAllowedSignature = null;
+              }
               debugPrint(
                 '[EntitlementsService] allowedBanks not sent: ${e.runtimeType}',
               );
             }),
       );
     } catch (e) {
+      if (_lastSentAllowedSignature == sig) {
+        _lastSentAllowedSignature = null;
+      }
       debugPrint(
         '[EntitlementsService] allowedBanks failed: ${e.runtimeType}',
       );
@@ -499,6 +573,9 @@ class EntitlementsService with WidgetsBindingObserver {
   // are skipped at native capture time (never from synthetic/offline Free state).
   void _sendDisabledBanks(String businessId, List<String> disabledBanks) {
     if (!_persistHints) return; // tests: no platform channel
+    final sig = '$businessId|${disabledBanks.join(',')}';
+    if (_lastSentDisabledSignature == sig) return;
+    _lastSentDisabledSignature = sig;
     try {
       unawaited(
         _nativeChannel
@@ -506,14 +583,24 @@ class EntitlementsService with WidgetsBindingObserver {
               'businessId': businessId,
               'banks': disabledBanks,
             })
-            .then<void>((_) {})
+            .then<void>((ok) {
+              if (ok != true && _lastSentDisabledSignature == sig) {
+                _lastSentDisabledSignature = null;
+              }
+            })
             .catchError((Object e) {
+              if (_lastSentDisabledSignature == sig) {
+                _lastSentDisabledSignature = null;
+              }
               debugPrint(
                 '[EntitlementsService] disabledBanks not sent: ${e.runtimeType}',
               );
             }),
       );
     } catch (e) {
+      if (_lastSentDisabledSignature == sig) {
+        _lastSentDisabledSignature = null;
+      }
       debugPrint(
         '[EntitlementsService] disabledBanks failed: ${e.runtimeType}',
       );
@@ -542,7 +629,7 @@ class EntitlementsService with WidgetsBindingObserver {
     required String bankId,
     required bool enabled,
     FirebaseFirestore? firestore,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = const Duration(seconds: 7),
     Future<void> Function(
       String businessId,
       String normalizedBank,
@@ -559,33 +646,48 @@ class EntitlementsService with WidgetsBindingObserver {
       return BankToggleStatus.invalid;
     }
 
-    if (writerForTest == null && !isConfirmedFor(trimmedBusinessId)) {
-      return BankToggleStatus.networkOrTimeout;
-    }
-
-    final entitlements = currentForBusiness(trimmedBusinessId);
-    if (!entitlements.isBankAllowed(normalizedBank)) {
-      return BankToggleStatus.notAllowedByPlan;
-    }
-
     if (!_togglingBanks.add(normalizedBank)) {
       return BankToggleStatus.busy;
     }
     togglingBanksNotifier.value = Set<String>.unmodifiable(_togglingBanks);
 
     try {
+      if (writerForTest == null && !isConfirmedFor(trimmedBusinessId)) {
+        final readyTimeout = timeout < const Duration(seconds: 4)
+            ? timeout
+            : const Duration(seconds: 4);
+        final ready = await ensureReady(
+          trimmedBusinessId,
+          timeout: readyTimeout,
+        );
+        if (!ready || !isConfirmedFor(trimmedBusinessId)) {
+          return BankToggleStatus.networkOrTimeout;
+        }
+      }
+
+      final entitlements = currentForBusiness(trimmedBusinessId);
+      if (!entitlements.isBankAllowed(normalizedBank)) {
+        return BankToggleStatus.notAllowedByPlan;
+      }
+
       if (writerForTest != null) {
         await writerForTest(trimmedBusinessId, normalizedBank, enabled)
             .timeout(timeout);
       } else {
         final db = firestore ?? FirebaseFirestore.instance;
         final docRef = db.collection('businesses').doc(trimmedBusinessId);
+        bool disallowedOnServer = false;
         await db.runTransaction<void>((transaction) async {
           final snap = await transaction.get(docRef);
           if (!snap.exists) {
             throw StateError('business document missing');
           }
           final data = snap.data();
+          final serverPlan = Entitlements.fromBusinessMap(data, now: _now());
+          if (!serverPlan.isBankAllowed(normalizedBank)) {
+            disallowedOnServer = true;
+            return;
+          }
           final currentDisabled = Entitlements.parseDisabledBanks(
             data?['disabledBanks'],
           ).toList();
@@ -599,6 +701,9 @@ class EntitlementsService with WidgetsBindingObserver {
             'updatedAt': FieldValue.serverTimestamp(),
           });
         }).timeout(timeout);
+        if (disallowedOnServer) {
+          return BankToggleStatus.notAllowedByPlan;
+        }
       }
       return BankToggleStatus.ok;
     } catch (e) {
@@ -919,6 +1024,9 @@ class EntitlementsService with WidgetsBindingObserver {
     _ownerHintExpiry?.cancel();
     _listenerFailed = false;
     _terminalPlanFailure = false;
+    _lastSentRetentionSignature = null;
+    _lastSentAllowedSignature = null;
+    _lastSentDisabledSignature = null;
     if (_togglingBanks.isNotEmpty) {
       _togglingBanks.clear();
       togglingBanksNotifier.value = const <String>{};

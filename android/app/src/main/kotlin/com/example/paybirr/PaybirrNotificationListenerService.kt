@@ -563,15 +563,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                     val storeStartedAt = SystemClock.elapsedRealtime()
                     val bank = PaymentMatcher.bankForProvider(result.providerId)
 
-                    // Owner decision 2026-11-26 (O132 / G1): for banks that print their own
-                    // date/time (Telebirr, Awash), drop any payment whose printed time is
-                    // earlier than when this shop was bound to this phone (never store).
+                    // Owner decision 2026-11-26 (O132 / G1) + O163: for banks that print
+                    // their own date/time (Telebirr, Awash), drop any payment whose printed
+                    // time is earlier than effectiveNotBeforeMs (max of shop bind time and
+                    // bank re-enable time), including inside grouped/BigText notifications.
                     if (
                         result.status == NativePaymentParser.ParseStatus.PARSED &&
                         bank != null && BankEventTime.bankPrintsTime(bank) &&
-                        BankEventTime.isBankTimeBeforeScope(result.bankTimeMs, scope.establishedAtMs)
+                        BankEventTime.isBankTimeBeforeScope(result.bankTimeMs, effectiveNotBeforeMs)
                     ) {
-                        diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=BANK_TIME")
+                        diagnosticFailure(
+                            if (bankReEnabledAtMs > scope.establishedAtMs) {
+                                "CAPTURE_REPLAY_BEFORE_BANK_ENABLED source=BANK_TIME"
+                            } else {
+                                "CAPTURE_REPLAY_BEFORE_SCOPE source=BANK_TIME"
+                            }
+                        )
                         continue
                     }
 
@@ -592,14 +599,20 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
                         BankEventTime.noBankTimeArrival(
                             segment.messageTimeMs,
                             reference?.let { ref -> timedRefs.filter { it.second == ref }.minOfOrNull { it.first } },
-                            notification.`when`, smsCount, timestamp, scope.establishedAtMs, clockUsable,
+                            notification.`when`, smsCount, timestamp, effectiveNotBeforeMs, clockUsable,
                         )
                     } else null
                     if (noBankTime != null) diagnostic("CAPTURE_NO_BANK_TIME trust=${noBankTime.trust.name}")
-                    // Owner rule (1) + G1: an SMS from before the shop was bound to this phone is never
-                    // this owner's — dropped like a MessagingStyle message before the scope.
+                    // Owner rule (1) + G1 + O163: an SMS from before the shop bind or before
+                    // the bank was turned back ON is dropped (never stored).
                     if (noBankTime?.trust == BankEventTime.ArrivalTrust.BEFORE_SCOPE) {
-                        diagnosticFailure("CAPTURE_REPLAY_BEFORE_SCOPE source=WHEN")
+                        diagnosticFailure(
+                            if (bankReEnabledAtMs > scope.establishedAtMs) {
+                                "CAPTURE_REPLAY_BEFORE_BANK_ENABLED source=WHEN"
+                            } else {
+                                "CAPTURE_REPLAY_BEFORE_SCOPE source=WHEN"
+                            }
+                        )
                         continue
                     }
                     if (item.mirrorConflict) {

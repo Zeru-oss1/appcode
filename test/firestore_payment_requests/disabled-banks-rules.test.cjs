@@ -308,6 +308,33 @@ test('O163: connected employee can get businesses/{bid} when disabledBanks is pr
   await assertFails(getDoc(shopRef(as('stranger', phone2))));
 });
 
+test('O163: invited employee can read abandoned shop document when disabledBanks is present', async () => {
+  await admin(async db => {
+    await setDoc(doc(db, 'businesses/leftShop'), {
+      businessId: 'leftShop',
+      ownerId: 'owner',
+      businessName: 'Left Shop',
+      isPremium: false,
+      subscriptionTier: 'free',
+      premiumExpiresAt: null,
+      disabledBanks: ['telebirr'],
+      setupState: 'abandoned',
+    });
+    await setDoc(doc(db, 'connections/pendingInv'), {
+      status: 'pending',
+      employeePhoneNumber: phone2,
+      ownerUid: 'owner',
+      ownerBusinessId: 'leftShop',
+    });
+    await setDoc(doc(db, `invitationLocks/${phone2}/owners/owner`), {
+      connectionId: 'pendingInv',
+    });
+  });
+
+  const snap = await assertSucceeds(getDoc(doc(as('invitedEmp', phone2), 'businesses/leftShop')));
+  assert.deepEqual(snap.data().disabledBanks, ['telebirr']);
+});
+
 // ── 5. paymentRequests create enforces plan + disabledBanks (fail closed) ────
 test('O163: paymentRequests create allows enabled bank, denies disabled bank (even Free telebirr), and denies Premium bank on Free shop', async () => {
   await seedPointer({ activeOwnerAuthTime: 1700000200 });

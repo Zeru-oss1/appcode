@@ -387,4 +387,46 @@ void main() {
       expect(chosen, const <String>['cbe']);
     });
   });
+
+  group('Owner PlanHint instant cache (resolveOwnerPlanView)', () {
+    test('uses remembered owner PlanHint disabledBanks before server confirms and returns checking on first install', () {
+      final svc = EntitlementsService.forTesting(now: () => now);
+
+      // First install (no hint, not confirmed): state is checking.
+      final firstInstall = svc.resolveOwnerPlanView(
+        uid: 'owner1',
+        businessId: 'shop1',
+      );
+      expect(firstInstall.state, PlanDisplayState.checking);
+
+      // Restore cached owner PlanHint with telebirr + awash disabled.
+      const cached = PlanHint(
+        uid: 'owner1',
+        businessId: 'shop1',
+        premium: true,
+        expiresAtMs: null,
+        disabledBanks: <String>['telebirr', 'awash'],
+      );
+      svc.restoreHint(null, ownerRaw: cached.encode());
+
+      final remembered = svc.resolveOwnerPlanView(
+        uid: 'owner1',
+        businessId: 'shop1',
+      );
+      expect(remembered.state, PlanDisplayState.remembered);
+      expect(remembered.plan.isPremium, isTrue);
+      expect(remembered.plan.disabledBanks, const <String>['telebirr', 'awash']);
+      expect(
+        remembered.plan.effectiveAllowedBanks,
+        const <String>['cbe', 'boa'],
+      );
+
+      // Sign-out clears cached hint immediately.
+      svc.forgetHint();
+      expect(
+        svc.resolveOwnerPlanView(uid: 'owner1', businessId: 'shop1').state,
+        PlanDisplayState.checking,
+      );
+    });
+  });
 }

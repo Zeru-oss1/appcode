@@ -37,21 +37,16 @@ class BankChipsSection extends StatelessWidget {
       ? 'ሁሉም ባንኮች ጠፍተዋል — አዲስ ክፍያ አይነበብም፣ ለሰራተኛውም አይጋራም'
       : 'All banks are turned off — new payments will not be read or shared with employees';
 
-  Entitlements _resolveEntitlements(
+  EmployeePlanView _resolvePlanView(
     EntitlementsService service,
     String bid,
   ) {
-    if (bid.isNotEmpty && service.isConfirmedFor(bid)) {
-      return service.currentForBusiness(bid);
-    }
-    if (entitlementsService != null) {
-      return bid.isNotEmpty ? service.currentForBusiness(bid) : service.current;
-    }
-    final current = service.current;
-    if (isPremium && !current.isPremium) {
-      return Entitlements.premium(disabledBanks: current.disabledBanks);
-    }
-    return current;
+    return service.resolveOwnerPlanView(
+      uid: AppSession.authUid,
+      businessId: bid,
+      fallbackIsPremium: isPremium,
+      isInjectedTestService: entitlementsService != null,
+    );
   }
 
   void _showSnackBar(
@@ -67,6 +62,10 @@ class BankChipsSection extends StatelessWidget {
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: isError ? AppColors.error : AppColors.black,
+          duration: const Duration(seconds: 3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           content: Text(
             message,
             style: const TextStyle(color: AppColors.white),
@@ -115,10 +114,14 @@ class BankChipsSection extends StatelessWidget {
 
     return StreamBuilder<Entitlements>(
       stream: entitlementsSvc.stream,
-      initialData: _resolveEntitlements(entitlementsSvc, bid),
+      initialData: _resolvePlanView(entitlementsSvc, bid).plan,
       builder: (context, _) {
-        final entitlements = _resolveEntitlements(entitlementsSvc, bid);
+        final planView = _resolvePlanView(entitlementsSvc, bid);
+        final entitlements = planView.plan;
         final effectivePremium = entitlements.isPremium;
+        final showAllBanksOffBanner =
+            planView.state != PlanDisplayState.checking &&
+            entitlements.effectiveAllowedBanks.isEmpty;
 
         return ValueListenableBuilder<Set<String>>(
           valueListenable: entitlementsSvc.togglingBanksNotifier,
@@ -158,35 +161,33 @@ class BankChipsSection extends StatelessWidget {
                       color: AppColors.greyDark,
                     ),
                   ),
-                  if (entitlements.effectiveAllowedBanks.isEmpty) ...[
+                  if (showAllBanksOffBanner) ...[
                     const SizedBox(height: 10),
                     Container(
                       key: const ValueKey('all-banks-off-banner'),
                       width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFFFCD34D)),
+                        color: Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.orange.shade200),
                       ),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.warning_amber_rounded,
-                            color: Color(0xFF92400E),
-                            size: 18,
+                            color: Colors.orange.shade700,
+                            size: 20,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               allBanksOffNotice(isAmharic),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: Color(0xFF92400E),
+                                color: Colors.orange.shade800,
                               ),
                             ),
                           ),

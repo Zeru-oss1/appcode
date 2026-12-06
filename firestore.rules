@@ -1041,7 +1041,8 @@ service cloud.firestore {
                resource.data.keys().hasOnly([
                  'businessId', 'paybirrId', 'ownerId', 'ownerName', 'ownerPaybirrId',
                  'ownerPhoneNumber', 'businessName',
-                 'isPremium', 'todayEventCount', 'todayEventDate',
+                 'isPremium', 'subscriptionTier', 'premiumExpiresAt', 'disabledBanks',
+                 'todayEventCount', 'todayEventDate',
                  'createdAt', 'updatedAt', 'setupState'
                ]) &&
                hasPendingInvitationHere();

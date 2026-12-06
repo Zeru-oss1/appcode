@@ -17,6 +17,7 @@ class DisabledBanksStoreTest {
         var throwOnRead: Boolean = false,
         var throwOnWrite: Boolean = false,
         var throwOnClear: Boolean = false,
+        var writeCount: Int = 0,
     ) : DisabledBanksEngine.Persistence {
         override fun readBusinessId(): String? {
             if (throwOnRead) throw IllegalStateException("keystore unavailable")
@@ -35,6 +36,7 @@ class DisabledBanksStoreTest {
 
         override fun write(businessId: String, disabledBanks: String, reEnabledAt: String): Boolean {
             if (throwOnWrite) throw RuntimeException("disk full")
+            writeCount++
             this.businessId = businessId
             this.disabledBanks = disabledBanks
             this.reEnabledAt = reEnabledAt
@@ -262,5 +264,22 @@ class DisabledBanksStoreTest {
         assertFalse(reloaded.isDisabled("shopA", "amhara2"))
         assertEquals(1_700_006_000_000L, reloaded.reEnabledAtMs("shopA", "coop_bank"))
         assertEquals(1_700_006_000_000L, reloaded.reEnabledAtMs("shopA", "amhara2"))
+    }
+
+    @Test
+    fun identicalUpdatesSkipRedundantDiskWrites() {
+        val prefs = FakePersistence()
+        val engine = DisabledBanksEngine(prefs, clockMs = { 1_700_007_000_000L })
+
+        assertTrue(engine.update("shopA", listOf("cbe", "telebirr")))
+        assertEquals(1, prefs.writeCount)
+
+        // Same set in different order / casing -> zero extra disk writes.
+        assertTrue(engine.update("shopA", listOf("TELEBIRR", "CBE")))
+        assertEquals(1, prefs.writeCount)
+
+        // Actual change -> writes once.
+        assertTrue(engine.update("shopA", listOf("cbe")))
+        assertEquals(2, prefs.writeCount)
     }
 }

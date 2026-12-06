@@ -31,17 +31,14 @@ class PaymentSourcesCard extends StatelessWidget {
     EntitlementsService service,
     String bid,
   ) {
-    if (bid.isNotEmpty && service.isConfirmedFor(bid)) {
-      return service.currentForBusiness(bid);
-    }
-    if (entitlementsService != null) {
-      return bid.isNotEmpty ? service.currentForBusiness(bid) : service.current;
-    }
-    final current = service.current;
-    if (isPremium && !current.isPremium) {
-      return Entitlements.premium(disabledBanks: current.disabledBanks);
-    }
-    return current;
+    return service
+        .resolveOwnerPlanView(
+          uid: AppSession.authUid,
+          businessId: bid,
+          fallbackIsPremium: isPremium,
+          isInjectedTestService: entitlementsService != null,
+        )
+        .plan;
   }
 
   void _openSourcesSheet(BuildContext context) {
@@ -115,17 +112,14 @@ class _BankSourcesSheet extends StatelessWidget {
     EntitlementsService service,
     String bid,
   ) {
-    if (bid.isNotEmpty && service.isConfirmedFor(bid)) {
-      return service.currentForBusiness(bid);
-    }
-    if (entitlementsService != null) {
-      return bid.isNotEmpty ? service.currentForBusiness(bid) : service.current;
-    }
-    final current = service.current;
-    if (isPremium && !current.isPremium) {
-      return Entitlements.premium(disabledBanks: current.disabledBanks);
-    }
-    return current;
+    return service
+        .resolveOwnerPlanView(
+          uid: AppSession.authUid,
+          businessId: bid,
+          fallbackIsPremium: isPremium,
+          isInjectedTestService: entitlementsService != null,
+        )
+        .plan;
   }
 
   void _showSnackBar(
@@ -141,6 +135,10 @@ class _BankSourcesSheet extends StatelessWidget {
         SnackBar(
           behavior: SnackBarBehavior.floating,
           backgroundColor: isError ? AppColors.error : AppColors.black,
+          duration: const Duration(seconds: 3),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
           content: Text(
             message,
             style: const TextStyle(color: AppColors.white),
