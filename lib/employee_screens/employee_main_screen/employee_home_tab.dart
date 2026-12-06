@@ -215,10 +215,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   /// Banks the shown plan allows (nothing known: Free banks only).
   List<String> get _allowedBanks => _planView.plan.allowedBanks;
 
-  /// §3k R4: banks the shop is entitled to ∩ banks the owner's phone captures.
-  /// Only these can be chosen.
-  List<String> get _shopBanks =>
-      _allowedBanks.where(PaymentRequest.capturableBanks.contains).toList();
+  /// O163: plan-allowed banks minus owner-disabled banks.
+  List<String> get _effectiveAllowedBanks => _planView.plan.effectiveAllowedBanks;
+
+  /// §3k R4 + O163: banks the shop is entitled to and enabled by the owner ∩
+  /// banks the owner's phone captures. Only these can be chosen.
+  List<String> get _shopBanks => _effectiveAllowedBanks
+      .where(PaymentRequest.capturableBanks.contains)
+      .toList();
 
   /// O95 (owner 2026-11-20): shown with a small grey lock (plan does not
   /// allow them); a tap only says "contact the owner".
@@ -226,6 +230,14 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
   List<String> get _lockedBanks => _planView.state == PlanDisplayState.checking
       ? const <String>[]
       : PaymentInputSection.lockedBanksFor(_allowedBanks);
+
+  /// O163: banks allowed by the plan but turned OFF by the owner.
+  List<String> get _disabledBanks => _planView.state == PlanDisplayState.checking
+      ? const <String>[]
+      : PaymentInputSection.disabledBanksFor(
+          _allowedBanks,
+          _planView.plan.disabledBanks,
+        );
 
   /// O134: Premium-only banks while nothing about the plan is known yet.
   List<String> get _checkingBanks =>
@@ -338,7 +350,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
       if (mounted) setState(() {});
     });
     _entitlementsSub = _entitlementsService.stream.listen((_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {
+        if (_selectedBank != null && !_shopBanks.contains(_selectedBank)) {
+          _selectedBank = null;
+        }
+      });
     });
   }
 
@@ -2767,6 +2784,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       final bank = _effectiveBank;
       if (bank == null) {
+        final allBanksDisabled =
+            _shopBanks.isEmpty && _disabledBanks.isNotEmpty;
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
           ..showSnackBar(
@@ -2774,9 +2793,11 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               behavior: SnackBarBehavior.floating,
               backgroundColor: AppColors.black,
               content: Text(
-                widget.isAmharic
-                    ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
-                    : 'Please choose the bank the customer pays with',
+                allBanksDisabled
+                    ? PaymentInputSection.disabledBankMessage(widget.isAmharic)
+                    : (widget.isAmharic
+                          ? 'እባክዎ ደንበኛው የሚከፍልበትን ባንክ ይምረጡ'
+                          : 'Please choose the bank the customer pays with'),
                 style: const TextStyle(color: AppColors.white),
               ),
             ),
@@ -2797,9 +2818,10 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
 
       if (!await _prepareEntitlements()) return;
       if (!mounted) return;
-      // O134: the row may have shown the remembered plan; the server's
-      // answer decides. A bank the confirmed plan does not allow is not sent.
+      // O134 + O163: the row may have shown the remembered plan; the server's
+      // answer decides. A bank the confirmed plan or owner does not allow is not sent.
       if (!_shopBanks.contains(bank)) {
+        final isOwnerDisabled = _disabledBanks.contains(bank);
         setState(() => _selectedBank = null);
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
@@ -2809,7 +2831,12 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
               backgroundColor: AppColors.black,
               duration: const Duration(seconds: 2),
               content: Text(
-                PaymentInputSection.lockedBankMessage(bank, widget.isAmharic),
+                isOwnerDisabled
+                    ? PaymentInputSection.disabledBankMessage(widget.isAmharic)
+                    : PaymentInputSection.lockedBankMessage(
+                        bank,
+                        widget.isAmharic,
+                      ),
                 style: const TextStyle(color: AppColors.white),
               ),
             ),
@@ -3405,6 +3432,8 @@ class _EmployeeHomeTabState extends State<EmployeeHomeTab>
                 // O95: telebirr · CBE · Abyssinia · Awash always in one row.
                 rowBanks: PaymentInputSection.bankRow,
                 lockedBanks: _lockedBanks,
+                // O163: owner-disabled banks shown closed; tap directs to owner.
+                disabledBanks: _disabledBanks,
                 // O134: plan not known yet → "checking", not the lock.
                 checkingBanks: _checkingBanks,
               ),

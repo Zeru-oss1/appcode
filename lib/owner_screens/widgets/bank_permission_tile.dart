@@ -9,6 +9,7 @@ class BankPermissionTile extends StatelessWidget {
   final bool isFree;
   final bool isPremium; // ← አዲስ — global premium state
   final bool isEnabled;
+  final bool isLoading;
   final ValueChanged<bool> onChanged;
   final VoidCallback? onLockedTap;
   final bool isAmharic;
@@ -20,6 +21,7 @@ class BankPermissionTile extends StatelessWidget {
     required this.isFree,
     required this.isPremium,
     required this.isEnabled,
+    this.isLoading = false,
     required this.onChanged,
     required this.isAmharic,
     this.onLockedTap,
@@ -89,45 +91,56 @@ class BankPermissionTile extends StatelessWidget {
               ],
             ),
           ),
-          // ✨ Toggle with lock icon for premium banks
+          // ✨ Toggle with lock icon for premium banks, or loading spinner while saving
           SizedBox(
             width: 52,
             height: 32,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Switch(
-                  value: _isLocked ? false : isEnabled,
-                  activeColor: AppColors.blue,
-                  inactiveThumbColor: _isLocked
-                      ? AppColors.greyMedium
-                      : AppColors.greyLight,
-                  inactiveTrackColor: _isLocked
-                      ? AppColors.greyLight
-                      : AppColors.greyLight.withValues(alpha: 0.50),
-                  onChanged: _isLocked
-                      ? (_) {
-                          // When locked, tapping toggle opens premium bottom sheet
-                          if (onLockedTap != null) onLockedTap!();
-                        }
-                      : onChanged,
-                ),
-                // Lock icon overlay for premium banks - centered on thumb
-                if (_isLocked)
-                  Positioned.fill(
-                    child: Align(
-                      alignment: Alignment.center,
-                      child: IgnorePointer(
-                        child: Icon(
-                          Icons.lock_rounded,
-                          size: 14,
-                          color: AppColors.greyDark,
-                        ),
+            child: (isLoading && !_isLocked)
+                ? const Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.blue,
                       ),
                     ),
+                  )
+                : Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Switch(
+                        value: _isLocked ? false : isEnabled,
+                        activeColor: AppColors.blue,
+                        inactiveThumbColor: _isLocked
+                            ? AppColors.greyMedium
+                            : AppColors.greyLight,
+                        inactiveTrackColor: _isLocked
+                            ? AppColors.greyLight
+                            : AppColors.greyLight.withValues(alpha: 0.50),
+                        onChanged: _isLocked
+                            ? (_) {
+                                // When locked, tapping toggle opens premium bottom sheet
+                                if (onLockedTap != null) onLockedTap!();
+                              }
+                            : onChanged,
+                      ),
+                      // Lock icon overlay for premium banks - centered on thumb
+                      if (_isLocked)
+                        Positioned.fill(
+                          child: Align(
+                            alignment: Alignment.center,
+                            child: IgnorePointer(
+                              child: Icon(
+                                Icons.lock_rounded,
+                                size: 14,
+                                color: AppColors.greyDark,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ],
       ),

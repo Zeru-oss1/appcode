@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../models/entitlements.dart';
+
 /// Centralized bank filter service — single source of truth for all bank
 /// filtering across the app (Home chips, More settings, Payment Messages).
 ///
@@ -119,6 +121,23 @@ class BankFilterService {
     if (index != -1) {
       final currentEnabled = _banks[index]['enabled'] == true;
       setBankEnabled(key, !currentEnabled, isPremium: isPremium);
+    }
+  }
+
+  /// Syncs the in-memory bank flags from server-confirmed [Entitlements] so
+  /// legacy readers stay aligned without clobbering owner-disabled banks.
+  void syncFromEntitlements(Entitlements entitlements) {
+    bool changed = false;
+    for (final bank in _banks) {
+      final key = bank['key'] as String? ?? '';
+      final nextEnabled = entitlements.isBankEffectivelyAllowed(key);
+      if (bank['enabled'] != nextEnabled) {
+        bank['enabled'] = nextEnabled;
+        changed = true;
+      }
+    }
+    if (changed && !_banksController.isClosed) {
+      _banksController.add(_banks);
     }
   }
 

@@ -212,6 +212,7 @@ object OwnerDeviceDisplacement {
                 EncryptedPrefsManager.clearCaptureControlsOnFullSignOut(app)
             }
             RemotePatternSync.resetAllowedBanksOnSignOut(app)
+            DisabledBanksStore.reset(app)
         } catch (e: Exception) {
             Log.w(TAG, "DISPLACEMENT_SCOPE_CLEAR_FAILED error=${e.javaClass.simpleName}")
         }
