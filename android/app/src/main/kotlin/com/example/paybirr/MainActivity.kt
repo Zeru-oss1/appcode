@@ -415,6 +415,27 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                // O163: per-shop owner bank ON/OFF switches. Accepted only for this phone's
+                // bound owner scope; empty list is valid (all banks enabled).
+                "setDisabledBanks" -> {
+                    try {
+                        val scope = resolveOwnerScope()
+                        val businessId = call.argument<String>("businessId")
+                        val rawBanks = call.argument<List<*>>("banks")
+                        if (scope == null || businessId.isNullOrBlank() || businessId != scope.first || rawBanks == null) {
+                            Log.i(TAG, "DISABLED_BANKS_REJECTED reason=SCOPE_OR_ARGS")
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val banks = rawBanks.mapNotNull { it as? String }.filter { it.isNotBlank() }
+                        val saved = DisabledBanksStore.update(applicationContext, businessId, banks)
+                        result.success(saved)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "DISABLED_BANKS_FAILED error=${e.javaClass.simpleName}")
+                        result.success(false)
+                    }
+                }
+
                 // Retention R1 (owner D-R1, 2026-11-24): the plan's history length. Dart sends it
                 // only after a server-confirmed read; Kotlin never guesses it. Accepted only for
                 // this phone's own owner scope (resolved natively), so an employee's phone or a
@@ -569,6 +590,7 @@ class MainActivity : FlutterActivity() {
                         if (committed) {
                             EncryptedPrefsManager.clearCaptureControlsOnFullSignOut(applicationContext)
                             RemotePatternSync.resetAllowedBanksOnSignOut(applicationContext)
+                            DisabledBanksStore.reset(applicationContext)
                             result.success(true)
                         } else {
                             Log.w("PaybirrCaptureDiag", "IDENTITY_SCOPE_CLEAR_FAILED")

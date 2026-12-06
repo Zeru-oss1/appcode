@@ -382,21 +382,8 @@ class _OwnerMainScreenState extends State<OwnerMainScreen>
   void _applyPremium(Entitlements value, {bool checking = true, bool rebuild = true}) {
     if (!mounted) return;
     if (!checking) {
-      final bankService = BankFilterService();
-      if (!value.isPremium) {
-        final hasEnabledPremiumBank = bankService.banks.any(
-          (b) => b['free'] != true && b['enabled'] == true,
-        );
-        if (hasEnabledPremiumBank) {
-          bankService.lockPremiumBanks();
-        }
-        _lastSyncedBankPremium = false;
-      } else {
-        if (_lastSyncedBankPremium == false) {
-          bankService.unlockPremiumBanks();
-        }
-        _lastSyncedBankPremium = true;
-      }
+      BankFilterService().syncFromEntitlements(value);
+      _lastSyncedBankPremium = value.isPremium;
     }
     void update() {
       _isPremium = value.isPremium;

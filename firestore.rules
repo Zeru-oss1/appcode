@@ -58,6 +58,15 @@ service cloud.firestore {
              id.matches('^PBS-[0-9]{4}-[0-9]{4}$');
     }
 
+    // Step 7 / O163: shop-level bank on/off list. Canonical bank IDs (extend in V2).
+    function isValidDisabledBanks(val) {
+      let canonical = ['telebirr', 'cbe', 'awash', 'boa'];
+      return val is list &&
+             val.size() <= canonical.size() &&
+             val.toSet().size() == val.size() &&
+             val.toSet().hasOnly(canonical);
+    }
+
     // R4/O106: an employee's shop pointer (users.connectedOwnerUid +
     // entitlementConnectionId) may only follow a live accepted invitation.
     function connectionPath(id) {
@@ -1010,7 +1019,7 @@ service cloud.firestore {
                  'ownerPhoneNumber', 'businessName',
                  'isPremium', 'subscriptionTier', 'premiumPlan', 'premiumExpiresAt',
                  'todayEventCount', 'todayEventDate', 'lastSyncTimestamp',
-                 'createdAt', 'updatedAt', 'setupState'
+                 'createdAt', 'updatedAt', 'setupState', 'disabledBanks'
                ]) &&
                connectionId is string && connectionId.size() > 0 &&
                acceptedEmployeeConnection(connectionId);
@@ -1105,6 +1114,9 @@ service cloud.firestore {
                        (!('ownerPaybirrId' in request.resource.data) ||
                         (isValidUserPaybirrId(request.resource.data.ownerPaybirrId) &&
                          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId)) &&
+                       // O163: optional shop-level disabledBanks list
+                       (!('disabledBanks' in request.resource.data) ||
+                        isValidDisabledBanks(request.resource.data.disabledBanks)) &&
                        // R2: the client cannot pre-set the server-only limit fields
                        // PR 1: active-owner device fields are forbidden on businesses/{id}.
                        !request.resource.data.keys().hasAny([
@@ -1146,7 +1158,12 @@ service cloud.firestore {
                          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ownerPaybirrId']) ||
                           (resource.data.get('ownerPaybirrId', '') == '' &&
                            isValidUserPaybirrId(request.resource.data.ownerPaybirrId) &&
-                           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId))) ||
+                           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('paybirrId', '') == request.resource.data.ownerPaybirrId)) &&
+                         // O163: only the active owner session may set/change disabledBanks; never delete or malformed
+                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['disabledBanks']) ||
+                          (isActiveOwnerSession() &&
+                           'disabledBanks' in request.resource.data &&
+                           isValidDisabledBanks(request.resource.data.disabledBanks)))) ||
                         isOwnerSetupStep() ||
                         isAcceptActivation());
 
@@ -1165,20 +1182,27 @@ service cloud.firestore {
       // O133 (2026-11-21): offerDailyLimit and maxEmployeesOf now use the
       // same field test, so the four never disagree (app, banks, offers,
       // employees).
-      function shopIsPremiumNow() {
-        let b = get(businessPath(businessId)).data;
+      function shopIsPremiumData(b) {
         let tier = b.get('subscriptionTier', 'free');
         let exp = b.get('premiumExpiresAt', null);
         return tier is string && tier.trim().lower() == 'premium' &&
                ('premiumExpiresAt' in b) &&
                (exp == null || (exp is timestamp && exp > request.time));
       }
-      // Free banks: every shop, no extra document read. Premium banks: only a
-      // Premium shop. Anything else (Dashen was dropped 2026-11-03) = refused.
+      function shopIsPremiumNow() {
+        return shopIsPremiumData(get(businessPath(businessId)).data);
+      }
+      // Free banks: every shop. Premium banks: only an unexpired Premium shop.
+      // Anything else (Dashen was dropped 2026-11-03) = refused.
       // Same lists as Entitlements.freeBanks / premiumBanks (Dart).
+      // O163: also fail closed against disabledBanks on the same single read.
       function bankAllowedForShop(bank) {
-        return bank in ['telebirr', 'cbe'] ||
-               (bank in ['awash', 'boa'] && shopIsPremiumNow());
+        let b = get(businessPath(businessId)).data;
+        let disabled = b.get('disabledBanks', []);
+        return (bank in ['telebirr', 'cbe'] ||
+                (bank in ['awash', 'boa'] && shopIsPremiumData(b))) &&
+               disabled is list &&
+               !(bank in disabled);
       }
       
       // Allow delete: Never (keep business data for audit)

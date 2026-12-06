@@ -25,11 +25,15 @@ class PlanHint {
   /// server, PREMIUM_SPEC §2.2). Ignored for Free.
   final int? expiresAtMs;
 
+  /// O163: owner-disabled banks confirmed by the server (display only).
+  final List<String> disabledBanks;
+
   const PlanHint({
     required this.uid,
     required this.businessId,
     required this.premium,
     this.expiresAtMs,
+    this.disabledBanks = const <String>[],
   });
 
   /// From the plan the server just confirmed.
@@ -45,25 +49,33 @@ class PlanHint {
       expiresAtMs: plan.isPremium
           ? plan.premiumExpiresAt?.toUtc().millisecondsSinceEpoch
           : null,
+      disabledBanks: Entitlements.parseDisabledBanks(plan.disabledBanks),
     );
   }
 
   /// The remembered plan as of [now] (phone clock). A Premium whose end has
   /// passed is shown as Free — never a longer Premium than the server gave.
   Entitlements toEntitlements(DateTime now) {
-    if (!premium) return Entitlements.free;
+    final disabled = Entitlements.parseDisabledBanks(disabledBanks);
+    if (!premium) return Entitlements.freeWith(disabledBanks: disabled);
     final int? ms = expiresAtMs;
-    if (ms == null) return Entitlements.premium();
+    if (ms == null) return Entitlements.premium(disabledBanks: disabled);
     final DateTime end = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
-    if (!end.isAfter(now.toUtc())) return Entitlements.free;
-    return Entitlements.premium(expiresAt: end.toLocal());
+    if (!end.isAfter(now.toUtc())) {
+      return Entitlements.freeWith(disabledBanks: disabled);
+    }
+    return Entitlements.premium(
+      expiresAt: end.toLocal(),
+      disabledBanks: disabled,
+    );
   }
 
   bool sameAs(PlanHint other) =>
       uid == other.uid &&
       businessId == other.businessId &&
       premium == other.premium &&
-      expiresAtMs == other.expiresAtMs;
+      expiresAtMs == other.expiresAtMs &&
+      listEquals(disabledBanks, other.disabledBanks);
 
   String encode() => jsonEncode(<String, Object?>{
     'v': 1,
@@ -71,6 +83,7 @@ class PlanHint {
     'shop': businessId,
     'premium': premium,
     'exp': expiresAtMs,
+    'disabled': disabledBanks,
   });
 
   /// Fail closed: anything unexpected = no hint.
@@ -89,11 +102,18 @@ class PlanHint {
       if (exp != null && (exp is! int || exp.abs() > 8640000000000000)) {
         return null;
       }
+      List<String> disabled = const <String>[];
+      if (data.containsKey('disabled')) {
+        final Object? rawDisabled = data['disabled'];
+        if (rawDisabled is! List) return null;
+        disabled = Entitlements.parseDisabledBanks(rawDisabled);
+      }
       return PlanHint(
         uid: uid,
         businessId: shop,
         premium: premium,
         expiresAtMs: exp as int?,
+        disabledBanks: disabled,
       );
     } catch (e) {
       debugPrint('[PlanHint] decode failed: ${e.runtimeType}');

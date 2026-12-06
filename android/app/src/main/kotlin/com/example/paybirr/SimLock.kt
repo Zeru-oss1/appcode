@@ -484,6 +484,7 @@ object SimLock {
                     EncryptedPrefsManager.clearCaptureControlsOnFullSignOut(app)
                 }
                 RemotePatternSync.resetAllowedBanksOnSignOut(app)
+                DisabledBanksStore.reset(app)
             } catch (e: Exception) {
                 Log.w(TAG, "SIM_SIGNOUT_SCOPE_CLEAR_FAILED error=${e.javaClass.simpleName}")
             }

@@ -24,6 +24,11 @@ class PaymentInputSection extends StatelessWidget {
   /// lock; a tap only says "contact the owner", never selects.
   final List<String> lockedBanks;
 
+  /// O163: banks allowed by the shop's plan but turned OFF by the owner —
+  /// shown as closed/disabled; a tap tells the employee to contact the owner,
+  /// never selects.
+  final List<String> disabledBanks;
+
   /// O134 (owner 2026-11-21): the shop's plan is not known yet (no server
   /// answer, nothing remembered) — these banks show a small hourglass instead
   /// of the lock; a tap says "checking", never "contact the owner".
@@ -50,6 +55,7 @@ class PaymentInputSection extends StatelessWidget {
     this.onBankSelected,
     this.rowBanks = const <String>[],
     this.lockedBanks = const <String>[],
+    this.disabledBanks = const <String>[],
     this.checkingBanks = const <String>[],
   });
 
@@ -60,6 +66,19 @@ class PaymentInputSection extends StatelessWidget {
   /// `Entitlements.allowedBanks`). Free → boa, awash; Premium → none.
   static List<String> lockedBanksFor(List<String> allowed) =>
       bankRow.where((bank) => !allowed.contains(bank)).toList();
+
+  /// O163: row banks allowed by the plan but turned OFF by the owner.
+  static List<String> disabledBanksFor(
+    List<String> planAllowed,
+    List<String> disabled,
+  ) => bankRow
+      .where((bank) => planAllowed.contains(bank) && disabled.contains(bank))
+      .toList();
+
+  /// O163: what a tap on an owner-disabled bank says.
+  static String disabledBankMessage(bool isAmharic) => isAmharic
+      ? 'ይህ ባንክ አልተፈቀደልዎትም፤ እባክዎ ባለቤቱን ያነጋግሩ።'
+      : 'This bank is not enabled. Please contact the owner.';
 
   /// O95 (owner's words): what a tap on a locked bank says.
   static String lockedBankMessage(String bank, bool isAmharic) {
@@ -313,15 +332,20 @@ class PaymentInputSection extends StatelessWidget {
   Widget _buildBankRow(BuildContext context) {
     final List<String> row = rowBanks.isNotEmpty ? rowBanks : banks;
     final Set<String> locked = lockedBanks.toSet();
+    // O163: plan lock wins over owner-disabled; checking applies only to neither.
+    final Set<String> disabled = disabledBanks.toSet().difference(locked);
     // O134: a bank is either locked or checking, never both (lock wins).
-    final Set<String> checking = checkingBanks.toSet().difference(locked);
+    final Set<String> checking = checkingBanks
+        .toSet()
+        .difference(locked)
+        .difference(disabled);
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final double font = sharedChipFontSize(
           row: row,
-          // Same icon room for the hourglass as for the lock.
-          locked: locked.union(checking),
+          // Same icon room for lock, disabled, and hourglass.
+          locked: locked.union(disabled).union(checking),
           isAmharic: isAmharic,
           maxWidth: constraints.maxWidth,
           textScaler: scaler,
@@ -337,6 +361,7 @@ class PaymentInputSection extends StatelessWidget {
                   row[i],
                   locked.contains(row[i]),
                   font,
+                  disabled: disabled.contains(row[i]),
                   checking: checking.contains(row[i]),
                 ),
               ),
@@ -352,19 +377,25 @@ class PaymentInputSection extends StatelessWidget {
     String bank,
     bool locked,
     double font, {
+    bool disabled = false,
     bool checking = false,
   }) {
-    final bool selectable = !locked && !checking && banks.contains(bank);
+    final bool selectable =
+        !locked && !disabled && !checking && banks.contains(bank);
     final bool selected = selectable && selectedBank == bank;
     final bool enabled = !isSubmitting && !paused && onBankSelected != null;
     final Color textColor = selected
         ? AppColors.blue
-        : (enabled ? AppColors.black : AppColors.greyMedium);
+        : (disabled
+              ? AppColors.greyMedium
+              : (enabled ? AppColors.black : AppColors.greyMedium));
     VoidCallback? onTap;
     if (paused) {
       onTap = null;
     } else if (locked) {
       onTap = () => _showLockedMessage(context, bank);
+    } else if (disabled) {
+      onTap = () => _showDisabledMessage(context);
     } else if (checking) {
       onTap = () => _showCheckingMessage(context);
     } else if (selectable && enabled) {
@@ -375,11 +406,13 @@ class PaymentInputSection extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: locked
+      label: (locked || disabled)
           ? '${bankLabel(bank, isAmharic)} 🔒'
           : (checking ? '${bankLabel(bank, isAmharic)} …' : null),
       child: Material(
-        color: selected ? AppColors.blue.withValues(alpha: 0.15) : AppColors.white,
+        color: selected
+            ? AppColors.blue.withValues(alpha: 0.15)
+            : (disabled ? AppColors.greyBackground : AppColors.white),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
           side: BorderSide(
@@ -401,9 +434,9 @@ class PaymentInputSection extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (locked || checking) ...[
+                      if (locked || disabled || checking) ...[
                         Icon(
-                          locked
+                          (locked || disabled)
                               ? Icons.lock_outline_rounded
                               : Icons.hourglass_top_rounded,
                           size: _lockSize,
@@ -430,6 +463,23 @@ class PaymentInputSection extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  void _showDisabledMessage(BuildContext context) {
+    try {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(disabledBankMessage(isAmharic)),
+          backgroundColor: AppColors.black,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } catch (e) {
+      debugPrint('[PaymentInputSection] disabled bank message failed: ${e.runtimeType}');
+    }
   }
 
   void _showCheckingMessage(BuildContext context) {

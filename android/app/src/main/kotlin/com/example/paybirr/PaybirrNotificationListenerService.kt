@@ -441,12 +441,22 @@ class PaybirrNotificationListenerService : NotificationListenerService() {
             diagnostic("CAPTURE_SENDER_REJECTED")
             return
         }
+        if (DisabledBanksStore.isDisabled(applicationContext, scope.businessId, provider)) {
+            diagnostic("CAPTURE_BANK_DISABLED")
+            return
+        }
+        val bankReEnabledAtMs = DisabledBanksStore.reEnabledAtMs(applicationContext, scope.businessId, provider)
+        val effectiveNotBeforeMs = maxOf(scope.establishedAtMs, bankReEnabledAtMs)
+        if (bankReEnabledAtMs > 0L && timestamp > 0L && timestamp < bankReEnabledAtMs) {
+            diagnostic("CAPTURE_REPLAY_BEFORE_BANK_ENABLED")
+            return
+        }
         diagnostic("CAPTURE_SENDER_GATE_PASSED")
         if (verboseDiagnostics) logRealSenderShape(notification, provider)
 
         // ── 3. Deep Extraction ──
         // One notification can carry SEVERAL SMS bodies, so each is kept separate.
-        val extracted = extractSegments(notification, scope.establishedAtMs)
+        val extracted = extractSegments(notification, effectiveNotBeforeMs)
         val segments = extracted.segments
         if (segments.isEmpty()) {
             diagnostic("CAPTURE_SEGMENTS_EMPTY")

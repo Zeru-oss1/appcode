@@ -179,15 +179,11 @@ class PaymentLimitService {
       (notifiedPremium) {
         if (generation != _generation) return;
         // A false error signal must stay false; a queued true is revalidated.
-        final premium = notifiedPremium && isPremium;
+        final currentEntitlements = _entitlements;
+        final premium = notifiedPremium && currentEntitlements.isPremium;
         if (_lastNotifiedPremium != premium) {
           _lastNotifiedPremium = premium;
-          final bankService = BankFilterService();
-          if (premium) {
-            bankService.unlockPremiumBanks();
-          } else {
-            bankService.lockPremiumBanks();
-          }
+          BankFilterService().syncFromEntitlements(currentEntitlements);
         }
         _countController.add(_activeCount);
       },

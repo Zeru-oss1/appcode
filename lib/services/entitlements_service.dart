@@ -4,7 +4,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import '../models/entitlements.dart';
+import 'bank_filter_service.dart';
 import 'plan_hint.dart';
+
+/// O163: Result of toggling a bank ON/OFF on `businesses/{businessId}`.
+enum BankToggleStatus {
+  ok,
+  notAllowedByPlan,
+  networkOrTimeout,
+  busy,
+  invalid,
+}
 
 /// O143 + O54: Server-confirmed retention and plan expiry snapshot handed to
 /// native cleanup, employee confirmed history, and O54 downgrade checks.
@@ -485,6 +495,124 @@ class EntitlementsService with WidgetsBindingObserver {
     }
   }
 
+  // O163: hand server-confirmed disabledBanks to Kotlin so owner-disabled banks
+  // are skipped at native capture time (never from synthetic/offline Free state).
+  void _sendDisabledBanks(String businessId, List<String> disabledBanks) {
+    if (!_persistHints) return; // tests: no platform channel
+    try {
+      unawaited(
+        _nativeChannel
+            .invokeMethod<bool>('setDisabledBanks', <String, dynamic>{
+              'businessId': businessId,
+              'banks': disabledBanks,
+            })
+            .then<void>((_) {})
+            .catchError((Object e) {
+              debugPrint(
+                '[EntitlementsService] disabledBanks not sent: ${e.runtimeType}',
+              );
+            }),
+      );
+    } catch (e) {
+      debugPrint(
+        '[EntitlementsService] disabledBanks failed: ${e.runtimeType}',
+      );
+    }
+  }
+
+  // ─── O163: owner bank ON/OFF toggle ────────────────────────────────────
+  final Set<String> _togglingBanks = <String>{};
+
+  /// Exposes normalized bank IDs currently being toggled so Home and Settings
+  /// show loading and block double-taps simultaneously.
+  final ValueNotifier<Set<String>> togglingBanksNotifier =
+      ValueNotifier<Set<String>>(const <String>{});
+
+  bool isBankToggling(String bankId) {
+    final normalized = Entitlements.normalizeBankId(bankId);
+    if (normalized.isEmpty) return false;
+    return _togglingBanks.contains(normalized);
+  }
+
+  /// Persists owner's bank ON/OFF choice on `businesses/{businessId}` via a
+  /// Firestore transaction. Never mutates [_current] optimistically — the
+  /// existing `businesses/{businessId}` listener updates UI on server confirm.
+  Future<BankToggleStatus> setBankEnabled({
+    required String businessId,
+    required String bankId,
+    required bool enabled,
+    FirebaseFirestore? firestore,
+    Duration timeout = const Duration(seconds: 10),
+    Future<void> Function(
+      String businessId,
+      String normalizedBank,
+      bool enabled,
+    )? writerForTest,
+  }) async {
+    final trimmedBusinessId = businessId.trim();
+    final normalizedBank = Entitlements.normalizeBankId(bankId);
+    if (trimmedBusinessId.isEmpty ||
+        trimmedBusinessId.contains('/') ||
+        normalizedBank.isEmpty ||
+        !Entitlements.supportedBanks.contains(normalizedBank) ||
+        timeout <= Duration.zero) {
+      return BankToggleStatus.invalid;
+    }
+
+    if (writerForTest == null && !isConfirmedFor(trimmedBusinessId)) {
+      return BankToggleStatus.networkOrTimeout;
+    }
+
+    final entitlements = currentForBusiness(trimmedBusinessId);
+    if (!entitlements.isBankAllowed(normalizedBank)) {
+      return BankToggleStatus.notAllowedByPlan;
+    }
+
+    if (!_togglingBanks.add(normalizedBank)) {
+      return BankToggleStatus.busy;
+    }
+    togglingBanksNotifier.value = Set<String>.unmodifiable(_togglingBanks);
+
+    try {
+      if (writerForTest != null) {
+        await writerForTest(trimmedBusinessId, normalizedBank, enabled)
+            .timeout(timeout);
+      } else {
+        final db = firestore ?? FirebaseFirestore.instance;
+        final docRef = db.collection('businesses').doc(trimmedBusinessId);
+        await db.runTransaction<void>((transaction) async {
+          final snap = await transaction.get(docRef);
+          if (!snap.exists) {
+            throw StateError('business document missing');
+          }
+          final data = snap.data();
+          final currentDisabled = Entitlements.parseDisabledBanks(
+            data?['disabledBanks'],
+          ).toList();
+          if (enabled) {
+            currentDisabled.remove(normalizedBank);
+          } else if (!currentDisabled.contains(normalizedBank)) {
+            currentDisabled.add(normalizedBank);
+          }
+          transaction.update(docRef, <String, dynamic>{
+            'disabledBanks': currentDisabled,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }).timeout(timeout);
+      }
+      return BankToggleStatus.ok;
+    } catch (e) {
+      debugPrint(
+        '[EntitlementsService] setBankEnabled failed: ${e.runtimeType}',
+      );
+      return BankToggleStatus.networkOrTimeout;
+    } finally {
+      if (_togglingBanks.remove(normalizedBank)) {
+        togglingBanksNotifier.value = Set<String>.unmodifiable(_togglingBanks);
+      }
+    }
+  }
+
   /// Wait for a real snapshot, never the synthetic Free emitted by init().
   /// Concurrent callers share the existing listener; timeout never grants a plan.
   Future<bool> ensureReady(
@@ -571,6 +699,11 @@ class EntitlementsService with WidgetsBindingObserver {
     _emit(Entitlements.free);
   }
 
+  void _expireToFree() {
+    _cancelExpiry();
+    _emit(Entitlements.freeWith(disabledBanks: _current.disabledBanks));
+  }
+
   void _revalidate() {
     if (!_current.isPremium) return;
     final expiry = _current.premiumExpiresAt;
@@ -581,7 +714,7 @@ class EntitlementsService with WidgetsBindingObserver {
       final validFor = _validFor;
       if (!expiry.isAfter(_now()) ||
           (elapsed != null && validFor != null && elapsed >= validFor)) {
-        _failClosed();
+        _expireToFree();
       }
     } catch (e) {
       debugPrint('[EntitlementsService] expiry check failed: ${e.runtimeType}');
@@ -591,9 +724,15 @@ class EntitlementsService with WidgetsBindingObserver {
 
   void _publishMap(Map<String, dynamic>? data, {DateTime? referenceNow}) {
     _cancelExpiry();
-    // Missing expiry != explicit null. Do not guess a plan from partial data.
-    if (data == null || !data.containsKey('premiumExpiresAt')) {
+    if (data == null) {
       _emit(Entitlements.free);
+      return;
+    }
+    final disabled = Entitlements.parseDisabledBanks(data['disabledBanks']);
+    // Missing expiry != explicit null. Do not guess a plan from partial data,
+    // but still preserve owner-configured disabledBanks on Free shops.
+    if (!data.containsKey('premiumExpiresAt')) {
+      _emit(Entitlements.freeWith(disabledBanks: disabled));
       return;
     }
     final now = referenceNow ?? _now();
@@ -602,7 +741,7 @@ class EntitlementsService with WidgetsBindingObserver {
     if (resolved.isPremium && expiry != null) {
       final remaining = expiry.difference(now);
       if (remaining <= Duration.zero) {
-        _emit(Entitlements.free);
+        _emit(Entitlements.freeWith(disabledBanks: resolved.disabledBanks));
         return;
       }
       _validFor = remaining;
@@ -611,7 +750,7 @@ class EntitlementsService with WidgetsBindingObserver {
       // One expiry timer. Wall-clock rollback cannot extend this loaded grant.
       _expiryTimer = Timer(remaining, () {
         if (capturedGeneration != _generation) return;
-        _failClosed();
+        _expireToFree();
       });
     }
     _emit(resolved);
@@ -698,7 +837,11 @@ class EntitlementsService with WidgetsBindingObserver {
             _resolveReadiness(data != null);
             if (data != null) {
               _rememberConfirmed(trimmed);
+              if (identical(this, _instance)) {
+                BankFilterService().syncFromEntitlements(_current);
+              }
               _sendAllowedBanks(trimmed, _current.allowedBanks);
+              _sendDisabledBanks(trimmed, _current.disabledBanks);
               if (confirmedPlan != null) {
                 _sendRetentionPlan(trimmed, confirmedPlan);
               }
@@ -776,6 +919,10 @@ class EntitlementsService with WidgetsBindingObserver {
     _ownerHintExpiry?.cancel();
     _listenerFailed = false;
     _terminalPlanFailure = false;
+    if (_togglingBanks.isNotEmpty) {
+      _togglingBanks.clear();
+      togglingBanksNotifier.value = const <String>{};
+    }
     _failClosed();
     if (_observingLifecycle) {
       WidgetsBinding.instance.removeObserver(this);
@@ -789,6 +936,9 @@ class EntitlementsService with WidgetsBindingObserver {
     stop();
     try {
       _publishMap(data, referenceNow: now);
+      if (identical(this, _instance)) {
+        BankFilterService().syncFromEntitlements(_current);
+      }
     } catch (e) {
       debugPrint('[EntitlementsService] test mapping error: ${e.runtimeType}');
       _failClosed();
